@@ -32,7 +32,7 @@
 # MUTATION LEDGER (2026-12-21, the gen lane's G1; each `# mutant:` below replayed by programs/dev/mutate.cyr):
 #   the tree before (d2e154eba)                            -> RED: R0 V1-V7 GS1-GS8 A1 GS9 GS10 on every leg; K1-K6 green
 # mutant: M-PD1 src/frontend/parse/fn/generic.cyr _ic_arg "        if (TOKTYP(S, a) == 8) { return _ic_parith(S, a, _arg_next(S, a)); }" => "" -> "R0 "
-# mutant: M-PD2 src/frontend/parse/types/ptr_ann.cyr _ic_pp_arg "    if (t == 8) { return _ic_pp_deep(S, _hl_pw(S, a, _arg_next(S, a)), d); }" => "" -> "V6 "
+# mutant: M-PD2 src/frontend/parse/types/ptr_ann.cyr _ic_pp_arg "    if (t == 8 || _icall_open_at(S, a) >= 0) { return _ic_pp_deep(S, _hl_pw(S, a, _arg_next(S, a)), d); }" => "" -> "V6 "
 # mutant: M-PD3 src/frontend/parse/fn/generic.cyr _gsc_pderef "    return _hl_psid(S, a, e);" => "    return 0;" -> "V6 "
 # mutant: M-PD4 src/frontend/parse/fn/def.cyr _gs_dref "        if (car != 0) { if (_gs_nm_stars(S, fi, b, _gdr_k + 1) == 1) { return 1; } }" => "" -> "GS1 "
 # mutant: M-PD5 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gs_decl_stars(S, b) == _gdr_k + 1) { return 1; }" => "" -> "GS6 "

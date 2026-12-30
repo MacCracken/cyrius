@@ -2150,11 +2150,11 @@ done
 # A stack enum's variant takes 0 or 1 fields, so its fn returns exactly the tag and one payload; `var a, b, c = f(4);`
 # compiled and c read whatever the third return register held, where three names over a multi-value fn's two values
 # are refused ("multi-value destructure binds 3 names, but 'f' returns 2 values"). Refused the same now
-# (`_dt_arity_check`; through a known `&f`, `_dt_icall_pair`, D26 making it f's pair): DT1 a declaration, DT2 / DT3
+# (`_dt_arity_check`; through a known `&f`, whose f `_dt_call_fn` answers since 6.8.7, D26 making it f's pair): DT1 a declaration, DT2 / DT3
 # `callptr(&f, 4)` / `fncall1(&f, 4)`, DT4 / DT5 an assignment `a, b, c = ..`, DT6 / DT7 top level (the zone, after
 # the first statement), DT8 wrapped, DT9 a pair method, DT10 a generic pair fn. DTC the controls: two names bind the
 # tag and the payload (unchanged), a callee held in a variable stays unknown. Mutation (measured): the tree before ->
-# RED DT1-DT10 (each compiled) on every leg; `_dt_icall_pair` not called -> RED DT2 DT3 DT5 DT7.
+# RED DT1-DT10 (each compiled) on every leg; `_dt_call_fn` without its known `&f` -> RED DT2 DT3 DT5 DT7.
 dt_refuse() {   # <axis> <needle> <fn> — $T/q.cyr from stdin: ONE "binds 3 names" error on every leg, at the needle
     cat > "$T/q.cyr"
     _dtat=$(awk -v n="$2" 'index($0, n) { print NR ":" index($0, n); exit }' "$T/q.cyr")

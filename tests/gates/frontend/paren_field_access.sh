@@ -91,7 +91,7 @@
 # mutant: M-PC2 src/frontend/parse/decl/handle.cyr _hl_cw "{ if (ko < 0) { if (TOKTYP(S, b) != 10) { return 0; } } }" => "{ if (ko < 0) { return 0; } }" -> "PD9 "
 # mutant: M-PC3 src/frontend/parse/decl/handle.cyr _hl_psrc "{ if (_icall_open_at(S, a) < 0) { if (TOKTYP(S, a) != 10) { return 0; } } }" => "{ if (_icall_open_at(S, a) < 0) { return 0; } }" -> "PD8 "
 # mutant: M-PC4 src/frontend/parse/decl/handle.cyr _hl_ppchain "    if (c + 1 == e) { return _pf_ty(S, b, e); }" => "    if (c + 1 == e) { return 0; }" -> "PD10 "
-# mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP19 "
+# mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1), k) == 1) { return 1; }" => "TOKVAL(S, i + 2), k) == 1) { return 1; }" -> "GP19 "
 # mutant: M-GW7 src/frontend/parse/fn/traits.cyr _bnd_fsite "    var m = TOKVAL(S, d2 + 1);" => "    var m = TOKVAL(S, i + 4);" -> "GP13 "
 # mutant: M-GW8 src/frontend/parse/fn/traits.cyr _bnd_site_refuse "if (_gw_d2 + 1 == mti)" => "if (_gw_d2 + 3 == mti)" -> "the note does not name 'b.v'"
 # mutant: M-GR1 src/frontend/parse/fn/def.cyr _rbs_use "    var d1 = _gw_read(S, t);" => "    var d1 = 0 - 1;\n    if (TOKTYP(S, t + 1) == 41) { d1 = t + 1; }" -> "GR3 "

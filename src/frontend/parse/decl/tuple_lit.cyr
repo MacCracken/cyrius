@@ -487,6 +487,7 @@ fn _tup_cap_err(S, sid, fi, kind, k): i64 {
     if (_tn_once(S, st) == 0) { return 2; }
     var ct = st;
     if (_mcall_open(S, st, 0 - 1) >= 0) { ct = _mco_mt; }   # 6.7.15: `x.m<..>(` names m too; 6.7.16: a chain's
+    elif (_icall_fti(S, st) >= 0) { ct = _icall_fti(S, st); }
     _ew("error:", 6);
     _err_head(S);
     var w = "a tuple";

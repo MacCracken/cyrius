@@ -201,7 +201,8 @@
 #      interned): FINDFN, `_findfn_scoped`, FINDSTRUCT's chain, `_nm_probe` (src/frontend/parse/types/lookup.cyr above
 #      STREQ). A self-compile made 387,217 STREQ calls, 89,863 after. 3,000 statements `s = s + g(G) + sizeof(P);`
 #      (48,019 probes: FINDFN, `_nm_probe` for G, FINDSTRUCT for P): the parent 36,009 STREQ calls, the tree 3,003.
-#      Bound: under one per 10 probes; the program exits 96.
+#      Bound: under three for two statements, for each site without its test makes one more a statement; the program exits 96. (It was one
+#      for 10 probes: 6.8.7 asks 18,000 probes less, a scalar's assignment no longer what its source points at, and the 3,003 went over.)
 #   PS (6.7.20) pass 1's signature prescan (`_prescan_fn_sig`, src/frontend/parse/fn/sig.cyr) finds each fn's body
 #      once and walks it once: `_prescan_ret_single` and `_prescan_ret_arity` each found the body (`_tok_body_open`,
 #      `_tok_skip_block`) and walked it, and `_prescan_skip_fn` then stepped the same tokens again with PEEKT / STI to
@@ -280,6 +281,8 @@
 # Q (6.7.20): the parent of its fix -> RED (9,008 `_callee_returns_pair_at` calls for 6,006 terms).
 # K (6.7.20): the parent of its fix -> RED (36,009 STREQ calls for 48,019 probes); each probe site's `a == b` test
 # removed alone -> RED (FINDFN, `_nm_probe`, FINDSTRUCT).
+# mutant: global_probe_compares src/frontend/parse/types/lookup.cyr _nm_probe "en == noff || " => "" -> "[K]"
+# mutant: struct_probe_compares src/frontend/parse/types/struct.cyr FINDSTRUCT "en == noff || " => "" -> "[K]"
 # PS (6.7.20): the parent of its fix -> RED (5 per prescan; its 3.08 STI per token is over that bound too); `_psk_lands` 0
 # (the skip walks again, same cursor) -> RED on STI.
 # BT (6.7.20): the parent of its fix -> RED (2 body walks per definition; 0.95 `_dl_kind` per token); the defer site
@@ -780,9 +783,9 @@ if run "$D/k.cyr"; then
     chmod +x "$D/prog"; krc=0; "$D/prog" || krc=$?
     KQ=$(count STREQ); KP=$(( $(count FINDFN) + $(count _nm_probe) + $(count FINDSTRUCT) ))
     if [ "$krc" -ne 96 ]; then echo "FAIL: $G [K]: the probe program exits $krc, not 96"; FAIL=1
-    elif [ "$KP" -lt 30000 ]; then echo "FAIL: $G [K]: only $KP FINDFN + _nm_probe + FINDSTRUCT calls — the fixture no longer takes the path"; FAIL=1
-    elif [ "$KQ" -ge $((KP / 10)) ]; then echo "FAIL: $G [K]: $KQ STREQ calls for $KP hash probes (bound $((KP / 10)); the parent read 36,009)"; FAIL=1
-    else echo "  ok [K] $KQ STREQ calls for $KP hash probes (bound $((KP / 10)))"; fi
+    elif [ "$KP" -lt 9000 ]; then echo "FAIL: $G [K]: only $KP FINDFN + _nm_probe + FINDSTRUCT calls — the fixture no longer takes the path"; FAIL=1
+    elif [ "$KQ" -ge 4500 ]; then echo "FAIL: $G [K]: $KQ STREQ calls for 3000 statements, $KP hash probes (bound 4500; the parent read 36,009)"; FAIL=1
+    else echo "  ok [K] $KQ STREQ calls for 3000 statements, $KP hash probes (bound 4500)"; fi
 fi
 
 # ── PS: pass 1 finds and walks each fn body once ────────────────────────────────────────────────────────────

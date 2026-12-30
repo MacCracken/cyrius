@@ -2330,7 +2330,9 @@ fn pointer held in a variable included: see *Returning a struct by value*), an i
 `var q: S8 = 0;` is a NULL handle, and `var a: Num = 1;` a handle to address 1, so `a + b` is
 pointer arithmetic with no `Num_add` dispatch (declare it from a struct value, `Num { 1 }` or
 `mkn(1)`, for the operator) — and another handle, a captured one included, which **binds**: the
-new name is a second handle to the same object. A struct value of ANOTHER
+new name is a second handle to the same object. The address of ANOTHER struct is refused (6.8.7: `var q: S8 = &z;`, as `= pz`
+with `pz: *Z` is), and so is `&p` of a pointer or of a handle, which is the address of its slot; a byte buffer, a scalar and
+an array of numbers have no struct, so `var q: S8 = &buf;` lays S8 over the buffer. A struct value of ANOTHER
 type is refused by name, a dereference of a `*U` included — `*pu`, `(*pu)`, `*gu()`, `*w.pu`
 (`cannot copy '*w.pu' into a variable of a different struct/vector type: 'q'`: since 6.7.16 a dereference is named
 as the source spells it, from its `*`; through 6.7.15 by its operand's last name, `'pu'`).
@@ -2439,8 +2441,11 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   2026-12-29): a name, a by-value parameter, `*p`, a field that is a struct (`w.s = &l`) and a `for` step alike. The
   address of an array of the struct copies its first element. Through 6.8.6 the address went into the first field of `q`,
   the others stayed, and nothing was said. Another struct's address is refused (*cannot copy '&z' into a variable of a
-  different struct/vector type: 'q'*). A handle is rebound (`a = &l`), and `var q: P3 = &l;` declares one: a second name of
-  `l`, not a copy.
+  different struct/vector type: 'q'*), and so is a pointer of another depth: `&p` of a pointer or of a handle, and a `**P3`.
+  The address of a scalar, a tuple, a vector or an array of numbers, a `*i64` and an untyped word point at no struct: they are
+  one word, stored in the first field. An if-expression keeps one word too, though each branch points at a `P3` (at another
+  struct, it is refused): bind the pointer first, `var p: *P3 = if (c) { &l } else { &m }; q = p;`. A handle is rebound
+  (`a = &l`), and `var q: P3 = &l;` declares one: a second name of `l`, not a copy.
 * `a = q` — a handle assigned a struct value (a variable, a by-value parameter, a field `b.v`, a
   call `mk(..)`, a method `q.dbl()`, an operator `l + r`) — copies INTO the struct `a` points at,
   as `*a = q` does in C. `a` still points where it did.
@@ -3684,6 +3689,11 @@ once at each wrong value, in the same words:
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct (of a generic's `T` or of `Bx<i64>` too) | `&z` | the other struct's fields |
 | `w.p = mkq();`, `w.p` a `*P`, `mkq` returns another struct of 8 bytes | `w.p = w.mq();`, `p = mkq();` | its word, as an address |
 | `o = &z;`, `z` another struct | `o = pz;` with `pz: *Z` | the address, in the first field |
+| `o = &p;` with `p: *P`, or `p` a handle; `o = pp;` with `pp: **P` | `var o: P = pp;` | the word, in the first field |
+| `var x: P = &z;`, `z` another struct (or an array of one, or `if (c) { &z } else { .. }`) | `var x: P = pz;` | the other struct's fields |
+| `var a, b, c = callptr(&two);`, `two` returns two values; `var a, b = callptr(&one);`; `var t: (i64, i64) = callptr(&tf);`, `tf` returns `(i64, f64)` | `= two()`, `= one()`, `= tf()` | what a register held |
+| `return callptr(&one);` in a fn declared `: (i64, i64)`, `one` returns one value (`fncall0(&one)` too) | `return one();` | what a register held |
+| `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter
 takes the first word, a struct behind an integer or under a unary operator is its first word (*An integer operator's result is
@@ -3874,7 +3884,9 @@ value global, a closure's captured copy of one — is the struct value `x` is, w
 *(&x)`, `*(&x) + a` (dispatched) and `a - *(&x)`, in a fn and at top level; another struct's is refused by
 name, as `x` itself is. Through 6.7.12 it was an untyped word load: over 8 bytes `take(*(&x))` passed x's
 first field as the struct's address and `var d: S = *(&x);` was a handle holding it (a crash on every
-target), the assignments stored one word, `return *(&x)` was refused, and another struct's compiled. A
+target), the assignments stored one word, `return *(&x)` was refused, and another struct's compiled. **`*(&a)` of an
+array of structs is its first element** (6.8.7), as `*p` of `var p: *S = &a;` is, in each of these places, wherever the array
+is declared; through 6.8.6 it was the element's first word, so `var d: S = *(&a);` crashed and `*(&a) = v;` stored 8 bytes. A
 handle's or a `*T`'s `&h` is its slot (the handle line), so `*(&h)` of a handle is still the untyped word the
 slot holds. **`*(&p)` of a typed pointer is `p`, its type kept** (6.7.15, the user's decision D21, 2026-10-18:
 A): with `p: *f64v2`, `**(&p)` is the vector `*p` is (`lanes(**(&p))`, `return **(&p);`, `var v = **(&p);`);
@@ -5159,6 +5171,10 @@ var hi, lo, bexp = dd_pow10(k);
 # Declaring the return type is what lets the compiler check a FORWARD call's
 # arity and type the bindings. An undeclared `return (a, b);` still works and
 # leaves the bindings untyped.
+# A call through `&f` is f's call here too (6.8.7): `var a, b = callptr(&two);` and `fncallN(&two, ..)` take two's types,
+# and a wrong count, a callee of one value and a struct over 16 bytes are refused as for `two()`. Through 6.8.6 an f64
+# element was an integer and the others read registers that nothing had set. Of a callee held in a variable,
+# `callptr(fp, ..)`, nobody knows either: its bindings are untyped, their count is yours to get right.
 
 # A fn declared `: (T1, T2[, T3])` returns its values (6.7.11). Every `return` is one of:
 #   return (a, b);                    # a literal of the declared arity
@@ -11108,9 +11124,10 @@ no generic, `o.m(&b)` is judged as `&b` is: with a `b: Box<P2>` it is refused fo
 was taken through 6.8.5). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
 `T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
 it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
-or not). A call through `&f` binds what the call by name does, through an `x: T` and a `p: *T`: `g(callptr(&mk))` and
-`g(fncall1(&mk2, 5))` are `g(mk())` and `g(mk2(5))` (6.8.7; through 6.8.6 each ran the i64 base). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no type, `i64`, an unsigned type or
-`bool` (a scalar field declared `f64`, `f32`, `i8`, `i16` or `i32` binds that type — below),
+or not). A call through `&f` binds what the call by name does, through an `x: T`, a `p: *T`, a `pp: **T` and a struct that
+carries `T`: `g(callptr(&mk))` and `g(fncall1(&mk2, 5))` are `g(mk())` and `g(mk2(5))` (6.8.7; through 6.8.6 each ran the
+i64 base, or was refused where a struct carries `T`). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no
+type, `i64`, an unsigned type or `bool` (a scalar field declared `f64`, `f32`, `i8`, `i16` or `i32` binds that type — below),
 `g(p.x + p.y)` and `g(p + 1)` infer `i64` (through a `p: *T`, a typed pointer plus or
 minus `n` is still that pointer — below; and where the operator gives a struct over 8 bytes, `g(p + q)` is refused since
 6.8.7, for its parameter is an integer: write `g<Pt>(p + q)`), and through an `x: T` parameter so does
@@ -11224,7 +11241,8 @@ narrow type still binds `i64` (6.3.9): `gb(t)` with `var t: i32` meets the bound
 argument POINTS AT: a `*S` local, parameter (an untyped impl `self` included), closure
 capture or global, a field declared `*S` reached through a chain (`w.p`, `wp.p`,
 `G.p`, and since 6.7.17 through a method or a call head: `o.gw().p`), a call returning `*S` (a generic one at the instance it reaches: `gsz(gpi(gp))`
-with `fn gpi<T>(x: *T): *T`; since 6.7.17 a method `b.mpp()` too), and `&G` / `&l` of a struct — as a struct value already
+with `fn gpi<T>(x: *T): *T`; since 6.7.17 a method `b.mpp()` too), and `&G` / `&l` of a struct, or of an array of structs,
+whose first element it points at (6.8.7; an `i64` before) — as a struct value already
 does (its address is passed, 6.6.20; since 6.7.17, D2, a struct field `gsz(w.s)` or method result `gsz(b.ms())` as well,
 which were refused "a struct value is no address") and as a `*Box<T>` carrier does. With
 `fn gsz<T>(x: *T): i64 { return sizeof(T); }`, `gsz(&gs)`, `gsz(gp)`, `gsz(w.p)` and

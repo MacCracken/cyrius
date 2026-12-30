@@ -516,9 +516,7 @@ fn _pair_callee_at(S, ti): i64 {
 # and dereferenced the tag (SIGSEGV) and `var v = callptr(&f, 4);` kept the tag in silence, where `f(4)` propagates and
 # is refused "bind both". The fn every pair asker judges at token ti (`_callee_returns_pair_at`): through fncallN /
 # callptr, the `&f` the call reaches (`_hl_ic_fi`; -1 for a callee held in a variable, a word) — unless a method chain
-# continues on its result, whose last method `_pair_callee_at` answers; else `_pair_callee_at`'s. Not in
-# `_pair_callee_at` itself: its other askers (the destructure's count and f64 typing, `_dt_call_fn`) keep an
-# indirect call's callee unknown. CHANGELOG [6.7.17]
+# continues on its result, whose last method `_pair_callee_at` answers; else `_pair_callee_at`'s. CHANGELOG [6.7.17]
 fn _pair_call_fn(S, ti): i64 {
     if (_icall_open_at(S, ti) >= 0) { if (_mcall_open(S, ti, 0 - 1) < 0) { return _hl_ic_fi(S, ti); } }
     return _pair_callee_at(S, ti);

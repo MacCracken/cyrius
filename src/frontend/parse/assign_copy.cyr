@@ -198,7 +198,7 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
     if (_fla_hit == 1) { return _fla_assign(S, noff, term); }
     var t = _sc_whole(S, st);
     if (t == 0 - 2) {
-        if (_hl_psrc_copy(S, noff, st, term) == 1) { return 1; }   # 6.7.10: a `*T` global / call / field
+        if (dt < 0) { if (_hl_psrc_copy(S, noff, st, term) == 1) { return 1; } }   # 6.7.10: a `*T` global / call / field
         if (_istr_hcp(S, noff, st, term) == 1) { return 1; }   # 6.7.14 (D20 (a)): a `Str` method result / field
         _fls_asg_check(S, noff, st);   # 6.7.6: a `Str` field
         if (_err_n + _tsc_n == en) { _tup_asg_chk(S, noff, st); }   # 6.7.7 (R12): a value is never a tuple; 6.7.21: once

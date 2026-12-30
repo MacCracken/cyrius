@@ -122,7 +122,6 @@ fn PARSE_VAR(S): i64 {
         var _dt_wk = _dt_peel(S, 5);
         var _dt_fi = _dt_call_fn_d(S);
         if (_dt_icall_vec(S, 0) == 1) { _dt_fi = 0 - 1; }   # 6.7.16: `callptr(&f, ..)` / `fncallN(&f, ..)` of a vector f
-        _dt_icall_pair(S, _dt_n);   # 6.7.17: `var a, b, c = callptr(&f, 4);` / `fncall1(&f, 4)`, f a pair
         if (_dt_fi >= 0) {
             var _dt_rs = GFRS(S, _dt_fi);
             _dt_ftype = _rs_ftype(_dt_rs);   # 6.7.21 (D8): an f32 instance's `: T` is f32

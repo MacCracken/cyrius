@@ -24,6 +24,16 @@
 #             the first field; `o = pz;` with `pz: *Z` is refused
 #   SP        a struct of 8 bytes from a call by its name, stored in a pointer to another struct: its word, an address of nothing.
 #             `w.p = w.mq();` and `p = mkq();` are refused
+#   OD        a pointer of another depth assigned to a struct, `o = &p;` of a pointer, `o = &h;` of a handle, `o = pp;`: its word went into
+#             the first field. `var o: P = pp;` is refused
+#   OB        ... and an if-expression with a branch that points at another struct
+#   DA        a struct declared from the address of another, `var x: P = &z;`, of an array of another, of a pointer or a handle (a `**S`), or
+#             from an if-expression with such a branch: a handle that read Z's fields as P's. `= pz` and `= pp` are refused
+#   EL        `*(&az)`, the first element of an array of structs, where a number or another struct is wanted: its first word, and one word
+#             of the other struct stored. `*(&l)` is refused
+#   DC        the count and the types of `var a, b, c = callptr(&f);`: three names over two values, two over one or over a struct of more
+#             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused. And the count of
+#             `return callptr(&f);`, as of `return f();` and `return fncall0(&f);`
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
@@ -33,13 +43,18 @@
 # mutant: closing_bar_is_an_operator src/frontend/parse/deref_store.cyr _sop_prec "    if (ti0 == _vop_clb) { return 0; }" => "" -> "E2 (x86"
 # mutant: type_parameter_takes_the_word src/frontend/parse/deref_store.cyr _ssc_arg "        pk = u * 2;\n" => "" -> "ID (x86"
 # mutant: wrong_at_an_i64_is_wrong_everywhere src/frontend/parse/deref_store.cyr _ssc_arg "    if (u == 1) { w = _gth_open(S); }\n" => "" -> "K6 (x86"
-# mutant: array_of_structs_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "    _pa_d = k + 1;" => "    if (k == 0) { return 0; }\n    _pa_d = k + 1;" -> "AZ (x86"
-# mutant: element_of_t_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "    var s = _tp_resolve(S, TOKVAL(S, i));" => "    var s = 0;" -> "AZT (x86"
-# mutant: element_with_a_list_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "if (TOKTYP(S, i + 1) != 19) { return 0; }" => "return 0;" -> "AZb (x86"
-# mutant: another_structs_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    _hl_psamp = 1;" => "    if (_glob_name_sid(S, TOKVAL(S, a + 1)) == 0) { return 0; }\n    _hl_psamp = 1;" -> "Oa (x86"
+# mutant: array_of_structs_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_ael "    _pa_d = k + 1;" => "    if (k == 0) { return 0; }\n    _pa_d = k + 1;" -> "AZ (x86"
+# mutant: element_of_t_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_ael "    var s = _tp_resolve(S, TOKVAL(S, i));" => "    var s = 0;" -> "AZT (x86"
+# mutant: element_with_a_list_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_ael "if (TOKTYP(S, i + 1) != 19) { return 0; }" => "return 0;" -> "AZb (x86"
+# mutant: another_structs_address_is_a_word src/frontend/parse/assign.cyr _hl_psrc_copy "    var bad = _hl_psrc_err(S, dt, 0 - ps, noff);" => "    var bad = 0;" -> "Oa (x86"
 # mutant: small_struct_is_a_pointer src/frontend/parse/deref_store.cyr _psv_other "    if (STRUCTSZ(S, rs - 1) <= 8) { return 0; }" => "" -> "SP (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
+# mutant: declared_from_an_address_is_a_handle src/frontend/parse/decl/handle.cyr _sci_ppsrc "    return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);" => "    var a = _ie_unparen(S, b, _gz_end(S, b));\n    if (TOKTYP(S, a) == 27) { return 0; }\n    return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);" -> "DA (x86"
+# mutant: another_struct_at_an_i64_is_wrong_everywhere src/frontend/parse/decl/handle.cyr _sdp_err "        w = _ppd_hold(S, u, sid);\n" => "" -> "K10 (x86"
+# mutant: deeper_pointer_is_a_word src/frontend/parse/assign.cyr _hl_psrc_copy "return _hl_psrc_bad(S, noff, a, e);" => "return 0;" -> "OD (x86"
+# mutant: deeper_pointer_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_psrc "return _fsc_pbad(S, ft, fnoff, a, pe);" => "return 0;" -> "ODf (x86"
+# mutant: forwarded_known_callee_is_unknown src/frontend/parse/fn/ret.cyr _ret_whole_call "    if (o >= 0) { fi = _dt_call_fn(S); }" => "    if (o >= 0) { if (PEEKT(S) != 137) { fi = _dt_call_fn(S); } }" -> "DCr (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -441,6 +456,98 @@ with Og "in a generic" "$(OCP '&gz' g)" 'fn h<T>(t: T): i64 { g = @@&gz; return 
 fn m(): i64 { return h(1); }
 syscall(60, m());'
 
+# ── OD, OB ── a pointer of another depth, and a branch that points at another struct, assigned to a struct
+FCP() { echo "cannot copy '$1' into a struct field of a different struct type: 's'"; }
+with OD "o = &p;, the address of a pointer" "$(OCP '&p' o)" 'fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; o = @@&p; return o.b; }
+syscall(60, m());'
+with ODh "o = &h;, of a handle" "$(OCP '&h' o)" 'fn m(): i64 { var o = P { 1, 2 }; var h: P = &g; o = @@&h; return o.b; }
+syscall(60, m());'
+with ODn "o = pp;, its twin" "$(OCP pp o)" 'fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var pp: **P = &p; o = @@pp; return o.b; }
+syscall(60, m());'
+with ODf "a field, w.s = (&p);" "$(FCP '&p')" 'fn m(): i64 { var w: W; var p: *P = &g; w.s = @@(&p); return w.s.b; }
+syscall(60, m());'
+with ODq "*q = &p; and a for step" "$(OCP '&p' q)" 'fn m(q: *P): i64 { var p: *P = &g; *q = @@&p; return q.b; }
+syscall(60, m(&g));'
+with ODs "a for step" "$(OCP '&p' o)" 'fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; for (var i = 0; i < 1; o = @@&p) { i = i + 1; } return o.b; }
+syscall(60, m());'
+with ODt "at top level" "$(OCP '&gq' g)" 'var gq: *P = &g;
+g = @@&gq;
+syscall(60, g.b);'
+with ODl "in a closure" "$(OCP '&p' g)" 'fn m(): i64 { var p: *P = &g; var f = |n| { g = @@&p; return n; }; return fncall1(f, 1); }
+syscall(60, m());'
+with ODu "in a generic that nothing calls, into a field" "$(FCP '&p')" 'fn h<T>(t: T): i64 { var w: W; var p: *P = &g; w.s = @@&p; return w.s.b; }
+syscall(60, 3);'
+with OB "o = if (c) { &gz } else { &gz };" "$(OCP '&gz' o)" 'fn m(): i64 { var o = P { 1, 2 }; o = if (o.a) { @@&gz } else { &gz }; return o.b; }
+syscall(60, m());'
+with OBp "a field, w.s = if (c) { &g } else { pz };" "$(FCP pz)" 'fn m(): i64 { var w: W; var pz: *Z = &gz; w.s = @@if (g.a) { &g } else { pz }; return w.s.b; }
+syscall(60, m());'
+with K11 "control: what points at no struct is stored as a *i64 is, a handle and a pointer rebind" 9 'fn m(): i64 {
+    var o = P { 1, 2 }; var n = 7; var pn: *i64 = &n; var b[16]; var r = 0;
+    o = pn; r += (o.a == pn);
+    o = &n; r += (o.a == &n);
+    o = &b; r += (o.a == &b) + (o.b == 2);
+    var w: W; w.s = &n; r += (w.s.a == &n);
+    var pw: *P = 0; var pq: *P = &g; pw = pq; r += (pw == &g);
+    var h: P = 0; h = pq; r += h.b + (h.a == 1);
+    return r;
+}
+syscall(60, m());'
+
+# ── DA ── a struct declared from the address of another
+with DA "var x: P = &z;" "$(OCP '&z' x)" 'fn m(): i64 { var z = Z { 1, 2, 7 }; var x: P @@= &z; return x.a; }
+syscall(60, m());'
+with DAn "var x: P = pz;, its twin" "$(OCP pz x)" 'fn m(): i64 { var pz: *Z = &gz; var x: P @@= pz; return x.a; }
+syscall(60, m());'
+with DAz "an array of another struct, in parentheses" "$(OCP '&az' x)" 'fn m(): i64 { var az: Z[2]; var x: P @@= (&az); return x.a; }
+syscall(60, m());'
+with DAd "the declaration zone, a global declared below" "$(OCP '&gy' x)" 'var x: P = @@&gy;
+var gy: Z = Z { 1, 2, 7 };
+syscall(60, x.a);'
+with DAt "after the first statement" "$(OCP '&gz' x)" 'g.a = 1;
+var x: P @@= &gz;
+syscall(60, x.a);'
+with DAl "in a closure, a captured struct" "$(OCP '&z' x)" 'fn m(): i64 { var z = Z { 1, 2, 7 }; var f = |n| { var x: P @@= &z; return x.b + n; }; return fncall1(f, 1); }
+syscall(60, m());'
+with DAg "in a generic, its own T at a Z" "$(OCP '&t' x)" 'fn h<T>(t: T): i64 { var x: P @@= &t; return x.b; }
+fn m(): i64 { return h(gz); }
+syscall(60, m());'
+with DAp "a pointer of another depth: &p of a pointer" "$(OCP '&p' x)" 'fn m(): i64 { var p: *P = &g; var x: P @@= &p; return x.a; }
+syscall(60, m());'
+with DAh "... &h of a handle" "$(OCP '&h' x)" 'fn m(): i64 { var h: P = &g; var x: P @@= &h; return x.a; }
+syscall(60, m());'
+with DAb "a branch of an if-expression: { &g } else { &gz }" "$(OCP '&gz' x)" 'fn m(): i64 { var x: P @@= if (g.a) { &g } else { &gz }; return x.b; }
+syscall(60, m());'
+with DAc "... { pz } else { pz }" "$(OCP pz x)" 'fn m(): i64 { var pz: *Z = &gz; var x: P @@= if (g.a) { pz } else { pz }; return x.b; }
+syscall(60, m());'
+with K10 "control: a handle on its own struct, on memory of no type, on a branch, and an instance of its own in a generic" 74 'struct Bx<T> { v: T; k: i64; }
+fn h<T>(t: T): i64 { var b: Bx<i32>; b.v = 1; b.k = 40; var x: Bx<T> = &b; return x.k; }
+fn m(): i64 {
+    var o = P { 1, 2 }; var x: P = &o; o.a = 10;
+    var b[16]; store64(&b + 8, 5); var y: P = &b;
+    var n = 7; var z: Q1 = &n;
+    var c: P = if (g.a) { &o } else { &g };
+    var one: i32 = 1;
+    return h<i32>(one) + x.a + y.b + z.a + c.a + c.b;
+}
+struct Q1 { a: i64; }
+syscall(60, m());'
+
+# ── EL ── the first element of an array of structs
+with EL "tk(*(&az))" "a struct value cannot be passed to an integer parameter - '*(&az)' is the struct 'P', passed to parameter 'n' of 'tk'" 'fn tk(n: i64): i64 { return n; }
+fn m(): i64 { var az: P[2]; return tk(@@*(&az)); }
+syscall(60, m());'
+with ELn "tk(*(&g)), its twin" "a struct value cannot be passed to an integer parameter - '*(&g)' is the struct 'P', passed to parameter 'n' of 'tk'" 'fn tk(n: i64): i64 { return n; }
+fn m(): i64 { return tk(@@*(&g)); }
+syscall(60, m());'
+with ELz "*(&az) = z;, another struct" "$(OCP z az)" 'fn m(): i64 { var az: P[2]; var z = Z { 1, 2, 7 }; *(&az) = @@z; return 0; }
+syscall(60, m());'
+with ELg "var x: Z = *(&gp);, a global array, at top level" "$(OCP '*(&gp)' x)" 'var gp: P[2];
+g.a = 1;
+var x: Z @@= *(&gp);
+syscall(60, 0);'
+with K9 "control: an array of integers, a byte array and a scalar of the name in a block stay words" 25 'fn m(): i64 { var a: i32[2]; a[0] = 4; var b[16]; store64(&b, 9); var az: P[2]; if (g.a) { var az = 5; return *(&a) + *(&b) + *(&az) + 7; } return load64(&az); }
+syscall(60, m());'
+
 # ── SP ── another struct of 8 bytes, from a call by name, in a pointer's place
 PRE='include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -471,8 +578,54 @@ syscall(60, m());'
 with K8 "control: one of its own struct is copied through the pointer, and the word is stored by name" 58 'fn m(): i64 { w.pq = mkq(); w.p = mkq().a; return gq.a * 10 + (w.p == 5) + 7; }
 syscall(60, m());'
 
+# ── DC ── a destructure and a tuple of what a call through `&f` returns
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+struct P { a: i64; b: i64; }
+struct P3 { a: i64; b: i64; c: i64; }
+fn two(): (i64, f64) { return (3, 1.5); }
+fn und() { return (3, 4); }
+fn one(): i64 { return 7; }
+fn mk(): P { var p = P { 3, 4 }; return p; }
+fn mk3(): P3 { var p = P3 { 3, 4, 5 }; return p; }'
+DCN="multi-value destructure count does not match the fn's declared return arity"
+DC1="multi-value destructure binds 2 names, but 'one' returns 1 value - bind it to one name: \`var x = f(..);\`"
+DC2="multi-value destructure binds 3 names, but 'und' returns 2 values - bind 2 names: \`var a, b = f(..);\`"
+DC3="cannot destructure 'mk3' - it returns struct 'P3', which is not in registers - bind it to one name: \`var x = mk3(..);\`"
+with DC "var a, b, c = callptr(&two);" "$DCN" 'fn m(): i64 { var a, b, c = @@callptr(&two); return a; }
+syscall(60, m());'
+with DCn "var a, b, c = two();, its twin" "$DCN" 'fn m(): i64 { var a, b, c = @@two(); return a; }
+syscall(60, m());'
+with DCo "one value, in parentheses" "$DC1" 'fn m(): i64 { var a, b = (@@fncall0(&one)); return a; }
+syscall(60, m());'
+with DCu "an undeclared return" "$DC2" 'fn m(): i64 { var a, b, c = @@callptr(&und); return a; }
+syscall(60, m());'
+with DCs "a struct over 16 bytes" "$DC3" 'fn m(): i64 { var a, b = @@callptr(&mk3); return a; }
+syscall(60, m());'
+with DCa "assigned: a, b = callptr(&mk);" "cannot re-assign from 'mk' - it returns struct 'P', not multiple values" 'fn m(): i64 { var a = 0; var b = 0; a, b = @@callptr(&mk); return a; }
+syscall(60, m());'
+with DCz "in the declaration zone" "$DC1" 'var a, b = @@callptr(&one);
+syscall(60, a);'
+with DCt "a tuple of other types" "cannot capture 'two' into tuple (i64, i64) - it returns 2 values, (i64, f64)" 'fn m(): i64 { var t: (i64, i64) = @@callptr(&two); return t.0; }
+syscall(60, m());'
+with DCr "forwarded: return callptr(&one); from a fn of two" "'fw' returns 2 values - return (a, b)" 'fn fw(): (i64, i64) { return @@callptr(&one); }
+fn m(): i64 { var a, b = fw(); return a; }
+syscall(60, m());'
+with DCq "return one();, its twin" "'fw' returns 2 values - return (a, b)" 'fn fw(): (i64, i64) { return @@one(); }
+fn m(): i64 { var a, b = fw(); return a; }
+syscall(60, m());'
+with K12 "control: the right count, a struct of two words, the right tuple, and a callee in a variable" 48 'fn m(): i64 {
+    var a, b = callptr(&und);
+    var c, d = callptr(&mk);
+    var t: (i64, f64) = callptr(&two);
+    var p = &one;
+    var e, f = callptr(p);
+    return a * b + c * d + t.0 * 5 + f64_to(t.1 * 2.0) - 1 + e;
+}
+syscall(60, m());'
+
 echo
-floor=595   # 85 programs on 7 targets
+floor=875   # 125 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

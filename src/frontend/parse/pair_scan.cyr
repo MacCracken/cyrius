@@ -1027,11 +1027,27 @@ fn _tok_ta_name(S, a, i, at, ptr): i64 {
 fn _tok_ta_addr(S, a, i, at): i64 {
     if (_gsc_name_end(S, at) == 0) { return 0; }
     var r = _tok_ta_decl(S, a, i, TOKVAL(S, at));
-    if (r <= 0) { return 0; }
+    if (r <= 0) { return _tok_ta_garr(S, a, i, at); }
     if (_ttd_ptr == 1) { return 0; }
     if (_dx_plain(S, r) == 0) { return 0; }
     if (_tok_name_decl(S, a, i, TOKVAL(S, at)) < 0) { if (GVPM(S, _findvar_at(S, TOKVAL(S, at), at)) != 2) { return 0; } }
     return r;
+}
+# 6.8.7 — ... of a global array of structs: its first element's struct, by its declaration (a local one's is `_tok_ta_decl`'s).
+# `return (*(&ga)).pair(3);` in a function below its caller is a pair. A generic struct's base is no answer: 0.
+fn _tok_ta_garr(S, a, i, at): i64 {
+    var d = _tok_garr(S, a, i, at);
+    if (d < 0) { return 0; }
+    var r = _tok_type_sid(S, d + 2);
+    if (r <= 0 || r >= 2048) { return 0; }
+    if (_dx_plain(S, r) == 0 || GSTP(S, r - 1) != 0) { return 0; }
+    return r;
+}
+# ... the token of its name in the declaration of the global array named at token at, whose element is written `: NAME..`; else -1.
+fn _tok_garr(S, a, i, at): i64 {
+    if (_tok_name_decl(S, a, i, TOKVAL(S, at)) >= 0) { return 0 - 1; }
+    if (_arr_gelem_toks(S, at) == 0) { return 0 - 1; }
+    return _aet_s - 2;
 }
 # 6.8.0 (AGENT DEFAULT a23) — through `p: *T` a whole dereference (its first `*` at token at, `*` k times through any
 # wraps) of a pointer k + 1 deep binds what the pointer it reads points at, as `_ic_arg` binds it (`_ic_parith`): the
@@ -1225,6 +1241,10 @@ fn _tok_sc_arg(S, a, i, at, g, f): i64 {
         if (TOKTYP(S, at + 1) == 19) { return 0; }   # `&f<..>(..)` (6.7.11: the call arm takes `<`)
         f = f | (1 << 20);
     }
+    elif (_icall_open_at(S, at) >= 0) {   # 6.8.7: `gx(callptr(&f, ..))`, as `_gsc_arg` reads it
+        if (_call_is_whole_arg(S, at) == 0) { return 0; }
+        return _tok_sc_cv(S, _hl_ic_psid(S, at), g, f);
+    }
     if (TOKTYP(S, at) != 2) { return 0; }
     var nt = TOKTYP(S, at + 1);
     var r = 0;
@@ -1255,7 +1275,7 @@ fn _tok_sc_call(S, a, i, at, g, f): i64 {
     if (r != 0) { return r; }
     var fi = _findfn_at(S, TOKVAL(S, at), at);
     if (fi < 0) { return 0; }
-    if (GFTP(S, fi) == 0) { return 0; }
+    if (GFTP(S, fi) == 0) { return _tsp_conc(S, _hl_fn_psid(fi), g, f); }   # 6.8.7: declared `: *G<X>`
     var w = _gen_ret_targ_tp(S, fi, g, slot);
     if (w >= 0) { return _tok_sc_tpq(S, a, i, at, fi, w, f >> 32); }
     return _tok_sc_fwd(S, a, i, at, fi, g, f);
@@ -1463,7 +1483,11 @@ fn _tok_sc_pderef(S, a, i, at, g, f): i64 {
 # global by its instance.
 fn _tok_sc_name(S, a, i, at, g, f): i64 {
     var d = _tok_name_decl(S, a, i, TOKVAL(S, at));
-    if (d < 0) { return _tsp_conc(S, _glob_name_sid(S, TOKVAL(S, at)), g, f); }
+    if (d < 0) {
+        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, at); }   # 6.8.7: `&ga`, a global array of them
+        if (d >= 0) { return _tok_sc_ann(S, d, g, f); }
+        return _tsp_conc(S, _glob_name_sid(S, TOKVAL(S, at)), g, f);
+    }
     if (TOKTYP(S, d + 1) == 4) {
         if (TOKTYP(S, d - 1) != 3) { return 0; }
         var is = _tok_init_sid(S, a, d, d + 2);

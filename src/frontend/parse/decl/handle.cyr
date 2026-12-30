@@ -73,17 +73,35 @@ fn _sci_star(S, ti): i64 {
 # to its `;`, one whole pointer whose pointee is itself a pointer to a struct (`_hl_pw`'s pin, `_pps_of_pin`), into
 # a struct `pscale`: "cannot copy 'pp' into a variable of a different struct/vector type: 'g'", named as spelled
 # inside any parentheses. `= *pp` (a copy) and `= ps` are unchanged. 1 = refused. CHANGELOG [6.7.17]
+# ⛔ 6.8.7 (the user's D3) — AND AN ADDRESS `&NAME`, AND EACH BRANCH OF AN IF-EXPRESSION, AS THE NAME OF SUCH A POINTER IS: `var x: P = &z;`,
+# z another struct, declared a handle that read z's fields as P's, in silence, where `= pz` and `= z` are refused; `&p` of a pointer and
+# `&h` of a handle are a `**S`. `&o2` of the declared struct (or of an array of it) stays the handle it is, and what points at no struct
+# (`&buf`, `&n`, `alloc(..)`, a `*i64`) lays the struct over it. `_ppd_bad` reads them all. CHANGELOG [6.8.7]
 fn _sci_ppsrc(S, b, dnoff, pscale): i64 {
     if (pscale >= 0) { return 0; }
     if (pscale <= 0 - 2048) { return 0; }
-    var e = _gz_end(S, b);
-    var w = _hl_pw(S, b, e);
-    if (_ps_pinned(w) == 0) { return 0; }
-    if (_pps_of_pin(S, _ps_pin(w)) <= 0) { return 0; }
-    var a = _ie_unparen(S, b, e);
-    var pe = _ie_pe;
-    ERR_IDENT(S, "cannot copy ", _src_span_nm(S, a, pe, TOKVAL(S, pe - 1)),
-      " into a variable of a different struct/vector type: ", dnoff);
+    return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);
+}
+# The refusal of the value [b, e) when it points at another struct than `sid`, or stands behind another number of stars, into the struct
+# `dnoff`: the value (of an if-expression the first such branch) named as spelled. A handle's name and a call that returns one are judged
+# elsewhere. In a generic's base it is held when some T makes the two one. 1 = refused.
+fn _sdp_err(S, b, e, dnoff, sid): i64 {
+    var u = _ppd_bad(S, b, e, sid, 1);
+    if (u <= 0 || _ppd_h == 1) { return 0; }
+    var sv = GTI(S);
+    if (sv == b && TOKTYP(S, b) == 15) { STI(S, _pa_b); }   # at the branch
+    b = _pa_b;
+    e = _pa_e;
+    var w = 0;
+    if (_pa_d == 1) {   # of a step, its pointer: 'pu' of `pu + 0`
+        _hl_pspan(S, b, e);
+        b = _hl_psa;
+        e = _hl_pse;
+        w = _ppd_hold(S, u, sid);
+    }
+    ERR_IDENT(S, "cannot copy ", _src_span_nm(S, b, e, TOKVAL(S, e - 1)), " into a variable of a different struct/vector type: ", dnoff);
+    _gth_close(S, w);
+    STI(S, sv);
     return 1;
 }
 # A local source of another struct, the name at token `ti` (`dr` 1: after a `*`, `var q: T = *p;`) — refused by name
@@ -2520,6 +2538,9 @@ fn _gzf_elem(S, ti, k): i64 {
     if (o >= 0) {
         fi = _gzf_mfn(S, a, o);
         mth = 1;
+    } elif (_icall_open_at(S, a) >= 0) {   # 6.8.7: `callptr(&f, ..)` is f's call
+        fi = _hl_ic_fi(S, a);
+        mth = 2;
     } else {
         if (_gcall_open(S, a) < 0) { return 0; }
         fi = FINDFN(S, TOKVAL(S, a));
@@ -2529,7 +2550,7 @@ fn _gzf_elem(S, ti, k): i64 {
     if (_gzf_rk(r) != 0) { return _gzf_rk(r); }
     if (r != MULTIRET_SID) { return 0; }
     if (_gzf_rk(GFRT(S, fi, k)) != 0) { return _gzf_rk(GFRT(S, fi, k)); }
-    if (GFTP(S, fi) == 0) { return 0; }
+    if (GFTP(S, fi) == 0 || mth == 2) { return 0; }
     var w = _gzf_rtp(S, fi, k);
     if (w < 0) { return 0; }
     if (mth == 1) { return _gzf_mret(S, fi, w); }
@@ -3819,7 +3840,7 @@ fn _hl_name_pw(S, noff): i64 {
 # is (6.7.10 decision 6, with decision 7's reading of `&c` as a pointer to c). `_hl_psid` answers 0 for `&x`,
 # so `take(*(&p))` into a by-value P3 and `var q: P3 = *(&p);` used p's first word as its address (SIGSEGV).
 # The struct the OPERAND [a, e) of a dereference points at: exactly `& IDENT`, inside any balanced
-# parentheses, naming a struct `&` takes the address of (`_hl_amp_sid`) — `_hl_damp` 1: its step word is 1,
+# parentheses, naming a struct `&` takes the address of, or an array of them (`_hl_amp_es`) — `_hl_damp` 1: its step word is 1,
 # not the struct's size (`_hl_dstep`) — else `_hl_psid`'s typing. Asked by the dereference consumers only:
 # `&x + n` stays the byte pointer (6.7.11 D15). CHANGELOG [6.7.13]
 # 6.8.0 (AGENT DEFAULTS a13, a20, a21): and a struct HANDLE's name, field or call (`_hl_hdl`), read as the `*S` its word
@@ -3832,8 +3853,9 @@ fn _hl_dpsid(S, a, e): i64 {
     _hl_damp = 0;
     var b = _ie_unparen(S, a, e);
     if (TOKTYP(S, b) == 27) { if (_ie_pe == b + 2) { if (TOKTYP(S, b + 1) == 2) {
-                var t = _hl_amp_sid(S, TOKVAL(S, b + 1));
-                if (t > 0) { _hl_damp = 1; }
+                var t = _hl_amp_es(S, b + 1);
+                if (t <= 0 || _dx_plain(S, t) == 0) { return 0; }   # an array of `Str`: its element is the header or a handle, a word here
+                _hl_damp = 1;
                 return t;
             } } }
     var t2 = _hl_psid(S, a, e);
@@ -4062,6 +4084,16 @@ fn _hl_amp_sid(S, noff): i64 {
     if (_hl_cp != 0) { return 0; }
     if (_dx_plain(S, t) == 0) { return 0; }
     return _hl_amp_in(S, noff, t);
+}
+# ⛔ 6.8.7 (the user's D3) — ... AND `&az` OF AN ARRAY OF INLINE STRUCTS IS ITS FIRST ELEMENT'S ADDRESS (`_pa_aamp`, one star), as it is for a
+# pointer that takes it: the struct that `&NAME`, NAME the token n, points at. `*(&az) = o;` stored one word and `var x: P = *(&az);` read
+# the element's first word as an address (SIGSEGV), where `*(&l)`, and `*p` of `var p: *P = &az;`, are the struct. CHANGELOG [6.8.7]
+fn _hl_amp_es(S, n): i64 {
+    var s = _hl_amp_sid(S, TOKVAL(S, n));
+    if (s > 0) { return s; }
+    s = _pa_aamp(S, n);
+    if (_pa_d != 1) { return 0; }
+    return s;
 }
 # t (the struct `_hl_name_ty` answered for `noff`, no `*T`) when `&noff` is the address of that struct itself —
 # inline (a local, an address-passed by-value parameter, a captured copy, a global) — else 0: a handle, whose `&`
@@ -4499,11 +4531,7 @@ fn _hl_psrc_asg(S, a, e): i64 {
     _hl_psamp = 0;
     if (e != a + 2) { return _hl_psrc(S, a, e); }
     if (TOKTYP(S, a) != 27 || TOKTYP(S, a + 1) != 2) { return _hl_psrc(S, a, e); }
-    var s = _hl_amp_sid(S, TOKVAL(S, a + 1));
-    if (s <= 0) {
-        s = _pa_aamp(S, a + 1);
-        if (s > 0) { if (_pa_d != 1) { return 0; } }
-    }
+    var s = _hl_amp_es(S, a + 1);
     if (s <= 0) { return 0; }
     _hl_psamp = 1;
     _hl_dnm = TOKVAL(S, a + 1);
