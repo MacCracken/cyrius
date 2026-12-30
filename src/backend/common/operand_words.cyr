@@ -1,0 +1,99 @@
+# ================================================================
+# OPERANDS THAT STAY OFF THE STACK, for a backend whose every instruction is one 4-byte word
+# ================================================================
+# aarch64 and riscv64 include it, right behind their emit.cyr. An operator evaluates its left side, pushes it, evaluates
+# the right one into the accumulator, then `mov second, acc; pop acc; OP`. An address or an index is pushed, and popped
+# into the second register. When what lies between the push and its pop is a LEAF - straight code that makes its value
+# from the frame, a global, a constant or an address already made there, and touches nothing the push protects - the
+# push goes, and one of the two values is made in the second register. Every word is read, never assumed: the
+# trackers are code positions, code is taken back and written again, and two different words can end at one position.
+#
+# What a backend says (`_BOW_` / `_bow_`):
+#   _BOW_PUSH            the bytes of its push
+#   _bow_push_at(at)     1 when a push is at code offset `at`
+#   _BOW_MOV1            the word `mov second, acc`
+#   _bow_leaf(p, c)      [p, c) is a leaf: 1, or 2 when it makes an address in the second register on the way; else 0
+#   _bow_to1(p, c)       that leaf rewritten to leave its value in the second register
+#   _bow_scr(p, c)       a kind-2 leaf rewritten to make its address in a scratch register instead
+#   _bow_ret(at)         the word at `at` writes the accumulator, from anything, and nothing else: it is made to write
+#                        the second register; 0 when it is not such a word
+#
+# ⛔ A WORD THAT A BRANCH OF THE EMITTER'S OWN SKIPS MAY NOT BE CHANGED ALONE. riscv64's quotient ends in `bnez a1, 8;
+# li a0, 0`: with the li made to write a1, the way past it kept the old a1, and `bytes[a / b] = v` stored at a wrong
+# address. So every emitter that ends in such a word says that a branch lands behind it, `_fx_lbl = GCP(S)`, as EPATCH
+# does for the jumps it patches. A new one must too: tests/gates/codegen/operands_off_the_stack.sh reads each word that
+# is changed here against the branches before it. A landing between the push and its pop clears `_last_push_cp`
+# (EPATCH, an if-expression's join, a replay's end). CHANGELOG [6.8.7]
+
+# 1 when the last thing written is a push, with nothing landed behind it: a pop of it needs no memory.
+fn _ow_pushed(S): i64 {
+    if (GCP(S) != _last_push_cp) { return 0; }
+    return _bow_push_at(_last_push_cp - _BOW_PUSH);
+}
+# That push taken back: its value is in the accumulator.
+fn _ow_unpush(S): i64 {
+    SCP(S, _last_push_cp - _BOW_PUSH);
+    _last_push_cp = 0 - 1;
+    return 0;
+}
+# The code position behind the push that a pop at `c` undoes, when at most 16 words stand between, or -1. The tracker
+# has it, but for a push behind which another one came and went: `p + i * 8` pushes p, and then i, whose push the shift
+# took back. Then it is the nearest push before `c`: a leaf has no push and no pop, so with a leaf between, that one is
+# it. A landing behind it needs a branch in between, which is no leaf's either; `_fx_lbl` says so first.
+fn _ow_open(S, c): i64 {
+    var p = _last_push_cp;
+    if (p > c - 65 && p <= c && p > _fx_lbl) { if (_bow_push_at(p - _BOW_PUSH) == 1) { return p; } }
+    p = c;
+    while (p > c - 65 && p > _fx_lbl) {
+        if (_bow_push_at(p - _BOW_PUSH) == 1) { return p; }
+        p = p - 4;
+    }
+    return 0 - 1;
+}
+# EPOPR's, right after EMOVCA: `push; leaf; mov second, acc; pop acc` is the leaf, into the second register.
+fn _ow_pop(S): i64 {
+    var c = GCP(S);
+    if (load32(_codebuf_base + c - 4) != _BOW_MOV1) { return 0; }
+    var p = _ow_open(S, c);
+    if (p < 0 || p >= c - 4) { return 0; }
+    var k = _bow_leaf(p, c - 4);
+    if (k == 0) { return 0; }
+    _bow_to1(p, c - 4);
+    SCP(S, c - 4);
+    _fx_shift(S, p, 0 - _BOW_PUSH);
+    return _ow_done(p - _BOW_PUSH, c);
+}
+# EPOPC's: `W; push; leaf; pop second` is `W into second; leaf`, or `W; mov second, acc; leaf` where W has no such form,
+# more than one word (a constant's movk) or a branch behind it.
+fn _ow_popc(S): i64 {
+    var c = GCP(S);
+    var p = _ow_open(S, c);
+    if (p < 0) { return 0; }
+    var h = p - _BOW_PUSH;
+    if (p == c) {
+        SCP(S, h);
+        EW(S, _BOW_MOV1);
+        return _ow_done(h, c);
+    }
+    var k = _bow_leaf(p, c);
+    if (k == 0) { return 0; }
+    if (k == 2) { _bow_scr(p, c); }
+    if (h >= 4 && _fx_lbl < h) {
+        if (_bow_ret(h - 4) == 1) {
+            _fx_shift(S, p, 0 - _BOW_PUSH);
+            return _ow_done(h - 4, c);
+        }
+    }
+    store32(_codebuf_base + h, _BOW_MOV1);
+    if (_BOW_PUSH > 4) { _fx_shift(S, p, 4 - _BOW_PUSH); }
+    return _ow_done(h, c);
+}
+# The trackers and the frontend's stamps inside what was rewritten. 1, the answer of the two above.
+fn _ow_done(lo, hi): i64 {
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _flags_cp = 0 - 1;
+    _cg_stamps_void(lo, hi);
+    return 1;
+}

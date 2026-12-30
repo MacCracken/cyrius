@@ -41,7 +41,7 @@
 # mutant: a64_gone_address src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off < 0) { return FIXUP_MOV(S, coff, 0); }" => "" -> "kept: aarch64"
 # mutant: a64_undefined_address src/backend/aarch64/fixup.cyr FIXUP "_backend_fn_addr(S, coff, idx);" => "FIXUP_MOV(S, coff, _entry_base(S) + L64(_fnt_offsets + idx * 8));" -> "undefined: aarch64 (CYRIUS_PIE=0) CYRIUS_DCE=0"
 # mutant: a64_undefined_pie src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off >= 0) { return FIXUP_ADRP_ADD(" => "if (off >= 0 - 1) { return FIXUP_ADRP_ADD(" -> "undefined: aarch64 (CYRIUS_PIE=1)"
-# mutant: a64_pie_address src/backend/aarch64/fixup.cyr _backend_fn_addr "_entry_base(S) + off); }\n    store32" => "_entry_base(S)); }\n    store32" -> "sites: aarch64 (CYRIUS_PIE=1)"
+# mutant: a64_pie_address src/backend/aarch64/fixup.cyr _backend_fn_addr "_entry_base(S) + off); }\n    var w" => "_entry_base(S)); }\n    var w" -> "sites: aarch64 (CYRIUS_PIE=1)"
 # mutant: a64_data_left src/backend/aarch64/fixup.cyr _a64_data "        acp = _a64_acp(S, entry);\n" => "" -> "sites: aarch64 (CYRIUS_WX=0)"
 # mutant: a64_raw_unlisted src/backend/aarch64/emit.cyr EB "    _dcw_raw_add(cp);" => "" -> "raw: aarch64"
 # mutant: rv_branch_unread src/backend/riscv64/fixup.cyr _backend_rel_at "if ((w & 0x7F) == 0x63) {" => "if ((w & 0x7F) == 0x63) { return 0 - 1; }\n    if ((w & 0x7F) == 0x63) {" -> "forms: riscv64"

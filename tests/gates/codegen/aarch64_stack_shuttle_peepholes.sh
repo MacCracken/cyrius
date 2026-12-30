@@ -5,18 +5,19 @@
 # [sp, #-16]!` (a pushed), b into x0, `mov x1, x0`, `ldr x0, [sp], #16` (a back), OP. 6.7.20 folds:
 #   (a) a ONE-WORD right operand — `movz x0, #imm16`, `ldur x0, [x29, #simm9]` — is emitted with x1
 #       as its target and the push / mov / pop go (16 B -> 4 B): x0 never left a, x1 is b, so every
-#       operator after it, commutative or not, reads the same registers.
+#       operator after it, commutative or not, reads the same registers. 6.8.7: any straight code that makes
+#       its value from the frame, a global or a constant (src/backend/common/operand_words.cyr; riscv64 too,
+#       tests/gates/codegen/operands_off_the_stack.sh).
 #   (b) a comparison used as a condition — `cmp x0, x1; cset x0, c; cmp x0, #0; b.eq` — branches on the
 #       comparison's own flags: `cmp; cset; b.<!c>` (JE; JNE takes b.<c>). x0 still holds the boolean.
 #   (c) the last argument of a 2..6-argument call, pushed and popped back to back (`str x0, [sp,
 #       #-16]!; ldr xN, [sp], #16`), is `mov xN, x0`.
 #
-# riscv64 has no row: its emitters fold no push with the pop behind it, so there is no such fold to hold (the one it has,
-# a comparison with its branch, is ESETCC_FUSE's).
+# riscv64's rows are that gate's.
 #
 #   A1  static, derived here from the encodings: `a - K` for K in $KS is `movz x1, #K; sub x0, x0,
-#       x1`, `b - a` of two parameters is `ldur x1, [x29, #-8]; sub`, and a two-word operand (65536)
-#       keeps the whole shuttle (the fold reads ONE word, never more)
+#       x1`, `b - a` of two parameters is `ldur x1, [x29, #-8]; sub`, and a two-word operand (65537)
+#       is made in x1 by both its words, never by one
 #   A2  census over the probe, every operator in $OPS against a literal and against a parameter: no
 #       push / one-word operand / `mov x1, x0` / pop is left in front of an operator, nor the 5.6.11
 #       `ldr x1, [sp], #16` combine in front of a commutative op. (A 2-argument call whose last
@@ -46,8 +47,8 @@
 #       prints `N passed, 0 failed`
 #
 # MUTATIONS (6.7.20, each in a scratch copy of src/, cycc_aarch64 built from it by build/cycc):
-#   M1 EPOPR's `_a64_opnd_fold` call removed               -> A1 RED (no `movz x1`), A2 RED
-#   M2 the fold's `_cg_stamps_void(c - 8, c)` removed        -> A4 RED (all five shapes compile)
+#   M1 EPOPR's fold call removed                           -> A1 RED (no `movz x1`), A2 RED
+#   M2 the fold's `_cg_stamps_void` removed                  -> A4 RED (all five shapes compile)
 #   M3 the `_bxr_cp` line of `_cg_stamps_void` removed       -> A5 RED, A4 RED
 #   M4 the fold emits the word unchanged (Rd x0, not x1)     -> A1 RED, A3 RED
 #   M5 EJCC's `_a64_cset_branch` call removed                -> B1 RED, B2 RED (30 tests left)
@@ -56,6 +57,11 @@
 #   M8 EPOPARG emits `mov x0, xN` (operands swapped)          -> C1, C2, A3, B3 RED (every call)
 #   M9 EPOPARG back to the n == 0 cancel only                 -> C1 RED (5 pairs left)
 #   M10 (6.7.23) x86 `_fx_opnds` without its `_cg_stamps_void` call -> A5 RED
+# M1, M2 and M4 of the fold as it is since 6.8.7:
+# mutant: operand_not_folded src/backend/aarch64/emit.cyr EPOPR "        if (_ow_pop(S) == 1) { return 0; }\n" => "" -> "A2"
+# mutant: stamps_kept src/backend/common/operand_words.cyr _ow_done "    _cg_stamps_void(lo, hi);\n" => "" -> "A4"
+# mutant: register_kept src/backend/aarch64/emit.cyr _bow_to1 "return _bow_ren(p, c, 0, 1);" => "return 0;" -> "A1"
+# mutant: last_word_alone src/backend/aarch64/emit.cyr _bow_to1 "return _bow_ren(p, c, 0, 1);" => "return _bow_ren(c - 4, c, 0, 1);" -> "A1"
 set -euf   # -f: the operator list holds `*`
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -101,7 +107,7 @@ row() {   # row CALL EXPECTED
 }
 : > "$T/fns"; : > "$T/main"
 for k in $KS; do echo "fn s$k(a): i64 { return a - $k; }" >> "$T/fns"; row "s$k($A)" "$((A - k))"; done
-echo 'fn s65536(a): i64 { return a - 65536; }' >> "$T/fns"; row "s65536($A)" "$((A - 65536))"
+echo 'fn s65537(a): i64 { return a - 65537; }' >> "$T/fns"; row "s65537($A)" "$((A - 65537))"
 echo 'fn lsub(a, b): i64 { return b - a; }' >> "$T/fns"; row "lsub($B, $A)" "$((A - B))"
 i=0
 for op in $OPS; do
@@ -133,8 +139,8 @@ if [ "$rc" = 0 ] && [ -s "$T/p" ]; then
     done
     # b - a: a is parameter 0 at x29 - 8 -> ldur x1, [x29, #-8]
     if has_seq "$T/pw" "$(hx $(( 0xF84003A1 | ((-8 & 0x1FF) << 12) ))) $SUB"; then NA1=$((NA1 + 1)); else bad "A1: no \`ldur x1, [x29, #-8]; sub\` for \`b - a\`"; fi
-    # 65536 is movz + movk: two words, the shuttle stays
-    if has_seq "$T/pw" "f81f0fe0 d2800000 f2a00020 aa0003e1 f84107e0 $SUB"; then NA1=$((NA1 + 1)); else bad "A1: \`a - 65536\` (a two-word operand) lost its shuttle"; fi
+    # 65537 is movz + movk: both make x1
+    if has_seq "$T/pw" "d2800021 f2a00021 $SUB"; then NA1=$((NA1 + 1)); else bad "A1: no \`movz x1, #1; movk x1, #1, lsl #16; sub\` for \`a - 65537\` (a two-word operand)"; fi
     set -- $(awk '
         { w[NR] = strtonum("0x" $1) }
         function one(x) { return and(x, 0xFFE0001F) == 0xD2800000 || and(x, 0xFFE00FFF) == 0xF84003A0 }
@@ -316,7 +322,7 @@ done
 # ---- A5: the stamp list is whole ----
 SV=src/backend/common/runtime.cyr
 grep -q '^fn _cg_stamps_void(lo, hi)' "$SV" || { echo "FAIL: $G: _cg_stamps_void not found in $SV"; exit 1; }
-for b in aarch64/emit.cyr x86/float.cyr; do
+for b in aarch64/emit.cyr common/operand_words.cyr x86/float.cyr; do
     grep -qE '^ +_cg_stamps_void\(' "src/backend/$b" || bad "A5: src/backend/$b takes code back and never calls _cg_stamps_void"
 done
 # a global's assignment, never a `var` (a local capture of the position)
@@ -331,7 +337,7 @@ while read -r s; do
     if grep -q "_cg_in($s, lo, hi)" "$SV"; then NA5=$((NA5 + 1)); else bad "A5: frontend stamp $s is not voided by _cg_stamps_void"; fi
 done < "$T/stamps"
 
-echo "  A1: $NA1 of $((NK + 2)) derived word sequences (one-word literals, a local, the two-word control)"
+echo "  A1: $NA1 of $((NK + 2)) derived word sequences (one-word literals, a local, a two-word literal)"
 echo "  A2: $NLEFT one-word shuttles left, $NFOLD one-word operands in x1 ($NROW probe rows)"
 if [ -n "$QBIN" ]; then echo "  A3: $NA3 of 2 runs under $QBIN"; [ "$NA3" = 2 ] || fail=1
 else echo "  A3: NOT RUN (no qemu-aarch64 / qemu-aarch64-static) - pi and ecb run $TC"; fi

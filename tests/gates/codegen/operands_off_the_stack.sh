@@ -1,0 +1,291 @@
+#!/bin/sh
+# operands_off_the_stack.sh — 6.8.7: on aarch64 and riscv64 an operand that is straight code does not go to the stack, and
+# no word that a branch skips is made to write another register.
+#
+# WHY. Both backends pushed the left side of every operator and every address, evaluated the other side and popped:
+# `a - g` was nine instructions on riscv64, three of them the subtraction's. src/backend/common/operand_words.cyr takes
+# the push away where the other side is a leaf, and makes one of the two values in the second register. The first form
+# of it wrote wrong code: the word before the push may be one that a branch of the emitter's own skips (riscv64's
+# quotient ends in `bnez a1, 8; li a0, 0`), and then the way past it left the other register as it was. No file of the
+# corpus and no generated program had the shape.
+#
+# ROWS (a target that cannot run here is named, and the gate then ends in SKIP, exit 77)
+#   W <target> <shape>   the instructions of one expression or statement, without the fn's frame: no more than the
+#                        table says. The table is what the shape needs, so a later gain does not turn it red.
+#   K <target>           every word that is changed for the other register is read against the branches before it, by a
+#                        compiler with that check in it: none lands behind the word. The programs are the test below and
+#                        the corpus files that hold the emitters with such branches, each in its modes (arm64 macOS too).
+#   K <target> sees it   the same check with every landing said by the emitters taken out: it must find some. So the
+#                        programs hold the shapes, and the check can see.
+#   U <target> <mode>    the address of a fn that has no body (--allow-undef) is 0 in the register the operand is in, and
+#                        a load through it stops the program
+#   R <target> <mode>    tests/tcyr/crossos/operands_off_the_stack.tcyr
+#   C <target>           a coroutine's locals as operands (the test cannot hold them: they need CYRIUS_ASYNC=1)
+#
+# mutant: quotient_landing src/backend/riscv64/emit.cyr EIDIV "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "K riscv64"
+# mutant: u128_landing src/backend/riscv64/emit.cyr EW128_CMP "    _fx_lbl = GCP(S);    # the bne lands here (common/operand_words.cyr)\n" => "" -> "K riscv64"
+# mutant: fork_landing src/backend/aarch64/emit.cyr _esx_fork_post "    _fx_lbl = GCP(S);       # both branches land here (common/operand_words.cyr)\n" => "" -> "K aarch64"
+# mutant: pipe_landing src/backend/aarch64/emit.cyr _esx_pipe_post "    _fx_lbl = GCP(S);       # both branches land here (common/operand_words.cyr)\n" => "" -> "K aarch64"
+# mutant: got_fork_landing src/backend/aarch64/emit.cyr EMACHO_FORK_ARM "    _fx_lbl = GCP(S);              # the b.ne lands here (common/operand_words.cyr)\n" => "" -> "K aarch64"
+# mutant: label_not_asked src/backend/common/operand_words.cyr _ow_popc "if (h >= 4 && _fx_lbl < h) {" => "if (h >= 4) {" -> "R aarch64 DCE=0"
+# mutant: undef_in_a0 src/backend/riscv64/fixup.cyr _rv_patch_fn "(load32(a + 4) & 0xF80) | 0x13" => "0x513" -> "U riscv64 DCE=0 PIE=0"
+# mutant: undef_first_word src/backend/aarch64/fixup.cyr _backend_fn_addr "0xD2800000 | (w & 31));" => "0xD2800000 | (load32(_codebuf_base + coff) & 31));" -> "U aarch64 DCE=0 PIE=1"
+# mutant: undef_twice src/backend/aarch64/fixup.cyr _backend_fn_addr "    if (w == 0xD503201F) { return 0; }\n" => "" -> "U aarch64 DCE=1 PIE=1"
+# mutant: pop_never_folds src/backend/common/operand_words.cyr _ow_pop "    if (p < 0 || p >= c - 4) { return 0; }\n" => "    return 0;\n" -> "W riscv64 a - g"
+# mutant: popc_never_folds src/backend/common/operand_words.cyr _ow_popc "    if (p < 0) { return 0; }\n" => "    if (p < c) { return 0; }\n" -> "W aarch64 b8[i] = v"
+# mutant: last_argument_pushed src/backend/riscv64/emit.cyr ECALLPOPS "if (n <= 6 && _ow_pushed(S) == 1) {" => "if (n < 0) {" -> "W riscv64 f(a, b)"
+# mutant: arguments_shifted src/backend/riscv64/emit.cyr ECALLPOPS "_rv_ld(S, 10 + j, 2, (n - 2 - j) * 16); j = j - 1; }\n        return" => "_rv_ld(S, 10 + j, 2, (n - 1 - j) * 16); j = j - 1; }\n        return" -> "R riscv64 DCE=0"
+# mutant: outer_push_not_found src/backend/common/operand_words.cyr _ow_open "    p = c;\n" => "    return 0 - 1;\n" -> "W riscv64 load16(a + b * 2)"
+# CHANGELOG [6.8.7]
+set -u
+ulimit -c 0
+G=operands_off_the_stack
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: $G: no root"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC=$PWD/$CC ;; esac
+cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+export WINEPREFIX="$T/wine"   # drivers.inc asks it of every gate that runs a program; no PE is run here
+trap '_wine_down "$WINEPREFIX"; rm -rf "$T"' EXIT
+unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_MACHO_ARM CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_ASYNC 2>/dev/null || :
+export CYRIUS_COVERAGE_FILE="$T/cov"   # where a program built with CYRIUS_COVERAGE=1 writes what it ran
+TEST=tests/tcyr/crossos/$G.tcyr
+[ -f "$TEST" ] || { echo "FAIL: $G: no $TEST"; exit 1; }
+skips=0
+skip() { skips=$((skips + 1)); echo "  SKIP: $1"; }
+
+# --- the shapes: <body>|<aarch64>|<riscv64>, the instructions of the body less those of `return 0;`, of which one is the
+# value's. Every fn takes the same four parameters, so their frames are the same.
+cat > "$T/table" <<'EOT'
+return a + b;|3|3
+return a - g;|6|4
+return g - a;|6|4
+return a - 7;|3|3
+return a + 4000;|3|4
+return a & 255;|3|3
+return a ^ 6;|3|3
+return a & 0xFFFFFFFF;|4|5
+return a - 65536;|4|3
+return a << 3;|3|3
+return a >>> 63;|3|3
+return a - (b - i);|8|10
+return a - (b * 8 + 1);|9|11
+return a < b;|4|3
+return q[i];|6|6
+return q[3];|6|6
+return e[2];|8|7
+e[5] = v;|8|7
+return e[i] - a;|10|9
+return s.y;|4|4
+return b - s.y;|9|11
+return load64(a + b);|4|4
+return load64(a + 8);|4|4
+return load16(a + b * 2);|5|5
+return load64(a + b * 8 + 16);|7|7
+return f(a, b);|7|11
+b8[i] = v;|7|6
+b8[3] = v;|7|6
+q[i] = v;|6|6
+store64(a + 8, v);|6|6
+s.y = v;|7|9
+gs.y = v;|8|9
+store8(a + 4095, v);|6|7
+store64(a + b * 8, v);|7|7
+if (a == b) { return 1; }|7|7
+if (a < 100) { return 1; }|7|7
+if (a == 0) { return 1; }|7|7
+if (a == 0 - 1) { return 1; }|12|14
+if (a < 8192) { return 1; }|7|7
+return a / b;|4|6
+return a % b;|5|8
+return a / 8;|4|6
+return a % 8;|5|8
+return a / 0x100000;|5|6
+return a % 7;|5|8
+return a / 7;|4|6
+if (a % 8 == 0) { return 1; }|11|14
+var x = a + b; return x - i;|7|7
+EOT
+{
+    echo 'struct S2 { x: i64; y: i64; }'
+    echo 'var g = 5;'; echo 'var gs: S2 = S2 { 1, 2 };'; echo 'var b8: u8[16];'; echo 'var e: i64[4];'
+    echo 'fn f(x, y): i64 { return x; }'
+    echo 'fn s0(a, b, i, v): i64 { return 0; }'
+    n=0
+    while IFS='|' read -r body _; do
+        n=$((n + 1)); p='a, b, i, v'
+        case $body in *q\[*) p='q: *i64, b, i, v' ;; *gs.y*) ;; *s.y*) p='s: *S2, b, i, v' ;; esac
+        case $body in *return*';') z='' ;; *) z=' return 0;' ;; esac
+        echo "fn s$n($p): i64 { $body$z }"
+    done < "$T/table"
+    echo 'fn end(a): i64 { return a; }'
+    echo 'syscall(60, end(0));'
+} > "$T/shapes.cyr"
+NSHAPE=$(grep -c . "$T/table")
+[ "$NSHAPE" -ge 48 ] || bad "W: the table has lost rows ($NSHAPE)"
+
+# sizes <driver>: "<fn> <instructions>" for each fn of the program, from the addresses CYRIUS_SYMS writes, in address order
+sizes() {
+    CYRIUS_SYMS="$T/syms" "$T/$1" < "$T/shapes.cyr" > "$T/shapes" 2> "$T/shapes.err" && [ -s "$T/shapes" ] || return 1
+    awk '{ print $1, $NF }' "$T/syms" | sort | while read -r at name; do
+        at=$((0x${at#0x})); [ -z "${pn:-}" ] || echo "$pn $(((at - pa) / 4))"
+        pn=$name; pa=$at
+    done
+}
+
+# --- the check in the compiler
+cat > "$T/audit.cyr" <<'EOT'
+
+fn _ow_audit(S, h, c): i64 {
+    var q = h - 4;
+    while (q >= 0 && q >= h - 1024) {
+        var t = _backend_rel_at(q, c);
+        if (t >= h && t <= c) {
+            PRSTR("AUDIT: the word before "); PRNUM(h); PRSTR(" is changed, and the branch at "); PRNUM(q); PRSTR(" lands behind it\n");
+            _die(1);
+        }
+        q = q - 4;
+    }
+    return 0;
+}
+EOT
+# audited <driver> <out> [blind]: that driver with the check in it, and with no emitter's landing said (blind)
+audited() {
+    rm -rf "$T/au"; mkdir "$T/au" && cp -r src lib "$T/au/" || return 1
+    o="$T/au/src/backend/common/operand_words.cyr"
+    [ "$(grep -c '^ *if (_bow_ret([a-z]* - 4) == [01]) {' "$o")" = 1 ] && [ "$(grep -c '_bow_ret([a-z]* -' "$o")" = 1 ] || return 1
+    sed 's/^\( *\)if (_bow_ret(\([a-z]*\) - 4) == [01]) {/\1_ow_audit(S, \2, c);\n&/' "$o" > "$T/o" && cat "$T/o" "$T/audit.cyr" > "$o"
+    if [ "${3:-}" = blind ]; then
+        for f in "$T"/au/src/backend/aarch64/emit.cyr "$T"/au/src/backend/riscv64/emit.cyr; do
+            sed '/^ *_fx_lbl = GCP(S); .*(common\/operand_words.cyr)$/d' "$f" > "$T/o" && cat "$T/o" > "$f"
+        done
+    fi
+    (cd "$T/au" && "$CC" < "src/$1.cyr") > "$2" 2> "$T/au.err" && [ -s "$2" ] && chmod +x "$2"
+}
+# heard <compiler> <VAR=value> <file>: 0 when the check speaks. A compile that fails without it is a red row's.
+broke=""
+heard() {
+    hrc=0; env "$2" "$1" < "$3" > /dev/null 2> "$T/heard" || hrc=$?
+    if grep -aq '^AUDIT' "$T/heard"; then return 0; fi
+    [ $hrc -eq 0 ] || broke="$broke $3($2)"
+    return 1
+}
+KFILES="$TEST tests/tcyr/crossos/u128_compare_all_bits.tcyr tests/tcyr/crossos/binop_one_word_operand.tcyr"
+KFILES="$KFILES $(grep -rlE 'syscall\((n|k|nr|num|sc)[a-z0-9_]*,' tests/tcyr --include='*.tcyr' | sort | head -n 20 | tr '\n' ' ')"
+
+cat > "$T/undef.cyr" <<'EOT'
+var tab: i64[4];
+fn k(x): i64 { if (x == 77) { return nofn(3); } return 0; }
+fn f(x): i64 { if (x == &nofn) { return 7; } return 9; }
+fn h(x): i64 { return x ^ &nofn; }
+fn m(x, y): i64 { return mulh64(&nofn, x); }
+fn t(i): i64 { tab[i] = &nofn; return tab[i] + 1; }
+fn two(a, b): i64 { return a - b; }
+fn c(x): i64 { return two(x, &nofn); }
+fn dead(x): i64 { return x * 3 + nofn(x); }
+var b = 0;
+if (f(0) != 7) { b = b + 1; }
+if (h(4) != 4) { b = b + 2; }
+if (m(0 - 1, 1 << 40) != 0) { b = b + 4; }
+if (t(2) != 1) { b = b + 8; }
+if (c(5) != 5) { b = b + 16; }
+if (k(1) != 0) { b = b + 32; }
+syscall(60, b);
+EOT
+cat > "$T/coro.cyr" <<'EOT'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/async.cyr"
+async fn step(x) { return x; }
+async fn body(a, b): i64 {
+    var x = a;
+    var y = b * 2;
+    var t = await step(x);
+    y = y - t;
+    return (x - y) * 1000 + (x << y) + await step(y) - x;
+}
+fn main(): i64 {
+    alloc_init();
+    var c = body(9, 6);
+    future_force(c);   # each of the two awaits hands back once
+    future_force(c);
+    if (future_force(c) != 6000 + 72 + 3 - 9) { return 1; }
+    return 0;
+}
+syscall(60, main());
+EOT
+
+for d in $(drv_distinct backend); do
+    t=$(drv "$d" backend)
+    grep -q '^include "src/backend/common/operand_words.cyr"' "src/$d.cyr" || continue
+    case $t in aarch64) col=2 ;; riscv64) col=3 ;; *) bad "W $t: it includes operand_words.cyr, and the table has no column for it"; continue ;; esac
+    rc=0; drv_cc "$d" "$T" || rc=$?
+    if [ $rc -ne 0 ]; then bad "W $t: $DRV_WHY"; continue; fi
+
+    if sizes "$d" > "$T/sizes"; then
+        ref=$(awk '$1 == "s0" { print $2 }' "$T/sizes"); n=0
+        while IFS='|' read -r body a64 rv64; do
+            n=$((n + 1)); want=$a64; [ $col = 3 ] && want=$rv64
+            got=$(awk -v f="s$n" '$1 == f { print $2 }' "$T/sizes")
+            case $body in *return*';') one=1 ;; *) one=0 ;; esac
+            row=$(echo "$body" | sed 's/^return //; s/;$//')
+            if [ -z "$got" ] || [ -z "$ref" ]; then bad "W $t $row: the fn is not in CYRIUS_SYMS's list"; continue; fi
+            got=$((got - ref + one))
+            if [ "$got" -gt 0 ] && [ "$got" -le "$want" ]; then ok "W $t $row: $got"
+            else bad "W $t $row: $got instructions, at most $want"; fi
+        done < "$T/table"
+    else bad "W $t: the shapes do not compile: $(grep -m1 -a '^error' "$T/shapes.err")"; fi
+
+    if audited "$d" "$T/loud" && audited "$d" "$T/blind" blind; then
+        modes="X_=1 CYRIUS_BOUNDS=1 CYRIUS_PIE=1 CYRIUS_COVERAGE=1"
+        [ "$t" = aarch64 ] && modes="$modes CYRIUS_MACHO_ARM=1"
+        why=""; seen=0; nf=0; broke=""
+        for f in $KFILES; do
+            nf=$((nf + 1))
+            for e in $modes; do
+                if heard "$T/loud" "$e" "$f"; then why="$why $f($e)"; fi
+                if heard "$T/blind" "$e" "$f"; then seen=$((seen + 1)); fi
+            done
+        done
+        if [ -n "$broke" ]; then bad "K $t: these do not compile:$broke"; fi
+        if [ -z "$why" ]; then ok "K $t: $nf files"; else bad "K $t: a branch lands behind a word that is changed:$why"; fi
+        if [ $seen -gt 0 ]; then ok "K $t sees it: $seen compiles without the landings"; else bad "K $t sees it: no program holds the shape"; fi
+    else bad "K $t: the compiler with the check does not build: $(grep -m1 -a '^error' "$T/au.err" 2>/dev/null)"; fi
+
+    rc=0; drv_runs "$d" || rc=$?
+    if [ $rc -ne 0 ]; then skip "U R C $t: $DRV_WHY"; continue; fi
+    for e in "DCE=0 PIE=0" "DCE=1 PIE=0" "DCE=0 PIE=1" "DCE=1 PIE=1"; do
+        rc=0; env $(echo "$e" | sed 's/\([A-Z]*=\)/CYRIUS_\1/g') "$T/$d" --allow-undef < "$T/undef.cyr" > "$T/u" 2> "$T/u.err" || rc=$?
+        if [ $rc -ne 0 ] || [ ! -s "$T/u" ]; then bad "U $t $e: does not compile"; continue; fi
+        chmod +x "$T/u"; drv_run "$d" "$T" "$T/u" > /dev/null 2>&1 || rc=$?
+        if [ $rc -eq 0 ]; then ok "U $t $e"; else bad "U $t $e: exit $rc (a bit for each of the six uses)"; fi
+    done
+    echo 'fn k(x): i64 { if (x == 77) { return nofn(3); } return 0; } syscall(60, load64(&nofn) + k(1));' > "$T/undef2.cyr"
+    rc=0; "$T/$d" --allow-undef < "$T/undef2.cyr" > "$T/u" 2> "$T/u.err" || rc=$?
+    if [ $rc -ne 0 ] || [ ! -s "$T/u" ]; then bad "U $t read through: does not compile"; else
+        chmod +x "$T/u"; (drv_run "$d" "$T" "$T/u") > /dev/null 2>&1 || rc=$?
+        if [ $rc -ge 128 ]; then ok "U $t read through"; else bad "U $t read through: exit $rc, and not by a signal"; fi
+    fi
+    for e in DCE=0 PIE=1 BOUNDS=1 COVERAGE=1; do   # a coverage build counts with `push; load what it points at; add; pop`
+        rc=0; env "CYRIUS_$e" "$T/$d" < "$TEST" > "$T/r" 2> "$T/r.err" || rc=$?
+        if [ $rc -ne 0 ] || [ ! -s "$T/r" ]; then bad "R $t $e: does not compile"; continue; fi
+        chmod +x "$T/r"; (cd "$T" && DRV_TIMEOUT=60 drv_run "$d" "$T" "$T/r") > "$T/r.out" 2>&1 || rc=$?
+        if [ $rc -eq 0 ] && grep -aqE '^[1-9][0-9]+ passed, 0 failed' "$T/r.out"; then ok "R $t $e"
+        else bad "R $t $e: exit $rc"; { grep -a 'FAIL' "$T/r.out" || :; } | sed -n 1,5p; fi
+    done
+    rc=0; CYRIUS_ASYNC=1 "$T/$d" < "$T/coro.cyr" > "$T/c" 2> "$T/c.err" || rc=$?
+    if [ $rc -ne 0 ] || [ ! -s "$T/c" ]; then bad "C $t: does not compile: $(grep -m1 -a '^error' "$T/c.err")"; else
+        chmod +x "$T/c"; drv_run "$d" "$T" "$T/c" > /dev/null 2>&1 || rc=$?
+        if [ $rc -eq 0 ]; then ok "C $t"; else bad "C $t: exit $rc"; fi
+    fi
+done
+
+if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red"; exit 1; fi
+if [ "$skips" -ne 0 ]; then echo "SKIP: $G: $skips target(s) could not run here; every row that ran is green (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G: $GATE_ROWS rows: operands that are leaves stay off the stack, and no word a branch skips is changed"
+exit 0

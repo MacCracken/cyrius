@@ -1,0 +1,1269 @@
+# operands_off_the_stack.tcyr — cross-host: an operand that never went to the stack is the one that was pushed, and the
+# second register holds what the pop put there (6.8.7, src/backend/common/operand_words.cyr).
+#
+# aarch64 and riscv64 push the left side of an operator, or an address, evaluate the other side, and pop. When the other
+# side is straight code from the frame, a global or a constant (a LEAF), the push goes and one of the two values is made
+# in the second register. What can go wrong, each a part here:
+#   A  the word before the push is one that a branch of the emitter's own skips: a quotient's `li a0, 0` where the
+#      divisor is 0, a u128 comparison's second `sltu`, arm64 macOS's `movz x0, #0` behind a pipe or in a fork's
+#      child. Made to write the other register, it left that register as it was on the way past it, and
+#      `bytes[a / b] = v` stored at a wrong address. A row for each way.
+#   B  the value before the push comes from two places (an if-expression, `&&`)
+#   C  every kind of leaf, on the side an operator reads second: a slot near and far, a narrow slot, a global, an
+#      element of a constant index, an address, constants of one to four words, a captured name
+#   D  a call's last argument, which is in the accumulator when the registers are filled
+#   E  the right side is no leaf: a call, a nested operator, one with an effect on the left side's own operands
+#   F  a local read right behind the store of it, which loads nothing: only on the way that stored it, at the width it
+#      has, and never for a neighbour
+#   J  a value and the place it is stored at: a field through a pointer, a global's, a struct copied, and words that are
+#      stored one after the other while the address goes on (a struct of zeroes, `secret var`'s wipe)
+#   I  a remainder by a power of two compared with 0 is an `and`, compared with anything else it is not; and an `and`
+#      sets the flags for the comparison behind it, unless another way leads there
+#   H  a constant added to an address, or an index, is the load's or the store's own: at the ends of the fields, at
+#      offsets that are no multiple of the size, at every width, for floats, and where the address is used again
+#   G  a constant right operand is the instruction's own where a field holds it: each operator at the ends of the fields
+#      (12 bits signed and unsigned, a run of ones, a count of 0 to 63) and one past them
+# Every operator here gives another number when its sides are swapped. The expected values are literals.
+# The words are counted by tests/gates/codegen/operands_off_the_stack.sh; a coroutine's locals are its row too.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+var b8: u8[16];
+var w64: i64[16];
+var g1 = 11;
+var g2: i32 = 0 - 3;
+var g3: u8 = 200;
+
+fn clear(): i64 {
+    var i = 0;
+    while (i < 16) { b8[i] = 0; w64[i] = 0; i = i + 1; }
+    return 0;
+}
+
+# --- A: the quotient, the divisor in a variable
+fn q_store(a, b, v): i64 { clear(); b8[a / b] = v; return b8[0] * 10000 + b8[1] * 1000 + b8[3] * 100 + b8[5]; }
+fn q_word(a, b, v): i64 { clear(); w64[a / b] = v; return w64[3] * 100 + w64[5]; }
+fn q_load(a, b): i64 { return load8(a / b + &b8); }
+fn q_at(a, b, v): i64 { store64(a / b, v); return 0; }
+fn q_high(a, b, c): i64 { return mulh64(a / b, c); }
+fn q_arg(a, b, c): i64 { return two(a / b, c); }
+fn two(x, y): i64 { return x * 1000 + y; }
+fn q_minus(a, b, c): i64 { return a / b - c; }
+fn q_rem(a, b, v): i64 { clear(); b8[a % b] = v; return b8[1] * 100 + b8[2]; }
+
+# --- A: a comparison of two u128 as an index: the high words differ, or the low ones decide
+fn mk(h, l, p): i64 { store64(p, l); store64(p + 8, h); return 0; }
+fn u_store(op, ah, al, bh, bl): i64 {
+    var a: u128 = 0;
+    var b: u128 = 0;
+    mk(ah, al, &a);
+    mk(bh, bl, &b);
+    clear();
+    if (op == 0) { b8[a < b] = 7; }
+    if (op == 1) { b8[a > b] = 7; }
+    if (op == 2) { b8[a <= b] = 7; }
+    if (op == 3) { b8[a >= b] = 7; }
+    if (op == 4) { b8[a == b] = 7; }
+    if (op == 5) { b8[a != b] = 7; }
+    return b8[0] * 10 + b8[1];
+}
+
+# --- A: a system call whose number is a variable
+#ifdef CYRIUS_TARGET_LINUX
+var np = 22;
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+var np = 59;
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_CX
+var nw = 1;
+fn s_write(k, n, v): i64 {
+    clear();
+    b8[syscall(k, 1, "\n\n\n\n\n\n\n", n)] = v;
+    return b8[3] * 100 + b8[5];
+}
+# close(-1), whose -errno is shifted down by 4
+fn s_refused(k): i64 { return mulh64(syscall(k, 0 - 1), 0x1000000000000000); }
+#endif
+#endif
+#ifdef CYRIUS_ARCH_AARCH64
+var fds: i32[2];
+fn s_pipe(k, v): i64 {
+    clear();
+    w64[syscall(k, &fds)] = v;
+    if (w64[0] == v) { sys_close(fds[0]); sys_close(fds[1]); }
+    return w64[0] * 10 + (fds[1] > fds[0]);
+}
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+#ifdef CYRIUS_ARCH_AARCH64
+# A fork, through the number the compiler routes to libSystem (1701), through the raw one written in the source, and
+# through it in a variable: the child's value is 0, the parent's the child's number, each taken right behind the call's
+# last word.
+fn s_fork(k): i64 {
+    var hi = 0;
+    if (k == 0) { hi = mulh64(syscall(1701), 0x4000000000000000); }
+    elif (k == 1) { hi = mulh64(syscall(220, 17, 0), 0x4000000000000000); }
+    else { hi = mulh64(syscall(k, 17, 0), 0x4000000000000000); }
+    if (hi == 0) { syscall(SYS_EXIT, 5); }
+    var st: i32 = 0;
+    var pid = sys_waitpid(0 - 1, &st, 0);
+    if (pid >> 2 != hi) { return 1000; }
+    return (st >> 8) & 255;
+}
+#endif
+#endif
+
+# --- B
+fn j_store(c, v): i64 { clear(); b8[if (c > 0) { 3 } else { 5 }] = v; return b8[3] * 100 + b8[5]; }
+fn j_and(a, b, v): i64 { clear(); b8[a > 1 && b > 1] = v; return b8[0] * 100 + b8[1]; }
+fn j_or(a, b, v): i64 { clear(); b8[a > 1 || b > 1] = v; return b8[0] * 100 + b8[1]; }
+fn j_minus(c, a, b): i64 { return (if (c > 0) { a } else { b }) - g1; }
+fn j_high(c, a, b): i64 { return mulh64(if (c > 0) { a } else { b }, 0x4000000000000000); }
+
+# --- C
+fn l_near(a, b): i64 { return a - b; }
+fn l_far(a, b): i64 {
+    var pad: u8[4096];
+    var x = b * 2;
+    pad[4095] = 1;
+    return (a - x) * 10 + (a << x) - pad[4095];
+}
+fn l_mid(a, b): i64 {
+    var pad: u8[512];
+    var x = b * 2;
+    var n: i16 = 0 - b;
+    pad[511] = 1;
+    return (a - x) * 100 + (a - n) + (a < x) - pad[511];
+}
+fn l_narrow(a, s: i8, u: u16, w: i32): i64 { return (a - s) * 1000000 + (a - u) * 1000 + (a - w); }
+fn l_global(a): i64 { return (a - g1) * 10000 + (a - g2) * 100 + (a - g3); }
+fn l_const1(a): i64 { return a - 65535; }
+fn l_const2(a): i64 { return a - 65536; }
+fn l_const3(a): i64 { return a - 0x123456789ABC; }
+fn l_const4(a): i64 { return a - 0x7FFFFFFFFFFFFFFF; }
+fn l_constm(a): i64 { return (a < 0 - 1) * 100 + (a == 0 - 7) * 10 + (a > 0 - 100000); }
+fn l_addr(p, i): i64 { return (p == &b8) * 10 + (&w64 + i - &w64); }
+fn l_loc_addr(a): i64 {
+    var x = a;
+    var y = a + 1;
+    store64(&x, &y);
+    return load64(x) - load64(&y) + (x == &y);
+}
+fn l_cap(a, b): i64 {
+    var f = |z| z - b;
+    var g = |z| (z << b) - a;
+    return callptr(f, 100) * 1000 + callptr(g, 3);
+}
+fn l_scaled(i): i64 { w64[2] = 40; w64[i] = 60; return w64[i] - w64[2] + (w64[i] > w64[2]); }
+fn l_ptr(p: *i32, i): i64 { p[i] = 0 - 5; p[i + 1] = 9; return p[i + 1] - p[i]; }
+
+# --- D
+fn a1(a): i64 { return a; }
+fn a2(a, b): i64 { return a * 10 + b; }
+fn a3(a, b, c): i64 { return a2(a, b) * 10 + c; }
+fn a4(a, b, c, d): i64 { return a3(a, b, c) * 10 + d; }
+fn a5(a, b, c, d, e): i64 { return a4(a, b, c, d) * 10 + e; }
+fn a6(a, b, c, d, e, f): i64 { return a5(a, b, c, d, e) * 10 + f; }
+fn a7(a, b, c, d, e, f, g): i64 { return a6(a, b, c, d, e, f) * 10 + g; }
+fn a9(a, b, c, d, e, f, g, h, i): i64 { return a7(a, b, c, d, e, f, g) * 100 + h * 10 + i; }
+fn d_all(x): i64 {
+    var s = a1(x) + a2(x, 2) + a3(x, 2, x + 2) + a4(x, 2, 3, a1(4)) + a5(x, 2, 3, 4, if (x > 0) { 5 } else { 6 });
+    return s + a6(x, 2, 3, 4, 5, x + 5) + a7(1, 2, 3, 4, 5, 6, x * 7) + a9(x, 2, 3, 4, 5, 6, 7, 8, 9);
+}
+
+# --- E
+fn e_set(v): i64 { g1 = v; return v; }
+fn e_nest(a, b, c, d): i64 { return a - (b - (c - d)); }
+fn e_call(a): i64 { g1 = 5; return a - e_set(8) - g1; }
+fn e_left(): i64 { g1 = 5; return e_set(9) - g1 + (g1 - e_set(4)) * 100; }
+fn e_deep(a, b): i64 { return a - (b << (a - (b - (a >> 1)))); }
+fn e_store(i): i64 { clear(); w64[e_set(i)] = g1 - 1; w64[g1] = w64[g1] * 2 - w64[e_set(1)]; return w64[i]; }
+struct Pt { x: i64; y: i32; n: u8; }
+fn e_inplace(i, p: *Pt, v): i64 {
+    w64[i] = 40;
+    w64[i] += 1;
+    w64[i] -= 3;
+    w64[i] = w64[i] << 2;
+    w64[i] += v;
+    b8[i + 1] = 250;
+    b8[i + 1] += 3;
+    b8[i + 1] ^= 1;
+    p.x += 1;
+    p.x -= v;
+    p.y += 7;
+    p.n += 2;
+    p.n -= 1;
+    return w64[i] * 1000000 + b8[i + 1] * 1000 + p.x * 100 + p.y * 10 + p.n;
+}
+fn e_behind(a, b, p): i64 {   # the push of a stands behind the one of b, which the shift took back
+    return (a - (b * 8 + 1)) * 10000 + (a << (b * 2)) + load64(p + b * 8) + load64(p + (b + 1) * 8) * 2 + (a - b * 4 * 2);
+}
+fn e_behind_two(a, b, c): i64 { return a - (b - (c * 4 + 2)) - (if (c > 1) { b * 2 } else { b * 4 }); }
+fn e_twice(a): i64 { a = a + a; a = a - a / 3; a = (a << 1) - a; return a; }
+
+# --- F
+fn r_plain(a, b): i64 { var x = a + b; var y = x * 2; x = y - x; return x - b; }
+fn r_if(c, a): i64 { var x = a; if (c > 0) { x = a * 3; } return x - 1; }
+fn r_else(c, a): i64 { var x = 0; if (c > 0) { x = a * 3; } else { x = a - 7; } return x - 1; }
+fn r_top(n): i64 {
+    var x = n;
+    var k = 0;
+    x = n + 1;
+    while (x > 10) { k = k + 1; x = x - 3; }
+    return x * 100 + k;
+}
+fn r_step(n): i64 {
+    var s = 0;
+    for (var i = 0; i < n; i = i + 1) {
+        if (i == 2) { continue; }
+        s = s * 10 + i;
+        if (i == 5) { i = i + 2; }
+    }
+    return s;
+}
+fn r_range(n): i64 { var s = 0; for i in 0..n { var t = i * i; s = s + t; } return s; }
+fn r_narrow(a): i64 { var x: i8 = a & 255; var u: u16 = a; var w: i32 = a; return x * 1000000000000 + u * 1000000 + (w & 1023); }
+fn r_pair(a, b): i64 { var x = a; var y = b; x = b; y = a; return x * 1000 + y; }
+fn r_float(a: f64): i64 { var x: f64 = a * 2.0; var y: f64 = x + 0.5; x = y - x; return f64_to(x * 4.0) + f64_to(y); }
+fn r_half(a: f32): i64 { var x: f32 = a * a; var y: f32 = x + a; return f64_to(f32_to(y - x)) * 100 + f64_to(f32_to(y)); }
+#inline
+fn r_in(q): i64 { var t = q + 1; if (t > 5) { return t; } t = t * 10; return t; }
+fn r_inline(a): i64 { var x = r_in(a); var y = r_in(x); x = y; return x - a; }
+fn r_switch(k): i64 {
+    var x = k * 2;
+    switch (x) { case 2: { x = 50; } case 4: { x = x + 3; } default: { x = 1; } }
+    return x - k;
+}
+fn r_deref(p, v): i64 { var x = v; store64(p, x); x = load64(p); store64(p, x + 1); return load64(p) - x; }
+fn r_defer(v): i64 { var x = v; defer { g1 = x; } x = v + 4; return x - v; }
+var r_far_v = 0;
+fn r_far(v): i64 { var pad: u8[4000]; var x = v + 1; pad[3999] = 2; x = x * 2; r_far_v = x; return x - pad[3999]; }
+
+# --- J
+struct Five { a: i64; b: i64; c: i64; d: i64; e: i64; }
+struct Wide { a: i64; b: i32; c: i16; d: u8; e: i64; }
+var gw: Wide = Wide { 1, 2, 3, 4, 5 };
+fn j_field(p: *Wide, v): i64 {
+    p.a = v;
+    p.b = v + 1;
+    p.c = p.b * 2;
+    p.d = v * 3;
+    p.e = p.a - v * 2;
+    return p.a * 10000 + p.b * 1000 + p.c * 100 + p.d * 10 + p.e;
+}
+fn j_glob(v): i64 { gw.a = v; gw.e = gw.a + gw.b; gw.b = gw.e; gw.d = 7; return gw.a * 1000 + gw.b * 100 + gw.d * 10 + gw.e; }
+fn j_copy(p: *Wide): i64 { var w: Wide = *p; w.a = w.a + 1; *p = w; return p.a * 100 + w.e; }
+fn j_value(p: *Wide, q: *Wide): i64 { p.e = q.e; q.e = two(p.a, q.a); p.a = 0 - q.a; return p.e * 1000000 + q.e * 10 + p.a; }
+fn j_dirt(): i64 { var a: i64[40]; var i = 0; while (i < 40) { a[i] = 0 - 1; i = i + 1; } return a[g3 & 7]; }
+fn j_end(x): Five { if (x > 2) { var t: Five = Five { x, x, x, x, x }; return t; } }   # else 0, a word at a time
+fn j_secret(p): i64 {
+    var deep: u8[512];   # so that nothing the caller pushes while it looks comes down to the array
+    deep[g3] = 1;
+    secret var k[72];
+    var i = 0;
+    while (i < 9) { store64(&k + i * 8, 0x5A5A5A5A5A5A5A00 + i); i = i + 1; }
+    store64(p, &k);
+    return load64(&k + 64) & 255;
+}
+fn j_left(): i64 {   # the words of j_secret's array that are not 0 once it has returned
+    var at = 0;
+    var r = j_secret(&at);
+    var n = (load64(at) != 0) + (load64(at + 8) != 0) + (load64(at + 16) != 0) + (load64(at + 24) != 0);
+    n = n + (load64(at + 32) != 0) + (load64(at + 40) != 0) + (load64(at + 48) != 0) + (load64(at + 56) != 0);
+    return (n + (load64(at + 64) != 0)) * 10 + (r == 8);
+}
+
+# --- I
+fn i_rem(x): i64 {
+    var v = (x % 8 == 1) + (x % 8 < 0) * 2 + (x % 8 <= 0) * 4 + (x % 8 > 0) * 8 + (x % 8 == 0 - 3) * 16;
+    if (x % 8 == 1) { v = v + 32; }
+    if (x % 8 < 0) { v = v + 64; }
+    if (x % 8 >= 0) { v = v + 128; }
+    if (x % 8) { v = v + 256; }
+    if ((x % 8) + 1 == 0) { v = v + 512; }
+    return v;
+}
+fn i_join(c, x, y): i64 {
+    var v = 0;
+    if ((if (c > 0) { x & 6 } else { y }) == 0) { v = 1; }
+    if (if (c > 0) { y } else { x & 6 }) { v = v + 2; }
+    if ((x & y) != 0) { v = v + 4; }
+    if ((x & 1) == 0 && (y & 1) == 1) { v = v + 8; }
+    if ((x & y) < 0) { v = v + 16; }
+    if ((x & (0 - 16)) > 0) { v = v + 32; }
+    return v + ((x & 6) == 0) * 64 + ((x & y) >= 0) * 128;
+}
+
+# --- H
+struct Mix { a: i64; b: i32; c: i16; d: i8; e: u8; f: u16; g: u32; h: i64; }
+var gm: Mix = Mix { 1, 0 - 2, 0 - 3, 0 - 4, 250, 60000, 4000000000, 8 };
+fn h_load(p, w): i64 {
+    if (w == 0) { return load8(p + 1); }
+    if (w == 1) { return load8(p + 4095); }
+    if (w == 2) { return load8(p + 4096); }
+    if (w == 3) { return load16(p + 2); }
+    if (w == 4) { return load16(p + 3); }
+    if (w == 5) { return load16(p + 8190); }
+    if (w == 6) { return load32(p + 4); }
+    if (w == 7) { return load32(p + 6); }
+    if (w == 8) { return load32(p + 2048); }
+    if (w == 9) { return load64(p + 8); }
+    if (w == 10) { return load64(p + 2040); }
+    if (w == 11) { return load64(p + 2044); }
+    if (w == 12) { return load64(p + 2048); }
+    if (w == 13) { return load64(p + 4088); }
+    if (w == 14) { return load64(p + 4 + 4); }
+    if (w == 15) { return load64(8 + p); }
+    return load64(p + 8192 - 8);
+}
+fn h_back(p): i64 { return load64(p - 8) * 1000 + load16(p - 2) + load8(p - 1 - 7); }
+fn h_store(p, v, n: u8): i64 {
+    store8(p + 1, v);
+    store8(p + 4095, v + 1);
+    store16(p + 2, v * 300);
+    store16(p + 8190, v);
+    store32(p + 6, v * 70000);
+    store32(p + 2048, v + 5);
+    store64(p + 16, v * 5000000000);
+    store64(p + 2044, n);
+    store64(p + 8184 - 4, v - 1);
+    return load8(p + 1) + load8(p + 4095) * 10 + load16(p + 2) * 100;
+}
+fn h_near(p, v): i64 {   # below the address, and at offsets that are no multiple of the size, on both sides of 256
+    store64(p - 8, v);
+    store16(p - 256, v + 1);
+    store16(p - 258, v + 2);
+    store32(p + 254, v + 3);
+    store32(p + 258, v + 4);
+    store64(p + 301, v + 5);
+    var a = p - 256;   # read back through addresses that are whole
+    var b = p + 258;
+    var c = p + 301;
+    var s = load64(a + 248) + load16(a) * 10 + load16(p - 258) * 100;
+    return s + load32(b - 4) * 1000 + load32(b) * 10000 + load64(c) * 100000 + (load32(p + 258) == load32(b)) * 1000000;
+}
+fn h_scales(p, i): i64 {   # the index's step is not the size of what is loaded
+    return load8(p + i * 4) + load16(p + i * 8) * 1000 + (load64(p + i * 2) & 255) * 100000000 + load32(p + i * 16) % 7;
+}
+fn h_joined(c, p, q): i64 { return load64(if (c > 0) { p + 8 } else { q + 16 }) * 10 + load8(if (c > 0) { p + q % 2 } else { q + 8 }); }
+fn h_twice(p): i64 { return load64(p + 2040 + 2040) - load64(p + 8 + 8); }
+fn h_index(i, j): i64 {
+    var a1: i16[8];
+    var a4: u32[8];
+    var a8: i64[8];
+    var u: u8[8];
+    a1[i] = 0 - 7;
+    a4[i] = 0 - 7;
+    a8[i + 1] = 0 - 7;
+    u[i] = 0 - 7;
+    a1[j] = a1[i] * 2;
+    a4[j] = a4[i] >> 4;
+    a8[j] = a8[i + 1] - 1;
+    u[j] = u[i] >> 1;
+    return a1[j] * 1000 + a8[j] + u[j] * 1000000 + a4[j] * 1000000000;
+}
+var ga: i64[700];
+var gs: i16[700];
+fn h_const(p: *i64, q: *u8, v): i64 {   # an index that is a constant: 0, in reach of a field, and past it
+    var a: i32[8];
+    ga[0] = v;
+    ga[5] = v + 1;
+    ga[600] = v + 2;
+    gs[1] = 0 - v;
+    gs[699] = v * 3;
+    a[7] = v - 100;
+    a[0] = a[7] * 2;
+    p[4] = ga[5] + p[0];
+    q[255] = ga[600];
+    q[0] = 1 << 3;
+    return p[4] + gs[1] * 10 + gs[699] * 100 + a[0] * 1000 + q[255] * 100000 + q[0] * 10000000 + ga[0] + (3 << 9) + p[600];
+}
+fn h_const_far(): i64 {   # 80,016 and 131,072 bytes, past what one instruction holds
+    var p: *i64 = &ga - 80000;
+    var q: *i64 = &ga - 131072;
+    p[10002] = 21;
+    return p[10002] * 1000 + q[16384 + 2] + q[16384 + 3];
+}
+fn h_const_if(c, p: *i64): i64 { return p[if (c > 0) { 3 } else { 5 }] + ga[if (c > 0) { 600 } else { 5 }]; }
+fn h_mix(m: *Mix): i64 {
+    m.b = m.b - 1;
+    m.c = m.c * 2;
+    m.e = m.e + 10;
+    m.h = m.a + m.h;
+    return m.a + m.b * 10 + m.c * 100 + m.d * 1000 + m.e * 10000 + m.f * 100000 + m.g + m.h;
+}
+fn h_glob(): i64 { gm.b = gm.b + 5; return gm.a + gm.b * 10 + gm.c * 100 + gm.d + gm.e + gm.f + gm.h; }
+fn h_chain(p): i64 { return load64(load64(p + 8) + 16) - load64(load64(p + 24) + 8); }
+fn h_two(c, p, q): i64 { return load64((if (c > 0) { p } else { q }) + 8); }
+fn h_quot(a, b, v): i64 { store8(a / b + 3, v); store64(a / b + 16, v + 1); return load8(a / b + 3) * 10 + load64(a / b + 16); }
+fn h_float(p, i): i64 {
+    var f: *f64 = p;
+    var h: *f32 = p + 64;
+    f[i] = 1.5;
+    f[i + 1] = f[i] * 3.0;
+    var x: f64 = f[i + 1];
+    h[i] = f32_from(x);
+    var y: f32 = h[i];
+    h[i + 1] = y + y;
+    return f64_to(x * 2.0 + f[i] * f[i + 1]) * 100 + f64_to(f32_to(h[i + 1]));
+}
+fn h_kept(p, v): i64 {   # the address is used again, and so is what it was made from
+    var q = p + 8;
+    store64(q, v);
+    store64(q + 8, load64(q) + 1);
+    var r = q + 8;
+    return load64(r) * 100 + (r - p);
+}
+fn h_all(): i64 {
+    var m = alloc(8200);
+    var i = 0;
+    while (i < 1025) { store64(m + i * 8, i * 0x0101010101010101 + 0x8182838485868788); i = i + 1; }
+    return m;
+}
+
+# --- G
+var KA = 0x123456789ABCDEF0;
+var KB = 0 - 77;
+fn k_add(a, w): i64 {
+    if (w == 0) { return a + 0; }
+    if (w == 1) { return a + 1; }
+    if (w == 2) { return a + 2047; }
+    if (w == 3) { return a + 2048; }
+    if (w == 4) { return a + 2049; }
+    if (w == 5) { return a + 4095; }
+    if (w == 6) { return a + 4096; }
+    if (w == 7) { return a + 4097; }
+    if (w == 8) { return a + 65535; }
+    if (w == 9) { return a + 65536; }
+    if (w == 10) { return a + 16773120; }
+    if (w == 11) { return a + 16773121; }
+    if (w == 12) { return a + 16777216; }
+    if (w == 13) { return a + 2147483647; }
+    if (w == 14) { return a + (0 - 1); }
+    if (w == 15) { return a + (0 - 2047); }
+    if (w == 16) { return a + (0 - 2048); }
+    if (w == 17) { return a + (0 - 2049); }
+    if (w == 18) { return a + (0 - 4095); }
+    if (w == 19) { return a + (0 - 4096); }
+    if (w == 20) { return a + (0 - 4097); }
+    if (w == 21) { return a + (0 - 16773120); }
+    if (w == 22) { return a + (0 - 16777216); }
+    return 0 - 1;
+}
+fn k_sub(a, w): i64 {
+    if (w == 0) { return a - 0; }
+    if (w == 1) { return a - 1; }
+    if (w == 2) { return a - 2047; }
+    if (w == 3) { return a - 2048; }
+    if (w == 4) { return a - 2049; }
+    if (w == 5) { return a - 4095; }
+    if (w == 6) { return a - 4096; }
+    if (w == 7) { return a - 4097; }
+    if (w == 8) { return a - 65535; }
+    if (w == 9) { return a - 65536; }
+    if (w == 10) { return a - 16773120; }
+    if (w == 11) { return a - 16773121; }
+    if (w == 12) { return a - 16777216; }
+    if (w == 13) { return a - 2147483647; }
+    if (w == 14) { return a - (0 - 1); }
+    if (w == 15) { return a - (0 - 2047); }
+    if (w == 16) { return a - (0 - 2048); }
+    if (w == 17) { return a - (0 - 2049); }
+    if (w == 18) { return a - (0 - 4095); }
+    if (w == 19) { return a - (0 - 4096); }
+    if (w == 20) { return a - (0 - 4097); }
+    if (w == 21) { return a - (0 - 16773120); }
+    if (w == 22) { return a - (0 - 16777216); }
+    return 0 - 1;
+}
+fn k_and(a, w): i64 {
+    if (w == 0) { return a & 0; }
+    if (w == 1) { return a & 1; }
+    if (w == 2) { return a & 255; }
+    if (w == 3) { return a & 256; }
+    if (w == 4) { return a & 2047; }
+    if (w == 5) { return a & 2048; }
+    if (w == 6) { return a & 4095; }
+    if (w == 7) { return a & 4096; }
+    if (w == 8) { return a & 65280; }
+    if (w == 9) { return a & 21845; }
+    if (w == 10) { return a & 65535; }
+    if (w == 11) { return a & 0xffff0000; }
+    if (w == 12) { return a & 0xffffffff; }
+    if (w == 13) { return a & 0xffffffffffff; }
+    if (w == 14) { return a & 16777215; }
+    if (w == 15) { return a & (0 - 1); }
+    if (w == 16) { return a & (0 - 2); }
+    if (w == 17) { return a & (0 - 256); }
+    if (w == 18) { return a & (0 - 2048); }
+    if (w == 19) { return a & (0 - 2049); }
+    if (w == 20) { return a & (0 - 65536); }
+    if (w == 21) { return a & 0x7fffffffffffffff; }
+    return 0 - 1;
+}
+fn k_or(a, w): i64 {
+    if (w == 0) { return a | 0; }
+    if (w == 1) { return a | 1; }
+    if (w == 2) { return a | 255; }
+    if (w == 3) { return a | 256; }
+    if (w == 4) { return a | 2047; }
+    if (w == 5) { return a | 2048; }
+    if (w == 6) { return a | 4095; }
+    if (w == 7) { return a | 4096; }
+    if (w == 8) { return a | 65280; }
+    if (w == 9) { return a | 21845; }
+    if (w == 10) { return a | 65535; }
+    if (w == 11) { return a | 0xffff0000; }
+    if (w == 12) { return a | 0xffffffff; }
+    if (w == 13) { return a | 0xffffffffffff; }
+    if (w == 14) { return a | 16777215; }
+    if (w == 15) { return a | (0 - 1); }
+    if (w == 16) { return a | (0 - 2); }
+    if (w == 17) { return a | (0 - 256); }
+    if (w == 18) { return a | (0 - 2048); }
+    if (w == 19) { return a | (0 - 2049); }
+    if (w == 20) { return a | (0 - 65536); }
+    if (w == 21) { return a | 0x7fffffffffffffff; }
+    return 0 - 1;
+}
+fn k_xor(a, w): i64 {
+    if (w == 0) { return a ^ 0; }
+    if (w == 1) { return a ^ 1; }
+    if (w == 2) { return a ^ 255; }
+    if (w == 3) { return a ^ 256; }
+    if (w == 4) { return a ^ 2047; }
+    if (w == 5) { return a ^ 2048; }
+    if (w == 6) { return a ^ 4095; }
+    if (w == 7) { return a ^ 4096; }
+    if (w == 8) { return a ^ 65280; }
+    if (w == 9) { return a ^ 21845; }
+    if (w == 10) { return a ^ 65535; }
+    if (w == 11) { return a ^ 0xffff0000; }
+    if (w == 12) { return a ^ 0xffffffff; }
+    if (w == 13) { return a ^ 0xffffffffffff; }
+    if (w == 14) { return a ^ 16777215; }
+    if (w == 15) { return a ^ (0 - 1); }
+    if (w == 16) { return a ^ (0 - 2); }
+    if (w == 17) { return a ^ (0 - 256); }
+    if (w == 18) { return a ^ (0 - 2048); }
+    if (w == 19) { return a ^ (0 - 2049); }
+    if (w == 20) { return a ^ (0 - 65536); }
+    if (w == 21) { return a ^ 0x7fffffffffffffff; }
+    return 0 - 1;
+}
+fn k_shl(a, w): i64 {
+    if (w == 0) { return a << 0; }
+    if (w == 1) { return a << 1; }
+    if (w == 2) { return a << 31; }
+    if (w == 3) { return a << 32; }
+    if (w == 4) { return a << 63; }
+    if (w == 5) { return a << 64; }
+    if (w == 6) { return a << 65; }
+    if (w == 7) { return a << 129; }
+    if (w == 8) { return a << 4096; }
+    if (w == 9) { return a << 65537; }
+    return 0 - 1;
+}
+fn k_shr(a, w): i64 {
+    if (w == 0) { return a >> 0; }
+    if (w == 1) { return a >> 1; }
+    if (w == 2) { return a >> 31; }
+    if (w == 3) { return a >> 32; }
+    if (w == 4) { return a >> 63; }
+    if (w == 5) { return a >> 64; }
+    if (w == 6) { return a >> 65; }
+    if (w == 7) { return a >> 129; }
+    if (w == 8) { return a >> 4096; }
+    if (w == 9) { return a >> 65537; }
+    return 0 - 1;
+}
+fn k_sar(a, w): i64 {
+    if (w == 0) { return a >>> 0; }
+    if (w == 1) { return a >>> 1; }
+    if (w == 2) { return a >>> 31; }
+    if (w == 3) { return a >>> 32; }
+    if (w == 4) { return a >>> 63; }
+    if (w == 5) { return a >>> 64; }
+    if (w == 6) { return a >>> 65; }
+    if (w == 7) { return a >>> 129; }
+    if (w == 8) { return a >>> 4096; }
+    if (w == 9) { return a >>> 65537; }
+    return 0 - 1;
+}
+fn k_cmp_0(a): i64 {
+    var v = (a < 0) + (a > 0) * 2 + (a <= 0) * 4 + (a >= 0) * 8 + (a == 0) * 16 + (a != 0) * 32;
+    if (a < 0) { v = v + 64; }
+    if (a > 0) { v = v + 128; }
+    if (a <= 0) { v = v + 256; }
+    if (a >= 0) { v = v + 512; }
+    if (a == 0) { v = v + 1024; }
+    if (a != 0) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_1(a): i64 {
+    var v = (a < 1) + (a > 1) * 2 + (a <= 1) * 4 + (a >= 1) * 8 + (a == 1) * 16 + (a != 1) * 32;
+    if (a < 1) { v = v + 64; }
+    if (a > 1) { v = v + 128; }
+    if (a <= 1) { v = v + 256; }
+    if (a >= 1) { v = v + 512; }
+    if (a == 1) { v = v + 1024; }
+    if (a != 1) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_2047(a): i64 {
+    var v = (a < 2047) + (a > 2047) * 2 + (a <= 2047) * 4 + (a >= 2047) * 8 + (a == 2047) * 16 + (a != 2047) * 32;
+    if (a < 2047) { v = v + 64; }
+    if (a > 2047) { v = v + 128; }
+    if (a <= 2047) { v = v + 256; }
+    if (a >= 2047) { v = v + 512; }
+    if (a == 2047) { v = v + 1024; }
+    if (a != 2047) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_2048(a): i64 {
+    var v = (a < 2048) + (a > 2048) * 2 + (a <= 2048) * 4 + (a >= 2048) * 8 + (a == 2048) * 16 + (a != 2048) * 32;
+    if (a < 2048) { v = v + 64; }
+    if (a > 2048) { v = v + 128; }
+    if (a <= 2048) { v = v + 256; }
+    if (a >= 2048) { v = v + 512; }
+    if (a == 2048) { v = v + 1024; }
+    if (a != 2048) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_4095(a): i64 {
+    var v = (a < 4095) + (a > 4095) * 2 + (a <= 4095) * 4 + (a >= 4095) * 8 + (a == 4095) * 16 + (a != 4095) * 32;
+    if (a < 4095) { v = v + 64; }
+    if (a > 4095) { v = v + 128; }
+    if (a <= 4095) { v = v + 256; }
+    if (a >= 4095) { v = v + 512; }
+    if (a == 4095) { v = v + 1024; }
+    if (a != 4095) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_4096(a): i64 {
+    var v = (a < 4096) + (a > 4096) * 2 + (a <= 4096) * 4 + (a >= 4096) * 8 + (a == 4096) * 16 + (a != 4096) * 32;
+    if (a < 4096) { v = v + 64; }
+    if (a > 4096) { v = v + 128; }
+    if (a <= 4096) { v = v + 256; }
+    if (a >= 4096) { v = v + 512; }
+    if (a == 4096) { v = v + 1024; }
+    if (a != 4096) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_65536(a): i64 {
+    var v = (a < 65536) + (a > 65536) * 2 + (a <= 65536) * 4 + (a >= 65536) * 8 + (a == 65536) * 16 + (a != 65536) * 32;
+    if (a < 65536) { v = v + 64; }
+    if (a > 65536) { v = v + 128; }
+    if (a <= 65536) { v = v + 256; }
+    if (a >= 65536) { v = v + 512; }
+    if (a == 65536) { v = v + 1024; }
+    if (a != 65536) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_m1(a): i64 {
+    var v = (a < (0 - 1)) + (a > (0 - 1)) * 2 + (a <= (0 - 1)) * 4 + (a >= (0 - 1)) * 8 + (a == (0 - 1)) * 16 + (a != (0 - 1)) * 32;
+    if (a < (0 - 1)) { v = v + 64; }
+    if (a > (0 - 1)) { v = v + 128; }
+    if (a <= (0 - 1)) { v = v + 256; }
+    if (a >= (0 - 1)) { v = v + 512; }
+    if (a == (0 - 1)) { v = v + 1024; }
+    if (a != (0 - 1)) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_m2048(a): i64 {
+    var v = (a < (0 - 2048)) + (a > (0 - 2048)) * 2 + (a <= (0 - 2048)) * 4 + (a >= (0 - 2048)) * 8 + (a == (0 - 2048)) * 16 + (a != (0 - 2048)) * 32;
+    if (a < (0 - 2048)) { v = v + 64; }
+    if (a > (0 - 2048)) { v = v + 128; }
+    if (a <= (0 - 2048)) { v = v + 256; }
+    if (a >= (0 - 2048)) { v = v + 512; }
+    if (a == (0 - 2048)) { v = v + 1024; }
+    if (a != (0 - 2048)) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_m4095(a): i64 {
+    var v = (a < (0 - 4095)) + (a > (0 - 4095)) * 2 + (a <= (0 - 4095)) * 4 + (a >= (0 - 4095)) * 8 + (a == (0 - 4095)) * 16 + (a != (0 - 4095)) * 32;
+    if (a < (0 - 4095)) { v = v + 64; }
+    if (a > (0 - 4095)) { v = v + 128; }
+    if (a <= (0 - 4095)) { v = v + 256; }
+    if (a >= (0 - 4095)) { v = v + 512; }
+    if (a == (0 - 4095)) { v = v + 1024; }
+    if (a != (0 - 4095)) { v = v + 2048; }
+    return v;
+}
+fn k_cmp_m4096(a): i64 {
+    var v = (a < (0 - 4096)) + (a > (0 - 4096)) * 2 + (a <= (0 - 4096)) * 4 + (a >= (0 - 4096)) * 8 + (a == (0 - 4096)) * 16 + (a != (0 - 4096)) * 32;
+    if (a < (0 - 4096)) { v = v + 64; }
+    if (a > (0 - 4096)) { v = v + 128; }
+    if (a <= (0 - 4096)) { v = v + 256; }
+    if (a >= (0 - 4096)) { v = v + 512; }
+    if (a == (0 - 4096)) { v = v + 1024; }
+    if (a != (0 - 4096)) { v = v + 2048; }
+    return v;
+}
+
+fn main(): i64 {
+    alloc_init();
+    test_group("A: the word a branch of the emitter's skips");
+    assert_eq(q_store(7, 2, 9), 900, "b[7 / 2] = 9");
+    assert_eq(q_store(17, 3, 9), 9, "b[17 / 3] = 9");
+    assert_eq(q_store(1, 2, 9), 90000, "b[1 / 2] = 9");
+    assert_eq(q_word(11, 2, 4), 4, "w[11 / 2] = 4");
+    assert_eq(q_word(9, 3, 4), 400, "w[9 / 3] = 4");
+    clear();
+    b8[4] = 44;
+    b8[2] = 22;
+    assert_eq(q_load(9, 2), 44, "load8(9 / 2 + &b)");
+    assert_eq(q_load(9, 4), 22, "load8(9 / 4 + &b)");
+    q_at(&w64 * 3 + 1, 3, 77);
+    assert_eq(w64[0], 77, "store64(a / b, v): the address is a quotient");
+    assert_eq(q_high(1 << 62, 4, 1 << 32), 1 << 28, "mulh64(a / b, c)");
+    assert_eq(q_arg(90, 7, 5), 12005, "f(a / b, c)");
+    assert_eq(q_minus(90, 7, 5), 7, "a / b - c");
+    assert_eq(q_rem(9, 4, 6), 600, "b[9 % 4] = 6");
+    assert_eq(q_rem(9, 7, 6), 6, "b[9 % 7] = 6");
+    #ifdef CYRIUS_ARCH_AARCH64
+    assert_eq(q_store(7, g3 - 200, 9), 90000, "b[7 / 0] = 9: a quotient by 0 is 0 here");
+    assert_eq(q_high(7, g3 - 200, 0 - 1), 0, "mulh64(7 / 0, -1)");
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    assert_eq(q_store(7, g3 - 200, 9), 90000, "b[7 / 0] = 9: a quotient by 0 is 0 here");
+    assert_eq(q_high(7, g3 - 200, 0 - 1), 0, "mulh64(7 / 0, -1)");
+    #endif
+    assert_eq(u_store(0, 1, 5, 1, 6), 7, "u128 <: the low words decide");
+    assert_eq(u_store(0, 1, 6, 1, 5), 70, "u128 <: they decide the other way");
+    assert_eq(u_store(0, 1, 9, 2, 5), 7, "u128 <: the high words do");
+    assert_eq(u_store(0, 2, 5, 1, 9), 70, "u128 <: they do the other way");
+    assert_eq(u_store(1, 1, 5, 1, 6), 70, "u128 >: low");
+    assert_eq(u_store(1, 1, 6, 1, 5), 7, "u128 >: low, the other way");
+    assert_eq(u_store(1, 1, 9, 2, 5), 70, "u128 >: high");
+    assert_eq(u_store(1, 2, 5, 1, 9), 7, "u128 >: high, the other way");
+    assert_eq(u_store(2, 1, 6, 1, 6), 7, "u128 <=: equal");
+    assert_eq(u_store(2, 2, 6, 1, 9), 70, "u128 <=: high");
+    assert_eq(u_store(3, 1, 5, 1, 6), 70, "u128 >=: low");
+    assert_eq(u_store(3, 2, 5, 1, 6), 7, "u128 >=: high");
+    assert_eq(u_store(4, 1, 5, 1, 5), 7, "u128 ==");
+    assert_eq(u_store(5, 1, 5, 1, 5), 70, "u128 !=");
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_CX
+    assert_eq(s_write(nw, 3, 9), 900, "b[syscall(k, 1, s, 3)] = 9");
+    assert_eq(s_write(nw, 5, 9), 9, "b[syscall(k, 1, s, 5)] = 9");
+    assert_eq(s_refused(nw + 2), (1 << 60) - 1, "mulh64(syscall(k, -1), 1 << 60): -EBADF");
+    #endif
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    assert_eq(s_pipe(np, 8), 81, "w[syscall(k, &fds)] = 8: a pipe's 0");
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_AARCH64
+    assert_eq(s_fork(0), 5, "mulh64(syscall(1701), ..): the child's 0 and the parent's number");
+    assert_eq(s_fork(1), 5, "mulh64(syscall(220, 17, 0), ..): the raw fork's");
+    assert_eq(s_fork(220), 5, "mulh64(syscall(k, 17, 0), ..): its number in a variable");
+    #endif
+    #endif
+
+    test_group("B: a value from two places");
+    assert_eq(j_store(1, 9), 900, "b[if (c) { 3 } else { 5 }] = 9");
+    assert_eq(j_store(0, 9), 9, "the other branch");
+    assert_eq(j_and(2, 2, 9), 9, "b[a && b] = 9");
+    assert_eq(j_and(2, 1, 9), 900, "b[a && b] = 9: b fails");
+    assert_eq(j_and(1, 2, 9), 900, "b[a && b] = 9: a fails");
+    assert_eq(j_or(1, 2, 9), 9, "b[a || b] = 9: b holds");
+    assert_eq(j_or(2, 1, 9), 9, "b[a || b] = 9: a holds");
+    assert_eq(j_or(1, 1, 9), 900, "b[a || b] = 9: neither");
+    assert_eq(j_minus(1, 50, 70), 39, "(if (c) { a } else { b }) - g");
+    assert_eq(j_minus(0, 50, 70), 59, "the other branch");
+    assert_eq(j_high(1, 40, 80), 10, "mulh64(if ..)");
+    assert_eq(j_high(0, 40, 80), 20, "mulh64(if ..), the other branch");
+
+    test_group("C: every kind of leaf");
+    assert_eq(l_near(9, 4), 5, "a - b");
+    assert_eq(l_far(5, 3), (0 - 10) + 320 - 1, "a slot past the reach of one word");
+    assert_eq(l_mid(5, 3), (0 - 100) + 8 + 1 - 1, "a slot past 256 bytes, a narrow one");
+    assert_eq(l_narrow(5, 0 - 2, 60000, 0 - 70000), 7000000 - 59995000 + 70005, "i8, u16 and i32 parameters");
+    assert_eq(l_global(5), (0 - 60000) + 800 - 195, "globals of 8, 4 and 1 bytes");
+    assert_eq(l_const1(5), 0 - 65530, "a - 65535");
+    assert_eq(l_const2(5), 0 - 65531, "a - 65536");
+    assert_eq(l_const3(5), 0 - 0x123456789AB7, "a - 0x123456789ABC");
+    assert_eq(l_const4(5), 0 - 0x7FFFFFFFFFFFFFFA, "a - 0x7FFFFFFFFFFFFFFF");
+    assert_eq(l_constm(0 - 7), 111, "negative constants");
+    assert_eq(l_constm(0 - 200000), 100, "negative constants, below them all");
+    assert_eq(l_addr(&b8, 24), 34, "an address on the right, and one on the left");
+    assert_eq(l_loc_addr(6), 1, "a local's address on the right");
+    assert_eq(l_cap(7, 2), 98005, "captured names on the right");
+    assert_eq(l_scaled(3), 21, "elements at a constant index");
+    assert_eq(l_ptr(&w64, 2), 14, "elements through a pointer");
+
+    test_group("D: a call's last argument");
+    assert_eq(d_all(1), 1 + 12 + 123 + 1234 + 12345 + 123456 + 1234567 + 123456789, "1 to 9 arguments");
+
+    test_group("E: the right side is no leaf");
+    assert_eq(e_nest(100, 30, 7, 2), 75, "a - (b - (c - d))");
+    assert_eq(e_call(20), 4, "a - f() - g, f writes g");
+    assert_eq(e_left(), 500, "f() - g, f writes g");
+    assert_eq(e_deep(10, 6), 10 - (6 << 9), "a - (b << (a - (b - (a >> 1))))");
+    assert_eq(e_store(3), 4, "an index with an effect");
+    var pt: Pt = Pt { 20, 0 - 5, 4 };
+    assert_eq(e_inplace(6, &pt, 13), 165000000 + 252000 + 800 + 20 + 5, "elements and fields changed in place");
+    clear();
+    w64[3] = 50;
+    w64[4] = 70;
+    assert_eq(e_behind(100, 3, &w64), 750000 + 6400 + 50 + 140 + 76, "a - (b * 8 + 1), p + b * 8");
+    assert_eq(e_behind_two(100, 30, 5), 100 - 8 - 60, "a - (b - (c * 4 + 2)) - (if ..)");
+    assert_eq(e_behind_two(100, 30, 1), 100 - 24 - 120, "the other branch");
+    assert_eq(e_twice(9), 12, "a from a");
+
+    test_group("F: a local read right behind its store");
+    assert_eq(r_plain(5, 3), 5, "x = a + b; y = x * 2; x = y - x");
+    assert_eq(r_if(1, 7), 20, "stored in an `if` that is taken");
+    assert_eq(r_if(0, 7), 6, "stored in an `if` that is not");
+    assert_eq(r_else(1, 7), 20, "stored in both branches, the first");
+    assert_eq(r_else(0, 7), 0 - 1, "stored in both branches, the second");
+    assert_eq(r_top(20), 904, "read at a loop's top");
+    assert_eq(r_step(10), 134589, "a `for`'s step behind a store of its variable");
+    assert_eq(r_range(5), 30, "a `for in` over a range");
+    assert_eq(r_narrow(0x12345), 69000000000000 + 9029000000 + 837, "a narrow local has its own width");
+    assert_eq(r_pair(4, 9), 9004, "two locals side by side");
+    assert_eq(r_float(1.25), 5, "an f64");
+    assert_eq(r_half(f32_from(3.0)), 312, "an f32");
+    assert_eq(r_inline(2), 31 - 2, "through a fn compiled in place");
+    assert_eq(r_inline(9), 11 - 9, "through one that returns early");
+    assert_eq(r_switch(1), 49, "stored in a case");
+    assert_eq(r_switch(2), 5, "read and stored in a case");
+    assert_eq(r_switch(3), 0 - 2, "stored in the default");
+    assert_eq(r_deref(&w64, 6), 1, "round a store through a pointer");
+    assert_eq(r_defer(6), 4, "with a defer that reads it");
+    assert_eq(g1, 10, "what the defer read");
+    assert_eq(r_far(7), 14, "a slot past the reach of one word");
+
+    test_group("G: a constant that the operator takes itself, at the ends of its field and past them");
+    assert_eq(k_add(KA, 0), 1311768467463790320, "a + 0");
+    assert_eq(k_add(KB, 0), 0 - 77, "a + 0");
+    assert_eq(k_add(KA, 1), 1311768467463790321, "a + 1");
+    assert_eq(k_add(KB, 1), 0 - 76, "a + 1");
+    assert_eq(k_add(KA, 2), 1311768467463792367, "a + 2047");
+    assert_eq(k_add(KB, 2), 1970, "a + 2047");
+    assert_eq(k_add(KA, 3), 1311768467463792368, "a + 2048");
+    assert_eq(k_add(KB, 3), 1971, "a + 2048");
+    assert_eq(k_add(KA, 4), 1311768467463792369, "a + 2049");
+    assert_eq(k_add(KB, 4), 1972, "a + 2049");
+    assert_eq(k_add(KA, 5), 1311768467463794415, "a + 4095");
+    assert_eq(k_add(KB, 5), 4018, "a + 4095");
+    assert_eq(k_add(KA, 6), 1311768467463794416, "a + 4096");
+    assert_eq(k_add(KB, 6), 4019, "a + 4096");
+    assert_eq(k_add(KA, 7), 1311768467463794417, "a + 4097");
+    assert_eq(k_add(KB, 7), 4020, "a + 4097");
+    assert_eq(k_add(KA, 8), 1311768467463855855, "a + 65535");
+    assert_eq(k_add(KB, 8), 65458, "a + 65535");
+    assert_eq(k_add(KA, 9), 1311768467463855856, "a + 65536");
+    assert_eq(k_add(KB, 9), 65459, "a + 65536");
+    assert_eq(k_add(KA, 10), 1311768467480563440, "a + 16773120");
+    assert_eq(k_add(KB, 10), 16773043, "a + 16773120");
+    assert_eq(k_add(KA, 11), 1311768467480563441, "a + 16773121");
+    assert_eq(k_add(KB, 11), 16773044, "a + 16773121");
+    assert_eq(k_add(KA, 12), 1311768467480567536, "a + 16777216");
+    assert_eq(k_add(KB, 12), 16777139, "a + 16777216");
+    assert_eq(k_add(KA, 13), 1311768469611273967, "a + 2147483647");
+    assert_eq(k_add(KB, 13), 2147483570, "a + 2147483647");
+    assert_eq(k_add(KA, 14), 1311768467463790319, "a + -1");
+    assert_eq(k_add(KB, 14), 0 - 78, "a + -1");
+    assert_eq(k_add(KA, 15), 1311768467463788273, "a + -2047");
+    assert_eq(k_add(KB, 15), 0 - 2124, "a + -2047");
+    assert_eq(k_add(KA, 16), 1311768467463788272, "a + -2048");
+    assert_eq(k_add(KB, 16), 0 - 2125, "a + -2048");
+    assert_eq(k_add(KA, 17), 1311768467463788271, "a + -2049");
+    assert_eq(k_add(KB, 17), 0 - 2126, "a + -2049");
+    assert_eq(k_add(KA, 18), 1311768467463786225, "a + -4095");
+    assert_eq(k_add(KB, 18), 0 - 4172, "a + -4095");
+    assert_eq(k_add(KA, 19), 1311768467463786224, "a + -4096");
+    assert_eq(k_add(KB, 19), 0 - 4173, "a + -4096");
+    assert_eq(k_add(KA, 20), 1311768467463786223, "a + -4097");
+    assert_eq(k_add(KB, 20), 0 - 4174, "a + -4097");
+    assert_eq(k_add(KA, 21), 1311768467447017200, "a + -16773120");
+    assert_eq(k_add(KB, 21), 0 - 16773197, "a + -16773120");
+    assert_eq(k_add(KA, 22), 1311768467447013104, "a + -16777216");
+    assert_eq(k_add(KB, 22), 0 - 16777293, "a + -16777216");
+    assert_eq(k_sub(KA, 0), 1311768467463790320, "a - 0");
+    assert_eq(k_sub(KB, 0), 0 - 77, "a - 0");
+    assert_eq(k_sub(KA, 1), 1311768467463790319, "a - 1");
+    assert_eq(k_sub(KB, 1), 0 - 78, "a - 1");
+    assert_eq(k_sub(KA, 2), 1311768467463788273, "a - 2047");
+    assert_eq(k_sub(KB, 2), 0 - 2124, "a - 2047");
+    assert_eq(k_sub(KA, 3), 1311768467463788272, "a - 2048");
+    assert_eq(k_sub(KB, 3), 0 - 2125, "a - 2048");
+    assert_eq(k_sub(KA, 4), 1311768467463788271, "a - 2049");
+    assert_eq(k_sub(KB, 4), 0 - 2126, "a - 2049");
+    assert_eq(k_sub(KA, 5), 1311768467463786225, "a - 4095");
+    assert_eq(k_sub(KB, 5), 0 - 4172, "a - 4095");
+    assert_eq(k_sub(KA, 6), 1311768467463786224, "a - 4096");
+    assert_eq(k_sub(KB, 6), 0 - 4173, "a - 4096");
+    assert_eq(k_sub(KA, 7), 1311768467463786223, "a - 4097");
+    assert_eq(k_sub(KB, 7), 0 - 4174, "a - 4097");
+    assert_eq(k_sub(KA, 8), 1311768467463724785, "a - 65535");
+    assert_eq(k_sub(KB, 8), 0 - 65612, "a - 65535");
+    assert_eq(k_sub(KA, 9), 1311768467463724784, "a - 65536");
+    assert_eq(k_sub(KB, 9), 0 - 65613, "a - 65536");
+    assert_eq(k_sub(KA, 10), 1311768467447017200, "a - 16773120");
+    assert_eq(k_sub(KB, 10), 0 - 16773197, "a - 16773120");
+    assert_eq(k_sub(KA, 11), 1311768467447017199, "a - 16773121");
+    assert_eq(k_sub(KB, 11), 0 - 16773198, "a - 16773121");
+    assert_eq(k_sub(KA, 12), 1311768467447013104, "a - 16777216");
+    assert_eq(k_sub(KB, 12), 0 - 16777293, "a - 16777216");
+    assert_eq(k_sub(KA, 13), 1311768465316306673, "a - 2147483647");
+    assert_eq(k_sub(KB, 13), 0 - 2147483724, "a - 2147483647");
+    assert_eq(k_sub(KA, 14), 1311768467463790321, "a - -1");
+    assert_eq(k_sub(KB, 14), 0 - 76, "a - -1");
+    assert_eq(k_sub(KA, 15), 1311768467463792367, "a - -2047");
+    assert_eq(k_sub(KB, 15), 1970, "a - -2047");
+    assert_eq(k_sub(KA, 16), 1311768467463792368, "a - -2048");
+    assert_eq(k_sub(KB, 16), 1971, "a - -2048");
+    assert_eq(k_sub(KA, 17), 1311768467463792369, "a - -2049");
+    assert_eq(k_sub(KB, 17), 1972, "a - -2049");
+    assert_eq(k_sub(KA, 18), 1311768467463794415, "a - -4095");
+    assert_eq(k_sub(KB, 18), 4018, "a - -4095");
+    assert_eq(k_sub(KA, 19), 1311768467463794416, "a - -4096");
+    assert_eq(k_sub(KB, 19), 4019, "a - -4096");
+    assert_eq(k_sub(KA, 20), 1311768467463794417, "a - -4097");
+    assert_eq(k_sub(KB, 20), 4020, "a - -4097");
+    assert_eq(k_sub(KA, 21), 1311768467480563440, "a - -16773120");
+    assert_eq(k_sub(KB, 21), 16773043, "a - -16773120");
+    assert_eq(k_sub(KA, 22), 1311768467480567536, "a - -16777216");
+    assert_eq(k_sub(KB, 22), 16777139, "a - -16777216");
+    assert_eq(k_and(KA, 0), 0, "a & 0");
+    assert_eq(k_and(KB, 0), 0, "a & 0");
+    assert_eq(k_and(KA, 1), 0, "a & 1");
+    assert_eq(k_and(KB, 1), 1, "a & 1");
+    assert_eq(k_and(KA, 2), 240, "a & 255");
+    assert_eq(k_and(KB, 2), 179, "a & 255");
+    assert_eq(k_and(KA, 3), 0, "a & 256");
+    assert_eq(k_and(KB, 3), 256, "a & 256");
+    assert_eq(k_and(KA, 4), 1776, "a & 2047");
+    assert_eq(k_and(KB, 4), 1971, "a & 2047");
+    assert_eq(k_and(KA, 5), 2048, "a & 2048");
+    assert_eq(k_and(KB, 5), 2048, "a & 2048");
+    assert_eq(k_and(KA, 6), 3824, "a & 4095");
+    assert_eq(k_and(KB, 6), 4019, "a & 4095");
+    assert_eq(k_and(KA, 7), 4096, "a & 4096");
+    assert_eq(k_and(KB, 7), 4096, "a & 4096");
+    assert_eq(k_and(KA, 8), 56832, "a & 65280");
+    assert_eq(k_and(KB, 8), 65280, "a & 65280");
+    assert_eq(k_and(KA, 9), 21584, "a & 21845");
+    assert_eq(k_and(KB, 9), 21777, "a & 21845");
+    assert_eq(k_and(KA, 10), 57072, "a & 65535");
+    assert_eq(k_and(KB, 10), 65459, "a & 65535");
+    assert_eq(k_and(KA, 11), 2596012032, "a & 4294901760");
+    assert_eq(k_and(KB, 11), 4294901760, "a & 4294901760");
+    assert_eq(k_and(KA, 12), 2596069104, "a & 4294967295");
+    assert_eq(k_and(KB, 12), 4294967219, "a & 4294967295");
+    assert_eq(k_and(KA, 13), 95075992133360, "a & 281474976710655");
+    assert_eq(k_and(KB, 13), 281474976710579, "a & 281474976710655");
+    assert_eq(k_and(KA, 14), 12377840, "a & 16777215");
+    assert_eq(k_and(KB, 14), 16777139, "a & 16777215");
+    assert_eq(k_and(KA, 15), 1311768467463790320, "a & -1");
+    assert_eq(k_and(KB, 15), 0 - 77, "a & -1");
+    assert_eq(k_and(KA, 16), 1311768467463790320, "a & -2");
+    assert_eq(k_and(KB, 16), 0 - 78, "a & -2");
+    assert_eq(k_and(KA, 17), 1311768467463790080, "a & -256");
+    assert_eq(k_and(KB, 17), 0 - 256, "a & -256");
+    assert_eq(k_and(KA, 18), 1311768467463788544, "a & -2048");
+    assert_eq(k_and(KB, 18), 0 - 2048, "a & -2048");
+    assert_eq(k_and(KA, 19), 1311768467463788272, "a & -2049");
+    assert_eq(k_and(KB, 19), 0 - 2125, "a & -2049");
+    assert_eq(k_and(KA, 20), 1311768467463733248, "a & -65536");
+    assert_eq(k_and(KB, 20), 0 - 65536, "a & -65536");
+    assert_eq(k_and(KA, 21), 1311768467463790320, "a & 9223372036854775807");
+    assert_eq(k_and(KB, 21), 9223372036854775731, "a & 9223372036854775807");
+    assert_eq(k_or(KA, 0), 1311768467463790320, "a | 0");
+    assert_eq(k_or(KB, 0), 0 - 77, "a | 0");
+    assert_eq(k_or(KA, 1), 1311768467463790321, "a | 1");
+    assert_eq(k_or(KB, 1), 0 - 77, "a | 1");
+    assert_eq(k_or(KA, 2), 1311768467463790335, "a | 255");
+    assert_eq(k_or(KB, 2), 0 - 1, "a | 255");
+    assert_eq(k_or(KA, 3), 1311768467463790576, "a | 256");
+    assert_eq(k_or(KB, 3), 0 - 77, "a | 256");
+    assert_eq(k_or(KA, 4), 1311768467463790591, "a | 2047");
+    assert_eq(k_or(KB, 4), 0 - 1, "a | 2047");
+    assert_eq(k_or(KA, 5), 1311768467463790320, "a | 2048");
+    assert_eq(k_or(KB, 5), 0 - 77, "a | 2048");
+    assert_eq(k_or(KA, 6), 1311768467463790591, "a | 4095");
+    assert_eq(k_or(KB, 6), 0 - 1, "a | 4095");
+    assert_eq(k_or(KA, 7), 1311768467463790320, "a | 4096");
+    assert_eq(k_or(KB, 7), 0 - 77, "a | 4096");
+    assert_eq(k_or(KA, 8), 1311768467463798768, "a | 65280");
+    assert_eq(k_or(KB, 8), 0 - 77, "a | 65280");
+    assert_eq(k_or(KA, 9), 1311768467463790581, "a | 21845");
+    assert_eq(k_or(KB, 9), 0 - 9, "a | 21845");
+    assert_eq(k_or(KA, 10), 1311768467463798783, "a | 65535");
+    assert_eq(k_or(KB, 10), 0 - 1, "a | 65535");
+    assert_eq(k_or(KA, 11), 1311768469162680048, "a | 4294901760");
+    assert_eq(k_or(KB, 11), 0 - 77, "a | 4294901760");
+    assert_eq(k_or(KA, 12), 1311768469162688511, "a | 4294967295");
+    assert_eq(k_or(KB, 12), 0 - 1, "a | 4294967295");
+    assert_eq(k_or(KA, 13), 1311954866448367615, "a | 281474976710655");
+    assert_eq(k_or(KB, 13), 0 - 1, "a | 281474976710655");
+    assert_eq(k_or(KA, 14), 1311768467468189695, "a | 16777215");
+    assert_eq(k_or(KB, 14), 0 - 1, "a | 16777215");
+    assert_eq(k_or(KA, 15), 0 - 1, "a | -1");
+    assert_eq(k_or(KB, 15), 0 - 1, "a | -1");
+    assert_eq(k_or(KA, 16), 0 - 2, "a | -2");
+    assert_eq(k_or(KB, 16), 0 - 1, "a | -2");
+    assert_eq(k_or(KA, 17), 0 - 16, "a | -256");
+    assert_eq(k_or(KB, 17), 0 - 77, "a | -256");
+    assert_eq(k_or(KA, 18), 0 - 272, "a | -2048");
+    assert_eq(k_or(KB, 18), 0 - 77, "a | -2048");
+    assert_eq(k_or(KA, 19), 0 - 1, "a | -2049");
+    assert_eq(k_or(KB, 19), 0 - 1, "a | -2049");
+    assert_eq(k_or(KA, 20), 0 - 8464, "a | -65536");
+    assert_eq(k_or(KB, 20), 0 - 77, "a | -65536");
+    assert_eq(k_or(KA, 21), 9223372036854775807, "a | 9223372036854775807");
+    assert_eq(k_or(KB, 21), 0 - 1, "a | 9223372036854775807");
+    assert_eq(k_xor(KA, 0), 1311768467463790320, "a ^ 0");
+    assert_eq(k_xor(KB, 0), 0 - 77, "a ^ 0");
+    assert_eq(k_xor(KA, 1), 1311768467463790321, "a ^ 1");
+    assert_eq(k_xor(KB, 1), 0 - 78, "a ^ 1");
+    assert_eq(k_xor(KA, 2), 1311768467463790095, "a ^ 255");
+    assert_eq(k_xor(KB, 2), 0 - 180, "a ^ 255");
+    assert_eq(k_xor(KA, 3), 1311768467463790576, "a ^ 256");
+    assert_eq(k_xor(KB, 3), 0 - 333, "a ^ 256");
+    assert_eq(k_xor(KA, 4), 1311768467463788815, "a ^ 2047");
+    assert_eq(k_xor(KB, 4), 0 - 1972, "a ^ 2047");
+    assert_eq(k_xor(KA, 5), 1311768467463788272, "a ^ 2048");
+    assert_eq(k_xor(KB, 5), 0 - 2125, "a ^ 2048");
+    assert_eq(k_xor(KA, 6), 1311768467463786767, "a ^ 4095");
+    assert_eq(k_xor(KB, 6), 0 - 4020, "a ^ 4095");
+    assert_eq(k_xor(KA, 7), 1311768467463786224, "a ^ 4096");
+    assert_eq(k_xor(KB, 7), 0 - 4173, "a ^ 4096");
+    assert_eq(k_xor(KA, 8), 1311768467463741936, "a ^ 65280");
+    assert_eq(k_xor(KB, 8), 0 - 65357, "a ^ 65280");
+    assert_eq(k_xor(KA, 9), 1311768467463768997, "a ^ 21845");
+    assert_eq(k_xor(KB, 9), 0 - 21786, "a ^ 21845");
+    assert_eq(k_xor(KA, 10), 1311768467463741711, "a ^ 65535");
+    assert_eq(k_xor(KB, 10), 0 - 65460, "a ^ 65535");
+    assert_eq(k_xor(KA, 11), 1311768466566668016, "a ^ 4294901760");
+    assert_eq(k_xor(KB, 11), 0 - 4294901837, "a ^ 4294901760");
+    assert_eq(k_xor(KA, 12), 1311768466566619407, "a ^ 4294967295");
+    assert_eq(k_xor(KB, 12), 0 - 4294967220, "a ^ 4294967295");
+    assert_eq(k_xor(KA, 13), 1311859790456234255, "a ^ 281474976710655");
+    assert_eq(k_xor(KB, 13), 0 - 281474976710580, "a ^ 281474976710655");
+    assert_eq(k_xor(KA, 14), 1311768467455811855, "a ^ 16777215");
+    assert_eq(k_xor(KB, 14), 0 - 16777140, "a ^ 16777215");
+    assert_eq(k_xor(KA, 15), 0 - 1311768467463790321, "a ^ -1");
+    assert_eq(k_xor(KB, 15), 76, "a ^ -1");
+    assert_eq(k_xor(KA, 16), 0 - 1311768467463790322, "a ^ -2");
+    assert_eq(k_xor(KB, 16), 77, "a ^ -2");
+    assert_eq(k_xor(KA, 17), 0 - 1311768467463790096, "a ^ -256");
+    assert_eq(k_xor(KB, 17), 179, "a ^ -256");
+    assert_eq(k_xor(KA, 18), 0 - 1311768467463788816, "a ^ -2048");
+    assert_eq(k_xor(KB, 18), 1971, "a ^ -2048");
+    assert_eq(k_xor(KA, 19), 0 - 1311768467463788273, "a ^ -2049");
+    assert_eq(k_xor(KB, 19), 2124, "a ^ -2049");
+    assert_eq(k_xor(KA, 20), 0 - 1311768467463741712, "a ^ -65536");
+    assert_eq(k_xor(KB, 20), 65459, "a ^ -65536");
+    assert_eq(k_xor(KA, 21), 7911603569390985487, "a ^ 9223372036854775807");
+    assert_eq(k_xor(KB, 21), 0 - 9223372036854775732, "a ^ 9223372036854775807");
+    assert_eq(k_shl(KA, 0), 1311768467463790320, "a << 0");
+    assert_eq(k_shl(KB, 0), 0 - 77, "a << 0");
+    assert_eq(k_shl(KA, 1), 2623536934927580640, "a << 1");
+    assert_eq(k_shl(KB, 1), 0 - 154, "a << 1");
+    assert_eq(k_shl(KA, 2), 5575015949918011392, "a << 31");
+    assert_eq(k_shl(KB, 2), 0 - 165356240896, "a << 31");
+    assert_eq(k_shl(KA, 3), 0 - 7296712173873528832, "a << 32");
+    assert_eq(k_shl(KB, 3), 0 - 330712481792, "a << 32");
+    assert_eq(k_shl(KA, 4), 0, "a << 63");
+    assert_eq(k_shl(KB, 4), 1 << 63, "a << 63");
+    assert_eq(k_shl(KA, 5), 1311768467463790320, "a << 64");
+    assert_eq(k_shl(KB, 5), 0 - 77, "a << 64");
+    assert_eq(k_shl(KA, 6), 2623536934927580640, "a << 65");
+    assert_eq(k_shl(KB, 6), 0 - 154, "a << 65");
+    assert_eq(k_shl(KA, 7), 2623536934927580640, "a << 129");
+    assert_eq(k_shl(KB, 7), 0 - 154, "a << 129");
+    assert_eq(k_shl(KA, 8), 1311768467463790320, "a << 4096");
+    assert_eq(k_shl(KB, 8), 0 - 77, "a << 4096");
+    assert_eq(k_shl(KA, 9), 2623536934927580640, "a << 65537");
+    assert_eq(k_shl(KB, 9), 0 - 154, "a << 65537");
+    assert_eq(k_shr(KA, 0), 1311768467463790320, "a >> 0");
+    assert_eq(k_shr(KB, 0), 0 - 77, "a >> 0");
+    assert_eq(k_shr(KA, 1), 655884233731895160, "a >> 1");
+    assert_eq(k_shr(KB, 1), 9223372036854775769, "a >> 1");
+    assert_eq(k_shr(KA, 2), 610839793, "a >> 31");
+    assert_eq(k_shr(KB, 2), 8589934591, "a >> 31");
+    assert_eq(k_shr(KA, 3), 305419896, "a >> 32");
+    assert_eq(k_shr(KB, 3), 4294967295, "a >> 32");
+    assert_eq(k_shr(KA, 4), 0, "a >> 63");
+    assert_eq(k_shr(KB, 4), 1, "a >> 63");
+    assert_eq(k_shr(KA, 5), 1311768467463790320, "a >> 64");
+    assert_eq(k_shr(KB, 5), 0 - 77, "a >> 64");
+    assert_eq(k_shr(KA, 6), 655884233731895160, "a >> 65");
+    assert_eq(k_shr(KB, 6), 9223372036854775769, "a >> 65");
+    assert_eq(k_shr(KA, 7), 655884233731895160, "a >> 129");
+    assert_eq(k_shr(KB, 7), 9223372036854775769, "a >> 129");
+    assert_eq(k_shr(KA, 8), 1311768467463790320, "a >> 4096");
+    assert_eq(k_shr(KB, 8), 0 - 77, "a >> 4096");
+    assert_eq(k_shr(KA, 9), 655884233731895160, "a >> 65537");
+    assert_eq(k_shr(KB, 9), 9223372036854775769, "a >> 65537");
+    assert_eq(k_sar(KA, 0), 1311768467463790320, "a >>> 0");
+    assert_eq(k_sar(KB, 0), 0 - 77, "a >>> 0");
+    assert_eq(k_sar(KA, 1), 655884233731895160, "a >>> 1");
+    assert_eq(k_sar(KB, 1), 0 - 39, "a >>> 1");
+    assert_eq(k_sar(KA, 2), 610839793, "a >>> 31");
+    assert_eq(k_sar(KB, 2), 0 - 1, "a >>> 31");
+    assert_eq(k_sar(KA, 3), 305419896, "a >>> 32");
+    assert_eq(k_sar(KB, 3), 0 - 1, "a >>> 32");
+    assert_eq(k_sar(KA, 4), 0, "a >>> 63");
+    assert_eq(k_sar(KB, 4), 0 - 1, "a >>> 63");
+    assert_eq(k_sar(KA, 5), 1311768467463790320, "a >>> 64");
+    assert_eq(k_sar(KB, 5), 0 - 77, "a >>> 64");
+    assert_eq(k_sar(KA, 6), 655884233731895160, "a >>> 65");
+    assert_eq(k_sar(KB, 6), 0 - 39, "a >>> 65");
+    assert_eq(k_sar(KA, 7), 655884233731895160, "a >>> 129");
+    assert_eq(k_sar(KB, 7), 0 - 39, "a >>> 129");
+    assert_eq(k_sar(KA, 8), 1311768467463790320, "a >>> 4096");
+    assert_eq(k_sar(KB, 8), 0 - 77, "a >>> 4096");
+    assert_eq(k_sar(KA, 9), 655884233731895160, "a >>> 65537");
+    assert_eq(k_sar(KB, 9), 0 - 39, "a >>> 65537");
+    assert_eq(k_cmp_0(0 - 1), 2405, "-1 against 0: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_0(0), 1820, "0 against 0: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_0(1), 2730, "1 against 0: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_0(1 << 63), 2405, "-9223372036854775808 against 0: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_0(9223372036854775807), 2730, "9223372036854775807 against 0: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_1(0), 2405, "0 against 1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_1(1), 1820, "1 against 1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_1(2), 2730, "2 against 1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_1(1 << 63), 2405, "-9223372036854775808 against 1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_1(9223372036854775807), 2730, "9223372036854775807 against 1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2047(2046), 2405, "2046 against 2047: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2047(2047), 1820, "2047 against 2047: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2047(2048), 2730, "2048 against 2047: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2047(1 << 63), 2405, "-9223372036854775808 against 2047: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2047(9223372036854775807), 2730, "9223372036854775807 against 2047: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2048(2047), 2405, "2047 against 2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2048(2048), 1820, "2048 against 2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2048(2049), 2730, "2049 against 2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2048(1 << 63), 2405, "-9223372036854775808 against 2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_2048(9223372036854775807), 2730, "9223372036854775807 against 2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4095(4094), 2405, "4094 against 4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4095(4095), 1820, "4095 against 4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4095(4096), 2730, "4096 against 4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4095(1 << 63), 2405, "-9223372036854775808 against 4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4095(9223372036854775807), 2730, "9223372036854775807 against 4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4096(4095), 2405, "4095 against 4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4096(4096), 1820, "4096 against 4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4096(4097), 2730, "4097 against 4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4096(1 << 63), 2405, "-9223372036854775808 against 4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_4096(9223372036854775807), 2730, "9223372036854775807 against 4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_65536(65535), 2405, "65535 against 65536: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_65536(65536), 1820, "65536 against 65536: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_65536(65537), 2730, "65537 against 65536: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_65536(1 << 63), 2405, "-9223372036854775808 against 65536: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_65536(9223372036854775807), 2730, "9223372036854775807 against 65536: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m1(0 - 2), 2405, "-2 against -1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m1(0 - 1), 1820, "-1 against -1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m1(0), 2730, "0 against -1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m1(1 << 63), 2405, "-9223372036854775808 against -1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m1(9223372036854775807), 2730, "9223372036854775807 against -1: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m2048(0 - 2049), 2405, "-2049 against -2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m2048(0 - 2048), 1820, "-2048 against -2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m2048(0 - 2047), 2730, "-2047 against -2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m2048(1 << 63), 2405, "-9223372036854775808 against -2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m2048(9223372036854775807), 2730, "9223372036854775807 against -2048: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4095(0 - 4096), 2405, "-4096 against -4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4095(0 - 4095), 1820, "-4095 against -4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4095(0 - 4094), 2730, "-4094 against -4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4095(1 << 63), 2405, "-9223372036854775808 against -4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4095(9223372036854775807), 2730, "9223372036854775807 against -4095: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4096(0 - 4097), 2405, "-4097 against -4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4096(0 - 4096), 1820, "-4096 against -4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4096(0 - 4095), 2730, "-4095 against -4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4096(1 << 63), 2405, "-9223372036854775808 against -4096: six comparisons, as values and as conditions");
+    assert_eq(k_cmp_m4096(9223372036854775807), 2730, "9223372036854775807 against -4096: six comparisons, as values and as conditions");
+
+    test_group("H: an address's last step in the load or the store");
+    var hm = h_all();
+    assert_eq(h_load(hm, 0), 135, "load8(p + 1)");
+    assert_eq(h_load(hm, 1), 130, "load8(p + 4095)");
+    assert_eq(h_load(hm, 2), 136, "load8(p + 4096)");
+    assert_eq(h_load(hm, 3), 34182, "load16(p + 2)");
+    assert_eq(h_load(hm, 4), 33925, "load16(p + 3)");
+    assert_eq(h_load(hm, 5), 33925, "load16(p + 8190)");
+    assert_eq(h_load(hm, 6), 2172814212, "load32(p + 4)");
+    assert_eq(h_load(hm, 7), 2290712962, "load32(p + 6)");
+    assert_eq(h_load(hm, 8), 2257029256, "load32(p + 2048)");
+    assert_eq(h_load(hm, 9), 0 - 9042237917807277943, "load64(p + 8)");
+    assert_eq(h_load(hm, 10), 0 - 9114578090645354617, "load64(p + 2040)");
+    assert_eq(h_load(hm, 11), 0 - 8752877230901525628, "load64(p + 2044)");
+    assert_eq(h_load(hm, 12), 0 - 9042237917807277944, "load64(p + 2048)");
+    assert_eq(h_load(hm, 13), 0 - 9042237917807277945, "load64(p + 4088)");
+    assert_eq(h_load(hm, 14), 0 - 9042237917807277943, "load64(p + 8)");
+    assert_eq(h_load(hm, 15), 0 - 9042237917807277943, "load64(p + 8)");
+    assert_eq(h_load(hm, 16), 0 - 8897557572131124601, "load64(p + 8184)");
+    assert_eq(h_back(hm + 2048), 0 - 1886518232836085407, "loads below the address");
+    assert_eq(h_store(hm, 7, 77), 210087, "stores at a constant offset");
+    assert_eq(load64(hm + 0), 8795674675351127944, "what the stores left at p + 0");
+    assert_eq(load64(hm + 8), 0 - 9042237917807312889, "what the stores left at p + 8");
+    assert_eq(load64(hm + 16), 35000000000, "what the stores left at p + 16");
+    assert_eq(load64(hm + 2040), 332952668039, "what the stores left at p + 2040");
+    assert_eq(load64(hm + 2048), 0 - 9042237920064307200, "what the stores left at p + 2048");
+    assert_eq(load64(hm + 4088), 613479683275065479, "what the stores left at p + 4088");
+    assert_eq(load64(hm + 8176), 28043676038, "what the stores left at p + 8176");
+    assert_eq(load64(hm + 8184), 2118239215681536, "what the stores left at p + 8184");
+    assert_eq(h_near(hm + 4096, 1), 1 + 20 + 300 + 4000 + 50000 + 600000 + 1000000, "loads and stores near the address");
+    assert_eq(h_scales(hm + 1024, 8), 1004112018, "an index with another step than the size");
+    assert_eq(h_twice(hm), 0 - 9114578125645354618, "two constants added, past one field together");
+    assert_eq(h_index(2, 5), 268435455123985992, "elements of 2, 4, 8 and 1 bytes");
+    var hq = alloc(256);
+    assert_eq(h_const(&ga, hq, 50), 101 - 500 + 15000 - 100000 + 5200000 + 80000000 + 50 + 1536 + 52, "constant indexes");
+    ga[3] = 7;
+    ga[5] = 9;
+    assert_eq(h_const_far(), 21028, "constant indexes past one instruction");
+    assert_eq(h_const_if(1, &ga), 59, "an index from two places, each a constant");
+    assert_eq(h_const_if(0, &ga), 18, "the other place");
+    assert_eq(h_mix(&gm), 10000035380, "fields through a pointer");
+    assert_eq(h_glob(), 59430, "fields of a global");
+    store64(hm + 8, hm + 64);
+    store64(hm + 24, hm + 128);
+    store64(hm + 80, 500);
+    store64(hm + 136, 77);
+    assert_eq(h_chain(hm), 423, "a pointer loaded and followed, twice");
+    assert_eq(h_two(1, hm + 72, hm + 128), 500, "an address from two places, plus 8");
+    assert_eq(h_two(0, hm + 72, hm + 128), 77, "the other one");
+    assert_eq(h_joined(1, hm + 72, hm + 120), 5000 + 145, "an address whose last step is a branch's own");
+    assert_eq(h_joined(0, hm + 72, hm + 120), 770 + 152, "the other branch's");
+    assert_eq(h_quot(hm * 5 + 2, 5, 9), 100, "an address that is a quotient, plus a constant");
+    assert_eq(h_float(hm, 2), 1509, "f64 and f32 elements");
+    assert_eq(h_kept(hm, 41), 4216, "an address kept and used again");
+
+    test_group("I: a remainder and an `and` as conditions");
+    assert_eq(i_rem(17), 1 + 8 + 32 + 128 + 256, "17 % 8");
+    assert_eq(i_rem(0 - 17), 2 + 4 + 64 + 256 + 512, "-17 % 8");
+    assert_eq(i_rem(16), 4 + 128, "16 % 8");
+    assert_eq(i_rem(0 - 16), 4 + 128, "-16 % 8");
+    assert_eq(i_rem(0 - 19), 2 + 4 + 16 + 64 + 256, "-19 % 8");
+    assert_eq(i_rem(0 - 7), 2 + 4 + 64 + 256, "-7 % 8, whose low bits are 1");
+    assert_eq(i_rem(21), 8 + 128 + 256, "21 % 8");
+    assert_eq(i_join(1, 8, 5), 1 + 2 + 8 + 64 + 128, "x & 6 is 0, y is not");
+    assert_eq(i_join(0, 8, 5), 8 + 64 + 128, "the same, the other branches");
+    assert_eq(i_join(1, 6, 0), 128, "x & 6 is not 0, y is");
+    assert_eq(i_join(0, 6, 0), 1 + 2 + 128, "the same, the other branches");
+    assert_eq(i_join(1, 0 - 2, 0 - 7), 2 + 4 + 8 + 16, "both below 0");
+    assert_eq(i_join(0, 66, 3), 2 + 4 + 8 + 32 + 128, "a bit above the mask");
+
+    test_group("J: a value waits in its register while the address is made");
+    var wd: Wide = Wide { 0, 0, 0, 0, 0 };
+    assert_eq(j_field(&wd, 6), 60000 + 7000 + 1400 + 180 - 6, "fields through a pointer");
+    assert_eq(j_glob(9), 9000 + 1100 + 70 + 11, "fields of a global");
+    assert_eq(j_copy(&wd), 700 - 6, "a struct copied out and back");
+    assert_eq(j_value(&wd, &gw), 11000000 + 70090 - 9, "a field to a field, a call's result to a field");
+    j_dirt();
+    var z5: Five = j_end(1);
+    assert_eq((z5.a | z5.b) | (z5.c | z5.d) | z5.e, 0, "five words of 0, one after the other");
+    var y5: Five = j_end(3);
+    assert_eq(y5.a + y5.b * 10 + y5.c * 100 + y5.d * 1000 + y5.e * 10000, 33333, "five words, given");
+    assert_eq(j_left(), 1, "a secret array of nine words is wiped whole");
+    return assert_summary();
+}
+var r = main();
+syscall(60, r);

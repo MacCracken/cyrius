@@ -143,7 +143,12 @@ fn EMOVI(S, v): i64 {
 # push x0: STR x0, [sp, #-16]! (pre-decrement)
 fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; EW(S, 0xF81F0FE0); _last_push_cp = GCP(S); return 0; }
 # pop x1 (into scratch): LDR x1, [sp], #16 (post-increment)
-fn EPOPC(S): i64 { _xdepth = _xdepth - 1; EW(S, 0xF84107E1); return 0; }     # ldr x1, [sp], #16
+fn EPOPC(S): i64 {
+    _xdepth = _xdepth - 1;
+    if (_ow_popc(S) == 1) { return 0; }
+    EW(S, 0xF84107E1);     # ldr x1, [sp], #16
+    return 0;
+}
 # 6.6.7 — the defer walker's save area: the whole return convention, not x0 alone — a call in a
 # defer body clobbered the rest. x0:x1 is the AAPCS64 16-byte struct pair (P2), x2 the value-form
 # Ok/Err payload and multi-return second value, x3 the arity-3 slot, q0:q1 the vector returns.
@@ -172,17 +177,14 @@ fn EDEFER_RESTORE(S): i64 {
 # pop x0: LDR x0, [sp], #16 (post-indexed)
 fn EPOPR(S): i64 {
     _xdepth = _xdepth - 1;
-    if (GCP(S) == _last_push_cp) {
-        # v5.6.9: adjacent push+pop = no-op. Rewind past the 4-byte push.
-        SCP(S, GCP(S) - 4);
-        _last_push_cp = 0 - 1;
-        return 0;
-    }
-    if (GCP(S) == _last_emovca_cp) { if (_a64_opnd_fold(S) == 1) { return 0; } }
+    if (_ow_pushed(S) == 1) { return _ow_unpush(S); }   # v5.6.9: adjacent push + pop = nothing
     # v5.6.11: remember if the pop landed immediately after EMOVCA,
     # so a commutative op next can collapse the 12-byte shuttle.
     var after_movca = 0;
-    if (GCP(S) == _last_emovca_cp) { after_movca = 1; }
+    if (GCP(S) == _last_emovca_cp) {
+        if (_ow_pop(S) == 1) { return 0; }
+        after_movca = 1;
+    }
     EW(S, 0xF84107E0);     # ldr x0, [sp], #16
     if (after_movca == 1) { _last_movca_popr_cp = GCP(S); }
     return 0;
@@ -193,34 +195,81 @@ fn EPOPR(S): i64 {
 # v5.6.11: record CP post-emit for combine-shuttle peephole.
 fn EMOVCA(S): i64 { EW(S, 0xAA0003E1); _last_emovca_cp = GCP(S); return 0; }
 
-# ⛔ 6.7.20 — `push; X; mov x1, x0; pop` IS X INTO x1, when X is one word that writes x0 from
-# nothing else: `movz x0, #imm16` (a literal) or `ldur x0, [x29, #simm9]` (a local). x0 keeps the
-# left operand the pop would have restored and x1 gets X's value, so every operator after it —
-# commutative or not, a compare, a shift, a divide — reads the same registers. 16 B -> 4 B (30,217
-# literal and 2,397 local operands in the native compiler). EPATCH clears the trackers this reads,
-# so no label sits inside the four words; every word is checked, never assumed. CHANGELOG [6.7.20]
-fn _a64_opnd_fold(S): i64 {
-    var c = GCP(S);
-    if (_last_push_cp + 8 != c) { return 0; }
-    var a = _codebuf_base + c - 12;
-    if ((L64(a) & 0xFFFFFFFF) != 0xF81F0FE0) { return 0; }       # str x0, [sp, #-16]!
-    var w = L64(a + 4) & 0xFFFFFFFF;
-    if (_a64_opnd_word(w) == 0) { return 0; }
-    if ((L64(a + 8) & 0xFFFFFFFF) != 0xAA0003E1) { return 0; }   # mov x1, x0
-    SCP(S, c - 12);
-    EW(S, w | 1);                                                 # X with Rd / Rt = x1
-    _last_push_cp = 0 - 1;
-    _last_emovca_cp = 0 - 1;
-    _last_movca_popr_cp = 0 - 1;
-    _flags_cp = 0 - 1;
-    _cg_stamps_void(c - 8, c);
-    return 1;
-}
-# 1 = `w` is `movz x0, #imm16` (no shift) or `ldur x0, [x29, #simm9]`.
-fn _a64_opnd_word(w): i64 {
-    if ((w & 0xFFE0001F) == 0xD2800000) { return 1; }
-    if ((w & 0xFFE00FFF) == 0xF84003A0) { return 1; }
+# What common/operand_words.cyr asks (6.7.20 folded an operand of one word here, 30,217 literals and 2,397 locals in the
+# native compiler). CHANGELOG [6.7.20] [6.8.7]
+var _BOW_PUSH = 4;
+var _BOW_MOV1 = 0xAA0003E1;      # mov x1, x0
+fn _bow_push_at(at): i64 {
+    if (at < 0) { return 0; }
+    if (load32(_codebuf_base + at) == 0xF81F0FE0) { return 1; }   # str x0, [sp, #-16]!
     return 0;
+}
+# A leaf's words: movz / movn / movk, add / sub of an immediate, a bitfield move, adrp (its fixup moves with it), and an
+# integer's load at an immediate offset. Each starts from x29, from nothing, or from what the leaf has written: x0, x9
+# (a far slot's address), or x1 (a global's), which is not read any more once x0 holds a value.
+fn _bow_leaf(p, c): i64 {
+    var have = 1 << 29;
+    var k = 1;
+    var w = 0;
+    while (p < c) {
+        w = load32(_codebuf_base + p);
+        var rd = w & 31;
+        var rn = (w >> 5) & 31;
+        if (rd != 0 && rd != 1 && rd != 9) { return 0; }
+        var ok = 0;
+        if ((w & 0x9F000000) == 0x90000000) { rn = 29; ok = 1; }                       # adrp
+        elif ((w & 0x1F800000) == 0x12800000) {
+            ok = 1;
+            if ((w & 0x60000000) == 0x60000000) { rn = rd; } else { rn = 29; }         # movk keeps what rd held
+        }
+        elif ((w & 0x3F000000) == 0x11000000) { ok = 1; }                              # add / sub, no flags
+        elif ((w & 0x1F800000) == 0x13000000) { if ((w & 0x60000000) != 0x20000000) { ok = 1; } }   # sbfm / ubfm
+        elif ((w & 0x3F000000) == 0x39000000 || (w & 0x3F200C00) == 0x38000000) {      # ldr / ldur
+            if (((w >> 22) & 3) != 0) { ok = 1; }
+        }
+        if (ok == 0) { return 0; }
+        if (((have >> rn) & 1) == 0) { return 0; }
+        if (rd == 1) {
+            if ((have & 1) != 0) { return 0; }
+            k = 2;
+        }
+        have = have | (1 << rd);
+        if (rd == 0) { have = have & 0xFFFFFFFD; }
+        p = p + 4;
+    }
+    if ((w & 31) != 0) { return 0; }
+    return k;
+}
+# Those words with register b in place of a.
+fn _bow_ren(p, c, a, b): i64 {
+    while (p < c) {
+        var w = load32(_codebuf_base + p);
+        if ((w & 31) == a) { w = w - a + b; }
+        if ((w & 0x1F800000) != 0x12800000 && (w & 0x1F000000) != 0x10000000) {        # movz and adrp have no Rn
+            if (((w >> 5) & 31) == a) { w = w - (a << 5) + (b << 5); }
+        }
+        store32(_codebuf_base + p, w);
+        p = p + 4;
+    }
+    return 0;
+}
+fn _bow_to1(p, c): i64 { return _bow_ren(p, c, 0, 1); }
+fn _bow_scr(p, c): i64 { return _bow_ren(p, c, 1, 16); }
+fn _bow_ret(at): i64 {
+    var w = load32(_codebuf_base + at);
+    if ((w & 31) != 0) { return 0; }
+    var ok = 0;
+    if ((w & 0x3F000000) == 0x39000000 || (w & 0x3F200C00) == 0x38000000 || (w & 0x3F200C00) == 0x38200800) {
+        if (((w >> 22) & 3) != 0) { ok = 1; }                                          # a load of an integer
+    }
+    elif ((w & 0x0E000000) == 0x0A000000) { ok = 1; }                                  # register operands
+    elif ((w & 0x1F000000) == 0x11000000) { ok = 1; }                                  # add / sub immediate
+    elif ((w & 0x1F800000) == 0x12000000) { ok = 1; }                                  # logical immediate
+    elif ((w & 0x1F800000) == 0x12800000 || (w & 0x1F800000) == 0x13000000) {          # movz / movn; sbfm / ubfm
+        if ((w & 0x60000000) == 0 || (w & 0x60000000) == 0x40000000) { ok = 1; }
+    }
+    if (ok == 1) { store32(_codebuf_base + at, w | 1); }
+    return ok;
 }
 # v5.6.11: commutative-combine peephole. If current CP matches the
 # GCP recorded when EPOPR/EUNSPILL finished *immediately after*
@@ -230,11 +279,12 @@ fn _a64_opnd_word(w): i64 {
 # for commutative ops because the pop-target swap (lhs now in x1,
 # rhs still in x0) is the inverse of the original shuttle.
 fn _TRY_COMBINE_SHUTTLE(S): i64 {
-    if (GCP(S) == _last_movca_popr_cp) {
-        SCP(S, GCP(S) - 8);
-        EW(S, 0xF84107E1);   # ldr x1, [sp], #16 (matches EPOPC)
-        _last_movca_popr_cp = 0 - 1;
-    }
+    var c = GCP(S);
+    if (c != _last_movca_popr_cp) { return 0; }
+    _last_movca_popr_cp = 0 - 1;
+    if (load32(_codebuf_base + c - 8) != _BOW_MOV1 || load32(_codebuf_base + c - 4) != 0xF84107E0) { return 0; }
+    SCP(S, c - 8);
+    EW(S, 0xF84107E1);   # ldr x1, [sp], #16 (matches EPOPC)
     return 0;
 }
 
@@ -470,6 +520,7 @@ fn _esx_fork_post(S): i64 {
     EW(S, 0xF100043F);      # cmp x1, #1    (child?)
     EW(S, 0x54000041);      # b.ne +8       (parent → skip 1)
     EW(S, 0xD2800000);      # movz x0, #0   (child → return 0)
+    _fx_lbl = GCP(S);       # both branches land here (common/operand_words.cyr)
     return 0;
 }
 
@@ -490,6 +541,7 @@ fn _esx_pipe_post(S): i64 {
     EW(S, 0xB9000040);      # str w0, [x2]        (fds[0] = read end)
     EW(S, 0xB9000441);      # str w1, [x2, #4]    (fds[1] = write end)
     EW(S, 0xD2800000);      # movz x0, #0         (success → 0, Linux-shaped)
+    _fx_lbl = GCP(S);       # both branches land here (common/operand_words.cyr)
     return 0;
 }
 
@@ -2301,6 +2353,7 @@ fn EMACHO_FORK_ARM(S): i64 {
     _EMACHO_BLR_GOT(S, 8);         # __got[8] = ___error; int *errno in x0
     EW(S, 0xB9800000);             # ldrsw x0, [x0] — errno
     EW(S, 0xCB0003E0);             # neg x0, x0 — return -errno, as the raw path did
+    _fx_lbl = GCP(S);              # the b.ne lands here (common/operand_words.cyr)
     return 0;
 }
 
@@ -2645,11 +2698,13 @@ fn ECLNORM(S, idx): i64 {
         EW(S, 0xEB00013F);   # cmp x9, x0
         EW(S, 0x54000040);   # b.eq .+8               (a fn's address -> skip the load)
         EW(S, 0xF9400120);   # ldr x0, [x9]
+        _fx_lbl = GCP(S);    # the b.eq lands here (common/operand_words.cyr)
         return 0;
     }
     EW(S, 0x9240F809);   # and x9, x0, #0x7fffffffffffffff
     EW(S, 0xB6F80040);   # tbz x0, #63, .+8   (untagged -> skip the load)
     EW(S, 0xF9400120);   # ldr x0, [x9]       (x0 = env[0] = fn pointer)
+    _fx_lbl = GCP(S);    # the tbz lands here (common/operand_words.cyr)
     return 0;
 }
 
@@ -2701,9 +2756,8 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
 # after it (into x(N-1) .. x0) read the stack below as before. CHANGELOG [6.7.20]
 fn EPOPARG(S, n): i64 {
     _xdepth = _xdepth - 1;
-    if (GCP(S) == _last_push_cp) {
-        SCP(S, GCP(S) - 4);
-        _last_push_cp = 0 - 1;
+    if (_ow_pushed(S) == 1) {
+        _ow_unpush(S);
         if (n != 0) { EW(S, 0xAA0003E0 | n); }   # mov xN, x0
         return 0;
     }

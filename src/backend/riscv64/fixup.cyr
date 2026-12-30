@@ -117,9 +117,13 @@ fn _rv_patch_fn(coff, ft, idx): i64 {
     var a = _codebuf_base + coff;
     var target = _dce_fn_at(idx);
     if (target < 0) {
+        if (ft == 3) {   # nop; li rd, 0: the register the pair's second word names (common/operand_words.cyr)
+            store32(a, 0x00000013);
+            store32(a + 4, (load32(a + 4) & 0xF80) | 0x13);
+            return 0;
+        }
         store32(a, 0);
         store32(a + 4, 0);
-        if (ft == 3) { store32(a, 0x00000013); store32(a + 4, 0x00000513); }   # nop; li a0, 0
         return 0;
     }
     if (ft == 3) { return _rv_patch_la(coff, target - coff); }

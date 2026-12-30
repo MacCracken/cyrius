@@ -126,7 +126,8 @@ fn _backend_rel_set(at, rel): i64 {
     return store32(a, (w & 0xFF00001F) | ((d & 0x7FFFF) << 5));
 }
 fn _backend_rel_trap(at): i64 { return store32(_codebuf_base + at, 0); }   # udf #0
-# A fn's address in FIXUP's two forms. An adrp does not reach address 0 from an arm64 Mach-O, so a movz makes it.
+# A fn's address in FIXUP's two forms. An adrp does not reach address 0 from an arm64 Mach-O, so a movz makes it, in the
+# register the pair's second word names (common/operand_words.cyr); a pair written so before the code moved is right.
 fn _backend_fn_addr(S, coff, idx): i64 {
     var off = _dce_fn_at(idx);
     if (_TARGET_MACHO != 2 && _pie_mode == 0) {
@@ -134,8 +135,10 @@ fn _backend_fn_addr(S, coff, idx): i64 {
         return FIXUP_MOV(S, coff, _entry_base(S) + off);
     }
     if (off >= 0) { return FIXUP_ADRP_ADD(S, coff, _entry_base(S) + off); }
-    store32(_codebuf_base + coff, 0xD2800000 | (load32(_codebuf_base + coff) & 31));   # movz xN, #0
-    return store32(_codebuf_base + coff + 4, 0xD503201F);                              # nop
+    var w = load32(_codebuf_base + coff + 4);
+    if (w == 0xD503201F) { return 0; }
+    store32(_codebuf_base + coff, 0xD2800000 | (w & 31));           # movz xN, #0
+    return store32(_codebuf_base + coff + 4, 0xD503201F);           # nop
 }
 fn _backend_code_moved(S): i64 { return 0; }   # none is kept: ESYSX_STUBS's sites are patched before FIXUP
 
