@@ -41,7 +41,7 @@ The agnos kernel gives no reason: a write that fails is -1 there. Part of the te
 
 ### alloc.cyr
 
-Bump allocator over chunks of anonymous memory. Call `alloc_init()` before any allocation; to call it again does nothing. On Linux a chunk is 256 MB of address space, whose pages are taken when they are written to; where the kernel refuses that much (strict overcommit, an `RLIMIT_AS`, a small board) the heap goes on in chunks of 16 MB. macOS starts with a reserve of 256 MB and Windows with one of 16 MB, and each goes on in further chunks of that size. A request larger than a chunk has a mapping of its own. `alloc_used()` counts them all.
+Bump allocator over chunks of anonymous memory. The first `alloc` starts the heap; `alloc_init()` starts it earlier, and to call it again does nothing. On Linux a chunk is 256 MB of address space, whose pages are taken when they are written to; where the kernel refuses that much (strict overcommit, an `RLIMIT_AS`, a small board) the heap goes on in chunks of 16 MB. macOS starts with a reserve of 256 MB and Windows with one of 16 MB, and each goes on in further chunks of that size. A request larger than a chunk has a mapping of its own. `alloc_used()` counts them all.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -898,7 +898,7 @@ The one file to include for system calls. It brings in the target's own part (`s
 on Linux and macOS, what they share (`syscalls_linux_common`). Never include one of those directly. They declare the `SYS_*` numbers
 and the `sys_*` wrappers; `cyrdoc lib/<file>.cyr` prints the wrappers of one, the many that are not listed here among them.
 On riscv64 Linux every wrapper and constant has x86_64's name, and a `SYS_*` is 1000 + the kernel's own
-number (three excepted): [the guide's syscall rules](guides/cyrius-guide.md), rule 8.
+number (three excepted): [the guide's syscall rules](guides/cyrius-guide.md#raw-system-call-numbers), rule 8.
 
 Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir`, `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_sigpending` / `sys_sigtimedwait` (6.8.6), `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`, `sys_clock_gettime` (6.7.22), `sys_symlinkat` / `sys_readlinkat` / `sys_getcwd` / `sys_fchmodat2` (6.7.22), `sys_renameat2` / `sys_umask` (6.8.7).
 
@@ -911,6 +911,10 @@ Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sy
 **A monotonic clock** (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target. Only a difference of two reads means anything. **0 means this host's clock cannot be read** (6.8.3; on Linux a seccomp filter that refuses `clock_gettime`). No deadline passes on a clock that stands still, so a loop of your own that waits for one ends on 0 too. `chrono`'s `clock_now_ns` is this function: a library that needs one deadline need not include `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx; Windows (6.8.1)) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS and Windows ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22). On cx the CPU-time clocks (2, 3) are cxvm's own CPU time, the interpreter's included, where its host has one (Linux, arm64 macOS) and -22 elsewhere.
 
 **Dropping privilege** (Linux): `sys_setgroups(size, list)` (32-bit ids; an i64 list goes through `grp.cyr`'s `grp_setgroups`), then `sys_setresgid(rgid, egid, sgid)`, then `sys_setresuid(ruid, euid, suid)`, in that order, each 0 or -errno. ⚠ On Linux each changes the calling **thread** alone, where libc's functions change every thread: drop before the first thread starts. `sys_setuid(uid)` and `sys_setgid(gid)` set all three ids from root, and one's own effective id otherwise. macOS has these two and `sys_setgroups`, for the whole process, and declines the other two with -78; Windows declines all five with -38.
+
+**The space of a file system** (6.6.6): `sys_statfs(path, buf) → 0/-errno` and `sys_fstatfs(fd, buf)` fill a buffer of `STATFS_BUFSZ` bytes. Read it through `STATFS_BLOCKS`, `STATFS_BFREE`, `STATFS_BAVAIL`, `STATFS_FILES` and `STATFS_FFREE`, for the record is another one on each system, and through `statfs_bsize(buf)`, the size of a block, and `statfs_frsize(buf)` (6.7.20), the unit that the counts are in. ⚠ macOS's block size is 32 bits with another field right behind it, so a `load64` of it is wrong. agnos's call takes the length of the path, `sys_statfs(path, pathlen, buf)`, and has no form for an fd (-38). Windows answers -38.
+
+**Calls with a wrapper and no entry of their own**: `sys_getxattr`, `sys_setxattr`, `sys_listxattr` and `sys_removexattr`, each also as `sys_l…` (a link itself) and `sys_f…` (an fd), `sys_statx`, `sys_fchown` and `sys_getrlimit` (6.6.12); `sys_unshare`, `sys_chroot`, `sys_pivot_root`, `sys_capget`, `sys_capset`, `sys_process_vm_readv` and `sys_process_vm_writev`, and `sys_mknodat` (6.6.8). They take Linux's arguments. macOS has `sys_fchown`, `sys_getrlimit` and, for a FIFO, `sys_mknodat`, and answers -78 to the others; Windows and agnos answer -38 to all. ⚠ `sys_getrlimit`'s numbers are the system's own: the limit of open files is 7 on Linux and 8 on macOS. A seccomp filter finds its architecture in `AUDIT_ARCH_NATIVE`.
 
 Helper functions: `sigset_new`, `sigset_add`, `sigset_has`, `epoll_event_new`, `epoll_event_set` (6.7.14), `timerspec_new`, `WIFEXITED`, `WEXITSTATUS`, `WIFSIGNALED`, `WTERMSIG`, `is_err`, `err_code`.
 
