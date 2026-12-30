@@ -1,0 +1,31 @@
+# Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments
+
+**Status:** 🟡 **OPEN** — found while every document was read against 6.8.7, 2026-12-30. The first four were run again by the reviewer; the others are as the readers reported them.
+**Placement:** unplaced; the user's. Each is a few lines; they fit into any release that touches the file.
+**Severity:** Low
+
+## The compiler and the tools
+
+1. `var s: Str = "abcd";` compiles with no message, and `str_len(s)` is wrong afterwards. `str_from("abcd")` is meant.
+2. `take(*p)` with `p: *Str` is taken for a parameter of another struct, with no message.
+3. `cyrius lint`: the rule on a fn's name does not listen to `#skip-lint`.
+4. `cyrius soak` fails outside a project that has a compiler to build.
+5. A default `q = offsetof(S, b)` is refused when the fn has a parameter `b`: the field's name is taken for the parameter.
+6. The message on a struct result of 9 to 16 bytes, "a fn returning the 9-16 byte struct `P2` is returned in two registers", names the wrong thing.
+7. `f32v8_lane7` warns where nothing is wrong.
+8. `cyrius capacity` counts fixups against 1,048,576, which is no limit any more.
+9. `p - q` with an untyped first parameter in the operator's fn passes the struct's address, and `P3_sub(p, q)` its first word. 6.8.7's rule is that one spelling is judged as
+   the other: **the user's**, for either answer changes a program.
+10. ganita does not compile for cx.
+
+## Comments that say something else than the code
+
+`src/common/heap_regions.cyr` (six drivers; seven) · `src/main.cyr`'s HEAP MAP (125 regions; 114) · `src/common/util.cyr` above `_GV_ALIGN` and `parse/decl/field.cyr:339` (a
+larger global stands at 8; at 16 on x86) · `parse/deref_store.cyr:763` and `:1029`, and `struct_result_type_refused.sh` ("guide § D5"; *A struct over 8 bytes is not a word*) ·
+`parse/switch.cyr` near 580 (range under 256; 1,024) · `lib/tls.cyr:5` ("pinned at 6.6.13") · `lib/tls_native_hs13.cyr` (RSA signing awaits sigil; it has it) ·
+`lib/fnptr.cyr:98` (aarch64 variadics use x8) · `cbt/cyrius.cyr:204` (leaves out `rv`) · `scripts/bench-history.sh:12` (`BENCH_ITERS`, which nothing reads) · `cyrius.cyml`'s head
+(sends "fold history" to ecosystem.md) · `check_gate_census.sh` (asks for its ceiling to go from 473 to 386).
+
+## Acceptance
+
+Each of 1 to 8 is right or refused, with a row in the gate that its file has. The comments say what the code does.

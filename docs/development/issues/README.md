@@ -133,9 +133,11 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 - [`CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade](2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md)
 
-**Unplaced** (1)
+**Unplaced** (3)
 
 - [`cyrius package` compiles the entry without `[build] defines`, `strict`, `bounds`, `dce` or `fae`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
+- [`none()?` crashes when every `return` of the fn is a variant without a field](2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md)
+- [Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments](2026-12-30-small-finds-of-the-documentation-sweep.md)
 
 ## Pointers
 
