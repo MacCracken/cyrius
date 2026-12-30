@@ -50,7 +50,7 @@
 # The compiler's own accessors are `#inline` since 6.8.2 and it derives none, so this defect is confined to a program that
 # derives accessors (`_pp_inl_n`): applied to every program it breaks stage1, and axis 1 fails before it has an answer.
 # mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "if (_pp_inl_n == 0) { _ila_names(S, r, 0); }" -> "axis1: probe gave"
-# mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_body "if (tail == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
+# mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_replay_body "if (_inl_tail == 0) { _fo_inl(S, fi); }" => "_fo_zero(S, GFRS(S, fi));" -> "axis1: probe"
 # mutant: tail_call_kept src/frontend/parse/fn/ret.cyr _tc_must_divert "if (_tc_inl_divert(S, cfi, ti_after) == 1) { return 1; }" => "" -> "axis4 x86_64 return_get"
 # mutant: tail_through_calls src/frontend/parse/fn/inline.cyr _tc_inl_divert "return _ila_body(S, fi);" => "return 1;" -> "axis5 inline_keeps_tail_calls"
 # mutant: asked_tail_through src/frontend/parse/fn/inline.cyr _tc_inl_divert "if ((_inl_w(rec, 0) & 2) != 0) { return 0; }" => "" -> "axis5 derive_accessor_argument_values"
