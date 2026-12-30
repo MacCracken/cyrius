@@ -55,6 +55,7 @@ fn single(i, j): i64 {
     var p: *f32 = &gs;
     var h = bs(x + gs[j]) ^ bs(x - p[j]) * 3 ^ bs(p[i] * gs[j]) * 5 ^ bs(p[i] / p[j]) * 7;
     h = h * 31 + (bs((p[i] - p[j]) * (p[j] - x)) ^ bs(gy * p[i] - gy) ^ bs(p[j] - gy));
+    h = h * 31 + (bs(p[i] * gs[(70000 * 3 + j) & 7]) ^ bd(gd[i] - gd[(70000 * 3 + i) & 7]));
     var w: f64 = p[i];
     return h * 31 + bd(w * gd[j]) + bd(gd[i] - f32_to(p[j]));
 }
@@ -63,6 +64,7 @@ fn single_o(i, j): i64 {
     var h = bs(os(a) + os(b)) ^ bs(os(a) - os(b)) * 3 ^ bs(os(a) * os(b)) * 5 ^ bs(os(a) / os(b)) * 7;
     var k = bs(os(os(a) - os(b)) * os(os(b) - os(a)));
     h = h * 31 + (k ^ bs(os(os(-4.5) * os(a)) - os(-4.5)) ^ bs(os(b) - os(-4.5)));
+    h = h * 31 + (bs(os(a) * os(s((210000 + j) & 7))) ^ bd(od(d(i)) - od(d((210000 + i) & 7))));
     var w: f64 = os(a); var y: f64 = os(b);
     return h * 31 + bd(od(w) * od(d(j))) + bd(od(d(i)) - od(y));
 }

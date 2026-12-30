@@ -5,7 +5,7 @@
 x86_64 sieve 174974
 x86_64 collatz 231739
 x86_64 fib 80083
-x86_64 matmul 60553
+x86_64 matmul 51193
 x86_64 lexid 157255
 x86_64 hash 87902
 x86_64 fields 78452

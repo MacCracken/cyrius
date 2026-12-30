@@ -178,6 +178,7 @@ fn EPOPC(S): i64 {
     if (_rx_park(S, p) == 1) { return 0; }
     if (_IR_REC0(S, IR_POP_RCX) == 1) { return 0; }
     EB(S, 0x59);
+    _pp_end = GCP(S);
     return 0;
 }
 fn EPOPR(S): i64 {
@@ -706,7 +707,7 @@ fn EIDIV(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0
 fn EMOVDR(S): i64 { if (_IR_REC0(S, IR_MOV_RAX_RDX) == 1) { return 0; } E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
 # The two divisions the parser asks for, rax / rcx and rax % rcx into rax, both signed: EDIVR and EMODR, x86/opnd.cyr.
 # v5.6.14: ELODC emits `mov rax, [rcx]` → record IR_RAX_CLOBBER.
-fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0x018B48); _flags_reflect_rax = 0; return 0; }
+fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0x018B48); return _ml_note(S, GCP(S) - 3); }
 # v6.5.34 — `mov [rcx], rax` reads BOTH rax and rcx, and must say so. This recorded NO IR
 # node while emitting bytes byte-identical to ESTORE64 (which records IR_STORE64), so under
 # CYRIUS_IR=3 every struct field store was invisible to liveness: DCE saw the `mov rcx, rax`
@@ -920,8 +921,8 @@ fn _msx_pipe_fix(S): i64 {
 }
 fn ELOAD8(S): i64 { if (_ea_eload(S, 1) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD8) == 1) { return 0; } EB(S, 0x48); EB(S, 0x0F); EB(S, 0xB6); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
 fn ELOAD16(S): i64 { if (_ea_eload(S, 2) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD16) == 1) { return 0; } EB(S, 0x0F); EB(S, 0xB7); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
-fn ELOAD32(S): i64 { if (_ea_eload(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD32) == 1) { return 0; } EB(S, 0x8B); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
-fn ELOAD64(S): i64 { if (_ea_eload(S, 8) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD64) == 1) { return 0; } E3(S, 0x008B48); _flags_reflect_rax = 0; return 0; }
+fn ELOAD32(S): i64 { if (_ea_eload(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD32) == 1) { return 0; } EB(S, 0x8B); EB(S, 0x00); return _ml_note(S, GCP(S) - 2); }
+fn ELOAD64(S): i64 { if (_ea_eload(S, 8) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD64) == 1) { return 0; } E3(S, 0x008B48); return _ml_note(S, GCP(S) - 3); }
 fn ESTORE8(S): i64 { if (_rx_store(S, 1) == 1) { return 0; } if (_IR_REC0(S, IR_STORE8) == 1) { return 0; } E2(S, 0x0188); return 0; }
 fn ESTORE16(S): i64 { if (_rx_store(S, 2) == 1) { return 0; } if (_IR_REC0(S, IR_STORE16) == 1) { return 0; } EB(S, 0x66); E2(S, 0x0189); return 0; }
 fn ESTORE32(S): i64 { if (_rx_store(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x0189); return 0; }
@@ -1043,6 +1044,13 @@ fn _EVRIP(S, idx): i64 {
     _flags_reflect_rax = 0;
     return 0;
 }
+# The load of `w` bytes (negative: signed) that way.
+fn _ev_rip_ld(S, idx, w): i64 {
+    var st = GCP(S);
+    _ld_op(S, w);
+    _EVRIP(S, idx);
+    return _ml_note(S, st);
+}
 # The store of `w` bytes that way; 0 = not written: 3, 5, 6 and 7 bytes are several stores (`_ESTORE_ODD_RCX`).
 fn _ev_rip_st(S, idx, w): i64 {
     if (w == 1) { EB(S, 0x88); }                                      # mov [g], al
@@ -1065,7 +1073,7 @@ fn EVSTORE(S, idx): i64 {
 # emit var_load: mov rax, [g] + record fixup (a kernel: rcx = &var first)
 fn EVLOAD(S, idx): i64 {
     if (_IR_REC1(S, IR_LOAD_GLOBAL, idx) == 1) { return 0; }
-    if (_ev_rip(S) == 1) { E2(S, 0x8B48); return _EVRIP(S, idx); }
+    if (_ev_rip(S) == 1) { return _ev_rip_ld(S, idx, 8); }
     _EVRCX(S, idx);
     ELODC(S);
     return 0;
@@ -1090,7 +1098,7 @@ fn _EMIT_NLOAD_RCX(S, width): i64 {
 # Width-aware var load: rcx = &var; load_width [rcx] → rax
 fn EVLOAD_W(S, idx, width): i64 {
     if (_IR_REC(S, IR_LOAD_GLOBAL, width, idx, 0) == 1) { return 0; }
-    if (_ev_rip(S) == 1) { _ld_op(S, width); return _EVRIP(S, idx); }   # 6.8.7: the global is the operand
+    if (_ev_rip(S) == 1) { return _ev_rip_ld(S, idx, width); }   # 6.8.7: the global is the operand
     _EVRCX(S, idx);   # global address → RCX
     # v6.3.35: RCX-based narrow loads (ModRM rm=001) — the old ELOAD8/16/32 read
     # from [RAX] (garbage here → SIGSEGV on a typed sub-i64 global). Signed widths

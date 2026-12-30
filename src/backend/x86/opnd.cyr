@@ -154,6 +154,17 @@ fn _rx_chain(S, p, e): i64 {
     if (q != e || live == 0 || ad == 1) { return 0; }
     return 1;
 }
+# 1 when the code at `p`, before the cursor, writes rax before it reads it, by its first instructions: nothing in it
+# needs what rax held.
+fn _rx_fresh(S, p): i64 {
+    while (p < GCP(S)) {
+        var n = _rx_ins(S, p);
+        if (n == 0 || _rx_k == 2) { return 0; }
+        if (_rx_k == 1 || _rx_k == 6) { return 1; }
+        p = p + n;
+    }
+    return 0;
+}
 # Move the chain [p, e) to register `r` where it stands: 0 rax, 1 rcx, 2 rdx, 6 rsi, 7 rdi. An address it loads through
 # goes to the same register, so the chain uses no other: to rax, for form B, and for an argument, whose neighbours are
 # in rcx. `OP rax, imm32` grows by a byte. Its new end; `_rx_l`: where its last instruction starts.
@@ -435,6 +446,7 @@ fn _ir_back(S, st): i64 {
 }
 # The load of `w` bytes (negative: signed) into rax, from register `r` (0 rax, 1 rcx) + the sum `_ea_take` took.
 fn _ea_load(S, w, r): i64 {
+    var st = GCP(S);
     _ld_op(S, w);
     var m = 0;
     if (_ea_d >= 128) { m = 0x80; } elif (_ea_d > 0) { m = 0x40; }
@@ -446,6 +458,13 @@ fn _ea_load(S, w, r): i64 {
     }
     if (m == 0x40) { EB(S, _ea_d); }
     if (m == 0x80) { _kimm32(S, _ea_d); }
+    return _ml_note(S, st);
+}
+# A load of rax from memory, no frame slot, was written at `st`: a float operation may take it for its own (x86/float.cyr
+# `_fm_at`).
+fn _ml_note(S, st): i64 {
+    _ml_st = st;
+    _ml_end = GCP(S);
     _flags_reflect_rax = 0;
     return 0;
 }
@@ -719,19 +738,21 @@ fn _ag_fold(S, n, lo): i64 {
 }
 
 # ================================================================
-# A STORE'S ADDRESS IN r11 (6.8.7)
+# A STORE'S ADDRESS IN r11, ITS FLOAT FROM xmm0 (6.8.7)
 # ================================================================
 # `a[i] OP= v`: the address, a push, the load through it, v, the operation, `pop rcx`, the store. The code between is no
 # chain, for it begins with the address in rax, and it may need rcx or xmm registers. So the address waits in r11: every
 # other emitter leaves r11 alone but a coroutine's slots, a system call and a call, and none of those is let through
 # (`_rx_park`). Then the store goes through r11 itself (`_rx_store`).
-# The record ends at the cursor or counts for nothing, as all do here.
+# All records end at the cursor or count for nothing.
 #
-# EPOPC: `push rax; code; pop rcx` is `mov r11, rax; code; mov rcx, r11`. 1 = done.
+# EPOPC: `push rax; code; pop rcx` is `mov r11, rax; code; mov rcx, r11`. 1 = done. What xmm0 is known to hold it
+# still holds.
 fn _rx_park(S, p): i64 {
     var c = GCP(S);
     if (p < 0 || p == c) { return 0; }
     if (_fx_run(S, p, c) == 0 || _fx_ex == 1) { return 0; }
+    var x = _fx_cp;
     if (_ir_enabled != 0) { _fx_ir_left(S, p, p - 1, 3); }
     _fx_shift(S, p, 2);
     var b = _codebuf_base + p - 1;
@@ -739,23 +760,49 @@ fn _rx_park(S, p): i64 {
     store8(b + 1, 0x89);
     store8(b + 2, 0xC3);                                              # mov r11, rax
     _rx_void(S, p - 1, c + 2);
+    if (x == c) { _fx_cp = c + 2; }
     _IR_REC0(S, IR_RAW_EMIT);
     E3(S, 0xD9894C);                                                  # mov rcx, r11
     _pk_end = GCP(S);
     return 1;
 }
-# A store of `w` bytes from rax to [rcx], where the address has just come from r11: through r11. 1 = done. ⚠ rcx holds
-# nothing after it: a store ends its statement.
+# A store of `w` bytes from rax to [rcx], the address just come there from r11 or from the stack (`_pp_end`) or made
+# before the value: through r11, and from xmm0 when a float operation's `movq rax, xmm0` is the last of the value's
+# code. 1 = done.
+# ⚠ rcx, and rax after a float, hold nothing after it: a store ends its statement.
 fn _rx_store(S, w): i64 {
     var c = GCP(S);
-    if (c != _pk_end) { return 0; }
-    SCP(S, c - 3);
-    if (_ir_enabled != 0) { _ea_rec(S, c - 3); }
-    _rx_void(S, c - 3, c);
-    if (w == 8) { E3(S, 0x038949); return 1; }                        # mov [r11], rax
-    if (w == 2) { EB(S, 0x66); }
-    EB(S, 0x41);
-    if (w == 1) { EB(S, 0x88); } else { EB(S, 0x89); }                # mov [r11], al / ax / eax
-    EB(S, 3);
+    var e = c;                         # where the value's code ends
+    var r = 1;                         # the address: rcx, or 11
+    if (c == _pk_end) { r = 11; e = c - 3; }
+    elif (c == _pp_end) { e = c - 1; }
+    var k = 0;
+    if (w == 8) { k = 1; } elif (w == 4) { k = 2; }
+    var l = 0;
+    if (k > 0) { if (e == _fx_cp) {
+            SCP(S, e);
+            l = _fx_at(S, k);
+            SCP(S, c);
+        } }
+    if (l == 0 && r == 1) { return 0; }
+    var x = 0;
+    var st = e;
+    if (l > 0) {
+        SCP(S, e);
+        x = _fx_made(S, l);
+        st = e - l;
+        if (x > 0) { st = st - 3; }
+    }
+    SCP(S, st);
+    if (_ir_enabled != 0) { _ea_rec(S, st); }
+    _rx_void(S, st, c);
+    if (r == 1 && e != c) { EB(S, 0x59); }                            # pop rcx
+    if (l > 0) { EB(S, 0xF1 + k); } elif (w == 2) { EB(S, 0x66); }
+    if (r == 11) { if (l > 0 || w < 8) { EB(S, 0x41); } }
+    if (l > 0) { E2(S, 0x110F); }                                     # movsd / movss [r], xmm<x>
+    elif (w == 1) { EB(S, 0x88); }
+    elif (w < 8) { EB(S, 0x89); }
+    else { E2(S, 0x8949); }                                           # mov [r11], rax
+    EB(S, (x << 3) | (r & 7));
     return 1;
 }

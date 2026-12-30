@@ -28,6 +28,9 @@
 #                that is a call and stands second leaves the first on the stack, and the pad for it: they are seen.
 #   S <fn>       `p[i] OP= v` leaves the stack alone: v a slot, a sum of products, a quotient; one with a call in v leaves the
 #                address there: it is seen.
+#   L <fn>       a float goes from memory to its operation and back without rax: a product of two elements, a compare, a
+#                square root, an f32, a global; an element that takes a product, and `p[i] += a * b`; a loop whose locals are in
+#                registers. One that is handed back goes to rax: it is seen.
 #   R <fn>       in a loop over locals every one of them is in a register, the operators' operands and the arguments too: no
 #                operator, load or store names the frame but the one that brings the parameter there.
 #   C            the compiler's own code: no push round one load, and at most 1 push in 40 instructions.
@@ -58,6 +61,12 @@
 # mutant: picker_knows_two_registers src/backend/x86/decode.cyr _ra_ref "    if ((m & 0xC7) != 0x85) { return 0; }" => "    if ((m & 0xF7) != 0x85) { return 0; }" -> "R calls"
 # mutant: address_on_the_stack src/backend/x86/opnd.cyr _rx_park "    if (p < 0 || p == c) { return 0; }" => "    return 0;" -> "S isum"
 # mutant: address_copied_back src/backend/x86/opnd.cyr _rx_store "c != _pk_end" => "c != 0 - 1" -> "S isum"
+# mutant: element_through_rax src/backend/x86/float.cyr _fm_at "    if (c != _ml_end) { return 0 - 1; }" => "    return 0 - 1;" -> "L fmul"
+# mutant: result_through_rax src/backend/x86/opnd.cyr _rx_store "if (e == _fx_cp) {" => "if (e == 0 - 1) {" -> "L fset"
+# mutant: left_element_through_rax src/backend/x86/float.cyr _fx_left_m "if (_rx_fresh(S, p) == 0) { return 0; }" => "return 0;" -> "L fmul"
+# mutant: result_forgotten_when_parked src/backend/x86/opnd.cyr _rx_park "    if (x == c) { _fx_cp = c + 2; }\n" => "" -> "L fadd"
+# mutant: local_stored_through_rax src/backend/x86/float.cyr _fr_rw_load "if (sl > 0) {" => "if (sl > 9) {" -> "L floop"
+# mutant: local_loaded_through_rax src/backend/x86/float.cyr _fr_s2 "    if (load8(b) == 0x48) { o = 1; }\n" => "    return 0;\n" -> "L floop"
 # mutant: global_address_first src/backend/x86/emit.cyr _ev_rip "    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }\n" => "" -> "G gread"
 # mutant: far_global_cut src/backend/x86/fixup.cyr _fx_rel32 "{ _fx_too_far(); }" => "{ }" -> "F "
 # mutant: draft_judged src/backend/x86/fixup.cyr FIXUP "    _fx_draft = dce;\n" => "" -> "F "
@@ -150,6 +159,17 @@ fn iadd(p: *i64, i, v): i64 { p[i] += v; return 0; }
 fn isum(p: *i64, i, v): i64 { p[i] -= v * (p[i] - v); return 0; }
 fn iquo(p: *i32, i, v): i64 { p[i] /= 10; return 0; }
 fn icall(p: *i64, i, v): i64 { p[i] += id1(v); return 0; }
+var gf: f64 = 1.5;
+fn fmul(p: *f64, i, q: *f64): i64 { if (p[i] * q[i + 1] - p[2] < q[i]) { return 1; } return 2; }
+fn froot(p: *f64, i, q: *f64): i64 { if (f64_sqrt(p[i]) > gf) { return 1; } return 2; }
+fn fone(p: *f32, i, q: *f32): i64 { if (p[i] / q[i] == p[i + 1]) { return 1; } return 2; }
+fn fset(p: *f64, i, q: *f64): i64 { p[i] = q[i] * q[0]; q[1] = p[i] + p[0]; return 0; }
+fn fadd(p: *f64, i, q: *f64): i64 { p[i] += q[i] * q[0]; p[1] -= q[1]; return 0; }
+fn floop(p: *f64, n, q: *f64): i64 {
+    for i in 0..n { var x: f64 = p[i]; q[i] = x; for j in 0..n { q[j] += x * p[j]; } q[0] = x; }
+    return 0;
+}
+fn fback(p: *f64, i, q: *f64): f64 { return p[i] * q[i]; }
 fn id1(a): i64 { return a; }
 fn id2(a, b): i64 { return a ^ b; }
 fn id3(a, b, c): i64 { return a ^ b ^ c; }
@@ -239,6 +259,13 @@ for f in iadd:0:0 isum:2:0 iquo:0:0 icall:4:2; do
     n=$(wc -l < "$T/b"); s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :); m=$(grep -cE '^(59|4c 89 d9) ' "$T/b" || :)
     if [ "$n" -gt 7 ] && [ "$s" = "$w" ] && [ "$m" = "$c" ]; then ok "S $f"
     else bad "S $f: $s pushes and pops in $n instructions (want $w), the address brought back to rcx $m times (want $c)"; fi
+done
+for f in fmul:0 froot:0 fone:0 fset:0 fadd:0 floop:0 fback:2; do
+    w=${f#*:}; f=${f%%:*}
+    body "$f" > "$T/b"
+    n=$(wc -l < "$T/b"); s=$(grep -cE '^66 (4[0-9a-f] )?0f [67]e ' "$T/b" || :); m=$(grep -cE '^(66|f2|f3) (4[0-9a-f] )?0f (10|11|2e|5[89cef]) [0-7]' "$T/b" || :)
+    if [ "$n" -gt 7 ] && [ "$s" = "$w" ] && [ "$m" -ge 1 ]; then ok "L $f"
+    else bad "L $f: $s moves between rax and a float register in $n instructions (want $w), $m floats straight from or to memory"; fi
 done
 for f in loop calls; do
     body "$f" > "$T/b"
