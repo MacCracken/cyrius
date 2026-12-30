@@ -2,8 +2,8 @@
 
 A static site: open `index.html`, or serve this folder from any web server. It loads nothing from another host.
 
-It is not published, and GitHub Pages is off on purpose (the user, 2026-12-29): the site gets an address of its own when
-the language is made public.
+It is not published, and GitHub Pages is off on purpose: the site gets an address of its own when the language is made
+public.
 
 | File | What it is |
 |------|------------|
