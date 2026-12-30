@@ -659,16 +659,16 @@ var _nopf_vec = 0;
 # x86-only; runs in PARSE_FN_DEF's compaction block after the picker + frame-trim.
 var _RELOADELIM_OK = 1;
 # v6.3.30 O2 category 5 reload-elim tracker (shared home so parse/ctrl.cyr's loop-top
-# clears compile on every fork; only the x86 EFLSTORE/EFLLOAD set/consult it — the
-# aarch64/cx forks leave it at -1, so the clears are no-ops there). EFLSTORE records
+# clears compile on every fork; x86's EFLSTORE/EFLLOAD set and ask it, aarch64's and riscv64's
+# since 6.8.7 (common/operand_words.cyr), cx leaves it at -1). EFLSTORE records
 # its post-emit CP + local idx; a 64-bit EFLLOAD of the SAME idx as the very next emit
 # (GCP still == _efl_store_cp) is a dead reload (rax still holds it) → skipped. Fail-safe
 # via CP-adjacency; loop-tops + EPATCH landings clear it for control-flow entries.
 var _efl_store_cp = 0 - 1;
 var _efl_store_idx = 0 - 1;
 # 6.7.20 compare-and-branch tracker (shared home for the same reason): the CP just past an integer
-# ESETCC's `setCC al; movzx rax, al` (riscv64: its slt, or a sub or slt and what follows) and its op. Only
-# x86's and riscv64's ESETCC set it; their ESETCC_FUSE takes the code back while it is still the last emit,
+# ESETCC's `setCC al; movzx rax, al` (aarch64: its cset; riscv64: its slt, or a sub or slt and what follows)
+# and its op. cx's ESETCC does not set it; ESETCC_FUSE takes the code back while it is still the last emit,
 # so a condition branches on the comparison itself. Every landing clears it (EPATCH, `_cg_landing_reset`),
 # the per-fn compactor too.
 var _setcc_end = 0 - 1;
@@ -678,7 +678,8 @@ var _setcc_op = 0;
 # before it and the `mov rcx, rax` after it into `mov ecx, imm32` (x86/emit.cyr `_kfold_pop`); `_kfold_st`
 # / `_kfold_v`, the CP and value of that `mov ecx`, which the op after it may take as its immediate
 # (`_kfold_op`). Every landing clears both (`_kfold_reset`: EPATCH, `_cg_landing_reset`, an
-# if-expression's join, the per-fn compactor): the fold rewinds code. CHANGELOG [6.7.20]
+# if-expression's join, the per-fn compactor): the fold rewinds code. aarch64 and riscv64 set the last two too, from
+# `_ow_pop` (common/operand_words.cyr). CHANGELOG [6.7.20] [6.8.7]
 var _kmv_st = 0 - 1;
 var _kmv_v = 0;
 var _kfold_st = 0 - 1;
@@ -691,10 +692,12 @@ var _kfold_v = 0;
 var _fx_cp = 0 - 1;
 var _fx_len = 5;
 var _fx_mr = 0;
-var _fx_lbl = 0 - 1;   # aarch64 only: the CP of the last landing (EPATCH); no float operand is moved across one
+# `_fx_lbl`, aarch64 and riscv64: the CP of the last landing (EPATCH, or an emitter's own branch); no operand is moved
+# across one.
+var _fx_lbl = 0 - 1;
 # 6.8.7 a remainder by a power of two (shared home for the same reason): just past it, where it starts, and the power. A
-# test of it against 0 right after may take it back, for the sign of the dividend does not matter there. No backend sets
-# them yet. A landing clears the first with those above. CHANGELOG [6.8.7]
+# test of it against 0 right after may take it back, for the sign of the dividend does not matter there. aarch64 and
+# riscv64: EMODR sets them, `_ow_modz` asks. A landing clears the first with those above. CHANGELOG [6.8.7]
 var _dm_end = 0 - 1;
 var _dm_at = 0;
 var _dm_k = 0;

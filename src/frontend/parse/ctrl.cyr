@@ -33,7 +33,7 @@ fn ECONDOPT(S, op): i64 {
 
 # The branch op for the value in rax (a condition's atom, an `&&` / `||` value link's left operand): a
 # comparison that is still the last emit gives its own op, its setCC / movzx taken back so the jcc
-# reads the cmp's flags (ESETCC_FUSE: x86; 0 on aarch64 and cx); anything else 18 (`!= 0`) after ZF
+# reads the cmp's flags (ESETCC_FUSE; 0 on cx); anything else 18 (`!= 0`) after ZF
 # is set from rax — `test rax, rax`, skipped when the last emit already set ZF from rax (6.7.6: the
 # setter must be the LAST emit, `_flags_cp`, x86/emit.cyr). The links tested with `push; xor; mov
 # rcx, rax; pop; cmp` (10 B) where a condition had used the test since v5.6.8. CHANGELOG [6.7.20]
