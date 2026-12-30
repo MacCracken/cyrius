@@ -231,13 +231,13 @@ fn main() {
     <h2>A program that returns 42 is 4,520 bytes</h2>
     <p class="lead" style="margin-top:14px">There is no runtime to carry along. This is the file each toolchain writes on x86-64 Linux when asked for a small release build.</p>
     <div class="bars">
-      <div class="us" style="--v:.00348"><b>Cyrius</b><span>4,520</span></div>
-      <div style="--v:.00373"><b>Zig<small>ReleaseSmall</small></b><span>4,840 <i>1.1×</i></span></div>
-      <div style="--v:.01103"><b>C, GCC<small>stripped, libc not included</small></b><span>14,320 <i>3×</i></span></div>
-      <div style="--v:.05861"><b>Blood<small>--opt z, libc not included</small></b><span>76,104 <i>17×</i></span></div>
-      <div style="--v:.26037"><b>Rust<small>optimized, stripped</small></b><span>338,120 <i>75×</i></span></div>
-      <div style="--v:.59464"><b>C, GCC, static<small>stripped, libc included</small></b><span>772,200 <i>171×</i></span></div>
-      <div style="--v:1"><b>Go<small>-s -w</small></b><span>1,298,592 <i>287×</i></span></div>
+      <div class="us" style="--v:.00347"><b>Cyrius</b><span>4,520</span></div>
+      <div style="--v:.00372"><b>Zig<small>ReleaseSmall</small></b><span>4,840 <i>1.1×</i></span></div>
+      <div style="--v:.01099"><b>C, GCC<small>stripped, libc not included</small></b><span>14,320 <i>3×</i></span></div>
+      <div style="--v:.05842"><b>Blood<small>--opt z, libc not included</small></b><span>76,104 <i>17×</i></span></div>
+      <div style="--v:.25551"><b>Rust<small>optimized, stripped</small></b><span>332,848 <i>74×</i></span></div>
+      <div style="--v:.59277"><b>C, GCC, static<small>stripped, libc included</small></b><span>772,200 <i>171×</i></span></div>
+      <div style="--v:1"><b>Go<small>-s -w</small></b><span>1,302,688 <i>288×</i></span></div>
     </div>
     <p class="soft">File sizes in bytes, and how many times the Cyrius file each one is. Of the 4,520, only 336 are loaded; most of the rest is padding that keeps code and data on separate pages, so that no page is both writable and executable. Measured with GCC 16.2.1, Blood 0.0.25, Rust 1.97.1, Go 1.27.1 and Zig 0.16.0. <a href="https://github.com/MacCracken/cyrius/blob/main/docs/size-comparisons.md">Commands and every row</a>.</p>
   </div>

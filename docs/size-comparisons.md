@@ -4,17 +4,10 @@
 > languages and platforms. Referenced by external articles and the
 > agnosticos project. Updated as new compiler versions ship.
 >
-> **Last measured**: the Cyrius Linux ELF exit42 rows on 2026-12-19, at Cyrius 6.7.23, RUN (the
-> set-id start's std-fd check added 128 B of code: the `CYRIUS_WX=0` file grew by it, the default
-> file's page padding absorbed it); the PE rows on 2026-12-13, at Cyrius 6.7.20, and again unchanged at 6.7.23 (`build/cycc`
-> of the 6.7.20 tree), RUN — both ELF variants exit 42 natively, the PE build exits 42 under
-> wine, and `cycc_win.exe` under wine emits the cross-build's bytes; 6.7.20's `.data` section
-> header (a sixth section-table entry, 64 B, and its name, 8 B of `.shstrtab` with the pad)
-> added 72 B to both ELF rows. Every other row is the 2026-10-12 sweep at 6.7.9, when **every row was re-measured**:
-> the C / Rust / Go / Zig rows built and run with the toolchains named in each row (all on
-> PATH on this box); the × column is recomputed against 4,520 B. The Blood rows were built and run on
-> 2026-12-28 with Blood 0.0.25's release binary. The self-host figures are
-> 6.8.2's, read on 2026-12-24 from the release tree as the installer stages it.
+> **Last measured**: 2026-12-30, at Cyrius 6.8.7, **every row**: built and RUN, and each exits 42. The toolchains are
+> named in each row. The PE rows ran under wine, the aarch64 and riscv64 programs under qemu, and `cycc_win.exe` under
+> wine writes the cross-build's bytes. The × column is against 4,520 B. The self-host figures are 6.8.7's, read from the
+> release tree as the installer stages it.
 > **Methodology**: `int main() { return 42; }` (or language equivalent — all
 > sources are ≤ 5 lines, listed under *Methodology / reproduction*), no external
 > dependencies, default invocation unless a size-oriented flag is documented.
@@ -24,24 +17,24 @@
 
 | Language | Toolchain | Invocation | Bytes | × Cyrius |
 |----------|-----------|-----------|------:|---------:|
-| **Cyrius** (`CYRIUS_WX=0`) | cycc 6.7.23 | single `RWE` `PT_LOAD`, opt-out | 704 | 0.16× |
-| **Cyrius** (default, W^X) | cycc 6.7.23 | `echo 'syscall(60, 42);' \| cycc` | **4,520** | 1× |
+| **Cyrius** (`CYRIUS_WX=0`) | cycc 6.8.7 | single `RWE` `PT_LOAD`, opt-out | 704 | 0.16× |
+| **Cyrius** (default, W^X) | cycc 6.8.7 | `echo 'syscall(60, 42);' \| cycc` | **4,520** | 1× |
 | Blood | 0.0.25 `--dev`, its own backend (opt-in, development only) | `BLOOD_DEV_BACKEND=x64 BLOOD_DEV_STANDALONE=1 blood build --dev` | 4,520 | 1.0× |
-| Zig | 0.16.0 `-OReleaseSmall` Windows PE | `zig build-exe -target x86_64-windows -OReleaseSmall` | 4,608 | 1.0× |
-| Zig | 0.16.0 `-OReleaseSmall` | `zig build-exe -OReleaseSmall` | 4,840 | 1.1× |
+| Zig | 0.17.1 `-OReleaseSmall` Windows PE | `zig build-exe -target x86_64-windows -OReleaseSmall` | 4,608 | 1.0× |
+| Zig | 0.17.1 `-OReleaseSmall` | `zig build-exe -OReleaseSmall` | 4,840 | 1.1× |
 | C (GCC) | gcc 16.2.1 `-O2 -s` | `gcc -O2 -s` | 14,320 | 3× |
-| C (clang) | clang 23.1.1 `-O2 -s` | `clang -O2 -s` | 14,344 | 3× |
-| C (GCC) | gcc 16.2.1 `-O2` | `gcc -O2` (w/ symbols) | 15,784 | 3× |
+| C (clang) | clang 23.1.7 `-O2 -s` | `clang -O2 -s` | 14,344 | 3× |
+| C (GCC) | gcc 16.2.1 `-O2` | `gcc -O2` (w/ symbols) | 15,776 | 3× |
 | Blood | 0.0.25 `--opt z` | `blood build --opt z` | 76,104 | 17× |
 | Blood | 0.0.25 default (a release build) | `blood build` | 170,312 | 38× |
-| Rust | rustc 1.97.1 `-O` stripped | `rustc -O && strip` | 338,120 | **75×** |
+| Rust | rustc 1.100.1 `-O` stripped | `rustc -O && strip` | 332,848 | **74×** |
 | C (GCC) | gcc 16.2.1 `-O2 -s -static` | full static w/ libc | 772,200 | 171× |
 | Blood | 0.0.25 `--dev` (w/ symbols) | `blood build --dev` | 977,864 | 216× |
-| Go | go 1.27.1 `-s -w` | `go build -ldflags="-s -w"` | 1,298,592 | 287× |
-| Go | go 1.27.1 default | `go build` | 2,085,846 | 461× |
-| Rust | rustc 1.97.1 `-O` (w/ symbols) | `rustc -O` | 4,347,296 | 962× |
-| Rust | rustc 1.97.1 debug | `rustc` (default) | 4,348,088 | 962× |
-| Zig | 0.16.0 debug | `zig build-exe` (default) | 10,196,002 | 2,256× |
+| Go | go 1.27.5 `-s -w` | `go build -ldflags="-s -w"` | 1,302,688 | 288× |
+| Go | go 1.27.5 default | `go build` | 2,090,137 | 462× |
+| Rust | rustc 1.100.1 `-O` (w/ symbols) | `rustc -O` | 4,485,688 | 992× |
+| Rust | rustc 1.100.1 debug | `rustc` (default) | 4,486,336 | 993× |
+| Zig | 0.17.1 debug | `zig build-exe` (default) | 10,463,480 | 2,315× |
 
 ⚠ **The Cyrius baseline is 4,520 B, not 704 B, since v6.3.12**, when userland ELF went
 **W^X** by default: two permission-separated, page-aligned `PT_LOAD` segments
@@ -53,26 +46,24 @@ section header added 72 B to each; 6.7.22's set-id start check, 128 B of code, t
 from 576 to 704 B.)
 
 On **aarch64** the same split aligns the data's file offset to 64 KB (`p_align` 0x10000), so the
-padding is up to 64 KB: `syscall(60, 7);` cross-built for aarch64 is 65,960 B (752 B with
-`CYRIUS_WX=0`, 592 B before 6.7.22; measured at 6.7.23, both run under qemu-aarch64), and an aarch64 binary's size
+padding is up to 64 KB: the same program is 65,960 B (752 B with `CYRIUS_WX=0`), and an aarch64 binary's size
 moves in 64 KB steps. That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels, kept by 6.7.13's D45; compare aarch64
 code size by the code `PT_LOAD`'s `FileSiz`, not the file size (the guide's *Executable size and
-W^X*).
+W^X*). On **riscv64** it is 4,520 B, as on x86_64, and 792 B with `CYRIUS_WX=0`.
 
-The Go toolchain on this box reports itself as `go1.27.1-X:nodwarf5` (a distribution build
+The Go toolchain on this box reports itself as `go1.27.5-X:nodwarf5` (a distribution build
 with a `GOEXPERIMENT` set). A default `go build` embeds the module path, so its bytes move by
-tens to hundreds with the module name (the `-s -w` rows do not move). Zig 0.16.0 produced the
-same sizes as the previous sweep; every other toolchain had moved a version since it.
+tens to hundreds with the module name (the `-s -w` rows do not move).
 
 ## exit42 — Windows x86_64 PE32+
 
 | Language | Toolchain | Invocation | Bytes | × Cyrius |
 |----------|-----------|-----------|------:|---------:|
-| **Cyrius** | cycc 6.7.20 Linux cross-build | `CYRIUS_TARGET_WIN=1 cycc` | **1,536** | 1× |
-| **Cyrius** | cycc_win 6.7.20 (the PE32+ compiler) | `cycc_win.exe < exit42.cyr` | 1,536 | 1× (byte-identical to the cross-build) |
-| Zig | 0.16.0 `-OReleaseSmall` | `zig build-exe -target x86_64-windows -OReleaseSmall` | 4,608 | 3× |
-| Go | go 1.27.1 `-s -w` | `GOOS=windows GOARCH=amd64 go build -ldflags="-s -w"` | 1,482,240 | 965× |
-| Go | go 1.27.1 default | `GOOS=windows GOARCH=amd64 go build` | 2,308,608 | 1,503× |
+| **Cyrius** | cycc 6.8.7 Linux cross-build | `CYRIUS_TARGET_WIN=1 cycc` | **1,536** | 1× |
+| **Cyrius** | cycc_win 6.8.7 (the PE32+ compiler) | `cycc_win.exe < exit42.cyr` | 1,536 | 1× (byte-identical to the cross-build) |
+| Zig | 0.17.1 `-OReleaseSmall` | `zig build-exe -target x86_64-windows -OReleaseSmall` | 4,608 | 3× |
+| Go | go 1.27.5 `-s -w` | `GOOS=windows GOARCH=amd64 go build -ldflags="-s -w"` | 1,485,312 | 967× |
+| Go | go 1.27.5 default | `GOOS=windows GOARCH=amd64 go build` | 2,309,632 | 1,504× |
 
 The `cycc_win` row was run under wine on this box; the PE compiler's self-host itself is
 verified on real Windows 11 (`cass`) by every release gate.
@@ -97,7 +88,7 @@ verified on real Windows 11 (`cass`) by every release gate.
   the Linux cross-build.
 - **Rust + stripping**: stripping Rust removes ~4 MB of debug / symbol
   data but the baseline panic-handler, allocator, and runtime stay in
-  — that's the 338 KB floor. `#![no_std]` + `#![no_main]` + a custom
+  — that's the 333 KB floor. `#![no_std]` + `#![no_main]` + a custom
   `panic_handler` can go lower (~8 KB range) but isn't idiomatic Rust.
 - **Zig `-OReleaseSmall`** is the closest competitor, and since v6.3.12 it is
   effectively level with Cyrius on Linux ELF (~1.1×) — both are dominated by
@@ -129,9 +120,9 @@ TLS / env / file-I-O / directory enumeration / the full packed-SIMD
 emitter set — x86 SSE+AVX2, aarch64 NEON, Win64 PE value-form, and
 per-lane loops on riscv64 and cx bytecode / TS/TSX → JS emit (`cycc --emit-js`) / traits,
 checked `dyn` trait objects, tuples, `const fn` and the bounds-checked
-mode, enums that carry their data inline — in two thirds of
+mode, enums that carry their data inline — in three fifths of
 the bytes of an unstripped Rust exit42
-(4,347,296 B).
+(4,485,688 B).
 
 - Cyrius cycc (Linux ELF): **2,705,496 B** (6.8.7; `.text` 2,565,952 B)
 - cycc_aarch64 (Linux aarch64 cross): **2,573,840 B** (6.8.7)
@@ -154,7 +145,7 @@ Whole-history growth to 6.8.7 (2026-04-25 → 2026-12-30):
 531,888 → 2,705,496 B, +2,173,608 B / +409%. Across the v6.4.x SIMD
 arc, the v6.5.x visibility + perf work, the v6.7.x language features
 (traits, `dyn`, tuples, `const fn`, the bounds-checked mode), 6.8.x's
-riscv64 and everything between, that is ~8.0× a stripped Rust exit42 (338,120 B) —
+riscv64 and everything between, that is ~8.1× a stripped Rust exit42 (332,848 B) —
 for a compiler, linker driver, six backends and a TypeScript frontend.
 The per-release sizes are in each `CHANGELOG.md` entry.
 
@@ -164,7 +155,7 @@ The numbers above measure **runtime overhead per binary**, not
 "hello-world program written in X" as a proxy for language power. A C
 hello-world is not 14 KB of application code — it's 4 KB of
 statically-embedded libc startup plus program body. A Rust exit42 is
-not 338 KB of business logic — it's 338 KB of "Rust is running in
+not 333 KB of business logic — it's 333 KB of "Rust is running in
 this process" infrastructure.
 
 Cyrius prints the smaller number because its runtime is zero. The
@@ -172,7 +163,7 @@ compiler emits a syscall and an exit, the kernel obliges. At the very
 bottom of the range this stops being the interesting axis: since
 v6.3.12 the default Cyrius ELF and a `-OReleaseSmall` Zig binary are
 within 400 B of each other, and both are mostly page-alignment
-padding. The 75×–962× rows are where runtime overhead actually shows.
+padding. The 74×–993× rows are where runtime overhead actually shows.
 
 ## Methodology / reproduction
 
@@ -275,7 +266,9 @@ gcc -O2 -s /tmp/exit42.c -o /tmp/exit42_c && wc -c < /tmp/exit42_c        # 1432
 - **6.8.7** (2026-12-30): the self-host figures measured again from the release tree as the installer stages it: compiler 2,705,496 B
   (`.text` 2,565,952), cross-compilers 2,573,840 (aarch64) / 2,534,632 (riscv64) / 3,335,168 (win, PE32+) / 2,272,144 (cx) / 2,954,632
   (native aarch64); core toolchain 17,820,952 B, installed `bin/` 20,817,541 B; self-compile 294 ms on a quiet box. The compiler is 13 %
-  smaller than 6.8.6's, for an operator, an argument and a global each take fewer bytes. The Cyrius exit42 size is unchanged (4,520 / 704 / 1,536 B).
+  smaller than 6.8.6's, for an operator, an argument and a global each take fewer bytes. **Every exit42 row was built and run again.** The Cyrius ones are unchanged
+  (4,520 / 704 / 1,536 B, aarch64 65,960 / 752 B); riscv64, new here, is 4,520 / 792 B. Rust, Go, Zig and clang had each moved a version: Rust
+  stripped is 5,272 B smaller, the unstripped Rust and the Zig debug builds about 3 % larger, the others within 0.4 %.
 - **6.8.6** (2026-12-29): the self-host figures measured again from the release tree as the installer stages it: compiler 3,102,672 B
   (`.text` 2,963,392), cross-compilers 2,954,632 (aarch64) / 2,907,232 (riscv64) / 3,734,016 (win, PE32+) / 2,603,848 (cx) / 3,740,928
   (native aarch64); core toolchain 20,652,032 B, installed `bin/` 23,968,109 B; self-compile 349 ms on a quiet box. The Cyrius exit42 size is
