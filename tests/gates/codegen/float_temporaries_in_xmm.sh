@@ -15,7 +15,8 @@
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads them: FAIL by name without one).
 #   (1) the instruction count of whole fns, f64 and f32: `a * b + c`, a sum of three products, a nest five deep, a
 #       comparison, a pair loop's body. The counts are exact ceilings — a ratchet: lower one when the code shrinks.
-#       No fn among them pushes a float operand: the pair loop's eight pushes and pops are its element addresses'.
+#       No fn among them pushes a float operand, and since 6.8.7 (x86/opnd.cyr) nothing else either: the pair loop had
+#       eight pushes and pops for the addresses of its elements.
 #   (2) CYRIUS_IR=1 is analysis only: on every crossos file named for a float it builds the default build's
 #       bytes (jmp_to_next.sh and const_rhs_fold.sh check that on the compiler's own source, which has no float).
 #   (3) float_expression_shapes passes whole in the default build, under CYRIUS_DCE=1 and under CYRIUS_IR=3, whose
@@ -31,11 +32,11 @@
 #       backends.
 #   (8) 6.8.0 — the float register class (x86: float locals in xmm6-xmm15; parse/fn/body_pass.cyr
 #       `_fr_pick`, backend/x86/float.cyr EFREG_*). (8a) the issue's f64-locals pair kernel: its inner loop, which a
-#       pair executes whole, is at most 78 instructions (106 through 6.7.24; the issue's acceptance is 100), and holds
+#       pair executes whole, is at most 65 instructions (106 through 6.7.24, 78 through 6.8.6; the issue's acceptance is 100), and holds
 #       its floats in xmm6-xmm15. (8b) tests/tcyr/crossos/float_locals_in_registers.tcyr, whose values row (3) runs:
 #       the fns the class must engage on name xmm6-xmm15, a fn with a defer or a closure names none, and two f64
 #       parameters homed before the 7th and 8th vector arguments' xmm6 / xmm7 are never moved there. (8c) its loop
-#       of twelve float locals and an accumulator is at most 128 instructions (6.7.24: 158; spilling the interval that
+#       of twelve float locals and an accumulator is at most 124 instructions (6.7.24: 158; spilling the interval that
 #       ends last rather than the one used least: 130).
 #   (9) CYRIUS_IR=2's node dump: each slot reference the class rewrote is a raw emit (`ir_retag_raw`), so no IR pass
 #       reads it as a slot access; the fn still exits 48.
@@ -59,7 +60,7 @@
 #  (13) 6.8.0 (the perf issue's B8) — 16-byte vectors in the class (x86: parse/fn/body_pass.cyr `_fr_vec_ok`, x86/float.cyr
 #       `_fr_vrw`): a slot pair whose every reference is one whole 16-byte move at its base is held in one of
 #       xmm6-xmm15. (13a) the f32v4 column product (float_locals_in_registers.tcyr `vprod_r`: four splats, four
-#       multiplies, three adds a column) is at most 91 instructions a column (104 through the lane's B6 / B9 tree), names
+#       multiplies, three adds a column) is at most 84 instructions a column (91 through 6.8.6; 104 through the lane's B6 / B9 tree), names
 #       the class's registers, and an operation reads one in place (V1). (13b) each `_r` fn of its `vec_row` names them
 #       and moves fewer vectors through the frame than its twin `_m` (the same code, its vectors' addresses taken).
 #       (13c) a vector no move reads is stored nowhere (`vunread`); a word-by-word copy (`vcopy`) names none of them,
@@ -80,7 +81,9 @@
 # (8b); a slot with a reference the class cannot rewrite taken (3); the evicted interval the one ending last (8c); a
 # move into a float operation taken as leaving rax dead without its record (3); a store's shortcut taken while rax is
 # read after it (3); the emitters' records not moved with their code (8a); the IR nodes left as slot accesses (9);
-# the loop extension dropped (3); a NOP run inside a jump the compactor cannot repair recorded (10). Win64: the class
+# the loop extension dropped (3). (A NOP run inside a jump the compactor cannot repair, recorded, was one until 6.8.7:
+# only a batch kernel's reads stood in such a jump, and those are not rewritten any more: `_ra_ref`, x86/decode.cyr.
+# `_fr_in_uj` stays for an emitter to come.) Win64: the class
 # off on PE (11a); its exit blocks laid down in a fn holding a closure (11a); the saves missing, the frame not grown
 # for them, the tail jump's restore missing, the class on in a fn with an exit that laid down no block (11b).
 # A replayed `: f64` result: boxed and brought back anyway (12); the box left out after any value, not only after the
@@ -92,21 +95,20 @@
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
 # mutant: fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "S64(fa, q);" -> "(3)"
-# mutant: rax_read_unrecorded src/backend/x86/float.cyr _fx_opnds "    _IR_REC0(S, IR_RAW_EMIT);\n    if (r != 0) { _fx_movaps(S, 1, _fx_s); }" => "    if (r != 0) { _fx_movaps(S, 1, _fx_s); }" -> "(3)"
+# mutant: rax_read_unrecorded src/backend/x86/float.cyr _fx_opnds "        _IR_REC0(S, IR_RAW_EMIT);\n        if (r != 0) { _fx_movaps(S, 1, _fx_s); }" => "        if (r != 0) { _fx_movaps(S, 1, _fx_s); }" -> "(3)"
 # mutant: operand_load_unrecorded src/backend/x86/float.cyr _fx_opnds "        _IR_REC0(S, IR_RAW_EMIT);\n        if (r == 0)" => "        if (r == 0)" -> "(3)"
-# mutant: push_node_kept src/backend/x86/float.cyr _fx_left "    if (_ir_enabled != 0) { _fx_ir_left(S, p, a, n); }\n" => "" -> "(3)"
 # mutant: movd_taken_for_f64 src/backend/x86/float.cyr _fx_at "if (k == 1 || load32(p)" => "if (load32(p)" -> "(3)"
-# mutant: scan_refuses src/backend/x86/float.cyr _fx_scan "if (hi - p > 1024)" => "if (hi > p)" -> "(1)"
+# mutant: scan_refuses src/backend/x86/float.cyr _fx_run "if (hi - p > 1024)" => "if (hi > p)" -> "(1)"
 # mutant: result_through_rax src/backend/x86/float.cyr _fx_at "if (c != _fx_cp) { return 0; }" => "return 0;" -> "(1)"
 # mutant: ir_mode_differs src/backend/x86/float.cyr _fx_at "if (c != _fx_cp) { return 0; }" => "if (c != _fx_cp || _ir_enabled != 0) { return 0; }" -> "(2)"
 # mutant: a64_landing_keeps_d0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; _fx_box" => " _fx_box" -> "(5)"
 # mutant: a64_load_before_a_label src/backend/aarch64/emit.cyr _fx_ld "c == _fx_lbl || c < 4" => "c < 4" -> "(5)"
 # mutant: a64_operands_swapped src/backend/aarch64/emit.cyr _fx_binop "(_fx_s << 16) | (_fx_d << 5)" => "(_fx_d << 16) | (_fx_s << 5)" -> "(5)"
 # mutant: a64_nested_register_reused src/backend/aarch64/emit.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(5)"
-# mutant: a64_fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "S64(fa, q);" -> "(5)"
+# mutant: a64_fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "if (_BACKEND_X86_CODE == 1) { S64(fa, q + d); }" -> "(5)"
 # mutant: a64_scan_refuses src/backend/aarch64/emit.cyr _fx_scan "if (hi <= p || hi - p > 1024)" => "if (hi > 0)" -> "(4)"
 # mutant: a64_stamps_kept src/backend/aarch64/emit.cyr _fx_opnds "    _cg_stamps_void((tk >> 4) - 12, c);\n" => "" -> "(6)"
-# mutant: stamps_kept src/backend/x86/float.cyr _fx_opnds "    _cg_stamps_void((tk >> 6) - 9, GCP(S));\n" => "" -> "(3)"
+# mutant: stamps_kept src/backend/x86/float.cyr _fx_opnds "    _cg_stamps_void((tk >> 10) - 9, GCP(S));\n" => "" -> "(3)"
 # mutant: dropped_literal_keeps_targets src/frontend/parse/decl/gvar_init.cyr _gvs_undo "    S64(S + 0x19E000, load64(m + 232));\n" => "" -> "(7) cc:"
 # mutant: a64_dropped_literal_keeps_label src/frontend/parse/decl/gvar_init.cyr _gvs_undo "    _fx_lbl = load64(m + 224);\n" => "" -> "(7) cca:"
 # mutant: freg_class_off src/backend/x86/float.cyr EFREG_NREG "    return 10;" => "    return 0;" -> "(8a)"
@@ -120,7 +122,6 @@
 # mutant: freg_records_not_moved src/backend/common/runtime.cyr _fx_shift "    _fx_shift_frk(p, d);" => "" -> "(8a)"
 # mutant: freg_ir_not_retagged src/common/ir.cyr ir_retag_raw "    if (_ir_enabled == 0) { return 0; }" => "    return 0;" -> "(9)"
 # mutant: freg_no_loop_extension src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_frs_bn > 0) { e = _ra_loop_extend" => "if (_frs_bn < 0) { e = _ra_loop_extend" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
-# mutant: freg_run_in_raw_jump src/backend/x86/float.cyr _fr_fill "    if (_fr_in_uj(a, e) == 1) { return 0; }\n" => "" -> "(10) macho f32_into_f64_widens.tcyr"
 # mutant: freg_pe_class_off src/backend/x86/float.cyr EFREG_NREG "if (_TARGET_PE != 0) { if (_frx_ready(S) == 0) { return 0; } }" => "if (_TARGET_PE != 0) { return 0; }" -> "(11a) PE ten"
 # mutant: freg_pe_blocks_after_closure src/backend/x86/float.cyr _frx_emit "    if (_cur_fn_has_closure != 0) { return 0; }\n" => "" -> "(11a) PE with_closure"
 # mutant: freg_pe_saves_missing src/backend/x86/float.cyr EFREG_SAVES "    if (_frx_ready(S) == 0) { k = 0; }" => "    k = 0;" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
@@ -206,7 +207,7 @@ dot3s 20 0
 nest 21 0
 less 16 0
 lesss 16 0
-pair 102 8
+pair 75 0
 WANT
 else
     bad "(1) the shapes do not compile: $(grep -m1 '^error' "$T/shape.err")"
@@ -389,8 +390,8 @@ if CYRIUS_SYMS="$T/ksyms" "$T/cc" < "$T/kern.cyr" > "$T/kern" 2> "$T/kern.err" &
     dis "$T/kern" > "$T/kern.dis"
     n=$(inner "$T/kern.dis" "$T/ksyms" kern)
     x=$(fcount "$T/kern.dis" "$T/ksyms" kern "$X6")
-    if [ "$n" -gt 0 ] && [ "$n" -le 78 ] && [ "$x" -gt 0 ]; then ok "(8a) the f64-locals pair kernel: $n instructions a pair, $x naming xmm6-xmm15"
-    else bad "(8a) the f64-locals pair kernel: $n instructions a pair (want 1..78), $x naming xmm6-xmm15 (want > 0)"; fi
+    if [ "$n" -gt 0 ] && [ "$n" -le 58 ] && [ "$x" -gt 0 ]; then ok "(8a) the f64-locals pair kernel: $n instructions a pair, $x naming xmm6-xmm15"
+    else bad "(8a) the f64-locals pair kernel: $n instructions a pair (want 1..65), $x naming xmm6-xmm15 (want > 0)"; fi
 else
     bad "(8a) the pair kernel does not compile: $(grep -m1 '^error' "$T/kern.err")"
 fi
@@ -414,8 +415,8 @@ if CYRIUS_SYMS="$T/fsyms" "$T/cc" < "$flr" > "$T/flr" 2> "$T/flr.err" && [ -s "$
     # (8c) more float locals than registers: the use-count spill keeps the accumulator in its register (6.7.24: 158;
     # spilling the interval that ends last: 130)
     x=$(fcount "$T/flr.dis" "$T/fsyms" many '.')
-    if [ "$x" -gt 0 ] && [ "$x" -le 128 ]; then ok "(8c) many: $x instructions (6.7.24: 158)"
-    else bad "(8c) many: $x instructions (want 1..128)"; fi
+    if [ "$x" -gt 0 ] && [ "$x" -le 124 ]; then ok "(8c) many: $x instructions (6.7.24: 158)"
+    else bad "(8c) many: $x instructions (want 1..124)"; fi
 else
     bad "(8b) $flr does not compile: $(grep -m1 '^error' "$T/flr.err")"
 fi
@@ -574,8 +575,8 @@ if CYRIUS_SYMS="$T/vsyms" "$T/cc" < "$flr" > "$T/vec" 2> "$T/vec.err" && [ -s "$
     n=$(inner "$T/vec.dis" "$T/vsyms" vprod_r)
     x=$(fcount "$T/vec.dis" "$T/vsyms" vprod_r "$X6")
     v1=$(fcount "$T/vec.dis" "$T/vsyms" vprod_r '(mul|add)ps[ \t]+xmm[0-5], *xmm([6-9]|1[0-5])$')
-    if [ "$n" -gt 0 ] && [ "$n" -le 91 ] && [ "$x" -ge 8 ] && [ "$v1" -ge 4 ]; then ok "(13a) vprod_r: $n instructions a column, $x naming xmm6-xmm15, $v1 operations reading one in place"
-    else bad "(13a) vprod_r: $n instructions a column (want 1..91), $x naming xmm6-xmm15 (want >= 8), $v1 operations reading one in place (want >= 4)"; fi
+    if [ "$n" -gt 0 ] && [ "$n" -le 80 ] && [ "$x" -ge 8 ] && [ "$v1" -ge 4 ]; then ok "(13a) vprod_r: $n instructions a column, $x naming xmm6-xmm15, $v1 operations reading one in place"
+    else bad "(13a) vprod_r: $n instructions a column (want 1..80), $x naming xmm6-xmm15 (want >= 8), $v1 operations reading one in place (want >= 4)"; fi
     # (13b) each shape against its twin
     for f in vprod vacc vpar vcall vbr vint vnan vmany vwide vmix; do
         x=$(fcount "$T/vec.dis" "$T/vsyms" "${f}_r" "$X6")

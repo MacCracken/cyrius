@@ -1,0 +1,42 @@
+# operands.txt: 6.8.7: x86_64's emitters write an operator's operands shorter (src/backend/x86/opnd.cyr) and every value is what
+# it was. Format and runner: lib_sample.txt, programs/dev/mutate.cyr. The shapes themselves are held by
+# tests/gates/codegen/operands_without_the_stack.sh, which has mutants of its own.
+short_form_loses_its_digit src/backend/x86/opnd.cyr _rx_ren "store8(b + 2, 0xC0 | (load8(b + 1) & 0x38) | r);" => "store8(b + 2, 0xC0 | r);" -> crossos/operand_shapes.tcyr "the right side of an operator"
+address_left_in_rcx src/backend/x86/opnd.cyr _rx_ren " + _rx_b + (_rx_a - _rx_b) * r" => " + _rx_a * r" -> crossos/operand_shapes.tcyr "what is stored"
+narrow_load_read_whole src/backend/x86/opnd.cyr _rx_op "load8(b + 1) != 0x8B ||" => "(load8(b + 1) != 0x8B && load8(b + 1) != 0x63) ||" -> crossos/operand_shapes.tcyr "the right side of an operator"
+picker_takes_imul_for_a_move src/backend/x86/decode.cyr _ra_ref "        return 4;" => "        return 3;" -> tests/gates/codegen/operands_without_the_stack.sh "R loop"
+operand_unseen_by_the_ir src/backend/x86/opnd.cyr _rx_ir "_ir_pack_op(IR_RAW_EMIT, 0)" => "_ir_pack_op(IR_NOP, 0)" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+# ... and a load's address is the sum before it
+sum_kept_across_a_landing src/common/util.cyr _opnd_reset " _ea_end = 0 - 1;" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+shift_kept_across_a_landing src/common/util.cyr _opnd_reset " _sh_end = 0 - 1;" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+far_sum_wraps src/backend/x86/opnd.cyr _ea_imm "    if (k >= 0x80000000) { return 0; }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+far_offset_in_a_byte src/backend/x86/opnd.cyr _ea_load "if (_ea_d >= 128) {" => "if (_ea_d >= 256) {" -> crossos/operand_shapes.tcyr "fields 128 bytes into a struct"
+sum_forgets_its_first_part src/backend/x86/opnd.cyr _ea_imm "{ k = k + _ea_d; }" => "{ }" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+load_unseen_by_the_ir src/backend/x86/opnd.cyr _ea_rec "    _IR_REC0(S, IR_RAW_EMIT);\n    IR_SNODE_CP(S, IR_NCNT(S) - 1, st);\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+landing_goes_with_the_code src/backend/x86/opnd.cyr _ir_back " || IR_NODE_OP(S, i) == IR_NOP" => "" -> tests/gates/codegen/operands_without_the_stack.sh "E "
+# ... and a division by 2^k is a shift, a remainder that is compared with 0 a test
+earlier_remainder_tested src/backend/x86/emit.cyr ESETCC_FUSE "_dm_test(S, GCP(S))" => "_dm_test(S, _dm_end)" -> crossos/operand_shapes.tcyr "a value tested after an earlier %"
+remainder_kept_across_a_landing src/common/util.cyr _opnd_reset " _dm_end = 0 - 1;" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+negative_rounds_down src/backend/x86/opnd.cyr _dv_bias "    E3(S, 0xD00148);" => "" -> crossos/divide_by_constant.tcyr "by 8"
+remainder_keeps_the_bias src/backend/x86/opnd.cyr EMODR "    E3(S, 0xD02948);" => "" -> crossos/divide_by_constant.tcyr "by 8"
+sign_test_of_a_remainder src/backend/x86/opnd.cyr _dm_cmp0 "    if (op != 17 && op != 18) { return 0; }\n" => "" -> crossos/divide_by_constant.tcyr "by 8"
+# ... and the address of `a[i] OP= v` waits in a register
+address_in_a_used_register src/backend/x86/opnd.cyr _rx_park " || _fx_ex == 1" => "" -> crossos/memory_operand_shapes.tcyr "a[i] OP= v"
+address_unseen_by_the_ir src/backend/x86/opnd.cyr _rx_park "    if (_ir_enabled != 0) { _fx_ir_left(S, p, p - 1, 3); }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+# ... and a float comes from memory and goes there without rax
+single_stored_as_double src/backend/x86/opnd.cyr _rx_store "    if (l > 0) { EB(S, 0xF1 + k); }" => "    if (l > 0) { EB(S, 0xF2); }" -> crossos/memory_operand_shapes.tcyr "a float stored"
+single_loaded_as_double src/backend/x86/float.cyr _fm_op "    var pf = 0xF1 + k; " => "    var pf = 0xF2; " -> crossos/memory_operand_shapes.tcyr "an f32 operation with an element"
+float_push_kept_in_the_ir src/backend/x86/float.cyr _fx_left "    if (_ir_enabled != 0) { _fx_ir_left(S, p, a, n); }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+element_kept_from_its_reader src/backend/x86/float.cyr _fr_s2 "    if (_fx_wrax(p + 7) == 0) { return 0; }\n" => "" -> crossos/memory_operand_shapes.tcyr "elements in loops"
+element_on_the_left_unseen_by_the_ir src/backend/x86/float.cyr _fx_left_m "    if (_ir_enabled != 0) {" => "    if (_ir_enabled > 8) {" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+# ... and a division by another constant is a product
+wide_factor_too_small src/backend/x86/opnd.cyr _dv_magic "    _dv_m = q * 2 + 1;" => "    _dv_m = q * 2;" -> crossos/divide_by_constant.tcyr "by 60"
+one_factor_for_all src/backend/x86/opnd.cyr _dv_magic "if (d - r <= (1 << L)) { return 1; }" => "if (d - r <= (2 << L)) { return 1; }" -> crossos/divide_by_constant.tcyr "by 60"
+product_forgets_the_sign src/backend/x86/opnd.cyr _dv_rec "        E3(S, 0xE9C148); " => "        E3(S, 0xE1C148); " -> crossos/divide_by_constant.tcyr "by 3"
+remainder_added_twice src/backend/x86/opnd.cyr _dv_rec "    _kimm32(S, 0 - d);" => "    _kimm32(S, d);" -> crossos/divide_by_constant.tcyr "by 3"
+# ... and a call's last arguments are made in their registers (tests/tcyr/crossos/argument_shapes.tcyr)
+argument_in_the_next_register src/backend/x86/opnd.cyr _ag_reg "    return i + 4;" => "    return 13 - i;" -> crossos/argument_shapes.tcyr "values in every place of a call"
+last_two_overwrite_rcx src/backend/x86/opnd.cyr _ag_put "        r = 0;\n" => "        r = 1;\n" -> crossos/argument_shapes.tcyr "values in every place of a call"
+arguments_unseen_by_the_ir src/backend/x86/opnd.cyr _ag_fold "    if (_ir_enabled != 0) { _ea_rec(S, st); }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+naked_callee_unsaid src/frontend/parse/fn/sig.cyr _call_lo "    if (fi >= 0) { if ((GFLG(S, fi) & 8388608) != 0) { return 0 - 1; } }\n" => "" -> crossos/argument_shapes.tcyr "the last argument in rax for a #naked fn"
+naked_instance_unsaid src/frontend/parse/fn/call.cyr _gen_inst_record "    SFLG(S, spec, GFLG(S, spec) | (GFLG(S, base_fi) & 8388608));" => "" -> crossos/argument_shapes.tcyr "the last argument in rax for a #naked fn"

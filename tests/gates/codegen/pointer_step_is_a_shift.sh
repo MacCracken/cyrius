@@ -36,7 +36,7 @@ unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS 2>/dev/null || :
 muls() {
     "$T/$1" < "$2" > "$T/m" 2> "$T/m.err" && [ -s "$T/m" ] || { echo x; return 0; }
     case $(drv "$1" backend) in
-        x86) od -An -v -tx1 "$T/m" | tr '\n' ' ' | tr -s ' ' | { grep -oE ' 48 (f7 e9|6b c0|69 c0|0f af)' || :; } | wc -l ;;
+        x86) od -An -v -tx1 "$T/m" | tr '\n' ' ' | tr -s ' ' | { grep -oE ' 48 (f7 e9|6b c[09]|69 c[09]|0f af)' || :; } | wc -l ;;
         aarch64) od -An -v -tx4 "$T/m" | tr -s ' ' '\n' | grep -cE '^9b[01][0-9a-f]7c[0-3][0-9a-f]$' || : ;;
         riscv64) od -An -v -tx4 "$T/m" | tr -s ' ' '\n' | grep -cx '02b50533' || : ;;
         cx) od -An -v -tx4 "$T/m" | tr -s ' ' '\n' | grep -cx '01000012' || : ;;

@@ -155,9 +155,16 @@ fae "$T/shapes.again" "$F/shapes.cyr" || true
 check "same: the agnos cycc, run from a FAE file, writes the FAE file that this one writes" same "$(cmp -s "$T/f/out" "$T/shapes.again" && echo same || echo "differ ($(wc -c < "$T/f/out") bytes)")"
 
 # ── crossed ──
-# 11,000 dead fns of over 200 bytes: 2 MB of code, the data at 0x800000. With DCE a few KB are left.
-awk 'BEGIN { for (i = 0; i < 11000; i++) printf "fn d%d(a, b, c): i64 { var x = a * %d + b; var y = x * c + a; var z = y - x * 3; if (z > a) { return x + y * z - b; } return y * 7 + z * c - a * b; }\n", i, i + 3;
+# Dead fns, 11,000 or as many more as it takes for 2 MB of code, which puts the data at 0x800000. With DCE a few KB are left.
+n=8000; at=0
+while [ "$at" != 8388608 ] && [ "$n" -lt 60000 ]; do
+n=$((n + 3000))
+awk -v n="$n" 'BEGIN { for (i = 0; i < n; i++) printf "fn d%d(a, b, c): i64 { var x = a * %d + b; var y = x * c + a; var z = y - x * 3; if (z > a) { return x + y * z - b; } return y * 7 + z * c - a * b; }\n", i, i + 3;
     print "var g = 5;"; print "fn main(): i64 { g = g + 37; return g; }" }' > "$T/big.cyr"
+fae "$T/big.fae" "$T/big.cyr" || true
+at=$(ref load "$T/big.fae" | awk '{ print $7 }')
+done
+check "crossed: $n dead fns are 2 MB of code" 8388608 "$at"
 fae "$T/big.fae" "$T/big.cyr" CYRIUS_DCE=1 || true
 check "crossed: the data stays at the address in the code" 8388608 "$(ref load "$T/big.fae" | awk '{ print $7 }')"
 ref elf "$T/big.fae" "$T/big.elf" > /dev/null

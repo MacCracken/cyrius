@@ -316,6 +316,8 @@ XC
     printf 'fn h(x): i64 {\n    var cl = |y| y + 1;\n    var r = x + 2;\n    var s = r * 3;\n    return s;\n}\nsyscall(60, h(2) - 12);\n' > "$T/rp.cyr"
     # A dead store of its own: the DSE row leaned on one that lib/io.cyr happened to have (6.8.1).
     printf 'fn h(x): i64 {\n    var a = x + 1;\n    a = x + 2;\n    return a;\n}\nsyscall(60, h(2) - 4);\n' > "$T/ds.cyr"
+    # And a fold of its own: the FOLD row leaned on one between the arguments of h.cyr's calls (6.8.7).
+    printf 'fn h(x): i64 {\n    var a = 70000 * 3;\n    return a + x;\n}\nsyscall(60, h(2) - 210002);\n' > "$T/fo.cyr"
     W0=CYRIUS_TARGET_WIN=0
     W1=CYRIUS_TARGET_WIN=1
     RN=0
@@ -353,7 +355,7 @@ reloadelim-PE|rp|CYRIUS_RELOADELIM=0|$W1||$W1
 picker-cap-PE|h|CYRIUS_REGALLOC_PICKER_CAP=0|$W1||$W1
 auto-cap-PE|h|CYRIUS_REGALLOC_AUTO_CAP=0|$W1||$W1
 ir3-PE|h|CYRIUS_IR=3|$W1||$W1
-ir3-fold-off-PE|h|CYRIUS_IR=3 CYRIUS_FOLD_OFF=1|$W1||$W1 CYRIUS_IR=3
+ir3-fold-off-PE|fo|CYRIUS_IR=3 CYRIUS_FOLD_OFF=1|$W1||$W1 CYRIUS_IR=3
 ir3-lase-off-PE|h|CYRIUS_IR=3 CYRIUS_LASE_OFF=1|$W1||$W1 CYRIUS_IR=3
 ir3-dce-cap-PE|h|CYRIUS_IR=3 CYRIUS_DCE_CAP=0|$W1||$W1 CYRIUS_IR=3
 ir3-dse-cap-PE|ds|CYRIUS_IR=3 CYRIUS_DSE_CAP=0|$W1||$W1 CYRIUS_IR=3

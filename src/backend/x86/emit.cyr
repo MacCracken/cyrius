@@ -162,11 +162,30 @@ fn E3(S, v): i64 {   # 6.7.20: as E2 (above)
 # so the model is the same whether or not IR recording is on, and before the v5.6.9
 # push+pop rewind, which removes BOTH halves and so is depth-neutral either way.
 # CHANGELOG [6.6.5]
-fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; if (_IR_REC0(S, IR_PUSH) == 1) { return 0; } EB(S, 0x50); _last_push_cp = GCP(S); _push_jtc = L64(S + 0x19E000); return 0; }
-fn EPOPC(S): i64 { _xdepth = _xdepth - 1; if (_IR_REC0(S, IR_POP_RCX) == 1) { return 0; } EB(S, 0x59); return 0; }
+fn EPUSHR(S): i64 {
+    _xdepth = _xdepth + 1;
+    if (_IR_REC0(S, IR_PUSH) == 1) { return 0; }
+    EB(S, 0x50);
+    _last_push_cp = GCP(S);
+    _push_jtc = L64(S + 0x19E000);
+    _rx_note(S);
+    return 0;
+}
+fn EPOPC(S): i64 {
+    _xdepth = _xdepth - 1;
+    var p = _rx_take(S);
+    if (_rx_popc(S, p) == 1) { return 0; }
+    if (_rx_park(S, p) == 1) { return 0; }
+    if (_IR_REC0(S, IR_POP_RCX) == 1) { return 0; }
+    EB(S, 0x59);
+    _pp_end = GCP(S);
+    return 0;
+}
 fn EPOPR(S): i64 {
     _xdepth = _xdepth - 1;
+    var pp = _rx_take(S);
     if (_kfold_pop(S) == 1) { return 0; }   # 6.7.20: `push; mov eax, K; mov rcx, rax; pop rax` -> `mov ecx, K`
+    if (_rx_pop(S, pp) == 1) { return 0; }  # 6.8.7: the same for any right side made in rax alone (x86/opnd.cyr)
     if (_IR_REC0(S, IR_POP_RAX) == 1) { return 0; }
     if (GCP(S) == _last_push_cp) {
         # v5.6.9: adjacent push+pop = no-op. Rewind past the push.
@@ -274,13 +293,21 @@ fn _kfold_op(S, op, d): i64 {
 fn _kfold_sh(S, op, r): i64 {
     if (_kfold_take(S, op) == 0) { return 0; }
     EB(S, 0x48); EB(S, 0xC1); EB(S, 0xC0 | (r << 3)); EB(S, _kfold_v & 0xFF);
+    if (r == 4) { _sh_note(S, _kfold_v); }
     return 1;
+}
+# `shl rax, n` was just written: an index scaled by 2, 4 or 8, maybe (6.8.7, x86/opnd.cyr `_ea_reg`).
+fn _sh_note(S, n): i64 {
+    if (n > 0 && n < 4) { _sh_end = GCP(S); _sh_n = n; }
+    return 0;
 }
 # A multiply by K: `imul rax, rax, imm8 / imm32` (48 6B C0 ib / 48 69 C0 id), rax's low 64 bits as
 # `imul rcx` left them. The one-operand form also wrote rdx (the high half), which no caller reads.
 fn _kfold_mul(S): i64 {
     if (_kfold_take(S, IR_MUL) == 0) { return 0; }
-    var v = _kfold_v;
+    return _imul_k(S, _kfold_v);
+}
+fn _imul_k(S, v): i64 {
     if (v < 128) { EB(S, 0x48); EB(S, 0x6B); EB(S, 0xC0); EB(S, v); return 1; }
     EB(S, 0x48); EB(S, 0x69); EB(S, 0xC0);
     _kimm32(S, v);
@@ -366,7 +393,32 @@ fn _kfold_ir_take(S, st, v): i64 {
     while (n >= k) { ir_drop(S, n); n = n - 1; }
     return 1;
 }
-fn EADDR(S): i64 { if (_kfold_op(S, IR_ADD, 0) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_ADD) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80148); _flags_set(S); return 0; }
+# A sum is noted: a load right after it takes it for its address (6.8.7, x86/opnd.cyr).
+fn EADDR(S): i64 {
+    if (_rx_kadd(S) == 1) { return 0; }
+    var st = _kfold_st;
+    var how = _alu_rr(S, IR_ADD, 0);
+    if (how == 1) { return _ea_imm(S, st, _kfold_v); }
+    if (how == 0) { return _ea_reg(S, GCP(S) - 3); }
+    return 0;
+}
+# rax = rax OP rcx for row `d` of the ALU opcodes (add 0, or 1, and 4, sub 5, xor 6). Returns how: 1 OP rax, K when rcx is the
+# constant just folded; 2 OP rax, [m] when it is a load just written (6.8.7, x86/opnd.cyr); 0 the registers.
+fn _alu_rr(S, op, d): i64 {
+    var how = 0;
+    if (_kfold_op(S, op, d) == 1) { how = 1; }
+    else {
+        if (d != 5) { _rx_b2a(S); }
+        if (_rx_op(S, (d << 3) | 3) == 1) { how = 2; }
+        else {
+            if (_IR_REC0(S, op) == 1) { return 2; }
+            if (d != 5) { _TRY_COMBINE_SHUTTLE(S); }
+            E3(S, 0xC80148 | (d << 11));
+        }
+    }
+    _flags_set(S);
+    return how;
+}
 # v5.11.51: rax += imm32 (sign-extended to 64). Used by the byte-array
 # literal `var foo[N] = { 0x.., ... };` parser path to compute &var + i
 # without going through a full expression evaluation. Encoding:
@@ -382,6 +434,7 @@ fn EADDRA_IMM(S, n): i64 {
     EB(S, (n >> 8) & 0xFF);
     EB(S, (n >> 16) & 0xFF);
     EB(S, (n >> 24) & 0xFF);
+    _ea_imm(S, GCP(S) - 6, n);
     _flags_set(S);
     return 0;
 }
@@ -631,8 +684,18 @@ fn _x86_efi_main_call(S): i64 {
     EADD_RSP_IMM8(S, 0x20);
     return 0;
 }
-fn ESUBR(S): i64 { if (_kfold_op(S, IR_SUB, 5) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_SUB) == 1) { return 0; } E3(S, 0xC82948); _flags_set(S); return 0; }
-fn EIMUL(S): i64 { if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_MUL) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xE9F748); _flags_reflect_rax = 0; return 0; }
+fn ESUBR(S): i64 { _alu_rr(S, IR_SUB, 5); return 0; }
+fn EIMUL(S): i64 {
+    if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; }
+    if (_rx_kmul(S) == 1) { return 0; }
+    _rx_b2a(S);
+    if (_rx_op(S, 0xAF) == 1) { return 0; }
+    if (_IR_REC0(S, IR_MUL) == 1) { return 0; }
+    _TRY_COMBINE_SHUTTLE(S);
+    E3(S, 0xE9F748);
+    _flags_reflect_rax = 0;
+    return 0;
+}
 # EMULH: high 64 bits of unsigned rcx * rax. MUL rcx → rdx:rax; then rax = rdx.
 # Used by the mulh64(a, b) builtin.
 # v5.6.14: record IR_RAX_CLOBBER so LASE sees the rax overwrite.
@@ -642,12 +705,9 @@ fn ECQO(S): i64 { if (_ir_enabled == 2) { return 0; } E2(S, 0x9948); return 0; }
 # v5.6.14: EIDIV writes quotient to rax → record IR_RAX_CLOBBER.
 fn EIDIV(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0xF9F748); return 0; }
 fn EMOVDR(S): i64 { if (_IR_REC0(S, IR_MOV_RAX_RDX) == 1) { return 0; } E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
-# The two divisions the parser asks for (6.8.7: one name each, where it named the three steps at every site): rax / rcx
-# and rax % rcx into rax, both signed. A backend answers each with what suits it.
-fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }
-fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }
+# The two divisions the parser asks for, rax / rcx and rax % rcx into rax, both signed: EDIVR and EMODR, x86/opnd.cyr.
 # v5.6.14: ELODC emits `mov rax, [rcx]` → record IR_RAX_CLOBBER.
-fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0x018B48); _flags_reflect_rax = 0; return 0; }
+fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0x018B48); return _ml_note(S, GCP(S) - 3); }
 # v6.5.34 — `mov [rcx], rax` reads BOTH rax and rcx, and must say so. This recorded NO IR
 # node while emitting bytes byte-identical to ESTORE64 (which records IR_STORE64), so under
 # CYRIUS_IR=3 every struct field store was invisible to liveness: DCE saw the `mov rcx, rax`
@@ -655,8 +715,15 @@ fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0
 # through whatever rcx happened to hold — SIGSEGV on any struct with two or more field
 # stores. Its sibling ELODC (`mov rax, [rcx]`) already recorded IR_RAX_CLOBBER; this was the
 # store half of that pair, never brought along.
-fn ESTOC(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
-fn ECMPR(S): i64 { if (_kfold_op(S, IR_CMP, 7) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_CMP) == 1) { return 0; } E3(S, 0xC83948); _flags_reflect_rax = 0; return 0; }
+fn ESTOC(S): i64 { return ESTORE64(S); }
+fn ECMPR(S): i64 {
+    if (_kfold_op(S, IR_CMP, 7) == 1) { _flags_reflect_rax = 0; return 0; }
+    if (_rx_op(S, 0x3B) == 1) { return 0; }
+    if (_IR_REC0(S, IR_CMP) == 1) { return 0; }
+    E3(S, 0xC83948);
+    _flags_reflect_rax = 0;
+    return 0;
+}
 fn ETESTAZ(S): i64 { if (_IR_REC0(S, IR_TEST_AZ) == 1) { return 0; } E3(S, 0xC08548); _flags_set(S); return 0; }
 fn EMOVRDXRAX(S): i64 { if (_IR_REC0(S, IR_MOV_RDX_RAX) == 1) { return 0; } E3(S, 0xC28948); return 0; }
 fn EMOVRA_RDX(S): i64 { if (_IR_REC0(S, IR_MOV_RAX_RDX) == 1) { return 0; } E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
@@ -852,19 +919,19 @@ fn _msx_pipe_fix(S): i64 {
     EB(S, 0x48); EB(S, 0x31); EB(S, 0xC0);               # xor rax, rax (success → 0)
     return 0;
 }
-fn ELOAD8(S): i64 { if (_IR_REC0(S, IR_LOAD8) == 1) { return 0; } EB(S, 0x48); EB(S, 0x0F); EB(S, 0xB6); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
-fn ELOAD16(S): i64 { if (_IR_REC0(S, IR_LOAD16) == 1) { return 0; } EB(S, 0x0F); EB(S, 0xB7); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
-fn ELOAD32(S): i64 { if (_IR_REC0(S, IR_LOAD32) == 1) { return 0; } EB(S, 0x8B); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
-fn ELOAD64(S): i64 { if (_IR_REC0(S, IR_LOAD64) == 1) { return 0; } E3(S, 0x008B48); _flags_reflect_rax = 0; return 0; }
-fn ESTORE8(S): i64 { if (_IR_REC0(S, IR_STORE8) == 1) { return 0; } E2(S, 0x0188); return 0; }
-fn ESTORE16(S): i64 { if (_IR_REC0(S, IR_STORE16) == 1) { return 0; } EB(S, 0x66); E2(S, 0x0189); return 0; }
-fn ESTORE32(S): i64 { if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x0189); return 0; }
-fn ESTORE64(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
+fn ELOAD8(S): i64 { if (_ea_eload(S, 1) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD8) == 1) { return 0; } EB(S, 0x48); EB(S, 0x0F); EB(S, 0xB6); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
+fn ELOAD16(S): i64 { if (_ea_eload(S, 2) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD16) == 1) { return 0; } EB(S, 0x0F); EB(S, 0xB7); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
+fn ELOAD32(S): i64 { if (_ea_eload(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD32) == 1) { return 0; } EB(S, 0x8B); EB(S, 0x00); return _ml_note(S, GCP(S) - 2); }
+fn ELOAD64(S): i64 { if (_ea_eload(S, 8) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD64) == 1) { return 0; } E3(S, 0x008B48); return _ml_note(S, GCP(S) - 3); }
+fn ESTORE8(S): i64 { if (_rx_store(S, 1) == 1) { return 0; } if (_IR_REC0(S, IR_STORE8) == 1) { return 0; } E2(S, 0x0188); return 0; }
+fn ESTORE16(S): i64 { if (_rx_store(S, 2) == 1) { return 0; } if (_IR_REC0(S, IR_STORE16) == 1) { return 0; } EB(S, 0x66); E2(S, 0x0189); return 0; }
+fn ESTORE32(S): i64 { if (_rx_store(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x0189); return 0; }
+fn ESTORE64(S): i64 { if (_rx_store(S, 8) == 1) { return 0; } if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
 fn EXORAA(S): i64 { if (_IR_REC0(S, IR_XOR_AA) == 1) { return 0; } E3(S, 0xC03148); _flags_set(S); return 0; }
 # Bitwise
-fn EANDR(S): i64 { if (_kfold_op(S, IR_AND, 4) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_AND) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC82148); _flags_set(S); return 0; }
-fn EORR(S): i64 { if (_kfold_op(S, IR_OR, 1) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_OR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80948); _flags_set(S); return 0; }
-fn EXORR(S): i64 { if (_kfold_op(S, IR_XOR, 6) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_XOR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC83148); _flags_set(S); return 0; }
+fn EANDR(S): i64 { _alu_rr(S, IR_AND, 4); return 0; }
+fn EORR(S): i64 { _alu_rr(S, IR_OR, 1); return 0; }
+fn EXORR(S): i64 { _alu_rr(S, IR_XOR, 6); return 0; }
 fn ENOTR(S): i64 { if (_IR_REC0(S, IR_NOT) == 1) { return 0; } E3(S, 0xD0F748); return 0; }
 fn ESHLCL(S): i64 { if (_kfold_sh(S, IR_SHL, 4) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
 fn ESHRCL(S): i64 { if (_kfold_sh(S, IR_SHR, 5) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }
@@ -880,11 +947,35 @@ fn EASHRCL(S): i64 { if (_kfold_sh(S, IR_ASHR, 7) == 1) { _flags_reflect_rax = 0
 # 6.8.7: recorded for CYRIUS_IR=3, in the form a shift by a constant has (`_kfold_sh`: flags 1, a2 = n). Unrecorded, its bytes
 # were the node's before it, and a constant fold that rewrites up to the next node took them: `F[(2147483647 & 1)]`
 # read 1 byte past F, not 8. CHANGELOG [6.8.7]
+# A constant in rax is shifted here, not there: `p[3]` is `[p + 24]`, not `mov eax, 3; shl rax, 3` and a sum.
 fn ESHLIMM(S, n): i64 {
+    if (_kmv_at(GCP(S)) == 1) { if ((_kmv_v << n) < 0x80000000) {
+            var v = _kmv_v << n;
+            SCP(S, _kmv_st);
+            if (_ir_enabled != 0) { _ir_back(S, _kmv_st); }
+            EMOVI(S, v);
+            return 0;
+        } }
     _IR_REC(S, IR_SHL, 1, 0, n);
     EB(S, 0x48); EB(S, 0xC1); EB(S, 0xE0); EB(S, n & 0x3F);
     if (n > 0) { _flags_set(S); }
+    _sh_note(S, n);
     return 0;
+}
+# 1 when EMOVI's `mov eax, imm32` / `xor eax, eax` (`_kmv_v`, at `_kmv_st`) is the last emit before `c`.
+fn _kmv_at(c): i64 {
+    if (_kmv_st < 1 || _kmv_st + _kimm_len(_kmv_v) != c) { return 0; }
+    return _kmv_is(_kmv_st, _kmv_v);
+}
+# 1 when EMOVI's form of `v` stands at `st`.
+fn _kmv_is(st, v): i64 {
+    var p = _codebuf_base + st;
+    if (v == 0) {
+        if (load8(p) != 0x31 || load8(p + 1) != 0xC0) { return 0; }
+        return 1;
+    }
+    if (load8(p) != 0xB8 || load32(p + 1) != v) { return 0; }
+    return 1;
 }
 # v5.8.56: ESHRIMM removed — sibling of ESHLIMM (heavily used at
 # parse/expr/intrin.cyr) that never got a call site. Re-add when a
@@ -932,17 +1023,57 @@ fn _EVRCX(S, idx): i64 {
     return 0;
 }
 
-# emit var_store: rcx = &var; mov [rcx], rax + record fixup
+# ⭐ 6.8.7 — A GLOBAL IS THE LOAD'S OR THE STORE'S OWN OPERAND, [rip+disp32]: `movabs rcx, &g; mov rax, [rcx]` (13 bytes)
+# is `mov rax, [rip+d]` (7). Its address is worked out from where the code RUNS, so:
+# ⛔ NOT IN A `kernel;` IMAGE that is not position-independent. A kernel copies the start code of a second core to a page
+# of its own, and what runs there has to find the kernel's globals: it does through the absolute address
+# (platform/kernel_upper_half_boots.sh, row `copied`). CHANGELOG [6.8.7]
+fn _ev_rip(S): i64 {
+    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }
+    return 0;
+}
+# ... the operand's ModR/M byte (register 0) and its displacement, which FIXUP writes: it tells the two forms by that byte
+# (x86/fixup.cyr `_fx_patch_addr`). The instruction ends there. The bytes after it are another node's: what follows a
+# global's load without a record of its own (the program's exit, `mov rdi, rax`) went with it when CYRIUS_IR=3 found
+# the load dead.
+fn _EVRIP(S, idx): i64 {
+    EB(S, 0x05);
+    RECFIX(S, idx);
+    EDISP32(S, 0);
+    _IR_REC0(S, IR_RAW_EMIT);
+    _flags_reflect_rax = 0;
+    return 0;
+}
+# The load of `w` bytes (negative: signed) that way.
+fn _ev_rip_ld(S, idx, w): i64 {
+    var st = GCP(S);
+    _ld_op(S, w);
+    _EVRIP(S, idx);
+    return _ml_note(S, st);
+}
+# The store of `w` bytes that way; 0 = not written: 3, 5, 6 and 7 bytes are several stores (`_ESTORE_ODD_RCX`).
+fn _ev_rip_st(S, idx, w): i64 {
+    if (w == 1) { EB(S, 0x88); }                                      # mov [g], al
+    elif (w == 2) { E2(S, 0x8966); }                                  # mov [g], ax
+    elif (w == 4) { EB(S, 0x89); }                                    # mov [g], eax
+    elif (w < 1 || w > 7) { E2(S, 0x8948); }                          # mov [g], rax
+    else { return 0; }
+    _EVRIP(S, idx);
+    return 1;
+}
+# emit var_store: mov [g], rax + record fixup (a kernel: rcx = &var first)
 fn EVSTORE(S, idx): i64 {
     if (_IR_REC1(S, IR_STORE_GLOBAL, idx) == 1) { return 0; }
+    if (_ev_rip(S) == 1) { E2(S, 0x8948); return _EVRIP(S, idx); }
     _EVRCX(S, idx);
     ESTOC(S);
     return 0;
 }
 
-# emit var_load: rcx = &var; mov rax, [rcx] + record fixup
+# emit var_load: mov rax, [g] + record fixup (a kernel: rcx = &var first)
 fn EVLOAD(S, idx): i64 {
     if (_IR_REC1(S, IR_LOAD_GLOBAL, idx) == 1) { return 0; }
+    if (_ev_rip(S) == 1) { return _ev_rip_ld(S, idx, 8); }
     _EVRCX(S, idx);
     ELODC(S);
     return 0;
@@ -967,6 +1098,7 @@ fn _EMIT_NLOAD_RCX(S, width): i64 {
 # Width-aware var load: rcx = &var; load_width [rcx] → rax
 fn EVLOAD_W(S, idx, width): i64 {
     if (_IR_REC(S, IR_LOAD_GLOBAL, width, idx, 0) == 1) { return 0; }
+    if (_ev_rip(S) == 1) { return _ev_rip_ld(S, idx, width); }   # 6.8.7: the global is the operand
     _EVRCX(S, idx);   # global address → RCX
     # v6.3.35: RCX-based narrow loads (ModRM rm=001) — the old ELOAD8/16/32 read
     # from [RAX] (garbage here → SIGSEGV on a typed sub-i64 global). Signed widths
@@ -978,6 +1110,7 @@ fn EVLOAD_W(S, idx, width): i64 {
 # Width-aware var store: rcx = &var; store_width [rcx] ← rax
 fn EVSTORE_W(S, idx, width): i64 {
     if (_IR_REC(S, IR_STORE_GLOBAL, width, idx, 0) == 1) { return 0; }
+    if (_ev_rip(S) == 1) { if (_ev_rip_st(S, idx, width) == 1) { return 0; } }   # 6.8.7: the global is the operand
     _EVRCX(S, idx);
     if (width == 1) { ESTORE8(S); return 0; }
     if (width == 2) { ESTORE16(S); return 0; }
@@ -1097,6 +1230,7 @@ fn EFLSTORE_W(S, idx, width): i64 {
 # width. Pulled out of an inline emit block in parse/decl/field.cyr
 # so the aarch64 + cx backends can sit alongside as peers.
 fn EFIELD_LOAD_W(S, width): i64 {
+    if (_ea_field(S, width) == 1) { return 0; }   # 6.8.7: through its own address (x86/opnd.cyr)
     # Every width the narrow ladder emits is recorded, the signed ones (-1 / -2 / -4) too. Unrecorded,
     # the movsx counted as the bytes of the node before it, the `mov rcx, rax` whose rcx it reads, so
     # CYRIUS_IR=3's DCE saw that rcx unread and removed both: `s.a + s.b` over i8 fields through `*S`
@@ -1301,7 +1435,7 @@ fn ECALLPTR_PE(S, n): i64 {
     # instruction.
     var _xd_after = _xdepth - n - 1;
     if (n <= 4) {
-        var i = n - 1;
+        var i = _ag_fold(S, n, 0) - 1;                      # 6.8.7: the last ones made in their registers (x86/opnd.cyr)
         while (i >= 0) { EPOPARG(S, i); i = i - 1; }       # a1→rcx, a2→rdx, a3→r8, a4→r9 (args were on top)
         EB(S, 0x58);                                        # pop rax (callee — now top, pushed first/below args)
         _pe_align_frame(S, 0x20);                           # push rbx; mov rbx,rsp; and rsp,-16; sub rsp, 0x20 (shadow)
@@ -4983,7 +5117,7 @@ fn ESETCC(S, op): i64 {
     # after SETCC consumed them" which is false — CMP defines flags
     # that SETCC reads. Record IR_CMP first (via ECMPR), then
     # IR_SETCC, so the IR stream matches the byte-emit stream.
-    ECMPR(S);
+    if (_dm_cmp0(S, op) == 0) { ECMPR(S); }   # 6.8.7: `x % 8 == 0` tests bits (x86/opnd.cyr)
     if (_IR_REC1(S, IR_SETCC, op) == 1) { return 0; }
     # setCC al (0F xx C0)
     EB(S, 0x0F);
@@ -5014,7 +5148,10 @@ fn ESETCC(S, op): i64 {
 # through ESETCC. 0 = no fusion. CHANGELOG [6.7.20]
 fn ESETCC_FUSE(S): i64 {
     var e = _setcc_end;
-    if (e < 7 || GCP(S) != e) { return 0; }
+    if (e < 7 || GCP(S) != e) {
+        if (_dm_test(S, GCP(S)) == 1) { return 18; }   # 6.8.7: `if (x % 8)`, a remainder with no compare after it
+        return 0;
+    }
     var op = _setcc_op;
     if (_setcc_shape(e, op) == 0) { return 0; }
     if (_ir_enabled != 0) {
@@ -5827,6 +5964,9 @@ fn _eadd_rsp_imm(S, imm): i64 {
 # For >6: the top (n-6) items are stack args that must stay on the stack.
 #   Pop them to temp (r11), pop 6 register args, push them back.
 fn ECALLPOPS(S, n): i64 {
+    var left = n;   # the arguments to pop: 6.8.7, the last ones are made in their registers (x86/opnd.cyr)
+    if (_ag_lo >= 0 && n <= _ARG_REG_COUNT()) { left = _ag_fold(S, n, _ag_lo); }
+    _ag_lo = 0;
     if (_IR_REC1(S, IR_CALL_POPS, n) == 1) { return 0; }
     # Win64 path (v5.5.7 strict-compliance): always allocate 32 B
     # shadow home area at cyrius-to-cyrius call sites. v5.5.4
@@ -5844,7 +5984,7 @@ fn ECALLPOPS(S, n): i64 {
     # the same way.
     if (_TARGET_PE == 1) {
         if (n <= 4) {
-            var i = n - 1;
+            var i = left - 1;
             while (i >= 0) { EPOPARG(S, i); i = i - 1; }
             # 6.6.5: fold the alignment pad into the shadow allocation — 0 extra bytes.
             _xcall_pad = _xdepth & 1;
@@ -5917,7 +6057,7 @@ fn ECALLPOPS(S, n): i64 {
         return 0;
     }
     if (n <= 6) {
-        var i = n - 1;
+        var i = left - 1;
         while (i >= 0) { EPOPARG(S, i); i = i - 1; }
         # 6.6.5 — THE SysV PARITY PAD, and the fix for the whole filed bug on this path.
         # All n args are in registers now, so rsp is back at base - 8*_xdepth: odd depth
@@ -6737,10 +6877,15 @@ fn EFLADDR(S, lli): i64 {
 # slot a few words in. No caller patches the immediate afterwards. CHANGELOG [6.7.20]
 fn EADDIMM_X1(S, val): i64 {
     if (_IR_REC(S, IR_ADD_IMM_X1, 0, 0, val) == 1) { return 0; }
-    if (val >= 0 - 128 && val < 128) { E3(S, 0xC18348); EB(S, val & 0xFF); return 0; }
-    E3(S, 0xC18148);
-    EB(S, val & 0xFF); EB(S, val >> 8 & 0xFF);
-    EB(S, val >> 16 & 0xFF); EB(S, val >> 24 & 0xFF);
+    _x1_st = GCP(S);
+    _x1_k = val;
+    if (val >= 0 - 128 && val < 128) { E3(S, 0xC18348); EB(S, val & 0xFF); }
+    else {
+        E3(S, 0xC18148);
+        EB(S, val & 0xFF); EB(S, val >> 8 & 0xFF);
+        EB(S, val >> 16 & 0xFF); EB(S, val >> 24 & 0xFF);
+    }
+    if (val >= 0 && val < 0x80000000) { _x1_end = GCP(S); }   # 6.8.7: a load right after it takes it (x86/opnd.cyr)
     return 0;
 }
 

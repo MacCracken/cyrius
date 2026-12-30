@@ -1,0 +1,289 @@
+# memory_operand_shapes.tcyr — 6.8.7: a float taken from memory and put there, and `a[i] OP= v`, whatever v is.
+#
+# WHY. x86_64 gives a float operation the element itself (`mulsd xmm0, [m]`), stores xmm0 (`movsd [m], xmm0`), and keeps
+# the address of `a[i] OP= v` in rcx or r11 while v is made (src/backend/x86/float.cyr `_fm_op`, opnd.cyr `_rx_park`,
+# `_rx_store`). An address that waits in a register is lost to whatever writes that register, and a float is 8 bytes or
+# 4.
+#
+# HOW. Each expression stands twice: as written, and with every element read by a call and every operand behind a call,
+# whose value no emitter knows. The bits must agree, over values with both zeros, both infinities and a NaN.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+
+struct P { a: f64; n: i64; b: f64; c: f32; d: f32; i: i32; u: u8; }
+var gd: f64[8] = { 1.5, -2.25, 0.0, -0.0, 1000000000000000000000.0, 3.0, 0.1, 7.0 };
+var gs: f32[8] = { 1.5, -2.25, 0.0, -0.0, 100000000000000000000.0, 3.0, 0.1, 7.0 };
+var gx: f64 = 2.5;
+var gy: f32 = -4.5;
+var gi: i64[8] = { 1, -2, 3, 40000, -5, 6, 7000000, 8 };
+var g4: i32[8] = { 1, -2, 3, 40000, -5, 6, 7000000, 8 };
+var g2: u16[8] = { 1, 2, 3, 40000, 5, 6, 65535, 8 };
+var g1: i8[8] = { 1, -2, 3, 40, -5, 6, 127, -128 };
+fn o(v): i64 { return v; }
+fn od(v: f64): f64 { return v; }
+fn os(v: f32): f32 { return v; }
+fn bd(v: f64): i64 { return v; }
+fn d(i): f64 { return gd[i]; }
+fn s(i): f32 { return gs[i]; }
+
+# Every operator with an element on the right, on the left, on both sides; through a name, a pointer, a sum, a field.
+fn arith(i, j): i64 {
+    var x: f64 = gd[i];
+    var p: *f64 = &gd;
+    var q = &gd;
+    var h = bd(x + gd[j]) ^ bd(x - gd[j]) * 3 ^ bd(x * gd[j]) * 5 ^ bd(x / gd[j]) * 7;
+    h = h * 31 + (bd(gd[i] + x) ^ bd(gd[i] - gd[j]) * 3 ^ bd(p[i] * p[j]) * 5 ^ bd(p[i] / x) * 7);
+    h = h * 31 + (bd(f64_add(load64(q + i * 8), load64(q + 8 + j * 8 - 8))) ^ bd(p[i] * p[j] + p[j] * p[i] - p[3]));
+    h = h * 31 + (bd((p[i] - p[j]) * (p[j] - x) / (p[i] + 1.0)) ^ bd(gx * p[i] - gx) ^ bd(p[j] - gx));
+    h = h * 31 + (bd(0.0 - p[i]) ^ bd(-gd[j]) ^ bd(f64_sqrt(p[i])) ^ bd(f64_abs(p[j])) ^ bd(f64_floor(p[i])));
+    return h;
+}
+fn arith_o(i, j): i64 {
+    var a = d(i); var b = d(j);
+    var h = bd(od(a) + od(b)) ^ bd(od(a) - od(b)) * 3 ^ bd(od(a) * od(b)) * 5 ^ bd(od(a) / od(b)) * 7;
+    h = h * 31 + (bd(od(a) + od(a)) ^ bd(od(a) - od(b)) * 3 ^ bd(od(a) * od(b)) * 5 ^ bd(od(a) / od(a)) * 7);
+    h = h * 31 + (bd(f64_add(od(a), od(b))) ^ bd(od(od(od(a) * od(b)) + od(od(b) * od(a))) - od(d(3))));
+    var k = bd(od(od(od(a) - od(b)) * od(od(b) - od(a))) / od(od(a) + od(1.0)));
+    h = h * 31 + (k ^ bd(od(od(2.5) * od(a)) - od(2.5)) ^ bd(od(b) - od(2.5)));
+    h = h * 31 + (bd(od(0.0) - od(a)) ^ bd(-od(b)) ^ bd(f64_sqrt(od(a))) ^ bd(f64_abs(od(b))) ^ bd(f64_floor(od(a))));
+    return h;
+}
+fn bs(v: f32): i64 { return load32(&v); }
+fn single(i, j): i64 {
+    var x: f32 = gs[i];
+    var p: *f32 = &gs;
+    var h = bs(x + gs[j]) ^ bs(x - p[j]) * 3 ^ bs(p[i] * gs[j]) * 5 ^ bs(p[i] / p[j]) * 7;
+    h = h * 31 + (bs((p[i] - p[j]) * (p[j] - x)) ^ bs(gy * p[i] - gy) ^ bs(p[j] - gy));
+    h = h * 31 + (bs(p[i] * gs[(70000 * 3 + j) & 7]) ^ bd(gd[i] - gd[(70000 * 3 + i) & 7]));
+    var v: f64 = d(i);
+    h = h * 31 + (bs(x - gs[(70000 * 3 + j) & 7]) ^ bd(v * gd[(70000 * 3 + i) & 7]));
+    var w: f64 = p[i];
+    return h * 31 + bd(w * gd[j]) + bd(gd[i] - f32_to(p[j]));
+}
+fn single_o(i, j): i64 {
+    var a = s(i); var b = s(j);
+    var h = bs(os(a) + os(b)) ^ bs(os(a) - os(b)) * 3 ^ bs(os(a) * os(b)) * 5 ^ bs(os(a) / os(b)) * 7;
+    var k = bs(os(os(a) - os(b)) * os(os(b) - os(a)));
+    h = h * 31 + (k ^ bs(os(os(-4.5) * os(a)) - os(-4.5)) ^ bs(os(b) - os(-4.5)));
+    h = h * 31 + (bs(os(a) * os(s((210000 + j) & 7))) ^ bd(od(d(i)) - od(d((210000 + i) & 7))));
+    h = h * 31 + (bs(os(a) - os(s((210000 + j) & 7))) ^ bd(od(d(i)) * od(d((210000 + i) & 7))));
+    var w: f64 = os(a); var y: f64 = os(b);
+    return h * 31 + bd(od(w) * od(d(j))) + bd(od(d(i)) - od(y));
+}
+# Compares, each side in memory, a NaN among them.
+fn less(i, j): i64 {
+    var x: f64 = gd[i];
+    var y: f32 = gs[j];
+    var h = (x < gd[j]) + (gd[i] < x) * 2 + (gd[i] <= gd[j]) * 4 + (gd[i] == gd[j]) * 8 + (gd[i] != gd[j]) * 16;
+    h = h + (gd[i] > gx) * 32 + (gs[i] < y) * 64 + (gs[i] >= gs[j]) * 128 + (gy < gs[j]) * 256;
+    if (gd[i] > gd[j]) { h += 512; }
+    while (gs[i] == y && h < 4096) { h += 4096; }
+    return h;
+}
+fn less_o(i, j): i64 {
+    var a = d(i); var b = d(j); var u = s(i); var v = s(j);
+    var h = (od(a) < od(b)) + (od(a) < od(a)) * 2 + (od(a) <= od(b)) * 4 + (od(a) == od(b)) * 8;
+    h = h + (od(a) != od(b)) * 16 + (od(a) > od(2.5)) * 32 + (os(u) < os(v)) * 64 + (os(u) >= os(v)) * 128;
+    h = h + (os(-4.5) < os(v)) * 256;
+    if (od(a) > od(b)) { h += 512; }
+    if (os(u) == os(v)) { if (h < 4096) { h += 4096; } }
+    return h;
+}
+
+# What is stored: a result, an element, a local, a constant; into an element, a field, a global, through a pointer.
+fn stores(i, j): i64 {
+    var t: f64[8]; var u: f32[8];
+    var p: *f64 = &t; var q: *f32 = &u;
+    var r: P;
+    var z: *P = &r;
+    var x: f64 = gd[i]; var y: f32 = gs[j];
+    for k in 0..8 { t[k] = gd[k]; u[k] = gs[k]; }
+    t[i] = x * gd[j]; p[(i + 1) & 7] = t[i] - gd[j]; p[j] = x; t[(j + 3) & 7] = gd[i]; p[2] = 1.25; t[i] = t[i] + t[j];
+    u[i] = y * gs[j]; q[(i + 1) & 7] = u[i] - gs[j]; q[j] = y; u[(j + 3) & 7] = gs[i]; q[2] = 1.25; u[i] = u[i] + u[j];
+    z.a = x * gd[j]; z.b = z.a - gd[i]; z.c = y * 0.5; r.d = z.c + gs[i]; z.n = i; z.i = j; z.u = 255; r.a = r.a + r.b;
+    gx = x + gd[j]; gx = gx * 2.0; gy = y - gs[i];
+    store64(&t + 40, f64_mul(x, gd[j]));
+    u[7] = t[i]; t[7] = u[j];
+    var h = bd(gx) + bs(gy);
+    gx = 2.5; gy = -4.5;
+    for k in 0..8 { h = h * 31 + load64(&t + k * 8); h = h * 31 + load32(&u + k * 4); }
+    return h * 31 + load64(&r) + r.n * 3 + load64(&r + 16) * 5 + load32(&r + 24) * 7 + load32(&r + 28) * 11 + r.i + r.u;
+}
+fn wd(p, k, v: f64): i64 { store64(p + k * 8, bd(v)); return 0; }
+fn ws(p, k, v: f32): i64 { store32(p + k * 4, bs(v)); return 0; }
+fn rd(p, k): f64 { var v: f64[1]; store64(&v, load64(p + k * 8)); return v[0]; }
+fn rs(p, k): f32 { var v: f32[1]; store32(&v, load32(p + k * 4)); return v[0]; }
+fn stores_o(i, j): i64 {
+    var t: i64[8]; var u: i64[4];
+    var x = d(i); var y = s(j); var a = d(j); var b = s(i); var c = s(j);
+    for k in 0..8 { wd(&t, k, d(k)); ws(&u, k, s(k)); }
+    wd(&t, i, od(x) * od(a)); wd(&t, (i + 1) & 7, od(rd(&t, i)) - od(a)); wd(&t, j, x); wd(&t, (j + 3) & 7, d(i));
+    wd(&t, 2, 1.25); wd(&t, i, od(rd(&t, i)) + od(rd(&t, j)));
+    ws(&u, i, os(y) * os(c)); ws(&u, (i + 1) & 7, os(rs(&u, i)) - os(c)); ws(&u, j, y); ws(&u, (j + 3) & 7, s(i));
+    ws(&u, 2, 1.25); ws(&u, i, os(rs(&u, i)) + os(rs(&u, j)));
+    var ra = od(x) * od(a);
+    var rb = od(ra) - od(x);
+    var rc = os(y) * os(0.5);
+    var re = os(rc) + os(b);
+    ra = od(ra) + od(rb);
+    var h = bd(od(od(x) + od(a)) * od(2.0)) + bs(os(y) - os(b));
+    wd(&t, 5, od(x) * od(a));
+    var n: f32 = rd(&t, i);
+    ws(&u, 7, n);
+    var w: f64 = rs(&u, j);
+    wd(&t, 7, w);
+    for k in 0..8 { h = h * 31 + load64(&t + k * 8); h = h * 31 + load32(&u + k * 4); }
+    return h * 31 + bd(ra) + o(i) * 3 + bd(rb) * 5 + bs(rc) * 7 + bs(re) * 11 + o(j) + 255;
+}
+
+# `a[i] OP= v` where v is a slot, a sum, needs rcx, needs float registers, divides, shifts by a variable, calls.
+#inline
+fn put1(p, v): i64 { store64(p + 8, load64(p + 8) - v * (v - 3)); return load64(p + 8); }   # an address waits here too
+fn compound(i, j, m): i64 {
+    var t: i64[8]; var v: i32[8]; var f: f64[8]; var e: f32[8]; var b: i8[8]; var c: u16[8];
+    var p = &t;
+    var r: P;
+    var z: *P = &r;
+    for k in 0..8 { t[k] = gi[k]; v[k] = g4[k]; f[k] = gd[k]; e[k] = gs[k]; b[k] = g1[k]; c[k] = g2[k]; }
+    z.a = 1.5; z.n = 9; z.c = 0.5; z.i = 70000; z.u = 3; z.b = 0.25; z.d = 2.0;
+    t[i] += m; t[j] -= 70000; t[i] *= 3; t[j] ^= m + 1; t[(i + j) & 7] |= gi[j] - m; t[j & 3] += t[i] * (m - t[j]);
+    t[i] <<= (m & 7); t[j] >>= 3; t[i] >>>= (j & 3); t[j] /= 7; t[i] %= 1000; t[(j + 1) & 7] /= (m | 1);
+    t[i] += o(t[j]) - o(m); t[j] += t[i] - (m - (j - (i - m))); t[i] -= gi[i] * gi[j] - m * m;
+    t[i] += put1(p, m) * (m - 1); t[j] -= (70000 * 3 - m) * (m + 1);
+    v[i] += m; v[j] *= v[i] - m; v[i & 3] -= g4[j] * (m - i);
+    b[i] += m; b[j] ^= b[i] - (m - j); c[i] *= 3; c[j] -= c[i] / 7;
+    f[i] += gd[j]; f[j] *= f[i] - gd[i]; f[i] -= gx * gd[j]; f[j] /= gx; f[i & 3] += f[j] * f[i] - f[1] / gx;
+    e[i] += gs[j]; e[j] *= e[i] - gs[i]; e[i] -= gy; f[j] += f64_sqrt(f64_abs(f[i])); f[i] += od(f[j]) * gx;
+    z.a += f[1]; z.b *= z.a - gd[j]; z.c -= e[1] * z.d; z.n += t[i] - m; z.i -= m; z.u += j; z.n *= z.i - (m - z.n);
+    var h = 0;
+    for k in 0..8 {
+        h = h * 31 + t[k]; h = h * 31 + v[k]; h = h * 31 + load64(&f + k * 8); h = h * 31 + load32(&e + k * 4);
+        h = h * 31 + b[k] + c[k];
+    }
+    return h * 31 + load64(&r) + z.n * 3 + load64(&r + 16) * 5 + load32(&r + 24) * 7 + z.i * 11 + z.u + load64(p);
+}
+fn wi(p, k, w, v): i64 {
+    if (w == 8) { store64(p + k * 8, v); }
+    if (w == 4) { store32(p + k * 4, v); }
+    if (w == 2) { store16(p + k * 2, v); }
+    if (w == 1) { store8(p + k, v); }
+    return 0;
+}
+fn ri(p, k, w): i64 {
+    if (w == 8) { return load64(p + k * 8); }
+    if (w == 4) { var a: i32 = load32(p + k * 4); return a; }
+    if (w == 2) { return load16(p + k * 2); }
+    var c: i8 = load8(p + k);
+    return c;
+}
+fn compound_o(i, j, m): i64 {
+    var t: i64[8]; var v: i64[4]; var f: i64[8]; var e: i64[4]; var b: i64[1]; var c: i64[2];
+    for k in 0..8 {
+        wi(&t, k, 8, gi[k]); wi(&v, k, 4, g4[k]); wi(&b, k, 1, g1[k]); wi(&c, k, 2, g2[k]);
+        wd(&f, k, d(k)); ws(&e, k, s(k));
+    }
+    var p = &t; var q = &v; var g = &f; var l = &e; var y = &b; var x = &c;
+    wi(p, i, 8, ri(p, i, 8) + o(m)); wi(p, j, 8, ri(p, j, 8) - o(70000)); wi(p, i, 8, ri(p, i, 8) * o(3));
+    wi(p, j, 8, ri(p, j, 8) ^ o(m + 1)); wi(p, (i + j) & 7, 8, ri(p, (i + j) & 7, 8) | o(gi[j] - m));
+    wi(p, j & 3, 8, ri(p, j & 3, 8) + o(ri(p, i, 8) * o(m - ri(p, j, 8))));
+    wi(p, i, 8, ri(p, i, 8) << o(m & 7)); wi(p, j, 8, ri(p, j, 8) >> o(3)); wi(p, i, 8, ri(p, i, 8) >>> o(j & 3));
+    wi(p, j, 8, ri(p, j, 8) / o(7)); wi(p, i, 8, ri(p, i, 8) % o(1000));
+    wi(p, (j + 1) & 7, 8, ri(p, (j + 1) & 7, 8) / o(m | 1));
+    wi(p, i, 8, ri(p, i, 8) + o(ri(p, j, 8) - m)); wi(p, j, 8, ri(p, j, 8) + o(ri(p, i, 8) - o(m - o(j - o(i - m)))));
+    wi(p, i, 8, ri(p, i, 8) - o(gi[i] * gi[j] - m * m));
+    var w = ri(p, i, 8);
+    wi(p, 1, 8, ri(p, 1, 8) - o(m * o(m - 3)));
+    wi(p, i, 8, o(w) + o(ri(p, 1, 8) * o(m - 1))); wi(p, j, 8, ri(p, j, 8) - o(o(210000 - m) * o(m + 1)));
+    wi(q, i, 4, ri(q, i, 4) + o(m)); wi(q, j, 4, ri(q, j, 4) * o(ri(q, i, 4) - m));
+    wi(q, i & 3, 4, ri(q, i & 3, 4) - o(g4[j] * o(m - i)));
+    wi(y, i, 1, ri(y, i, 1) + o(m)); wi(y, j, 1, ri(y, j, 1) ^ o(ri(y, i, 1) - o(m - j)));
+    wi(x, i, 2, ri(x, i, 2) * o(3)); wi(x, j, 2, ri(x, j, 2) - o(ri(x, i, 2) / o(7)));
+    wd(g, i, od(rd(g, i)) + od(d(j))); wd(g, j, od(rd(g, j)) * od(od(rd(g, i)) - od(d(i))));
+    wd(g, i, od(rd(g, i)) - od(od(2.5) * od(d(j)))); wd(g, j, od(rd(g, j)) / od(2.5));
+    wd(g, i & 3, od(rd(g, i & 3)) + od(od(od(rd(g, j)) * od(rd(g, i))) - od(od(rd(g, 1)) / od(2.5))));
+    ws(l, i, os(rs(l, i)) + os(s(j))); ws(l, j, os(rs(l, j)) * os(os(rs(l, i)) - os(s(i))));
+    ws(l, i, os(rs(l, i)) - os(-4.5));
+    wd(g, j, od(rd(g, j)) + od(f64_sqrt(od(f64_abs(od(rd(g, i)))))));
+    wd(g, i, od(rd(g, i)) + od(od(rd(g, j)) * od(2.5)));
+    var za = od(1.5) + od(rd(g, 1));
+    var zb = od(0.25) * od(od(za) - od(d(j)));
+    var zc = os(0.5) - os(os(rs(l, 1)) * os(2.0));
+    var zn = o(9) + o(ri(p, i, 8) - m);
+    var zi: i32 = o(70000) - o(m);
+    zn = o(zn) * o(zi - o(m - zn));
+    var zu: u8 = o(3) + o(j);
+    var h = 0;
+    for k in 0..8 {
+        h = h * 31 + ri(p, k, 8); h = h * 31 + ri(q, k, 4);
+        h = h * 31 + load64(g + k * 8); h = h * 31 + load32(l + k * 4);
+        h = h * 31 + ri(y, k, 1) + ri(x, k, 2);
+    }
+    return h * 31 + bd(za) + zn * 3 + bd(zb) * 5 + bs(zc) * 7 + zi * 11 + zu + ri(p, 0, 8);
+}
+
+# In a loop: the sums, the elements and the index in registers; a dot product, a matrix product, an update of a vector.
+fn loops(n): i64 {
+    var a: f64[16]; var b: f64[16]; var c: f64[16]; var e: f32[16];
+    for i in 0..16 { a[i] = f64_from(i * 3 - 7); b[i] = f64_from(i % 5) * 0.5; c[i] = 0.0; e[i] = a[i]; }
+    var s0: f64 = 0.0; var s1: f32 = 0.0;
+    for r in 0..n {
+        for i in 0..16 { s0 += a[i] * b[i]; s1 = s1 + e[i] * e[15 - i]; a[i] = a[i] * 0.5 + b[i]; }
+        for i in 0..16 {
+            var y: f64 = b[i]; s0 = y * a[i] - s0; s0 = s0 + y;   # y read from rax, then from its register
+            var z: f32 = e[i]; s1 = z * 0.25 - s1; s1 = s1 - z;
+        }
+        for i in 0..4 { for k in 0..4 {
+                var x: f64 = a[i * 4 + k];
+                for j in 0..4 { c[i * 4 + j] += x * b[k * 4 + j]; }
+            } }
+    }
+    var h = bd(s0) + bs(s1);
+    for i in 0..16 { h = h * 31 + bd(c[i]); }
+    return h;
+}
+fn loops_o(n): i64 {
+    var a: i64[16]; var b: i64[16]; var c: i64[16]; var e: i64[8];
+    for i in 0..16 {
+        wd(&a, i, f64_from(i * 3 - 7)); wd(&b, i, od(f64_from(i % 5)) * od(0.5)); wd(&c, i, 0.0);
+        var t: f32 = rd(&a, i);
+        ws(&e, i, t);
+    }
+    var s0: f64 = 0.0; var s1: f32 = 0.0;
+    for r in 0..n {
+        for i in 0..16 {
+            s0 = od(s0) + od(od(rd(&a, i)) * od(rd(&b, i)));
+            s1 = os(s1) + os(os(rs(&e, i)) * os(rs(&e, 15 - i)));
+            wd(&a, i, od(od(rd(&a, i)) * od(0.5)) + od(rd(&b, i)));
+        }
+        for i in 0..16 {
+            s0 = od(od(od(rd(&b, i)) * od(rd(&a, i))) - od(s0)) + od(rd(&b, i));
+            s1 = os(os(os(rs(&e, i)) * os(0.25)) - os(s1)) - os(rs(&e, i));
+        }
+        for i in 0..4 { for k in 0..4 { for j in 0..4 {
+                    wd(&c, i * 4 + j, od(rd(&c, i * 4 + j)) + od(od(rd(&a, i * 4 + k)) * od(rd(&b, k * 4 + j))));
+                } } }
+    }
+    var h = bd(s0) + bs(s1);
+    for i in 0..16 { h = h * 31 + bd(rd(&c, i)); }
+    return h;
+}
+
+fn main(): i64 {
+    alloc_init();
+    store64(&gd + 56, 0x7FF8000000000000);
+    store64(&gd + 48, 0xFFF0000000000000);
+    store32(&gs + 28, 0x7FC00000);
+    store32(&gs + 24, 0xFF800000);
+    for i in 0..8 { for j in 0..8 {
+            assert_eq(arith(i, j), arith_o(i, j), "an f64 operation with an element");
+            assert_eq(single(i, j), single_o(i, j), "an f32 operation with an element");
+            assert_eq(less(i, j), less_o(i, j), "a compare with an element");
+            assert_eq(stores(i, j), stores_o(i, j), "a float stored");
+            assert_eq(compound(i, j, i * 1000 - j), compound_o(i, j, i * 1000 - j), "a[i] OP= v");
+        } }
+    for n in 1..6 { assert_eq(loops(n), loops_o(n), "elements in loops"); }
+    return assert_summary();
+}
+var r = main();
+syscall(60, r);

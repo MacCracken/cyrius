@@ -47,6 +47,49 @@ fn sec(x): i64 {
     secret var k = x * 3;
     return k + 1;
 }
+# 6.8.7: an `#inline` call before the defer gives the slots of its parameters and locals back, and so does the struct
+# that a call returned. The flag may not lie in one of them: it is written after the entry has set it to 0.
+#inline
+fn inl_up(a): i64 { var t = a + 1; return t; }
+#inline
+fn inl_two(): i64 { return inl_up(3) + inl_up(4); }
+fn after_inline(c): i64 {
+    if (inl_up(c) == 9) { defer { dlog = dlog + 1000; } }
+    return inl_up(c);
+}
+fn after_inline_two(): i64 {
+    switch (inl_two()) { case 1, 2: { defer { dlog = dlog + 1000; } } }
+    return 6;
+}
+# Two flags, a local between them, and more replays after them: each keeps its own slot.
+fn flags_and_inlines(c): i64 {
+    var s = inl_up(c) + inl_two();
+    if (s == 1) { defer { dlog = dlog + 1000; } }
+    var m = inl_up(s);
+    if (c == 5) { defer { dlog = dlog + 1; } }
+    return m + inl_up(c) + inl_two();
+}
+struct Three { a: i64; b: i64; c: i64; }
+struct One { a: i64; }
+fn three(x): Three {
+    var s = Three { x, x + 1, x + 2 };
+    return s;
+}
+fn one_(x): One {
+    var s = One { x };
+    return s;
+}
+fn after_structs(c): i64 {
+    if (three(c).b == 9) { defer { dlog = dlog + 1000; } }
+    if (one_(c).a == 11) { defer { dlog = dlog + 1; } }
+    return three(c).c;
+}
+var wiped = 0;
+fn wipe_after_inline(c): i64 {
+    var seen = inl_up(c);
+    if (seen == 9) { secret var k[16]; store64(&k, seen); wiped = load64(&k); }
+    return seen + inl_up(seen);
+}
 # Closures without a defer: a block body and an expression body.
 fn closures(c): i64 {
     var f = |x| { var y = x * 2; return y + 1; };
@@ -93,4 +136,20 @@ assert_eq(p8_g(1, 2, 3, 4, 5, 6, 7, 8), 78, "both stack parameters");
 assert_eq(p8_over(1, 2, 3, 4, 5, 6, 7, 8), 16, "a stack parameter overwritten before any read");
 assert_eq(p8_defer(1, 2, 3, 4, 5, 6, 7, 8), 78, "stack parameters behind the defer trampoline");
 assert_eq(dlog, 112, "the defer of the stack-parameter fn ran once");
+assert_eq(after_inline(3), 4, "a defer behind an #inline call, not reached");
+assert_eq(dlog, 112, "a defer behind an #inline call does not run when it is not reached");
+assert_eq(after_inline(8), 9, "a defer behind an #inline call, reached");
+assert_eq(dlog, 1112, "a defer behind an #inline call runs once when it is reached");
+assert_eq(after_inline_two(), 6, "a defer in a switch on an #inline call, not reached");
+assert_eq(dlog, 1112, "a defer in a switch on an #inline call does not run when it is not reached");
+assert_eq(flags_and_inlines(2), 25, "two defers among #inline calls, neither reached");
+assert_eq(dlog, 1112, "neither of two defers among #inline calls runs");
+assert_eq(flags_and_inlines(5), 31, "two defers among #inline calls, the second reached");
+assert_eq(dlog, 1113, "the second of two defers among #inline calls runs, the first does not");
+assert_eq(after_structs(2), 4, "two defers behind struct results, neither reached");
+assert_eq(dlog, 1113, "neither of two defers behind struct results runs");
+assert_eq(after_structs(8), 10, "two defers behind struct results, the first reached");
+assert_eq(dlog, 2113, "the first of two defers behind struct results runs, the second does not");
+assert_eq(wipe_after_inline(3), 9, "a secret var behind an #inline call, not reached");
+assert_eq(wipe_after_inline(8), 19, "a secret var behind an #inline call, reached");
 var r = assert_summary();

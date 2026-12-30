@@ -1,0 +1,222 @@
+# argument_shapes.tcyr — 6.8.7: a call's argument is its value in each place, whatever it is made of.
+#
+# WHY. x86_64 makes a call's last arguments in the registers they are passed in (src/backend/x86/opnd.cyr `_ag_fold`):
+# each has its own encodings, one of them (`OP rax, imm32`) is a byte longer there than in rax, an argument that loads
+# through an address must not use the register of its neighbour, and one that cannot be made that way sends all before
+# it back to the stack.
+#
+# HOW. A macro writes one expression into every place of calls of one to eight arguments, beside plain ones and beside
+# itself, and compares with calls whose arguments are results of `o`, whose value no emitter knows.
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+#define P(X) v = o(X); n += 1; h = h1(X) + h2(X, q) * 3 + h2(q, X) * 5 + h3(X, X, X) * 7 + h3(p, X, 7) * 9;
+#define Q(X) h = h * 3 + h4(X, q, X, 9) + h4(q, X, p, X) * 3 + h6(X, q, X, p, X, 3) * 5 + h6(p, X, 70000, X, q, X) * 7;
+#define R(X) h = h * 3 + h8(X, q, X, p, X, X, X, 1) + h5(p, h2(X, p), X, h1(X), X) * 3 - h2(X, (X) ^ 1) * 5;
+#define S(X) h = h * 3 + t.m(X, X) + big3(X, q, X).b * 3 + fncall3(&h3, X, p, X) * 5; bad += (h != want(v, p, q));
+
+struct Big { a: i64; b: i64; c: i64; }
+struct T1 { k: i64; j: i64; r: i64; }
+struct W { a: i8; b: u8; c: i16; d: u16; e: i32; f: u32; g: i64; }
+struct V3 { x: i64; y: i64; z: i64; }
+struct V1 { x: i64; }
+fn o(v): i64 { return v; }
+fn h1(a): i64 { return a * 3 + 1; }
+fn h2(a, b): i64 { return a * 3 + b * 5; }
+fn h3(a, b, c): i64 { return a * 3 + b * 5 + c * 7; }
+fn h4(a, b, c, d): i64 { return a * 3 + b * 5 + c * 7 + d * 11; }
+fn h5(a, b, c, d, e): i64 { return a * 3 + b * 5 + c * 7 + d * 11 + e * 13; }
+fn h6(a, b, c, d, e, f): i64 { return a * 3 + b * 5 + c * 7 + d * 11 + e * 13 + f * 17; }
+fn h8(a, b, c, d, e, f, g, h): i64 { return h6(a, b, c, d, e, f) + g * 19 + h * 23; }
+fn big3(a, b, c): Big {
+    var r: Big;
+    r.a = a - b; r.b = a * 3 + b * 5 + c * 7; r.c = c;
+    return r;
+}
+impl T1 { fn m(self, a, b): i64 { return self.k * 100 + a * 3 + b * 5; } }
+fn V3_add(a: V3, b: V3): i64 { return a.x + b.y * 3 + b.z * 5; }
+fn V1_add(a: V1, b: V1): i64 { return a.x * 3 + b.x * 5; }
+# What `P` to `S` must have added up to for an argument of value `v`.
+fn want(v, p, q): i64 {
+    var t = T1 { 9, 8, 7 };
+    var h = h1(o(v)) + h2(o(v), o(q)) * 3 + h2(o(q), o(v)) * 5 + h3(o(v), o(v), o(v)) * 7 + h3(o(p), o(v), o(7)) * 9;
+    h = o(h) * 3 + h4(o(v), o(q), o(v), o(9)) + h4(o(q), o(v), o(p), o(v)) * 3;
+    h = o(h) + h6(o(v), o(q), o(v), o(p), o(v), o(3)) * 5 + h6(o(p), o(v), o(70000), o(v), o(q), o(v)) * 7;
+    h = o(h) * 3 + h8(o(v), o(q), o(v), o(p), o(v), o(v), o(v), o(1));
+    h = o(h) + h5(o(p), o(h2(o(v), o(p))), o(v), o(h1(o(v))), o(v)) * 3 - o(h2(o(v), o(v ^ 1))) * 5;
+    return o(h) * 3 + t.m(o(v), o(v)) + h3(o(v), o(q), o(v)) * 3 + h3(o(v), o(p), o(v)) * 5;
+}
+
+var gg = 77;
+var gn: i32 = -5;
+var gs: u16 = 60000;
+var ga: i64[8] = { 1, 20, 300, 4000, 50000, 600000, 7000000, 80000000 };
+var gw = W { -3, 200, -300, 40000, -70000, 3000000000, 0x123456789AB };
+var vs: i64[8] = { 0, 1, -1, 7, -77, 70000, 0x123456789ABCDEF, -0x7FFFFFFFFFFFFFFF };
+
+fn values(p, q): i64 {
+    var v = 0; var n = 0; var h = 0; var bad = 0;
+    var t = T1 { 9, 8, 7 };
+    P(p) Q(p) R(p) S(p) P(gg) Q(gg) R(gg) S(gg) P(gn) Q(gn) R(gn) S(gn) P(gs) Q(gs) R(gs) S(gs) P(5) Q(5) R(5) S(5)
+    P(0) Q(0) R(0) S(0) P(70000) Q(70000) R(70000) S(70000) P(-3) Q(-3) R(-3) S(-3)
+    P(0x7FFFFFFF) Q(0x7FFFFFFF) R(0x7FFFFFFF) S(0x7FFFFFFF) P(0x80000000) Q(0x80000000) R(0x80000000) S(0x80000000)
+    P(0x123456789A) Q(0x123456789A) R(0x123456789A) S(0x123456789A)
+    P(70000 * 3) Q(70000 * 3) R(70000 * 3) S(70000 * 3)
+    P(p + 1) Q(p + 1) R(p + 1) S(p + 1) P(p + 70000) Q(p + 70000) R(p + 70000) S(p + 70000)
+    P(p - 300) Q(p - 300) R(p - 300) S(p - 300)
+    P((p & 0xFFFFF) + 70000) Q((p & 0xFFFFF) + 70000) R((p & 0xFFFFF) + 70000) S((p & 0xFFFFF) + 70000)
+    P(p * 5) Q(p * 5) R(p * 5) S(p * 5) P(p * 1000) Q(p * 1000) R(p * 1000) S(p * 1000)
+    P(p - 0x12345678) Q(p - 0x12345678) R(p - 0x12345678) S(p - 0x12345678)
+    P(p + q) Q(p + q) R(p + q) S(p + q) P(p - q) Q(p - q) R(p - q) S(p - q) P(p & q) Q(p & q) R(p & q) S(p & q)
+    P(p | q) Q(p | q) R(p | q) S(p | q) P(p ^ q) Q(p ^ q) R(p ^ q) S(p ^ q) P(p * q) Q(p * q) R(p * q) S(p * q)
+    P(p + q - 70000) Q(p + q - 70000) R(p + q - 70000) S(p + q - 70000)
+    P((p ^ 0x12345) - gg) Q((p ^ 0x12345) - gg) R((p ^ 0x12345) - gg) S((p ^ 0x12345) - gg)
+    return bad * 1000 + n;
+}
+fn more(p, q): i64 {
+    var v = 0; var n = 0; var h = 0; var bad = 0;
+    var t = T1 { 9, 8, 7 };
+    P(~p) Q(~p) R(~p) S(~p) P(-p) Q(-p) R(-p) S(-p) P(p << 3) Q(p << 3) R(p << 3) S(p << 3)
+    P(p >> 5) Q(p >> 5) R(p >> 5) S(p >> 5) P(p >>> 9) Q(p >>> 9) R(p >>> 9) S(p >>> 9)
+    P(p / 8) Q(p / 8) R(p / 8) S(p / 8) P(p % 8) Q(p % 8) R(p % 8) S(p % 8) P(p / 7) Q(p / 7) R(p / 7) S(p / 7)
+    P(p << (q & 31)) Q(p << (q & 31)) R(p << (q & 31)) S(p << (q & 31))
+    P(p % 1000) Q(p % 1000) R(p % 1000) S(p % 1000)
+    P(p == q) Q(p == q) R(p == q) S(p == q) P(p < q) Q(p < q) R(p < q) S(p < q) P(!p) Q(!p) R(!p) S(!p)
+    P(p && q) Q(p && q) R(p && q) S(p && q)
+    P(if (p) { q } else { 7 }) Q(if (p) { q } else { 7 }) R(if (p) { q } else { 7 }) S(if (p) { q } else { 7 })
+    P(h1(p)) Q(h1(p)) R(h1(p)) S(h1(p)) P(gg + p) Q(gg + p) R(gg + p) S(gg + p)
+    P(p + gn) Q(p + gn) R(p + gn) S(p + gn)
+    return bad * 1000 + n;
+}
+fn memory(p, q): i64 {
+    var v = 0; var n = 0; var h = 0; var bad = 0;
+    var t = T1 { 9, 8, 7 };
+    var w = W { p, p, p, p, p, p, p };
+    var r: *W = &w;
+    var u: i64[4];
+    for i in 0..4 { u[i] = i * 11 + 11; }
+    var b = &ga;
+    var c: i8 = p; var d: u16 = p; var e: i32 = p; var f: u32 = p;
+    P(load64(b + 16)) Q(load64(b + 16)) R(load64(b + 16)) S(load64(b + 16))
+    P(load8(b + 25)) Q(load8(b + 25)) R(load8(b + 25)) S(load8(b + 25))
+    P(load32(b + 24) + 1) Q(load32(b + 24) + 1) R(load32(b + 24) + 1) S(load32(b + 24) + 1)
+    P(load16(&gs)) Q(load16(&gs)) R(load16(&gs)) S(load16(&gs)) P(ga[3]) Q(ga[3]) R(ga[3]) S(ga[3])
+    P(u[2]) Q(u[2]) R(u[2]) S(u[2]) P(ga[p & 7]) Q(ga[p & 7]) R(ga[p & 7]) S(ga[p & 7])
+    P(u[q & 3]) Q(u[q & 3]) R(u[q & 3]) S(u[q & 3])
+    P(w.a) Q(w.a) R(w.a) S(w.a) P(w.c) Q(w.c) R(w.c) S(w.c) P(w.g) Q(w.g) R(w.g) S(w.g) P(r.a) Q(r.a) R(r.a) S(r.a)
+    P(r.b) Q(r.b) R(r.b) S(r.b) P(r.c) Q(r.c) R(r.c) S(r.c) P(r.d) Q(r.d) R(r.d) S(r.d) P(r.e) Q(r.e) R(r.e) S(r.e)
+    P(r.f) Q(r.f) R(r.f) S(r.f) P(r.g) Q(r.g) R(r.g) S(r.g) P(gw.e) Q(gw.e) R(gw.e) S(gw.e)
+    P(gw.g - 1) Q(gw.g - 1) R(gw.g - 1) S(gw.g - 1) P(r.g * 3) Q(r.g * 3) R(r.g * 3) S(r.g * 3)
+    P(c) Q(c) R(c) S(c) P(d) Q(d) R(d) S(d) P(e) Q(e) R(e) S(e) P(f) Q(f) R(f) S(f)
+    P(c + 200) Q(c + 200) R(c + 200) S(c + 200) P(b) Q(b) R(b) S(b) P(&u) Q(&u) R(&u) S(&u)
+    P(&ga) Q(&ga) R(&ga) S(&ga) P(&ga + 8) Q(&ga + 8) R(&ga + 8) S(&ga + 8) P(&h1) Q(&h1) R(&h1) S(&h1)
+    P(r) Q(r) R(r) S(r) P(load8("abc" + 1)) Q(load8("abc" + 1)) R(load8("abc" + 1)) S(load8("abc" + 1))
+    P(load64(&u + 8) ^ p) Q(load64(&u + 8) ^ p) R(load64(&u + 8) ^ p) S(load64(&u + 8) ^ p)
+    return bad * 1000 + n;
+}
+# The arguments are locals of a loop, so in registers; and more of them than there are registers.
+fn looped(p, q): i64 {
+    var v = 0; var n = 0; var h = 0; var bad = 0;
+    var t = T1 { 9, 8, 7 };
+    var a = p; var b = q; var c = 5; var d = p ^ q; var e = 1; var f = 0; var k = 0;
+    while (k < 3) {
+        P(a) Q(a) R(a) S(a) P(b - 1) Q(b - 1) R(b - 1) S(b - 1) P(a + b) Q(a + b) R(a + b) S(a + b)
+        P(c * 70000) Q(c * 70000) R(c * 70000) S(c * 70000) P(d + 70000) Q(d + 70000) R(d + 70000) S(d + 70000)
+        a = a + b; b = b - k; c = c * 3; d = d ^ a; e = e + d; f = f - e;
+        P(e + f) Q(e + f) R(e + f) S(e + f) P(k) Q(k) R(k) S(k) P(f) Q(f) R(f) S(f)
+        k = k + 1;
+    }
+    return bad * 1000 + n;
+}
+# A tail call, in a loop and out of one; its own parameters in another order.
+fn tail(p, q, r): i64 { return h3(q - 1, r * 3, p + 70000); }
+fn tail_in(p, q): i64 {
+    var k = 0;
+    while (k < 5) {
+        if (k == (p & 3)) { return h4(k, p, q ^ 5, k + 1); }
+        k = k + 1;
+    }
+    return 0;
+}
+fn swap(p, q, r): i64 {
+    if (r == 0) { return p * 3 + q * 5; }
+    return swap(q, p + 1, r - 1);
+}
+fn plain(p, q, r): i64 {
+    while (r != 0) { var s = o(p); p = o(q); q = o(s) + 1; r = r - 1; }
+    return o(p) * 3 + o(q) * 5;
+}
+fn kinds(p, q): i64 {
+    if (tail(p, q, 4) != h3(o(q - 1), o(12), o(p + 70000))) { return 1; }
+    if (tail_in(p, q) != h4(o(p & 3), o(p), o(q ^ 5), o((p & 3) + 1))) { return 2; }
+    if (swap(p, q, 7) != plain(p, q, 7)) { return 3; }
+    var a = V3 { p, q, 3 }; var b = V3 { 4, p, q };
+    if (a + b != o(p) + o(p) * 3 + o(q) * 5) { return 4; }
+    var c = V1 { p }; var d = V1 { q };
+    if (c + d != o(p) * 3 + o(q) * 5) { return 5; }
+    var z = q;
+    var f = |x, y| x * 3 + y * 5 + z * 7;
+    if (fncall2(f, p + 1, q - 1) != h3(o(p + 1), o(q - 1), o(z))) { return 6; }
+    if (callptr(&h2, p - 1, load64(&ga + 8)) != h2(o(p - 1), o(20))) { return 7; }
+    var inner = o(h6(1, o(p), 2, o(q), 3, o(p + q)));
+    if (h6(p, q, p, q, p, q + h6(1, p, 2, q, 3, p + q)) != h6(o(p), o(q), o(p), o(q), o(p), q + inner)) { return 8; }
+    return 0;
+}
+# Floats and a narrow parameter: each is its bits in an argument's place.
+fn fl(a: f64, n, b: f64): f64 { return a * 2.0 + b * f64_from(n); }
+fn na(a: i8, b: u16, c: bool): i64 { return a * 3 + b * 5 + c * 7; }
+fn floats(p): i64 {
+    var x: f64 = 1.5; var y: f64 = 2.25; var s: f64 = 0.0;
+    for i in 0..4 { x = x + y; s = s + fl(x, i + 1, y) + fl(y - x, 2, x * y); }
+    if (f64_to(s * 1000.0) != 168750) { return 1; }
+    var c: i8 = p; var d: u16 = p;
+    if (na(c, d, p > 3) != o(c) * 3 + o(d) * 5 + o(p > 3) * 7) { return 2; }
+    return 0;
+}
+#ifdef CYRIUS_ARCH_X86
+# ⛔ x86_64 alone: a direct call leaves its last argument in rax too when the callee is `#naked`, whose `asm` may be
+# `ret` and no more. It did by accident through 6.8.6, a filed program reads it, and it is kept on purpose
+# (`_call_lo`).
+#naked
+fn nk1(a): i64 { asm { 0xC3; } }
+#naked
+fn nk3(a, b, c): i64 { asm { 0xC3; } }
+#naked
+fn nkg<T>(a: T, b): i64 { asm { 0xC3; } }
+impl V3 {
+    #naked
+    fn nkm(self, a, b): i64 { asm { 0xC3; } }
+}
+fn nk_tail(p, q): i64 { return nk3(1, p, q - 2); }
+fn naked(p, q): i64 {
+    var s = V3 { 1, 2, 3 };
+    if (nk1(p + 5) != o(p + 5)) { return 1; }
+    if (nk3(p, 1, q * 3) != o(q * 3)) { return 2; }
+    if (nkg<i64>(p, q - 1) != o(q - 1) || nkg<i16>(3, q - 7) != o(q - 7)) { return 3; }
+    if (s.nkm(p, q + 9) != o(q + 9)) { return 4; }
+    if (nk_tail(p, q) != o(q - 2)) { return 5; }
+    if (nk_below(p, q + 4) != o(q + 4)) { return 6; }
+    return 0;
+}
+#naked
+fn nk_below(a, b): i64 { asm { 0xC3; } }
+#endif
+
+fn main(): i64 {
+    for i in 0..8 {
+        for j in 0..8 {
+            assert_eq(values(vs[i], vs[j]), 27, "values in every place of a call");
+            assert_eq(more(vs[i], vs[j]), 18, "results in every place of a call");
+            assert_eq(memory(vs[i], vs[j]), 34, "loads in every place of a call");
+            assert_eq(looped(vs[i], vs[j]), 24, "locals of a loop in every place of a call");
+            assert_eq(kinds(vs[i], vs[j]), 0, "a tail call, an operator, a closure, a call in a call");
+            #ifdef CYRIUS_ARCH_X86
+            assert_eq(naked(vs[i], vs[j]), 0, "the last argument in rax for a #naked fn");
+            #endif
+        }
+        assert_eq(floats(vs[i]), 0, "floats and narrow parameters");
+    }
+    return assert_summary();
+}
+var r = main();
+syscall(60, r);

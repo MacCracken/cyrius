@@ -47,11 +47,13 @@ fn sum_to(n): i64 {
     while (i < n) { s = s + i; i = i + 1; }
     return s;
 }
+fn waits(x, y): i64 { return x + (y < 5); }
 fn main(): i64 {
-    return classify(50) + classify(5) + classify(0) + classify(0 - 7) + sum_to(5);
+    return classify(50) + classify(5) + classify(0) + classify(0 - 7) + sum_to(5) + waits(3, 4);
 }
 EOF
-# expected: 100 + 10 + 0 + (-1) + (0+1+2+3+4=10) = 119
+# expected: 100 + 10 + 0 + (-1) + (0+1+2+3+4=10) + (3+1=4) = 123. `waits` keeps its left side on the stack: a comparison's
+# value is made in al, which no register but rax takes over (6.8.7, x86/opnd.cyr; a sum's or a slot's is made in rcx).
 
 # (1) behavioral safety: default vs CYRIUS_IR must agree
 "$CYCC" < "$TMP/cfg.cyr" > "$TMP/def" 2>/dev/null || { echo "FAIL: the test program does not compile"; exit 1; }
@@ -60,8 +62,8 @@ set +e; "$TMP/def"; def_rc=$?; set -e
 CYRIUS_IR=1 "$CYCC" < "$TMP/cfg.cyr" > "$TMP/ir" 2>/dev/null || { echo "FAIL: the test program does not compile under CYRIUS_IR=1"; exit 1; }
 chmod +x "$TMP/ir"
 set +e; "$TMP/ir"; ir_rc=$?; set -e
-if [ "$def_rc" != "119" ]; then
-    echo "FAIL: default build gave $def_rc (expected 119) — test program or compiler broken"; exit 1
+if [ "$def_rc" != "123" ]; then
+    echo "FAIL: default build gave $def_rc (expected 123) — test program or compiler broken"; exit 1
 fi
 if [ "$ir_rc" != "$def_rc" ]; then
     echo "FAIL: CYRIUS_IR build gave $ir_rc but default gave $def_rc — liveness analysis changed behavior"; exit 1
@@ -88,7 +90,7 @@ if [ -z "$exit0" ] || [ "$exit0" -lt 1 ]; then
 fi
 echo "  PASS: precision — $exit0 exit/return BBs have live_out==0"
 
-# (4) spill-interval detection: the arithmetic in classify()/main() spills RAX
+# (4) spill-interval detection: the arithmetic in waits() spills RAX
 # via PUSH..POP (the binop shuttle) — the finder must detect ≥1 promotable
 # interval (analysis-only; allocation/rewrite deferred to the re-emit-path slot).
 spills=$(echo "$report" | sed -n 's/.* spills=\([0-9]*\).*/\1/p')

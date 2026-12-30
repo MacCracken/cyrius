@@ -50,7 +50,7 @@
 #       Mach-O, agnos, arm64 Mach-O, cx) — and absent from the mode-off image
 #   H6  the large-static advisory leaves the band and the map out (src/main.cyr plus a 128 KB pad,
 #       instrumented: the plain figure, within the two's alignment)
-#   H7  the hit (x86's push / load / add 1 / pop / store) appears once per counted body under the mode
+#   H7  the hit (x86's load of the count and its add of 1) appears once per counted body under the mode
 #       and NEVER with it off — the absolute anchor S10 cannot be (it compares three mode-off runs)
 #   H8  a record over the dump's 992 B line budget is written straight out, whole
 #   A2  H1-H3 under CYRIUS_IR=1 / IR=3 / DCE=1 / PIE=1 / STACK_ARRAYS=0
@@ -468,9 +468,10 @@ if [ -n "$w0" ] && [ -n "$w1" ] && [ "$dw" -lt 64 ]; then ok "H6 the large-stati
 else bad "H6 the large-static figure: '$w0' plain, '$w1' under the mode (want within 64 B)"; fi
 
 # H7 — the hit is emitted under the mode only (an absolute anchor S10's three mode-off spellings
-# cannot give): x86's `push rax; mov rax, [rax]; add rax, 1; pop rcx; mov [rcx], rax` appears once
-# per counted body (a, b, never, main) under the mode and never with it off
-HIT=' 50 48 8b 00 48 05 01 00 00 00 59 48 89 01'
+# cannot give): x86's `mov rax, [rax]; add rax, 1`, the 1 in four bytes as no other `+ 1` is written,
+# appears once per counted body (a, b, never, main) under the mode and never with it off. Where the
+# count's address waits meanwhile is not asked (the stack through 6.8.6, r11 since).
+HIT=' 48 8b 00 48 05 01 00 00 00'
 hits() { od -An -v -tx1 "$1" | tr -d '\n' | tr -s ' ' | grep -o "$HIT" | wc -l | tr -d ' '; }
 rc=0; (cd "$T" && env CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$D" "$CC" < h1.cyr > h7.on 2> /dev/null) || rc=$?
 rc0=0; (cd "$T" && env -u CYRIUS_COVERAGE "$CC" < h1.cyr > h7.off 2> /dev/null) || rc0=$?

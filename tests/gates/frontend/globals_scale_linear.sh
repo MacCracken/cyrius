@@ -46,6 +46,12 @@
 #
 # PTRASG (6.8.6): N assignments `p = q;` between two pointers to a struct in one fn. Each read its destination's type by a
 # walk back over every statement before it: 4,000 cost 3.4 G instructions and 8,000 13.4 G (now 0.14 and 0.28).
+#
+# FLOATS (6.8.7): N / 2 statements of f64 arithmetic in one fn, each with a call, held against the same statements with i64
+# (one size, so the limit is 8 times and no ratio of two sizes). x86_64 moves the code it just wrote (a left operand
+# kept in a register, an argument made in its own), and each move walked the records of every float operation of the
+# fn (`_fx_shift_frk`): 32 times the i64 fn's time, now under 2 (6.8.6: 23).
+# mutant: float_records_walked_whole src/backend/common/runtime.cyr _fx_shift_frk "        elif ((e >> 2) + 2048 < p) { w = 0; }\n" => "" -> "[floats]"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: globals_scale_linear: $CC missing"; exit 1; }
@@ -73,12 +79,18 @@ gen() {  # gen shape n > file
                  for(i=0;i<n;i++) print "    p = q;"
                  print "    return p.a;"; print "}"
                  printf "var g = P1 { %d };\nsyscall(60, f(&g) & 255);\n", n}' ;;
+      floats) awk -v n="$N" -v big="$(($2 - N))" 'BEGIN{t = "i64"; u = "1"; if (big > 0) { t = "f64"; u = "1.0" }
+                 print "var D: " t "[4];"; print "fn one(a: " t ", b): i64 { return b; }"
+                 print "fn f(q): i64 {"; print "    var x: " t " = " u ";"; print "    var y: " t " = " u ";"; print "    var s = 0;"
+                 for(i=0;i<n/2;i++) print "    x = x * y + D[2]; y = y / x - D[2] * y; s = s + one(x * y, q);"
+                 print "    return s;"; print "}"; print "syscall(60, f(1) & 255);"}' ;;
     esac
 }
 want() {  # the exit code each program must produce at size $2
     case "$1" in
       ref) echo $(( ($2 * ($2 + 1) / 2) & 255 )) ;;
       redecl) echo 14 ;;
+      floats) echo $(( (N / 2) & 255 )) ;;
       *)   echo $(( $2 & 255 )) ;;
     esac
 }
@@ -107,7 +119,9 @@ pair() {
 }
 
 NFAIL=0
-for shape in const enum defer ref redecl structcall ptrasg; do
+for shape in const enum defer ref redecl structcall ptrasg floats; do
+    lim=30; what="${N} -> $((N * 2))"
+    if [ "$shape" = floats ]; then lim=80; what="$((N / 2)) statements of i64 -> f64"; fi
     gen "$shape" "$N" > "$D/$shape.1.cyr"
     gen "$shape" $((N * 2)) > "$D/$shape.2.cyr"
     pair "$shape"
@@ -128,7 +142,7 @@ for shape in const enum defer ref redecl structcall ptrasg; do
     # Over the limit: re-measure the whole pair, up to 3 rounds, each retry said by name. A quadratic
     # table walk (about 4x for a doubled count) is over the limit in every round; a burst is not.
     _r=1
-    while [ "$R10" -gt 30 ] && [ "$_r" -lt 3 ]; do
+    while [ "$R10" -gt "$lim" ] && [ "$_r" -lt 3 ]; do
         echo "  retry: [$shape] ${T1}ms -> ${T2}ms (${R10}/10x) over the limit, re-measuring the pair (round $((_r + 1)) of 3)"
         _r=$((_r + 1))
         pair "$shape"
@@ -136,16 +150,16 @@ for shape in const enum defer ref redecl structcall ptrasg; do
         [ "$T1" -lt 1 ] && T1=1
         R10=$(( T2 * 10 / T1 ))
     done
-    if [ "$R10" -gt 30 ]; then
-        echo "  FAIL: [$shape] ${N} -> $((N * 2)) globals costs ${R10}/10x (${T1}ms -> ${T2}ms, limit 3.0x) — registration or lookup is scanning the whole var table again"
+    if [ "$R10" -gt "$lim" ]; then
+        echo "  FAIL: [$shape] ${what} costs ${R10}/10x (${T1}ms -> ${T2}ms, limit ${lim}/10x) — a table is walked whole for each line again"
         NFAIL=$((NFAIL + 1))
     else
-        echo "  ok: [$shape] ${T1}ms -> ${T2}ms for ${N} -> $((N * 2)) — ratio ${R10}/10 (limit 3.0)"
+        echo "  ok: [$shape] ${T1}ms -> ${T2}ms for ${what} — ratio ${R10}/10 (limit ${lim}/10)"
     fi
 done
 if [ "$NFAIL" -gt 0 ]; then
     echo "FAIL: globals_scale_linear: $NFAIL rows"
     exit 1
 fi
-echo "PASS globals_scale_linear (const / enum / deferred / reference / redeclaration / struct-call compile time linear in the global count, pointer assignments in theirs)"
+echo "PASS globals_scale_linear (const / enum / deferred / reference / redeclaration / struct-call compile time linear in the global count, pointer assignments in theirs, float statements close to integer ones)"
 exit 0

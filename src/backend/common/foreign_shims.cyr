@@ -28,6 +28,8 @@ fn EPE_SYSCALL_DYNAMIC(S, argc): i64 { return 0; }   # a run-time syscall number
 fn ECALLPTR_PE(S, n): i64 { return 0; }              # a stack callee, called through a forced 16-byte alignment
 fn ESTOREPARM_SIMD_WIN64(S, pidx, named_idx, nbytes): i64 { return 0; }   # MS x64 passes a vector by pointer
 fn _pe_user_import(S, dti, sti): i64 { return 0; }   # `#pe_import`: a no-op where the output is no PE
+fn _ra_ref(b): i64 { return 0; }   # x86/decode.cyr: a slot reference the general register picker rewrites (x86's alone)
+fn EKONST_BACK(S, st): i64 { return 0 - 1; }   # x86/opnd.cyr: a range `for`'s constant end needs no slot (x86's alone)
 # files and directories
 fn EREAD_PE(S): i64 { return 0; }             # ReadFile
 fn EWRITE_PE(S): i64 { return 0; }            # WriteFile

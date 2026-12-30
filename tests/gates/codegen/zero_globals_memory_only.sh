@@ -16,7 +16,8 @@
 #
 # ROWS (the count is checked)
 #   S  per image target: the issue's two programs (verbatim: nobuf, and zbuf with one live 64 KiB zero buffer)
-#      build, and zbuf's file is at most 256 B larger than nobuf's (it was 64 KiB larger); the zero bytes are
+#      build, and zbuf's file is at most 256 B larger than nobuf's, a PE's at most the 512 B step that its sections
+#      have in the file (it was 64 KiB larger); the zero bytes are
 #      memory: ELF the data LOAD's p_memsz - p_filesz >= 65,536, Mach-O the segment's vmsize - filesize, PE
 #      .rdata's VirtualSize - SizeOfRawData. Targets: x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, CYRIUS_DCE=1,
 #      CYRIUS_WX=0 + CYRIUS_DCE=1 (the code and data move down), aarch64 ELF, aarch64 CYRIUS_WX=0 and --pie, PE,
@@ -177,7 +178,7 @@ pe_gap() {
   echo none
 }
 # srow <label> <compiler> <kind: elf|macho:SEG|pe> <prefix-file|-> [VAR=val ...] — the S row: nobuf and zbuf
-# build, zbuf <= nobuf + 256 B, the zero bytes are memory (>= 65,536). A prefix file goes in front of each
+# build, zbuf <= nobuf + 256 B (a PE: one step of its file, 512 B), the zero bytes are memory (>= 65,536). A prefix file goes in front of each
 # program (a mode line).
 srow() {
   lbl=$1; c=$2; kind=$3; pre=$4; shift 4
@@ -186,12 +187,13 @@ srow() {
     if ! comp "$T/s.$p" "$c" "$T/s.$p.cyr" "$@"; then _bad "S $lbl: $p did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; return; fi
   done
   n=$(wc -c < "$T/s.nobuf"); z=$(wc -c < "$T/s.zbuf")
+  more=256
   case $kind in
     elf) g=$(elf_rw_gap "$T/s.zbuf") ;;
-    pe) g=$(pe_gap "$T/s.zbuf") ;;
+    pe) g=$(pe_gap "$T/s.zbuf"); more=512 ;;
     macho:*) g=$(macho_gap "$T/s.zbuf" "${kind#macho:}") ;;
   esac
-  if [ "$z" -gt $((n + 256)) ]; then _bad "S $lbl: zbuf is $z B, nobuf $n B — the 64 KiB zero buffer is in the file"
+  if [ "$z" -gt $((n + more)) ]; then _bad "S $lbl: zbuf is $z B, nobuf $n B — the 64 KiB zero buffer is in the file"
   elif [ -z "$g" ] || [ "$g" = none ] || [ "$g" -lt 65536 ]; then _bad "S $lbl: the zero bytes are not memory (memory - file = '$g', want >= 65536)"
   else _ok; fi
 }

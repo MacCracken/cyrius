@@ -20,8 +20,8 @@
 # mutant: wrong_loop benches/loops.cyr loop_fib_of "return loop_fib_of(n - 1) + loop_fib_of(n - 2);" => "return loop_fib_of(n - 2) + loop_fib_of(n - 2);" -> "the counter"
 # mutant: half_the_loops benches/loop_instructions.sh - "fib matmul lexid hash fields switch\"" => "fib\"" -> "lines"
 # mutant: one_target_less benches/loop_instructions.sh - "set -- x86_64 aarch64 riscv64 cx" => "set -- x86_64 aarch64 riscv64" -> "lines"
-# mutant: a_loss_passes tests/data/loop_instructions.txt - "x86_64 fib 9" => "x86_64 fib 8" -> "x86_64 fib"
-# mutant: a_gain_unsaid tests/data/loop_instructions.txt - "x86_64 hash 1" => "x86_64 hash 2" -> "x86_64 hash"
+# mutant: a_loss_passes tests/data/loop_instructions.txt - "x86_64 fib " => "x86_64 fib 1\n#" -> "x86_64 fib"
+# mutant: a_gain_unsaid tests/data/loop_instructions.txt - "x86_64 hash " => "x86_64 hash 9" -> "x86_64 hash"
 # CHANGELOG [6.8.7]
 set -u
 ulimit -c 0

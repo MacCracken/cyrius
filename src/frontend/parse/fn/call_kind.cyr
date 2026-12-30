@@ -918,6 +918,8 @@ fn _owncall_args_at(S, fi, noff, int0, p0, line): i64 {
     store64(&st + 8, 0);
     store64(&st + 16, 0);
     var uarg = p0;
+    var lo = 0;
+    if (int0 == 0) { lo = GCP(S); }
     if (PEEKT(S) != 11) {
         var go = 1;
         while (go == 1) {
@@ -941,6 +943,7 @@ fn _owncall_args_at(S, fi, noff, int0, p0, line): i64 {
         _pd_fill(S, fi, uarg, &st);                 # 6.7.7 (B6): a short call's parameter defaults
     }
     var n = load64(&st);
+    _ag_lo = _call_lo(S, fi, lo);
     ECALLPOPS(S, n);   # int-class args only: a vector was recorded, not pushed
     _simd_arg_second_pass(S, &tbl, load64(&st + 8));   # after ECALLPOPS: int args cannot clobber XMM/V
     return n;

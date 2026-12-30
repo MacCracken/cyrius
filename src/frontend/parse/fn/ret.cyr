@@ -811,6 +811,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                             var _tc_prefi = FINDFN(S, tcnoff);
                             var _tc_sd0 = _tc_snap_div;   # 6.7.7: this arm's own copy flag
                             _tc_snap_div = 0;
+                            var _tc_lo = GCP(S);
                             if (PEEKT(S) != 11) {
                                 var tcgo = 1;
                                 while (tcgo == 1) {
@@ -829,6 +830,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                             if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); }
                             STI(S, GTI(S) + 1);  # consume )
                             # Pop args into registers
+                            _ag_lo = _call_lo(S, _tc_prefi, _tc_lo);
                             ECALLPOPS(S, tcargc);
                             _expect_step(S, 5);
                             # Look up function

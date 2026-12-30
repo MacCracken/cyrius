@@ -176,6 +176,7 @@ fn _gen_inst_record(S, spec, base_fi, c0, c1): i64 {
     if ((GFLG(S, base_fi) & 1024) != 0) { SFLG(S, spec, GFLG(S, spec) | 1024); }
     SFLG(S, spec, GFLG(S, spec) | (GFLG(S, base_fi) & 196608));   # 6.7.11: its arity record
     SFLG(S, spec, GFLG(S, spec) | (GFLG(S, base_fi) & 48));       # 6.7.15: `#io` / `#alloc`
+    SFLG(S, spec, GFLG(S, spec) | (GFLG(S, base_fi) & 8388608));  # 6.8.7: `#naked`, which a call asks (`_call_lo`)
     return 0;
 }
 fn _gen_inherit_dep(S, spec, base_fi): i64 {
