@@ -2,8 +2,10 @@
 
 **Filed:** 2026-12-28, by **agnos**, on the user's word ("can we look into that more for agnos so we can get it added and filed
 for cyrius to update").
-**Status:** 🟡 **PARTLY SHIPPED in v6.8.6**: items 1 – 3 under *What is asked*, the writer, the hashes and DUST's table of functions (the user's
-D5, the agent defaults a17 – a19). Open: item 4, DUST's line data, and item 5, signing a finished file. An ELF stays the default for `--agnos`.
+**Status:** 🟡 **PARTLY SHIPPED in v6.8.6**: items 1 – 3 under *What is asked*, the writer, the hashes and DUST's table of functions. Open: item 4,
+DUST's line data, and item 5, signing a finished file. Run with 6.8.7, 2026-12-30: the script below accepts the file, every function of
+its DUST has `lines` all ones, and it carries no signature. An ELF stays the default for `--agnos`. The format as it ships is
+[fae-format.md](../../fae-format.md); this file is the filing, with what was measured and answered.
 **Placement:** item 4 in v6.9.x, with the record of which line each instruction came from: [roadmap_6.md](../roadmap_6.md) § *Line-level debug
 information*. Item 5 unplaced. (Items 1 – 3 were placed in 6.8.6 by the user, 2026-12-28.)
 **Severity:** no build is broken. agnos programs are ELF today and stay buildable as ELF.
@@ -24,7 +26,7 @@ the header from version 1; ELF stays for Linux builds and foreign programs.
 
 The ask is a second container for bytes cyrius already makes. The code generator does not change.
 
-## What agnos works around today
+## What agnos worked around (through 6.8.5)
 
 - **A crash gives an address and nothing else.** The kernel logs the instruction pointer. To learn which function it was, the
   program is built again with `CYRIUS_SYMS` and the text file is searched by hand. The dump is written only when asked for,
@@ -121,7 +123,7 @@ before the frame is set up and after it is taken down are recognised by their fi
 |---|---|
 | Code and data on separate 2 MB pages | `_wx_active` / `_wx_data_vaddr`. 49 of 51 staged agnos programs have this shape; the other two are hand-built tests |
 | The zeroed part kept out of the file | `EMITELF_USER` since 6.7.20: `memsz − filesz` becomes `zero_size`, the 4 KB tail included |
-| Function names and offsets | `_emit_sym_dump` (`runtime.cyr:250`), and again after `CYRIUS_DCE=1` moves the code |
+| Function names and offsets | `_emit_sym_dump` (`src/backend/common/runtime.cyr`), and again after `CYRIUS_DCE=1` moves the code |
 | The same frame on every backend | `EFNPRO` in the x86, aarch64 and riscv64 `emit.cyr`: the caller's frame pointer at `[frame]`, the return address at `[frame + 8]` |
 | Token to file and line | `GTLINE` / `FM_FILEID`. What is missing is the step from a token's line to the code offset it produced |
 

@@ -1,17 +1,17 @@
 # An expression's type is described once: one value record, one token-span reader, one judge per position
 
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
-**Status:** 🟡 **PROPOSED — scoped, not started.**
+**Status:** 🟡 **PROPOSED — scoped, not started.** The counts below were taken again on 6.8.7 (2026-12-30), and the program under *What a program
+sees today* still answers as it says.
 **Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*, item 7: v6.9.x (the user, 2026-12-27), scoped
 on the user's word (2026-12-23: "Yes, scope it"), after
 [the stage-1 rung](2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md), so its record can be a
 struct. Never 7.x.
 **Decision owed at its open:** one round, built from the lists phases A2 and A3 produce (below). The rule in A5 is a
 separate, later decision: it changes what yesterday's program computes.
-**Affects:** `src/frontend/parse/` only (89,714 lines, 4,853 fns at `l681-int` `7fed2e305`). No backend, IR or stdlib
+**Affects:** `src/frontend/parse/` only (95,560 lines, 5,227 fns at 6.8.7). No backend, IR or stdlib
 change, so every driver gets it at once. The guide's sections that enumerate shapes shrink as positions move.
-**Measured on:** a read-only export of `l681-int` at `7fed2e305` (6.8.1 before its tag) and the installed 6.8.0, on
-anshan, 2026-12-23. The probes are `p1.cyr` – `p6.cyr` in `~/.cache/c6/plan_6x/probes/`, with a table of their results.
+**Measured on:** the times and the token counts on 6.8.1 before its tag, on anshan, 2026-12-23.
 
 ## Summary
 
@@ -21,7 +21,7 @@ one description:
 1. **After the fact**, as words the last factor left: `PSC` (pointer step), `ESTYPE` (struct, vector or float type),
    `ESVAR` with `_esv_name` (the variable behind a struct value), `EXW` (a narrow width), the float stamp `_fbr_k`
    (`_FBR_MARK` / `_FBR_KIND` / `_FBR_ST`, valid only while the code position and token still match) and the
-   constant stamp `_cfo`. `_PARSE_FACTOR_IMPL` resets six of them by hand at its entry (`expr/factor.cyr:848–855`).
+   constant stamp `_cfo`. `_PARSE_FACTOR_IMPL` resets six of them by hand at its entry (`expr/factor.cyr`).
 2. **Before the fact**, by reading tokens: a position that must choose its code before the operand is parsed (where a
    struct result is built, whether a declaration is inline or a handle, which register an argument travels in,
    whether `?` reads a pair) asks a reader written for that position.
@@ -30,7 +30,7 @@ So every pairing of a value kind with a position is decided, repaired and docume
 parser ONE record of what an expression is, ONE reader that predicts it from tokens, a gate that proves the two agree,
 and ONE judge per position.
 
-## What a program sees today (6.8.0, measured)
+## What a program sees today (6.8.0 and 6.8.7)
 
 ```cyrius
 var x1 = f() * 2.0;   # f64       (f is declared : f64)
@@ -39,38 +39,34 @@ var x3 = p.y * 2.0;   # raw bits  (the field is declared : f64)
 var x4 = 2.0 * f();   # raw bits
 ```
 
-`x + x` is a float add for `x1` and an integer add of bit patterns for the other three; the build prints nothing
-(`p6.cyr`, exit 1 of 15). `dbl(h)` binds `T = f64` and `dbl(h * 2.0)` binds `i64` (`p1.cyr`). All of it is what the
+`x + x` is a float add for `x1` and an integer add of bit patterns for the other three; the build prints nothing.
+`dbl(h)` binds `T = f64` and `dbl(h * 2.0)` binds `i64`. All of it is what the
 guide says (*Number Literals*, *Generic Functions*): the rules are written per initialiser shape.
 
 ## What exists (the inventory)
 
 | | Count | Where |
 |---|--:|---|
-| writes / reads of `PSC`, `ESTYPE`, `ESVAR`, `EXW` | 172 / 57 | `SPSC` 67, `SESTYPE` 75, `SESVAR` 11, `SEXW` 19; `GPSC` 26, `GESTYPE` 25, `GESVAR` 3, `GEXW` 3 |
+| writes / reads of `PSC`, `ESTYPE`, `ESVAR`, `EXW` | 172 / 57 | `SPSC` 65, `SESTYPE` 77, `SESVAR` 11, `SEXW` 19; `GPSC` 26, `GESTYPE` 25, `GESVAR` 3, `GEXW` 3 |
 | the float stamp | 31 calls | `_FBR_MARK` 9, `_FBR_ST` 11, `_FBR_KIND` 11; `_fbr_k` named 11 times |
-| the constant stamp `_cfo` | 142 uses | with `_cfv`, `_cfp` |
-| token-span type readers (a sample by name) | 45 fns, 373 call sites | below |
-| refusal call sites in `parse/` | 507 | `ERR_MSG` and its family |
-| module-level state variables in `parse/` | 1,038 | 113 of them in `expr/` |
-
-⚠ The review of 2026-12-23 first counted "nine global words, 272 set sites, 249 read sites". That was wrong: it took
-`FLC` (the fn's local count), `NPOS` (the name pool's position) and three per-variable tables for expression state. The
-table above is the corrected count.
+| the constant stamp `_cfo` | 124 uses | with `_cfv`, `_cfp` |
+| token-span type readers (a sample by name) | 45 fns, 373 call sites (6.8.1) | below |
+| refusal call sites in `parse/` | 507 (6.8.1) | `ERR_MSG` and its family |
+| module-level state variables in `parse/` | 1,132 | 131 of them in `expr/` |
 
 The readers, each mirroring part of the factor grammar for one position (call sites in brackets):
 
-- handle declarations: `_hl_psid` [24], `_hl_dpsid` [23], `_hl_amp_sid` [15], `_hl_name_ty` [10], `_hl_dref_psid` [4]
-- operators and postfix: `_gz_ty` [9] ("as the parser types it for an operator's …"), `_pf_ty` [13], `_sfv_ty` [7]
+- handle declarations: `_hl_psid` [26], `_hl_dpsid` [23], `_hl_amp_sid` [15], `_hl_name_ty` [10], `_hl_dref_psid` [4]
+- operators and postfix: `_gz_ty` [10] ("as the parser types it for an operator's …"), `_pf_ty` [14], `_sfv_ty` [7]
 - arguments: `_sarg_name_sid` [8], `_sarg_gv_sid` [6], `_expr_struct_sid` [4], `_infer_conc_at` [1]
-- pass 1's top level: `_tok_gen_tp_sid` [19], `_tok_type_sid` [6], `_tok_init_sid` [6], `_tok_name_sid` [4]
+- pass 1's top level: `_tok_gen_tp_sid` [19], `_tok_type_sid` [8], `_tok_init_sid` [6], `_tok_name_sid` [4]
 - generic stubs: `_gs_recv_sid` [9], `_gs_dx_sid` [8], `_gs_sval_sid` [6], `_gs_dref_at` [6], `_gs_vkind` [5]
-- methods and chains: `_meth_fn_at` [25], `_mchain_at` [25], `_recv_sid` [9]
+- methods and chains: `_meth_fn_at` [27], `_mchain_at` [26], `_recv_sid` [9]
 - indirect calls: `_icall_rs_at` [8], `_icall_sid_at` [7]
-- vectors, `Str`, pairs, tuples: `_vval_at` [11], `_istr_at` [16], `_callee_returns_pair_at` [11], `_tup_lit_at` [20]
+- vectors, `Str`, pairs, tuples: `_vval_at` [11], `_istr_at` [17], `_callee_returns_pair_at` [11], `_tup_lit_at` [21]
 - stores: `_ssv_at` [4], `_tpv_peel` [2]
 
-The 45 entry points are 712 lines; their helper trees are larger (`decl/handle.cyr` alone is 4,336 lines).
+The 45 entry points are 712 lines (6.8.1); their helper trees are larger (`decl/handle.cyr` alone is 4,543 lines).
 
 **The cost in compile time.** One self-compile adds 939,930 tokens and calls `TOKTYP` 28,525,408 times and `PEEKT`
 7,733,696 times: 38.6 type reads a token. `TOKTYP` is the hottest fn in the compiler (8.8 % of cycles; with `PEEKT`
@@ -129,7 +125,7 @@ of `parse/`). A2's families split by file: `decl/handle.cyr` + `decl/struct_copy
 - **The silent wrong value becomes a gate's failure.** The cross-check holds from then on.
 - **Compile time.** The readers stop re-walking tokens each for itself. The target is set after A2 from the A0 gate's
   figure; no figure is promised here.
-- With one snapshot-and-take-back of emit state (6.8.1 has four private ones: `_gk_*` in `fn/stub_check.cyr`,
+- With one snapshot-and-take-back of emit state (there are four private ones: `_gk_*` in `fn/stub_check.cyr`,
   `_gvs_snap` / `_gvs_undo`, `_jt_snapshot`, `_dsc_snap`), the constant-`if` fold, open by design since 2026-10-08,
   has what it waits for. That consolidation is not part of this arc; it is named so it is not built a fifth time.
 
