@@ -1,7 +1,7 @@
 # `CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade
 
 **Status:** 🟡 **OPEN** — on 6.8.7 (2026-12-30) a cycc built with `CYRIUS_IR=3` writes the default's bytes, runs 0.9 % fewer instructions, and takes 51 % more to build. Measured whole on 6.8.5, 2026-12-28: four of four hot loops came out unchanged, and no wrong result was found (two since, repaired in 6.8.6: *Correctness*).
-**Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*. What needs no IR came in 6.8.7 (*After 6.8.7*, below); the pass that rewrites whole functions is 6.8.8, a release of its own (the user, 2026-12-29) — never 7.x.
+**Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*. What needs no IR came in 6.8.7 (*After 6.8.7*, below); the pass that rewrites whole functions is 6.8.8, a release of its own (the user, 2026-12-29); the loop work after it comes behind v6.9.x's compiler work, or in 7.x if a new seed brings 7.0.0 forward (the user, 2026-12-30).
 **Asked by:** the user, 2026-12-28: "re-review IR and make improvements and attempt release grade performance".
 **Discovered:** 2026-12-28 during vidya's comparison of Blood, Rust, Cyrius and C
 **Severity:** Medium: the four programs take 2.6 to 10 times as long as `gcc -O2`'s; nothing is wrong or refused

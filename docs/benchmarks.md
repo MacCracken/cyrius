@@ -7,9 +7,33 @@ This page says where each kind of figure is, and how to take one.
 | How fast the compiler and the library are **now** | [`BENCHMARKS.md`](../BENCHMARKS.md), the last three runs side by side; every run since 2026-04-05 is in [`bench-history.csv`](../bench-history.csv) | at every release, by `sh scripts/bench-history.sh` |
 | What a recorded row means, and which historical rows cannot be compared | [`benchmark-regimes.md`](development/benchmark-regimes.md) | when the way of measuring, or the machine, changes |
 | The headline of one release: the time in which cycc compiles itself, its size, and the comparison with the release before | that release's entry in the [`CHANGELOG`](../CHANGELOG.md) | at every release |
+| How fast a Cyrius program is beside C, Rust, Zig, Go and Blood | [*Beside other languages*](#beside-other-languages), below | when a release changes the speed of compiled programs |
 | The size of the smallest program in Cyrius, C, Rust, Go, Zig and Blood | [`size-comparisons.md`](size-comparisons.md) | Cyrius's rows at every release that moves them |
 | The size of the compiler and its tools | [`size-comparisons.md` § *Cyrius self-host context*](size-comparisons.md#cyrius-self-host-context) | at every release |
 | How the optimizations of v5.6.x were measured | [`archive/benchmarks.md`](development/archive/benchmarks.md) | never: it is of its time, and so is [the page of v3.4.15](development/archive/2026-04-11-benchmarks.md) |
+
+## Beside other languages
+
+The same four programs in each language: the median of 11 rounds, the programs taking turns on one fast core of an idle Ryzen AI
+9 HX PRO 370, on 2026-12-30. A second run gave each figure again within 3 %. GCC 16.2 `-O2`, rustc 1.100 `opt-level=3`, Zig 0.17.1
+`-OReleaseFast -mcpu=baseline`, Go 1.27.5, Blood 0.0.25, and Cyrius with no switch.
+
+| Program, ms | C | Rust | Zig | Go | Blood | Cyrius 6.8.7 | Cyrius 6.8.5 |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Prime sieve to 20 million | 31.1 | 32.1 | 31.2 | 36.9 | 29.0 | **44.3** | 81.5 |
+| Collatz below 1 million | 72.0 | 82.3 | 81.9 | 137.1 | 131.8 | **157.7** | 463.4 |
+| Recursive Fibonacci of 38 | 28.5 | 64.1 | 65.9 | 115.0 | 111.6 | **113.5** | 120.7 |
+| 400 × 400 `f64` matrix product | 9.3 | 8.9 | 14.1 | 15.6 | 6.0 | **38.1** | 90.2 |
+
+- **Cyrius takes 1.4 to 4.1 times as long as C.** 6.8.5 took 2.6 to 10 times.
+- Rust, Zig and Blood build through LLVM. Go has a compiler of its own, as Cyrius has: the two are level on Fibonacci, and Cyrius
+  takes 15 % longer on Collatz, 20 % on the sieve and 2.4 times as long on the matrix product.
+- Blood compiles for AVX2 unless told otherwise, the others here for any x86-64. Rust, Go and Blood check array bounds; C, Zig's fast
+  build and Cyrius's plain pointers do not.
+- What is left of the distance, and when it is worked on: [roadmap.md](development/roadmap.md) § *The line after 6.8.1*, item 10.
+
+The programs, the script that times them, and size, build time, memory and start-up over forty more are vidya's:
+[its `BENCHMARKS.md`](https://github.com/MacCracken/vidya/blob/main/BENCHMARKS.md).
 
 ## The suite
 

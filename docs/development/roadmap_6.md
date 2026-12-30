@@ -15,8 +15,9 @@ here. This file is no record of shipped work and no specification of the active 
 
 > **PLACEMENT RULE (hard):** every technical item (code generation, runtime, platform, tools) lives in the **6.x line**, as an
 > issue file with its placement. **Nothing technical is ever parked at 7.x**: 7.x is the language book and the legal work of a
-> public release. If you are about to write a capability under a 7.x heading, stop. The one exception is the user's
-> (2026-12-27): a seed rotation, if one is needed, is part of v7.0.0 (§ *A seed rotation*).
+> public release. If you are about to write a capability under a 7.x heading, stop. The two exceptions are the user's:
+> a seed rotation, if one is needed, is part of v7.0.0 (2026-12-27; § *A seed rotation*), and if that brings v7.0.0 forward, the speed work after
+> v6.9.x's compiler work is more likely 7.x's (2026-12-30; [roadmap.md](roadmap.md) § *The line after 6.8.1*, item 10).
 
 ## Closed minors
 
@@ -43,9 +44,9 @@ planning aid, never as a limit (user, 2026-06-10: "no worries about patch size, 
 
 Where they sit was set on 2026-12-23 and 2026-12-27: [roadmap.md](roadmap.md) § *The line after 6.8.1*.
 
-- **v6.9.x** (items 7 – 9; the user, 2026-12-27): u128 as a value type behind the value record, the native-TLS
+- **v6.9.x** (items 7 – 10; the user, 2026-12-27 and 2026-12-30): u128 as a value type behind the value record, the native-TLS
   capabilities, AF_UNIX, the syscall families, the public-constants `const` migration, the aarch64 and riscv64 passes,
-  line-level debug information, rv32. The TypeScript arc is in roadmap.md § *Placed arcs*.
+  line-level debug information, rv32, and more speed after the compiler work. The TypeScript arc is in roadmap.md § *Placed arcs*.
 - **In neither of the user's lists**: the constant `if` arms (open by design), `lib/net.cyr` §4 (its premise is the user's to
   settle, below) and the test-suite pass's long tail (it stays beside the library arcs).
 

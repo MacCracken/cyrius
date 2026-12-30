@@ -41,6 +41,12 @@ the licence question (LEGAL-01) among it, is in [roadmap_6.md](roadmap_6.md) § 
 release is decided, the book, written from vidya and the project's own documents, waits until the language no longer gains large
 new parts.
 
+**The book is online, a part of the website, with an edition for each minor** (the user, 2026-12-30: "if we make the book online as apart of
+the website, it can carry the minors like professional projects do and everyone wins with pro docs"). A reader picks the version that they
+use, 7.0, 7.1, and each page says since when a thing is there. What follows for whoever builds it: an edition is made from the tag of its
+release and does not change afterwards but for its mistakes, and every example in it is compiled by a gate, as
+`guide_examples_compile.sh` does for the guide today. The website is on a site of its own by then ([its sources](../webpage/README.md)).
+
 ## v7.0 commitments (invariants, not items)
 
 - **No binary is renamed at v7.0.0.** The renames of v6.0.0 (`cc5` → `cycc`, `cyrc` → `cybs`) were the last ones.
@@ -51,6 +57,9 @@ new parts.
   ([CHANGELOG-v1-5.md](archive/CHANGELOG-v1-5.md)), and its *Earlier releases* section names both files.
 - **A seed rotation, if one is needed, is part of v7.0.0** (the user, 2026-12-27): [roadmap_6.md](roadmap_6.md) § *A seed
   rotation*.
+- **What may still change after v7.0.0** (the user's leaning, 2026-12-30; the exact rule is written with the book). By v7.0.0 it is clear what the
+  language is and where it goes, "sans bug repairs which is baked in". A repair that stops a program which only worked by luck is a
+  repair, and may come in a minor: "working by luck is not working correctly IMO; so we may be more liberal with minors in that case".
 
 ## How items move from here into a cycle
 

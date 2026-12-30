@@ -158,9 +158,9 @@ Eight loops (`benches/loops.cyr`; `sh benches/loop_instructions.sh` counts them)
 - **x86_64: a call's last arguments are made in the registers they are passed in.** They were pushed and popped.
 - **x86_64: a global is loaded and stored by one instruction of 7 bytes.** It was two of 13. A Windows program needs no base relocation for it. A
   `kernel;` image without `--pie` keeps the absolute address (a2).
-- **x86_64: a division by a constant below 2^31 has no divide instruction.** `/` and `%` by a power of two are shifts, and a remainder that is only
-  compared with 0 is a test of bits. Any other such constant is a multiply: more instructions, but less time. `lexid` above has such a division.
-  Printing a number's digits takes 40 % of the cycles that it took.
+- **x86_64: a division by a constant from 2 to 2^31 - 1 has no divide instruction** (one by 1 still has). `/` and `%` by a power of two are shifts,
+  and a remainder that is only compared with 0 is a test of bits. Any other such constant is a multiply: more instructions, but less time. `lexid`
+  above has such a division. Printing a number's digits takes 40 % of the cycles that it took.
 - **x86_64: a float comes straight from memory and goes straight to it**, `f64` and `f32`, and `a[i] += v` keeps the element's address in a register.
   With all of the above the matrix product takes half the time that it took in 6.8.6.
 - **x86_64: `for i in 0..N` with a constant N** keeps N in the compare, so one more local of the loop has a register.

@@ -26,7 +26,7 @@ release's record, with the user's decisions, is its [CHANGELOG.md](../../CHANGEL
 Set in one planning round after a review of the language (the user, 2026-12-23, while 6.8.1 closed). Arcs in sequence:
 where a minor ends is the user's, each arc's size is stated by the user at its open, and dense minors are fine ("I
 don't have a problem with dense minors"). The user set the boundary on 2026-12-27: items 1 – 6 stay v6.8.x ("we will keep
-6.8.x as is"), items 7 – 10 are v6.9.x, and a seed rotation, if there is one, is part of v7.0.0. This section holds
+6.8.x as is"), items 7 – 11 are v6.9.x, and a seed rotation, if there is one, is part of v7.0.0. This section holds
 placements and links; an item's text is its proposal or its section, here or in [roadmap_6.md](roadmap_6.md).
 
 **Inside v6.8.x**
@@ -75,7 +75,7 @@ three library asks, and all twelve folds on pin 6.8.6. Record: CHANGELOG [6.8.7]
 **6.8.8** — the pass that rewrites whole functions, asked for by a switch, x86_64 Linux and Intel macOS first. It reads a function back from its own code and
 writes it again with values in registers. Tried on 6.8.7 (2026-12-30), the prototype compiles cycc in 15 % less time and makes it a fifth smaller; the hot loops gain 0 to
 5 %, for 6.8.7 took most of theirs. It may leave a key in dead stack: that design comes first. With it: the end of `CYRIUS_IR=1` to `3`, the numbers that an optimized build is held to, and the place of each source line, which
-§ *Line-level debug information* needs. Then loop work, and the other targets.
+§ *Line-level debug information* needs. The loop work that follows it is item 10, after v6.9.x's compiler work; the other targets are item 9.
 The user, 2026-12-30, at its question round: the pass, the four repairs below and what the emitters still leave ("A, with small speedups."; the list is in the
 issue, *After 6.8.7*); `cyrius build --release` and `[build] release = true` ask for the pass, and cycc itself is built with it; `CYRIUS_IR=1` to `3` are removed.
 It takes the four issues of 2026-12-30 with it (the user, 2026-12-30: "Next release picksup the issues"), repairs of the front end that come before the pass:
@@ -105,7 +105,15 @@ The rest of S3 waits for a size from the user
    below). § *The test-suite pass's long tail* stays beside them, where it was: the user's list does not name it.
 9. **Backends and debugging**, each in [roadmap_6.md](roadmap_6.md) under its name: § *IR passes and integer register
    allocation for aarch64 and riscv64*, § *Line-level debug information* and § *32-bit RISC-V (rv32), bare metal*.
-10. **Security**: the next full audit and its repairs, the minor's last release work before its closeout (the last full
+10. **More speed**, after all of item 7 (the user, 2026-12-30: "more speed work after all the compiler work in 6.9, if new seed make 7.0
+    sooner than later speed in 7.x more likely"). So it is v6.9.x's, or 7.x's where a new seed brings v7.0.0 forward: the one kind of code
+    generation that 7.x may hold. What it is: work that a loop repeats and need not, the comparison that ends a loop, a choice between two
+    values without a branch, cheaper calls and small functions in place, and vector code for a loop, which is a watching row of
+    [roadmap-future.md](roadmap-future.md) today. The measure is C (the user, the same day: "its really C we have to compete with"), on four
+    programs, 6.8.7 beside `gcc -O2`: the prime sieve takes 1.4 times as long, Collatz 2.2, Fibonacci 4.0, the matrix product 4.1. Go, whose
+    compiler is its own as Cyrius's is, is the mark on the way: level on Fibonacci, 1.2 times on the sieve and 1.15 on Collatz, 2.4 on the
+    matrix product. [The issue](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) has the loops.
+11. **Security**: the next full audit and its repairs, the minor's last release work before its closeout (the last full
     audit was 6.7.18's). The process: [CLAUDE.md](../../CLAUDE.md) § *Security Audit Process*.
 
 **v7.0.0**: a seed rotation, only if a new seed is needed at all (the user, 2026-12-27: "if we need a seed rotation make it
@@ -239,8 +247,9 @@ AF_UNIX, the syscall families, the aarch64 and riscv64 passes, line-level debug 
 ## 7.x — public-release ONLY
 
 The language book + legal (licensing / public-release prep). **No codegen, runtime or platform work ever lives at
-7.x — if it compiles code, it is 6.x.** One exception, the user's (2026-12-27): a seed rotation, if one is needed, is part of
-v7.0.0 ([roadmap_6.md](roadmap_6.md) § *A seed rotation*).
+7.x — if it compiles code, it is 6.x.** Two exceptions, the user's: a seed rotation, if one is needed, is part of
+v7.0.0 (2026-12-27; [roadmap_6.md](roadmap_6.md) § *A seed rotation*), and if that brings v7.0.0 forward, the speed work of item 10 above is
+more likely 7.x's (2026-12-30).
 
 ## Open questions — standing defaults, not a queue
 
