@@ -68,7 +68,7 @@ The entry of the program makes it so, for a function that is entered 8 bytes off
 names and environments of several lengths, as `tests/gates/codegen/call_site_stack_alignment.sh` says in its head.
 
 A UEFI application that returns to the firmware with a `ret` in an `asm` block has to take back the 8 bytes as well: the
-[guide](../guides/cyrius-guide.md#win64-ms-x64-abi-details) has the rule, and `programs/efi_probe.cyr` is the example.
+[guide](../guides/cyrius-guide.md#the-windows-abi-and-uefi) has the rule, and `programs/efi_probe.cyr` is the example.
 
 ## When a C function can be called directly
 

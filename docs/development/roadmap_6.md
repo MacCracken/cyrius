@@ -72,8 +72,9 @@ What is left of it:
 compiler's table of system calls renumbers them for aarch64, riscv64 and macOS. A number of its own for each architecture would
 change what everything that calls `net.cyr` depends on, so it would be a migration, not a deletion.
 
-⚠ **Its premise is not settled.** x86_64's numbers are the library's rule, not an oversight: [platform-status.md](../platform-status.md)
-says so, `tests/gates/platform/net_esysxlat_coupling.sh` holds the row of each number on aarch64, riscv64 and arm64 macOS, and on
+⚠ **Its premise is not settled.** x86_64's numbers are the rule and not an oversight: the guide's
+[*Raw System Call Numbers*](../guides/cyrius-guide.md#raw-system-call-numbers) (rule 2) tells every program to write them,
+`tests/gates/platform/net_esysxlat_coupling.sh` holds the row of each number of `net.cyr` on aarch64, riscv64 and arm64 macOS, and on
 riscv64 every raw number under 1000 is x86_64's. If the rule stands, this entry is retired and not scheduled: the user's call. So
 [roadmap.md](roadmap.md) § *The line after 6.8.1* does not name it.
 
