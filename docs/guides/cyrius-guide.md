@@ -755,104 +755,64 @@ loop { x = x + 1; if (x == 10) { break; } }
 do { x = x + 1; } while (x < 10);
 
 # For — all three clauses (init; cond; step) are required and non-empty.
-# Cyrius does not accept `for (;;)` / `for (; c;)` (omitted clauses).
 # The step is an assignment (`i = i + 1`, `i += 1`, `p.n += 1`, `*p = v`, `gp().n += 1`);
 # a call (`c.inc()`, `f()`) is refused, with a note — make the call in the body.
-# For an unbounded loop use `loop { … }`, and `while` for a custom-stepped
-# one; the idiomatic counted forms are the `for` above and `for x in …`.
 for (var i = 0; i < 10; i = i + 1) { ... }
 
-# For-in — a half-open range, or every element of a vec (lib/vec.cyr).
-# Works inside a fn AND at top level (since 6.6.8 — before it, a top-level
-# for-in crashed or failed to compile). The loop variable belongs to the loop.
+# For-in — a half-open range, or every element of a vec (lib/vec.cyr), in a fn and at top level.
+# The loop variable belongs to the loop.
 for i in 0..10 { ... }          # i = 0, 1, ..., 9
 for x in v { ... }              # x = vec_get(v, 0), vec_get(v, 1), ...
-# A fixed array or a slice is neither: count its elements, `for i in 0..3 { ... a[i] ... }` (below).
 
 # Break / Continue
-# `break` leaves the NEAREST ENCLOSING while, loop, do, for, switch or match (v6.5.20 —
-#   C semantics; before that a `break` inside a switch/match was a MISCOMPILE, see
-#   "Switch" below). It takes no value (`break 5;` is a syntax error).
-# `continue` always belongs to the nearest enclosing LOOP. A switch or match in
-#   between is transparent to it — `continue` inside a case skips to the loop's next
-#   iteration, it does not fall out of the switch. In a `do … while` it goes to the
-#   CONDITION (as in C), never straight back to the top.
-# Both must have something to leave IN THE SAME FUNCTION (v6.6.7): a `break` with no
-#   enclosing loop/switch/match, or a `continue` with no enclosing loop, is a compile
-#   error ("break outside a loop or switch" / "continue outside a loop") — including one
-#   inside a closure body whose only loop is the ENCLOSING fn's, or in a fn defined
-#   inside a top-level loop, `switch` or `match` (6.8.4). Through 6.8.3 a `break` there,
-#   and in a loop a `continue`, compiled to a jump out of the fn, or the `break` crashed
-#   the compiler. Before v6.6.7 both compiled clean everywhere: `break` became a wild
-#   jump and `continue` jumped to the loop top of whichever fn last had a loop.
 loop {
     if (done == 1) { break; }
     if (skip == 1) { continue; }
 }
 ```
 
-**`for x in a` over a fixed array is refused by name** (6.7.22, the user's decision f1, 2026-12-18). A collection is a vec,
-and a fixed array (`var a: T[N]`, `var b[N]`, `stack var b[N]`; a local, a global or a capture, of any element type) is
-not one: through 6.7.21 its first bytes were read as a vec's header, so the loop compiled with no message and crashed.
-It is one error, at the collection, for `a`, `&a` and either in parentheses, and it gives the loop to write:
+- **`break`** leaves the nearest enclosing `while`, `loop`, `do`, `for`, `switch` or `match`. It takes no value.
+- **`continue`** belongs to the nearest enclosing LOOP: inside a `switch` or a `match` it skips to the loop's next pass.
+  In a `do … while` it goes to the CONDITION, as in C.
+- **Both must have something to leave in the SAME function**: *break outside a loop or switch*, *continue outside a
+  loop*. The loop of an enclosing fn does not count for a closure's body, nor a top-level loop for a fn defined inside
+  it.
+
+**A body is always braced.** `if (c) y = 1;` is *expected '{', got identifier 'y'*, and so are a `match` arm, a `defer`,
+an `@unsafe` and an `asm` with no `{`. After a refusal the parser reads on: an error in a header does not hide the ones
+in its block, and a refused statement ends at its own `;`.
+
+### What `for .. in` walks
+
+**A range or a vec, and nothing else.** Any other value that can be no vec is one error at the collection, which says
+what the value is and, where there is one, the loop to write:
 
 ```text
 error:<source>:4:14: `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }`
         for x in a { n += x; }
                  ^
-```
-
-An array of structs, pointers or any other element no subscript loads is reached at `&a + i * sizeof(T)` in the same loop,
-and the message says so. An array field keeps its own message (`for x in s.w`: *array field 'w' used as a value*). A bare
-buffer of one word (`var v[8]` in a fn, `var v[1]` at top level) is a variable that may hold a vec's address, and
-`for x in v` walks that vec, as before. A `*T` is an address like any untyped one: `for x in p` walks the vec it points at.
-
-**Any other value that can be no vec is refused the same way** (6.7.23, the user's decisions D12 and D13, 2026-12-19): one
-error at the collection, saying what it is. Through 6.7.22 each was read as a vec's address and crashed, and a `Str`, which
-begins as a vec does, ran `s.len` times over eight bytes each:
-
-```text
 error:<source>:9:14: `for .. in` walks a range or a vec, and 's' is a slice - write `for i in 0..s.len { .. s[i] .. }`
 error:<source>:12:14: `for .. in` walks a range or a vec, and 't' is an i32 - write `for i in 0..t { .. }` to count to it
 error:<source>:15:14: `for .. in` walks a range or a vec, and 'q' is the struct 'Q'
 ```
 
-- **Refused:** a slice; a struct or union of more than one word, or of one that holds no address (an `f64`, a `Str`, two
-  `i32`s); an inline enum (`enum E: union`) of any size, and its `tag`; a `Str`, a float, a `bool`, a `u128`, a vector, an
-  integer narrower than 64 bits; an integer constant (`10`, `N`, `E.A`, `sizeof(T)`) and a string literal. It is the
-  value's type that counts, so a variable, a parameter, a field, an element, `*p`, a call and a method are all judged.
-- **Walked:** an untyped, `i64`, `u64`, `cstring`, `Vec` or `*T` value, a struct handle, and a one-word struct that may hold
-  a vec's address.
-- **A slice's address:** `for x in &s` walks a slice whose elements are 8 bytes. Over any other width each step would read
-  8 bytes, so it is refused with the slice's message. An element no subscript loads whole, a slice captured by a closure
-  and a top-level one get `slice_ptr(&s) + i * sizeof(T)` in the loop the message gives.
-
-An error in a header — the condition of an `if` / `elif` / `while` / `for`, a `for .. in` range or collection, a
-`switch` or `match` subject — is that header's: the block is parsed as usual and each of its statements reports its
-own error (6.7.16; through 6.7.15 the block's SECOND statement was skipped with its error, so `if (qq[0] == 1) { y = 1;
-y = zz8; }` reported `qq` alone). A body is always braced: `if (c) y = 1;`, `else y = 2;`, `for (..) y = i;` or
-`do y = 1; while (c);` is refused once, *expected '{', got identifier 'y'*, and the code after it is parsed as
-written (6.7.16; through 6.7.15 the parser took the `y` for the `{`, the enclosing body's `}` closed the block, and an
-invented *expected '}', got end of file* followed — as it did after a header left mid-way, `if (y b) { .. }`). A
-`defer`, `@unsafe` or `asm` with no `{` (`defer y = 4;`, `asm ) ..`) is refused once the same way and its one
-statement is skipped (6.7.20; through 6.7.19 the rest of the fn was read as its body).
-A `match` arm is braced as well: `2 => q = 5;`, and an arm with no `=>`, is refused once and the next arm is read (6.8.4;
-through 6.8.3 the arms below were read as its statements, and the rest of the fn as arms). An arm whose `=>` is written
-another way, `_ -> { .. }`, `2: { .. }` or `default: { .. }`, is refused there and its block is read. A head with no body at
-all, `{ if (c) }`, leaves the `}` to the block it closes (6.8.4). A `match` whose `}` is missing, or its last arm's, ends where
-a statement stands, *expected '}', got var*, and the statements after it are read (6.8.4; each was read as an arm).
-
-A statement refused inside itself ends at its own `;`: the statement after it is parsed and reports its own error (6.8.4;
-through 6.8.3 `var y = ;` hid the error of a `q = zz;` below it, and the `}` of a `{ .. }` block below it ended the fn: *return
-outside a fn body*). A refused const, array size or `#assert` is stepped whole, an `if` value's braces with it (6.8.4).
+- **Refused:** a fixed array (`a`, `&a`, of any element type); a slice; a struct or union of more than one word, or of
+  one that holds no address (an `f64`, a `Str`, two `i32`s); an inline enum (`enum E: union`) and its `tag`; a `Str`, a
+  float, a `bool`, a `u128`, a vector, an integer narrower than 64 bits; an integer constant and a string literal. It is
+  the value's type that counts, so a variable, a parameter, a field, an element, `*p`, a call and a method are all
+  judged.
+- **Walked:** an untyped, `i64`, `u64`, `cstring`, `Vec` or `*T` value, a struct handle, a one-word struct that may hold
+  a vec's address, and a bare buffer of one word (`var v[8]` in a fn, `var v[1]` at top level). A `*T` is an address
+  like any untyped one: `for x in p` walks the vec that it points at.
+- **A slice's address**, `for x in &s`, walks a slice whose elements are 8 bytes. Over any other width it is refused.
+- Elements that no subscript loads (structs, pointers) are reached at `&a + i * sizeof(T)` in the same loop, and the
+  message says so.
 
 ### `loop` and `do … while` (6.7.5)
 
-`loop { … }` is `while (1) { … }` written plainly: no condition is emitted or tested at its
-top (a `while (1)` tests its constant every pass), so `break` and `return` are its only
-exits. `do { … } while (c);` runs its body once, then tests `c` after every pass; the
-trailing `;` is required. Both are statements — neither produces a value, and `break`
-takes none.
+`loop { … }` is `while (1) { … }` written plainly, with no condition emitted or tested, so `break` and `return` are its
+only exits. `do { … } while (c);` runs its body once, then tests `c` after every pass; the trailing `;` is required.
+Both are statements: neither produces a value.
 
 ```
 fn first_square_over(lim): i64 {
@@ -870,27 +830,14 @@ fn digits(n): i64 {
 }
 ```
 
-- **`continue` in a `do` goes to the condition.** `do { i += 1; if (i < 5) { continue; } }
-  while (i < 3);` stops at 3 — the `continue` re-tests `i < 3`; jumping back to the top
-  instead would have run on to 5.
-- **The `do` body is its own scope**, like every braced body (6.6.17): the condition cannot
-  see a `var` declared inside it. `do { var t = next(); } while (t != 0);` is refused with
-  `undefined variable 't'` — declare `t` before the `do`.
-- **`do` is a reserved word** (it was never an identifier in cyrius or its ecosystem).
-  **`loop` is contextual**, like `kernel`: it is the loop statement only as `loop {` at the
-  start of a statement, and an ordinary identifier everywhere else — `var loop = 1;`,
-  `while (loop == 1) { … loop = 0; }`, a fn, a field or a struct named `loop` all compile as
-  they always did. (An identifier at the start of a statement is never followed by `{`, so
-  the two never meet.)
-- **Anywhere a `while` goes**: inside fns, closures and generic instances, and at top level
-  (entry code, as a top-level `while` is). A `switch` / `match` inside one is left by its own
-  `break`. A tail call (`return f(..);`) inside one keeps its `jmp` unless the loop takes a
-  frame address — a `do`'s condition included, since it is decided after the whole statement.
-- **In a `const fn`** both are part of the pure subset (see *Constants and `const fn`*), run by
-  the compile-time evaluator under the same 10,000,000-step budget, so an endless `loop` in a
-  const context is refused by name rather than hanging the compiler.
-- An if-expression branch holds one expression, so a `loop` or `do` there is refused by name
-  ("takes one expression, not a statement"), as a `while` is.
+- **`continue` in a `do` goes to the condition.** `do { i += 1; if (i < 5) { continue; } } while (i < 3);` stops at 3.
+- **The `do` body is its own scope**, like every braced body: the condition cannot see a `var` declared inside it.
+  `do { var t = next(); } while (t != 0);` is *undefined variable 't'*: declare `t` before the `do`.
+- **`do` is a reserved word, `loop` is contextual**: `var loop = 1;`, a fn, a field or a struct named `loop` compile.
+- **Anywhere a `while` goes**: in fns, closures and generic instances, and at top level.
+- **In a `const fn`** both are part of the pure subset, under the evaluator's budget of 10,000,000 steps, so an endless
+  `loop` in a const context is refused by name.
+- An if-expression's branch holds one expression, so a `loop` or a `do` there is refused by name.
 
 ## Operators
 
@@ -916,105 +863,52 @@ if (c) { a } else { b }
 +?  -?  *?      # checked (panic with exit code 57 on overflow)
 ```
 
-Right shift comes in two forms (v6.4.46): `>>` is a **logical** shift
-(zero-fill) and `>>>` is an **arithmetic**, sign-preserving shift. Note
-this is the **reverse** of JS/Java, where `>>` is arithmetic and `>>>` is
-the zero-fill logical shift.
+**Shifts.** `>>` is a **logical** shift (zero-fill) and `>>>` an **arithmetic**, sign-preserving one. ⚠ This is the
+**reverse** of JS and Java. A shift takes its count **modulo 64** on every target, written out or computed: `3 << 64` is
+3, `5 >> 65` is 2, `1 << -1` sets bit 63. A narrow variable is shifted as the i64 that it loads as. The integer vectors'
+`iv_shl` / `iv_shr` wrap at the LANE width instead (see *Packed-op builtins*).
 
-A shift takes its count **modulo 64** on every target, for all three operators,
-written out or computed (a const and a folded literal too): `3 << 64` is 3,
-`5 >> 65` is 2, `1 << -1` sets bit 63. A narrow variable is shifted as the i64
-it loads as. The integer vectors' `iv_shl` / `iv_shr` wrap at the LANE width
-instead (see *Packed-op builtins*).
+**Division.** `/` truncates toward zero and `%` takes the dividend's sign: `-7 / 2` is -3, `-7 % 2` is -1. ⚠ A division
+by zero, and the least i64 divided by -1, with operands known only at run time, **stop the program on x86_64 and cx**
+(SIGFPE, exit 136; on Windows the divide exception), while on **aarch64 and riscv64 it goes on**: `a / 0` is 0, `a % 0`
+is `a`, the least i64 `/ -1` is itself and `% -1` is 0. Test a divisor that can be zero: a program that relies on either
+answer is not portable.
 
-`/` truncates toward zero and `%` takes the dividend's sign: `-7 / 2` is -3, `-7 % 2` is -1. A
-division by zero and the least i64 divided by -1, with operands known only at run time, **stop the
-program on x86_64 and cx** (SIGFPE, exit 136; on Windows the divide exception), while on **aarch64 and
-riscv64 it goes on**: `a / 0` is 0, `a % 0` is `a`, the least i64 `/ -1` is itself and `% -1` is 0.
-Test a divisor that can be zero: a program that relies on either answer is not portable.
+**Overflow.** The wrapping operators give the bytes of the bare ones and say at the call site that a wrap is expected.
+On a struct they call its operator fn, as `+ - *` do. The saturating and checked ones call helpers of `lib/overflow.cyr`
+(`_sat_add_i64`, `_chk_add_i64`, …), which the program includes. A checked overflow ends the process with exit code 57
+on every target; 57 is reserved for it.
 
-`~x` is the bitwise complement (all 64 bits flipped) on every target. ⚠ **Before
-6.7.6, on the cx bytecode target `~x` was `x`** — the emitter XORed with a register
-nothing ever set — so `var x = 6; return ~x + 10;` gave 16 there (3 everywhere else),
-and `bitset` / `bitclr`, which complement their mask, kept the bits they were asked to
-clear. Pinned by `tests/tcyr/codegen/cx_backend_parity.tcyr`, run natively and on
-cxvm by `tests/gates/codegen/cx_backend_parity.sh`.
+**`~x`** is the bitwise complement, all 64 bits.
 
-**`u128` arithmetic (6.7.6).** `+` and `-` on a `u128` carry and borrow across all 128 bits, in
-both spellings — `b = b + x` and `b += x`, `b = b - x` and `b -= x` — with a `u128` or an integer
-on either side, chains and parentheses included; unary `-b` is `0 - b`. An integer operand is its
-64-bit pattern **zero-extended**, the rule a `u128` initializer and a `u128[N]` list element follow:
-`b + (0 - 1)` adds 2^64 - 1 — write `b - 1`. A `u128` declaration and a plain assignment take the
-whole value (`var a: u128 = c;` and `a = c;` copy all 16 bytes, `var a: u128 = 5;` and `a = 5;` leave
-a high word of 0). Every **other**
-operator with a `u128` operand — `* / % << >> >>> & | ^ ~`, `*% *| *? +| +? -| -?` and their `OP=`
-— is refused by name until it is implemented (`` `*` on u128 'b' is refused - it is not implemented
-for u128 yet ``); `lib/bayan.cyr`'s `bayan_u128_*` helpers cover them. A **comparison** — `==`,
-`!=`, `<`, `<=`, `>`, `>=` — with a `u128` on either side compares all 128 bits, **unsigned**, against
-a `u128` or a zero-extended integer, wherever a comparison is written (a condition, an `&&` / `||`
-operand, a value, an if-expression condition): `b < c` is true for `b` 2^64 - 1 and `c` 2^64. A
-**truth test** is a comparison with zero, so it reads all 128 bits too: a bare condition (`if (b)`,
-`elif`, `while`, `do .. while`, a `for` condition, an if-expression condition), an `&&` / `||`
-operand, and `!b` (`b == 0`) — `if (b)` is true for `b` 2^64, whose low word is 0. A `match b` /
-`switch (b)` on a `u128` subject compares it on all 128 bits with each arm or case value, an integer
-zero-extended (`case -1:` is 2^64 - 1) and a `u128` arm as it is; the subject is read once, before
-any arm is tested. A `match n` on an INTEGER subject compares a `u128` arm on all 128 bits too,
-the subject zero-extended, as `n == b` does: `match 0 { b => .. }` does not take the arm for `b`
-2^64. A `u128` read where an integer is expected — an argument, `var n = b`,
-`return b` — is its low word, as it always was. A `u128` captured by a closure is its value, as the
-local is (6.7.14; the capture read was the ADDRESS of its env copy, so `c == 5` and `c + 0` were
-wrong), and an expression body may begin with one, `|x| c + x` (6.8.5; the `|` that ends the parameters
-was refused as an operator on it). A `u128` is not yet a parameter, return or field type: `fn f(v: u128)`, `fn f(): u128` and
-`struct S { w: u128; }` are each one error by name (6.7.14, the user's decision D10 (a), 2026-10-16; a trait
-member's `fn n(self): u128;` too since 6.7.15, the user's D3),
-`` `u128` is not supported as a parameter type yet - pass `*u128` `` (`... as a fn return type yet`,
-`... as a field type yet`); pass `*u128` (or the two halves as i64s). Through 6.7.13 a `u128`
-parameter compiled as an 8-byte slot holding the low word that compared as a SIGNED 64-bit integer
-(`v > 0xFFFFFFFFFFFFFFFF` was true for 0) and whose `&v + 8` was the next frame slot; a return or
-field type was `expected identifier, got reserved keyword 'u128'`.
-Before 6.7.6 neither spelling carried (both worked on the low word and left the high word alone),
-the other operators did the same silently, a comparison read the low words as SIGNED integers, a
-truth test and a `match` / `switch` subject (and a `u128` arm of an integer `match`) read the low
-word, a plain `b = c` / `b = 5` stored the
-low word and kept the old high word, and a `u128` local initializer stored its value into BOTH
-halves.
+### `u128` arithmetic
 
-Wrapping ops (`+%` etc.) document intent at the call site that a wrap is
-expected — bytes are identical to the bare operator. On a struct, `+% -% *%` call its operator fn as
-`+ - *` do (`var r: H = h +% h;` is `H_add`; 6.8.0, a17 — through 6.7.24 a struct over 8 bytes was
-refused there as an integer). Saturating and
-checked variants compile to calls into `lib/overflow.cyr` helpers
-(`_sat_add_i64`, `_chk_add_i64`, etc.). A checked overflow ends the process
-with exit code 57 (`_fatal_exit`, lib/fatal.cyr: the right exit call on every
-target, agnos included); 57 is reserved to distinguish overflow panics from
-POSIX signal exits and assert-summary returns.
+- **`+` and `-`** carry and borrow across all 128 bits, `+=` and `-=` too, with a `u128` or an integer on either side.
+  Unary `-b` is `0 - b`. An integer operand is **zero-extended**: `b + (0 - 1)` adds 2^64 - 1, so write `b - 1`.
+- **A declaration and an assignment take the whole value**: `a = c;` copies all 16 bytes, `a = 5;` leaves a high word
+  of 0.
+- **A comparison** compares all 128 bits, **unsigned**, against a `u128` or a zero-extended integer. A truth test
+  (`if (b)`, `b && ..`, `!b`) is a comparison with zero, and a `match` or `switch` on a `u128`, or with a `u128` arm,
+  compares all 128 bits too (`case -1:` is 2^64 - 1).
+- **Every other operator is refused by name** — `* / % << >> >>> & | ^ ~`, the overflow operators and their `OP=`:
+  `` `*` on u128 'b' is refused - it is not implemented for u128 yet ``. The `bayan_u128_*` helpers of `lib/bayan.cyr`
+  cover them.
+- **Read where an integer is expected** — an argument, `var n: i64 = b`, `return b` — a `u128` is its low word. A
+  closure captures its value.
+- **It is not a parameter, return or field type yet**, a trait member's included:
+  `` `u128` is not supported as a parameter type yet - pass `*u128` ``. Pass `*u128`, or the two halves as i64s.
 
 ### Compound assignment: every lvalue (6.7.5)
 
-`x OP= e` takes eleven operators — `+= -= *= /= %= &= |= ^= <<= >>= >>>=` (`>>>=`, the
-arithmetic shift, since 6.7.5) — on **every lvalue**: a variable, a subscript `a[i]`, a field at
-any depth (`p.x`, `o.i.b`, `a.next.v` through a `*T` field, `h.name.len` through a `Str`, a
-slice's `s.len`), through a `*T` local, parameter or global, `self: *T`, a field or element of a
-closure capture, and `*p`. A closure captures by value, so `|d| { h.n += d; }` and `a[1] += d`
-change the closure's own copy (it persists from call to call; the enclosing fn's `h` is untouched)
-and `p.n += d` through a captured `*T` reaches the pointee. A captured NAME is not an lvalue in
-the closure: `x += d`, like `x = x + d`, a `for` init or step and `a, x = f()`, is refused naming the
-capture — ``'x' is captured by value; a captured name is not assignable in a closure — copy it into a
-local (`var x_l = x;`)`` (6.7.11; it said `undefined variable 'x'`, though `x` is readable in the same
-body; through 6.7.12 the fix-it's local was always `y`, so a capture named `y` read `var y = y;`). `x = v` is reported at `x`, before `v` is parsed (6.7.11: a whole tuple `v` was refused a
-second time). The refusal holds when a GLOBAL has the name too: in the closure the name is the
-capture, which a read finds first. Through 6.7.13 every write shape above compiled when a global
-`x` existed and stored into the GLOBAL, while a read of `x` in the same body saw the capture (6.7.14). It works in a statement, at
-top level, in a classic-`for` step (`for (h.n = 0; h.n < 5;
-h.n += 1)` — a field or `*p` step takes `=` too, and a struct-valued field step copies the whole
-struct) and, on a local, in a `const fn`. Before 6.7.5 a field, `*p`, `>>>=` and a field or `*p`
-`for` step were all syntax errors (`expected '=', got '+'`).
+`x OP= e` takes eleven operators — `+= -= *= /= %= &= |= ^= <<= >>= >>>=` — on **every lvalue**: a variable, a subscript
+`a[i]`, a field at any depth (`p.x`, `o.i.b`, `a.next.v` through a `*T` field, `h.name.len` through a `Str`, a slice's
+`s.len`), through a `*T` local, parameter or global, `self: *T`, a call's `gp().n` through a `: *T` result, and `*p`. It
+works in a statement, at top level, in a `for` step (which takes `=` on the same places) and, on a local, in a
+`const fn`.
 
-It operates at the place's width and kind, exactly as reading it does: an `i8` / `i16` / `i32`
-field or element is loaded sign-extended and stored at its own width (so it wraps there),
-`+= -= *= /=` on an `f64` / `f32` place are float operations with the same warnings as
-`x = x + e`, `p += n` on a `*T` place steps `sizeof(T)`, and `*p OP= v` works on the element
-through a narrow `*T` and on a word otherwise, as `*p` reads (6.7.8; see [Pointers](#pointers)).
+It works at the place's width and kind, exactly as reading it does: an `i8` field is loaded sign-extended and stored at
+its own width, so it wraps there; `+= -= *= /=` on a float place are float operations; `p += n` on a `*T` steps
+`sizeof(T)`; `*p OP= v` works on the element through a narrow `*T` and on a word otherwise ([Pointers](#pointers)).
 
 ```
 struct H { n; m; }
@@ -1027,10 +921,9 @@ var v = 0 - 64;
 v >>>= 2;            # -16: the sign is kept (`>>=` would fill with zeros)
 ```
 
-⚠ **The address is taken first.** A compound assignment computes the lvalue's address ONCE,
-BEFORE it evaluates the right-hand side — as `a[i] OP= v` always has — while a plain assignment
-`x.f = e` evaluates `e` first and then stores. The two differ only when the right-hand side moves
-the lvalue:
+⚠ **The address is taken first.** A compound assignment computes the place's address ONCE, BEFORE the right-hand side,
+while a plain `x.f = e` evaluates `e` first and then stores. The two differ only when the right-hand side moves the
+place:
 
 ```
 struct H { n; m; }
@@ -1041,45 +934,38 @@ fn repoint(): i64 { GP = &B; return 1; }
 GP.n += repoint();             # A.n becomes 11: GP named A when the address was taken
 ```
 
-From the same start, `GP.n = GP.n + repoint();` reads `A.n` (10), moves `GP`, and writes 11 into
-`B.n`.
+From the same start, `GP.n = GP.n + repoint();` reads `A.n` (10), moves `GP`, and writes 11 into `B.n`.
 
-Refused by name: a compound assignment to a **struct value** — a struct variable (`a += b`, a
-local of any size, a by-value parameter or a global) or a struct-typed field (`r.tl += 1`) — which
-used to operate on the struct's first word and never call an overloaded `P_add` (13 where
-`a = a + b` gives 33): write `a = a + b`. So is the same variable through its address, `*(&a) += b` (6.7.14). Likewise a `bool` (variable or field: its result is not a
-bool — write `b = b && c`), a const or an enum constant, and a field of a call's result
-(`mk(3).n += 1`: the result is a temporary; a `: *T` call's `gp().n += 1` is a pointer's, 6.7.13). A handle keeps its pointer arithmetic: `p += 1` on a
-`*T` steps `sizeof(T)`, and a pointer-mode struct variable or a `Str` is an address.
+**In a closure** a captured value is a copy: `|d| { h.n += d; }` changes the closure's own `h`, which persists from call
+to call, and `p.n += d` through a captured `*T` reaches the pointee. A captured NAME is not assignable there, by any
+assignment, even when a global has the name too: *'x' is captured by value; a captured name is not assignable in a
+closure — copy it into a local (`var x_l = x;`)*.
 
-Since 6.7.6 the same refusal covers the other values that are not one integer or float, each of
-which operated on its first word: a **SIMD vector** (`v += w` on an `i64v2` / `f64v2` … local or
-parameter added to lane 0 only — use the packed-op builtins), a **typed array** (`var a: i64[4];
-a += 8` added to `a[0]`, an `f64[N]` added bit patterns — write `a[i] += b`) and a **slice**
-(`s += 1` moved `.ptr` — write `s.ptr += 1` / `s.len -= 1`) — and, also since 6.7.6, a **bare
-array** (`var b[N]` — local, global or in static storage — and `stack var b[N]`: `b += 8` added to
-its first word; it has no element type, so write the word, `store64(&b, load64(&b) + 8)`). On a
-`u128`, `b += x` and `b -= x` are `b = b + x` / `b = b - x`, carrying across all 128 bits; every
-other `OP=` on a `u128` is refused (see [`u128` arithmetic](#operators)), and its right-hand side
-is not parsed (6.7.11: a `: stack` pair there was refused a second time).
+**Refused by name**, because the value is not one integer or float:
 
-A plain assignment to a whole **typed array** is refused by name too (6.7.6): `var a: i64[4];
-a = 8;` (or `a = b`) stored into `a[0]`, silently — assign an element, `a[i] = v`. A bare array's
-`b = v` still writes its first word.
+| Place | Write |
+|---|---|
+| a struct variable or a struct-typed field, `a += b` | `a = a + b` |
+| a `bool` | `b = b && c`, `b = !b` |
+| a const, an enum constant | declare a `var` |
+| a field of a by-value call result, `mk(3).n += 1` (a temporary) | bind the result first |
+| a SIMD vector | the packed-op builtins |
+| a typed array, `a += 8` | `a[i] += b` |
+| a bare array, `b += 8` | `store64(&b, load64(&b) + 8)` |
+| a slice | `s.ptr += 1`, `s.len -= 1` |
+| a `u128`, but for `+=` and `-=` | the `bayan_u128_*` helpers |
 
-An array's name passed to a POINTER parameter is refused by name (6.7.17, the user's decision
-D109, 2026-10-22): read as a word the name is its first element, so `fn tp(p: *i64)`, `var a:
-i64[4]; a[0] = 5; tp(a)` passed 5 as the address (a fault on every target: 139 on Linux, cxvm's guest
-fault, an access violation on Windows). Into any parameter
-declared a pointer — a fn's, a method's, a generic's `*T`, a known `&f` through `callptr` /
-`fncallN`, a fn pointer declared `*fn( .. )` — from a local, a global, a closure's capture or a
-bare `var b[N]`, it is *cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name
-is its first element; pass &a for its address* — unless the element IS the parameter's pointer
-type (the user, 2026-10-22, narrowing D109): `var ap: *i64[4]; tp(ap)` passes element 0, a `*i64`,
-as it did through 6.7.16 (and `*Pt[2]` into `*Pt`, a generic's `*T` from any pointer element). An
-array of pointers of another type (`*Pt[4]` into `*i64`) or of more stars (`**i64[2]`) is refused.
-An untyped parameter still takes the first element (`take(a)`). `&pa` of an array of `*Pt` is a
-`**Pt`: into a `*Pt` parameter it is refused as `&hp` of a `*Pt` is — a pointer of another depth.
+A plain assignment to a whole typed array, `a = 8;`, is refused too: assign an element. A bare array's `b = v` writes
+its first word. A handle keeps its pointer arithmetic: a pointer-mode struct variable or a `Str` is an address, and `+=`
+moves it by bytes.
+
+### An array's name in a pointer parameter
+
+An array's name read as a word is its first bytes, not its address, so passing it to a parameter declared a POINTER is
+refused (6.7.17): *cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name is its first element; pass
+&a for its address*. It is so for a fn's, a method's and a generic's `*T` and a known `&f` through `callptr` /
+`fncallN`, and for a bare `var b[N]`. An array whose ELEMENT is that pointer type passes its element 0:
+`var ap: *i64[4]; tp(ap)`. An untyped parameter takes the word. `&pa` of an array of `*Pt` is a `**Pt`.
 
 ## Memory
 
@@ -1092,64 +978,32 @@ store16(&buf, 0x1234);         # 16-bit
 store32(&buf, 0x12345678);     # 32-bit
 store64(&buf, 0x123456789ABC); # 64-bit
 
-var v = load16(&buf);          # Corresponding reads
-var v = load32(&buf);
-var v = load64(&buf);
+var v2 = load16(&buf);         # Corresponding reads
+var v4 = load32(&buf);
+var v8 = load64(&buf);
 ```
 
-A load is a value: `load64(&buf);` alone is refused, *the value of 'load64(..)' is discarded* (6.7.17; see the
-value builtins under [Functions](#functions), after the reserved intrinsics).
+A load is a value, so `load64(&buf);` alone is refused ([A value is not a statement](#a-value-is-not-a-statement)).
 
 ### Where globals land: natural alignment (6.6.13)
 
-A global occupies exactly its own size — `var a: u8[363]` has 363 usable bytes, a
-`var x: u8` one — and **every global starts at its natural alignment**:
+A global has exactly its own size — `var a: u8[363]` has 363 usable bytes, a `var x: u8` one — and **every global starts
+at its natural alignment**:
 
 | Global, by its size                                    | Starts at a multiple of |
 |--------------------------------------------------------|-------------------------|
 | 1 byte (`u8` / `i8` scalar, or a 1-byte struct)        | 1                       |
 | 2 bytes (`u16` / `i16` scalar, or a 2-byte struct)     | 2                       |
 | 4 bytes (`u32` / `i32` scalar, or a 4-byte struct)     | 4                       |
-| anything else — i64, pointers, f64, `u128`, every array, every other struct | 8 |
+| anything else — i64, pointers, f64, `u128`, every array, every other struct | 8; on the x86 family 16 when it is over 8 bytes |
 
-So `var a: u8[363]; var lock = 0;` puts `lock` at `&a + 368`, not `&a + 363`, and
-`atomic_cas(&lock, 0, 1)` is safe on aarch64. Before 6.6.13 globals were packed at their exact
-size: the global after a `u8[363]`, a narrow scalar, an `i32[3]` or a 12-byte struct was
-misaligned, and the first atomic on it (`ldaxr`/`stlxr`) died with SIGBUS on a Raspberry Pi 4
-and on Apple Silicon (x86 tolerated it). Adjacent narrow globals stay **packed**
-(`var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1` when the program names both), on purpose: an
-atomic needs only natural alignment, and a store wider than its global still lands on the neighbour,
-where a test can see it, instead of vanishing into padding. Do not reach a global by adding an offset
-to the address of the one declared before it: the gap between them is the compiler's, and a global
-that no code names has no place at all in a program that `cyrius build`, `run` or `test` compiles
-(6.8.6, below).
+So `var a: u8[363]; var lock = 0;` puts `lock` at `&a + 368`, and `atomic_cas(&lock, 0, 1)` is safe on aarch64, where an
+atomic on a misaligned word is a SIGBUS. Adjacent narrow globals stay **packed**: `var a: u8 = 0; var b: u8 = 0;` puts
+`b` at `&a + 1`, on purpose, so a store wider than its global lands on the neighbour, where a test can see it.
 
-**A zero global costs memory, not file bytes** (6.7.20). The globals are laid out in two runs, each
-in declaration order: first the ones the image holds a value for (`var n = 5;`, `var x: f64 = 2.5;`,
-`var t[4] = {1, 2};`, `var p = P { 1, 2 };`), then the strings, then every other global — `var
-buf: u8[65536];`, `var n = 0;`, `var g = f();` (zero until its initializer runs) — past the end of
-the file. The loader zero-fills them (ELF `p_memsz` > `p_filesz`, Mach-O `vmsize` > `filesize`, PE
-`VirtualSize` > `SizeOfRawData`; an `object;` unit's are a NOBITS `.bss`; a `.cyx`'s header carries
-their size and cxvm reserves them past the file — format version 2, 6.7.20's a7), so a 64 KiB zero
-buffer no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB output cap
-builds. The memory is bounded instead: an image whose code and globals reach 2 GiB is refused
-(`globals too large (N/2147483647 bytes of memory)`, naming the three largest globals) — x86 `--pie`
-and `shared;` code reaches its globals through a 32-bit displacement. A PE or EFI image is refused
-over a `SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not start a larger one
-("Access is denied"). A `.cyx` is refused when its code and globals pass cxvm's 8 MiB guest memory
-(`globals too large (N/8388608 bytes of memory)`), which cxvm refuses at load too; until 6.7.20 such a
-`.cyx` was written — every global in it — and refused only by cxvm. A `.cyx` built by the 6.7.20
-`cycc_cx` needs a 6.7.20 cxvm (an older one refuses it: `error: unsupported .cyx format version`);
-the 6.7.20 cxvm still runs an older `.cyx`.
-Adjacency, packing and the gap above hold within each run, on every target, for the globals that the
-program names: `var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 =
-0;` does not put `b` next to `a` (until 6.7.20 it did on cx, whose `.cyx` held every global in
-declaration order). The order globals are *initialised* in is unchanged.
-
-⚠ **A global that no surviving code names takes no place at all**, and the globals around it close up.
-That is so in every program the `cyrius` CLI compiles since 6.8.6, unless `dce = false` or `--no-dce`
-keeps the dead code (*Kernel Mode*'s dead-code paragraphs; 6.7.21 - 6.8.5: with `CYRIUS_DCE=1` alone).
-So a walk from one global into the next reads something else, with no message:
+⚠ **Do not reach one global by adding to the address of another.** The gap between them is the compiler's, and a global
+that no surviving code names takes no place at all in a program that the `cyrius` CLI compiles (6.8.6; `dce = false` or
+`--no-dce` keeps the dead code, [Kernel Mode](#kernel-mode)):
 
 ```
 fn sum(p, n): i64 { var s = 0; for (var i = 0; i < n; i += 1) { s += load64(p + i * 8); } return s; }
@@ -1160,6 +1014,22 @@ var r = sum(&t0, 3);        # not 60: nothing names t1 and t2, so neither is the
 ```
 
 Declare what is walked as one array (`var t: i64[3] = {10, 20, 30};`, `sum(&t, 3)`), or name each global.
+
+**A zero global costs memory, not file bytes** (6.7.20). The globals are laid out in two runs, each in declaration
+order: first the ones that the image holds a value for (`var n = 5;`, `var t[4] = {1, 2};`, `var p = P { 1, 2 };`),
+then, past the end of the file, every other one (`var buf: u8[65536];`, `var n = 0;`, `var g = f();`, zero until its
+initializer runs). The loader zero-fills them. So `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a`. The
+order in which globals are *initialised* is the order of their declarations.
+
+The memory is bounded, and the error names the three largest globals:
+
+| Target | Limit | Message |
+|---|---|---|
+| every image | code and globals under 2 GiB | `globals too large (N/2147483647 bytes of memory)` |
+| Windows and EFI | a `SizeOfImage` of `0x77000000` bytes: Windows 11 starts no larger one | `.. a PE image (SizeOfImage) must stay within 0x77000000 bytes` |
+| cx | cxvm's 8 MiB of guest memory | `globals too large (N/8388608 bytes of memory)` |
+
+A `.cyx` built since 6.7.20 needs a cxvm of 6.7.20 or later; that cxvm still runs an older `.cyx`.
 
 ## Pointers
 
