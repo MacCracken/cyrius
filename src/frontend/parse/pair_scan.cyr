@@ -726,6 +726,9 @@ fn _tok_gen_tp_sid(S, a, i, j, fi, w): i64 {
         if (r > 0) { if (GSTP(S, r - 1) != 0) { r = 0; } }
         return r;
     }
+    return _ibm_ask(S, fi, j + 1, w + 4, a, i);   # 6.8.7: read once
+}
+fn _tok_gen_tp_rd(S, a, i, j, fi, w): i64 {
     var m = GFGM(S, fi);
     var pk = w + 1;
     if ((m & 4) != 0) { pk = (m >> (8 + w * 8)) & 255; }
@@ -788,7 +791,7 @@ fn _tok_pp_arg(S, a, i, at, d): i64 {
         if (b < 0) { return 0; }
         return _tok_pp_arg(S, a, i, b, d + _gdr_k);
     }
-    if (t != 2) { return 0; }
+    if (_tok_callee(S, at) == 0) { return 0; }
     var nt = TOKTYP(S, at + 1);
     if (nt == 31 || nt == 11) { return _tpl_name(S, a, i, TOKVAL(S, at), 0, d); }
     if (nt == 41) {
@@ -815,14 +818,43 @@ fn _tok_pp_arith(S, a, i, b, e, d): i64 {
         if (r != 0) { return 0; }
         return _tok_pp_arith(S, a, i, b, k, d);
     }
-    if (TOKTYP(S, b) != 2) { return 0; }
-    if (e == b + 1) { return _tpl_name(S, a, i, TOKVAL(S, b), 0, d); }
-    if (TOKTYP(S, b + 1) == 41) {
-        if (_tok_chain_end(S, b) != e) { return 0; }
-        return _tpl_chain(S, a, i, b, e, d);
+    if (TOKTYP(S, b) == 2) {
+        if (e == b + 1) { return _tpl_name(S, a, i, TOKVAL(S, b), 0, d); }
+        if (TOKTYP(S, b + 1) == 41) { if (_tok_chain_end(S, b) == e) {
+                var c = _tpl_chain(S, a, i, b, e, d);
+                if (c > 0) { return c; }
+            } }
     }
-    if (TOKTYP(S, b + 1) != 10) { return 0; }
-    if (_call_close(S, b + 1) != e - 1) { return 0; }
+    return _tok_pp_opnd(S, a, i, b, e, d);
+}
+# 1 = token k is a name, or `callptr`, a word of its own: what a call's callee is.
+fn _tok_callee(S, k): i64 {
+    if (TOKTYP(S, k) == 137) { return 1; }
+    return TOKTYP(S, k) == 2;
+}
+# 6.8.7 — ... an operand [b, e) that is more than a name or a chain of names, as `_tok_ta_opnd`'s: `*E` (through one star more;
+# `*(&p)` is p), a field or method chain on any receiver head, a call with its `<..>` or through `&f`. CHANGELOG [6.8.7]
+fn _tok_pp_opnd(S, a, i, b, e, d): i64 {
+    if (TOKTYP(S, b) == 8) {
+        while (TOKTYP(S, b) == 8) {
+            d = d + 1;
+            b = _ie_unparen(S, b + 1, e);
+            e = _ie_pe;
+        }
+        if (TOKTYP(S, b) != 27) { return _tok_pp_arith(S, a, i, b, e, d); }
+        if (e != b + 2) { return 0; }
+        return _tpl_name(S, a, i, TOKVAL(S, b + 1), 1, d);
+    }
+    var h = _mch_hend(S, b);
+    if (h > e) { return 0; }
+    if (h < e) {
+        var ta = a;
+        if (ta < 0) { ta = 0; }
+        var r = _acv_bind(S, b, ta, 2 + d);
+        if (_acv_is == 1) { return _gu_okc(r); }
+        return 0;
+    }
+    if (_tok_callee(S, b) == 0) { return 0; }
     return _tpl_call(S, a, i, b, d);
 }
 # The name noff (`amp` 1: `&name`) by scope from token i: a local's or a parameter's annotation with d - amp stars, else
@@ -866,6 +898,11 @@ fn _tpl_chain(S, a, i, at, e, d): i64 {
 # A call at token at whose callee's return is declared with d stars: its type (`0 - (k + 1)`), or for a generic's
 # `*..*U` (U its type parameter) what U binds at this call (`_tok_gen_tp_dep`).
 fn _tpl_call(S, a, i, at, d): i64 {
+    if (_icall_open_at(S, at) >= 0) {   # 6.8.7: `fncallN(&f, ..)` / `callptr(&f, ..)` is f's call
+        var kf = _hl_ic_fi(S, at);
+        if (kf < 0) { return 0; }
+        return _gu_okc(_ic_pp_deep(S, _fn_ret_ps(kf), d));
+    }
     var fi = _findfn_at(S, TOKVAL(S, at), at);
     if (fi < 0) { return 0; }
     var k = _tok_ret_ann(S, fi);
@@ -948,7 +985,7 @@ fn _tok_ta_arg(S, a, i, at, ptr): i64 {
     var t = TOKTYP(S, at);
     if (t == 27) { if (ptr == 1) { return _tok_ta_addr(S, a, i, at + 1); } return 0; }
     if (t == 8) { if (ptr == 0) { return _tok_ta_deref(S, a, i, at + 1); } return _tok_ta_pderef(S, a, i, at); }
-    if (t != 2) { return 0; }
+    if (_tok_callee(S, at) == 0) { return 0; }
     var nt = TOKTYP(S, at + 1);
     if (nt == 31 || nt == 11) { return _tok_ta_name(S, a, i, at, ptr); }
     if (nt == 41) { if (ptr == 1) { return _tok_ta_chain(S, a, i, at); } return 0; }
@@ -1058,7 +1095,7 @@ fn _tok_ta_call(S, a, i, at, ptr): i64 {
 # arithmetic [b, e) the way `_hl_psid` types it — through a `+` the side that is a pointer, through a `-` the left
 # when the right is none (`p - q` is a distance) — or `var r = gd(pp + 0); r.pick(t)` in a generic was refused naming
 # the stub method. An operand, inside any parentheses: a name declared `*S`, a whole field chain whose leaf is
-# declared `*S`, a call (not generic) declared `: *S`. Anything else 0, a missed flag. CHANGELOG [6.7.15]
+# declared `*S`, else `_tok_ta_opnd`'s. Anything else 0, a missed flag. CHANGELOG [6.7.15]
 fn _tok_ta_arith(S, a, i, b, e): i64 {
     b = _ie_unparen(S, b, e);
     e = _ie_pe;
@@ -1074,18 +1111,39 @@ fn _tok_ta_arith(S, a, i, b, e): i64 {
         if (r > 0) { return 0; }
         return _tok_ta_arith(S, a, i, b, k);
     }
-    if (TOKTYP(S, b) != 2) { return 0; }
-    if (e == b + 1) {
-        var n = _tok_ta_decl(S, a, i, TOKVAL(S, b));
-        if (_ttd_ptr == 1) { return n; }
+    if (TOKTYP(S, b) == 2) {
+        if (e == b + 1) {
+            var n = _tok_ta_decl(S, a, i, TOKVAL(S, b));
+            if (_ttd_ptr == 1) { return n; }
+            return 0;
+        }
+        if (TOKTYP(S, b + 1) == 41) { if (_tok_chain_end(S, b) == e) {
+                var c = _tok_ta_chain_to(S, a, i, b, e);
+                if (c > 0) { return c; }
+            } }
+    }
+    return _tok_ta_opnd(S, a, i, b, e);
+}
+# ⛔ 6.8.7 — ... an operand [b, e) that is more than a name or a chain of names: `*pp` of a `**S`; a field or method chain on any
+# receiver head (`self.p`, `o.mp()`, `(*w).p`, `_acv_bind`); a call with its `<..>` or through `&f`. Only
+# a name, a chain of names and `f(..)` were read, so `(self.p + 0).rg(3)` in a forwarder below its caller was no pair
+# (SIGSEGV), as `(*gpf()).rg(3)` was none. A struct value is no pointer: 0. CHANGELOG [6.8.7]
+fn _tok_ta_opnd(S, a, i, b, e): i64 {
+    if (TOKTYP(S, b) == 8) {
+        var s = _tpl_as_sid(S, _tok_pp_opnd(S, a, i, b, e, 1));
+        if (s > 0) { if (GSTP(S, s - 1) != 0) { return 0; } }   # a generic struct's base is no answer, as in `_tok_ta_pderef`
+        return s;
+    }
+    var h = _mch_hend(S, b);
+    if (h > e) { return 0; }
+    if (h < e) {
+        var ta = a;
+        if (ta < 0) { ta = 0; }
+        var r = _acv_bind(S, b, ta, 3);
+        if (_acv_is == 1) { return _gu_okc(r); }
         return 0;
     }
-    if (TOKTYP(S, b + 1) == 41) {
-        if (_tok_chain_end(S, b) != e) { return 0; }
-        return _tok_ta_chain_to(S, a, i, b, e);
-    }
-    if (TOKTYP(S, b + 1) != 10) { return 0; }
-    if (_call_close(S, b + 1) != e - 1) { return 0; }
+    if (_tok_callee(S, b) == 0) { return 0; }
     return _tok_ta_pcall(S, a, i, b);
 }
 # ... a call `f(..)` at token at to a fn declared `: *S`: S, else 0. ⛔ 6.7.16 — a GENERIC callee declared `: *U` (U one
@@ -1093,6 +1151,11 @@ fn _tok_ta_arith(S, a, i, b, e): i64 {
 # instance it reaches (`_ic_call_rs`): `var r = gd(gpi(&GP0)); r.pick(t)` in a generic answered 0, and the generic's
 # i64 base was refused naming the stub method `P.pick`. CHANGELOG [6.7.16]
 fn _tok_ta_pcall(S, a, i, at): i64 {
+    if (_icall_open_at(S, at) >= 0) {   # 6.8.7: `fncallN(&f, ..)` / `callptr(&f, ..)` is f's call
+        var t = _hl_ic_psid(S, at);
+        if (_hl_icp == 1) { return t; }
+        return 0;
+    }
     var fi = _findfn_at(S, TOKVAL(S, at), at);
     if (fi < 0) { return 0; }
     if (GFTP(S, fi) != 0) { return _tok_ta_gpcall(S, a, i, at, fi); }

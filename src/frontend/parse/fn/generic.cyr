@@ -2124,12 +2124,25 @@ fn _ic_arg(S, fi, a, k): i64 {
         if (TOKTYP(S, a) == 8) { return _ic_parith(S, a, _arg_next(S, a)); }   # 6.8.0 (a23): `sz(*pp)`, `pp: **S`
     }
     if (ptr == 0) { if (TOKTYP(S, a) == 8) { return _ic_deref(S, a); } }
+    if (_icall_open_at(S, a) >= 0) { return _ic_known(S, a, ptr); }
     if (_gen_arg_whole(S, a) == 0) { return 0 - 8; }
     var sv = GTI(S);
     STI(S, a);
     var c = _infer_conc_at(S, ptr);
     STI(S, sv);
     return c;
+}
+# 6.8.7 — `fncallN(&f, ..)` / `callptr(&f, ..)`, the whole argument at token a, binds what `f(..)` binds (`_infer_conc_at`). It bound
+# an i64: `sz(callptr(&mk))` read a struct's address as a number, `width(callptr(&gp))` stepped 8 bytes, `dbl(fncall0(&mf))`
+# added the f64's bits. A callee held in a variable, a generic one and one of several values: an i64, as before.
+fn _ic_known(S, a, ptr): i64 {
+    var fi = _hl_ic_fi(S, a);
+    if (fi < 0) { return 0 - 8; }
+    if (_call_is_whole_arg(S, a) == 0 || GFTP(S, fi) != 0) { return 0 - 8; }
+    var r = _ic_rps(S, fi, GFRS(S, fi), ptr);
+    if (r == MULTIRET_SID || r == 0 || r <= 0 - 16) { return 0 - 8; }
+    if (ptr == 0) { if (r == 0 - 1 || r == 0 - 2 || r == 0 - 4) { return _ic_sc_mark(r); } }
+    return r;
 }
 # A whole dereference `*E` (its `*` at token a, the whole argument) through `x: T`: the struct E points at, as a
 # struct carrier reads it (`_gsc_deref`: a `*S` name, field, call, `p + n`, `*&l`); i64 otherwise. CHANGELOG [6.7.15]
@@ -2155,10 +2168,79 @@ fn _ic_ptr_param(S, fi, k): i64 {
     _dps_ts = s0; _dps_te = s1; _dps_va = s2; _dps_nm = s3;
     return r;
 }
+# ⛔ 6.8.7 — A CALL'S BINDING IS INFERRED ONCE WHILE ONE QUESTION IS ANSWERED. Each type parameter is asked for by itself, by
+# several readers (the call, the struct it gives, its step word), and an argument that is a generic call asks for its own two
+# again, so calls inside each other doubled the compiler's work at each depth: sixteen `o.q(o.q(..))` of a method with two
+# type parameters took 3.9 G to 11.5 G instructions (now 30 M), sixteen `q(q(..))` of such a fn filled the identifier buffer
+# with the names of the structs that each reading makes, and were refused. The last answers are kept: of a free call
+# (`_gen_infer_tp`), a method's (`_mcall_infer`) and a token pass's (`_tok_gen_tp_sid`), by the call's `(`, its callee, what is
+# asked (`w`), the receiver's struct or the unit and place a token pass reads names from (`x`, `y`), the binding in force, the
+# fns made and whether the ask may make one (`_gu_noinst`). An answer is what was bound, `_gi_sc` and `_gu_miss`. None
+# outlives the outermost ask (`_ibm_ep`), nor an instance's body compiled inside one (`_ibm_park`): what a line declares changes
+# what the next one binds. CHANGELOG [6.8.7]
+var _ibm = 0;      # 62 records of eight words, on the heap
+var _ibm_dp = 0;   # the asks open, one inside another
+var _ibm_ep = 0;   # the outermost one's number
+fn _ibm_when(S): i64 { return (((GFNC(S) << 1) + (_gu_noinst & 1)) << 32) + _ibm_ep; }
+fn _ibm_ask(S, fi, open, w, x, y): i64 {
+    if (open < 0) { return _ibm_read(S, fi, open, w, x, y); }   # an operator's operands (`_OPI_OPEN`), no token
+    if (_ibm == 0) {
+        _ibm = alloc(3968);
+        if (_ibm == 0) { return _ibm_read(S, fi, open, w, x, y); }
+        _wzero(_ibm, 3968);
+    }
+    if (_ibm_dp == 0) { _ibm_ep = _ibm_ep + 1; }
+    _ibm_dp = _ibm_dp + 1;
+    var sc = _gi_sc;
+    var ms = _gu_miss;
+    var r = _ibm + ((open % 31) * 2 + (w & 1)) * 64;
+    var k = open + (fi << 24) + (w << 44) + 1;
+    var tp = (_tp_c0 << 32) + (_tp_c1 & 0xFFFFFFFF);
+    var b = 0;
+    if (load64(r) == k && load64(r + 8) == tp && load64(r + 16) == _ibm_when(S) && load64(r + 24) == x && load64(r + 32) == y) {
+        b = load64(r + 40);
+        _gi_sc = load64(r + 48);
+        _gu_miss = load64(r + 56);
+    } else {
+        _gi_sc = 0;
+        _gu_miss = 0;
+        b = _ibm_read(S, fi, open, w, x, y);
+        store64(r, k);
+        store64(r + 8, tp);
+        store64(r + 16, _ibm_when(S));
+        store64(r + 24, x);
+        store64(r + 32, y);
+        store64(r + 40, b);
+        store64(r + 48, _gi_sc);
+        store64(r + 56, _gu_miss);
+    }
+    if (_gi_sc == 0) { _gi_sc = sc; }
+    if (_gu_miss == 0) { _gu_miss = ms; }
+    _ibm_dp = _ibm_dp - 1;
+    return b;
+}
+fn _ibm_read(S, fi, open, w, x, y): i64 {
+    if (w >= 4) { return _tok_gen_tp_rd(S, x, y, open - 1, fi, w - 4); }
+    if (w >= 2) { return _mcall_infer_rd(S, fi, open, w - 2, x); }
+    return _gen_infer_rd(S, fi, open, w);
+}
+# Around an instance's body: the asks in it are no part of the one that makes it, whose answers so far are dropped.
+fn _ibm_park(): i64 {
+    var d = _ibm_dp;
+    _ibm_dp = 0;
+    return d;
+}
+fn _ibm_unpark(d): i64 {
+    _ibm_dp = d;
+    _ibm_ep = _ibm_ep + 1;
+    return 0;
+}
+fn _gen_infer_tp(S, fi, open, which): i64 { return _ibm_ask(S, fi, open, which, 0, 0); }
+fn _mcall_infer(S, fi, open, which, rsid): i64 { return _ibm_ask(S, fi, open, which + 2, rsid, 0); }
 # Infer the concrete type of type parameter `which` (0|1) for a call to generic fi whose `(` is
 # at token `open`, from the argument in the parameter position that carries it. A generic pass 1
 # never recorded binds positionally, as before. No carrying parameter -> i64.
-fn _gen_infer_tp(S, fi, open, which): i64 {
+fn _gen_infer_rd(S, fi, open, which): i64 {
     var m = GFGM(S, fi);
     var k = which + 1;
     if ((m & 4) != 0) { k = (m >> (8 + which * 8)) & 255; }
@@ -2525,7 +2607,7 @@ fn _mcall_inst(S, fi, c0, c1, emit): i64 {
 }
 # `_gen_infer_tp` for a method call: type parameter `which`'s carrying parameter k is passed at
 # position k - 1; `self` carrying it (k == 1) binds the receiver's struct `rsid` (none: i64).
-fn _mcall_infer(S, fi, open, which, rsid): i64 {
+fn _mcall_infer_rd(S, fi, open, which, rsid): i64 {
     var m = GFGM(S, fi);
     var k = (m >> (8 + which * 8)) & 255;
     if (k == 0) { return _gen_infer_ind(S, fi, open, which, 1); }
@@ -3048,7 +3130,9 @@ fn _inst_parse(S, base_fi, mangled, conc0, conc1, defstart): i64 {
     var sv_cap = _cl_capturing;       # 6.7.23: nor does its body see the enclosing fn's captures and static arrays
     _cl_capturing = 0;
     var sv_fsh = _fs_hide(S);
+    var sv_ibm = _ibm_park();
     PARSE_FN_DEF(S);
+    _ibm_unpark(sv_ibm);
     _fs_unhide(S, sv_fsh);
     _cl_capturing = sv_cap;
     _inst_relatch(sv_pn);

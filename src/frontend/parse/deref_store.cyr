@@ -119,6 +119,7 @@ fn _psv_other(S, st, term, sid): i64 {
     if (rs <= 0) { return 0; }
     if (rs >= 2048) { return 0; }
     if (rs == sid) { return 0; }
+    if (STRUCTSZ(S, rs - 1) <= 8) { return 0; }   # 6.8.7: D99 lets its word pass: `o.p = mkq();` is the arms' to refuse, as `o.p = o.mq();`
     return 1;
 }
 # ⛔ 6.7.17 (D23 A, the user's decision, 2026-10-22: "The whole vector") — `*pv = v` THROUGH A `*V` COPIES THE VECTOR,
@@ -975,6 +976,7 @@ fn _sop_ctx(S, ti0, e): i64 {
 # prefix `*` / `&` keeps the test it had: `*p % 2` is the dereference's own value, judged where it ends. CHANGELOG [6.8.0]
 fn _sop_prec(S, ti0, n): i64 {
     if (ti0 < 2) { return 0; }
+    if (ti0 == _vop_clb) { return 0; }   # 6.8.7: `|z| mk() & 127`: the `|` before it closes the closure's parameters
     var p = TOKTYP(S, ti0 - 1);
     if (p == 37 || p == 171) { return 1; }
     if (p == 7 || p == 8 || p == 27) {
@@ -1008,13 +1010,22 @@ fn _sop_lvl(t): i64 {
 # (`_bx_tp_kind`), and the struct is refused as a plain fn's is. CHANGELOG [6.8.2]
 # 6.8.2 (a7, AGENT DEFAULT): nor is a fn with no definition let through. Only a trait member's prototype has kinds and
 # none (`_dyn_proto`): `d.ar(s)` through a `dyn` passed the first word. An undefined fn has no kinds. CHANGELOG [6.8.2]
+# ⛔ 6.8.7 (the user's D3, 2026-12-29: what one spelling refuses, every spelling refuses) — AND A PARAMETER `: U` IS THE INTEGER
+# THE CALL MAKES U. `idv<i64>(t)` with a t of 16 bytes passed its first word, silently, where `w(t)` with `fn w(n: i64)` is
+# refused; so did `pick(1, t)` with `fn pick<U>(a: U, b: U)`. In a generic it is held on the base, as `_dsr_errh`'s is: at a
+# struct U may be right (`idv<T>(t)`). CHANGELOG [6.8.7]
 fn _ssc_arg(S, fi, ord, t): i64 {
     if (_panic == 1) { return 0; }
     if (_syntax_only == 1) { return 0; }
     if (fi < 0) { return 0; }
     if ((GFLG(S, fi) & 4194304) != 0) { return _ssc_vpay(S, fi, t); }   # 6.7.21 (D6, a19): a variant's payload
     var pk = _pbool_get(fi, ord);
-    if (pk < 2) { return 0; }   # untyped (the word, guide § D5), `: T` (none), or bool (its own refusal)
+    var u = 0;
+    if (pk == 0 && GFTP(S, fi) != 0) {
+        u = _ssc_tpi(S, fi, ord);
+        pk = u * 2;
+    }
+    if (pk < 2) { return 0; }   # untyped (the word, guide § D5), `: T` at a struct, or bool (its own refusal)
     if (GFPSID(S, fi, ord) != 0) { return 0; }   # a struct, `Str`, tuple, dyn parameter
     if (_pptr_param(S, fi, ord) == 1) { return 0; }
     if (_pps_param(S, fi, ord) > 0) { return 0; }
@@ -1023,7 +1034,21 @@ fn _ssc_arg(S, fi, ord, t): i64 {
     if (_pvec_param(S, fi, ord) != 0) { return 0; }
     if (_pvf_param(S, fi, ord) != 0) { return 0; }
     if (_dsr_rec(S, t) == 0) { return 0; }
-    return _ssc_err(S, 1, fi, ord);
+    var w = 0;
+    if (u == 1) { w = _gth_open(S); }
+    var r = _ssc_err(S, 1, fi, ord);
+    _gth_close(S, w);
+    return r;
+}
+# 1 = parameter `ord` of the generic `fi`, a base or an instance, is written `: U`, U one of its own type parameters. A struct
+# or a float bound to U has given the parameter its kind before this is asked: here U is an integer. CHANGELOG [6.8.7]
+fn _ssc_tpi(S, fi, ord): i64 {
+    var k = _bx_ptok(S, fi, ord);
+    if (k < 0) { return 0; }
+    if (TOKTYP(S, k + 1) != 49 || TOKTYP(S, k + 2) != 2) { return 0; }
+    var n = TOKTYP(S, k + 3);
+    if (n != 31 && n != 11 && n != 4) { return 0; }
+    return _tok_tp_which(S, fi, k + 2) >= 0;   # not a third one, which its own declaration refuses
 }
 # ⛔ 6.7.21 (D6, the user's decision, 2026-12-14: "refuse at every size") — A STRUCT VALUE IS NO VARIANT PAYLOAD. A
 # `: stack` enum's payload constructor (`Ok`, `Err`, `Some`, a program's own) takes its payload in an untyped

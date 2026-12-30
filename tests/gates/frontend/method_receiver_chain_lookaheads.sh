@@ -69,7 +69,7 @@
 # mutant: pointer_global_unread src/frontend/parse/pair_check.cyr _recv_sid "    return _gv_ptr_sid(S, _findvar_core(S, noff));" => "    return 0;" -> "P1"
 # mutant: pointer_behind_a_star_unread src/frontend/parse/decl/vector.cyr _mch_whead "        if (t <= 0) {\n            t = _hl_psid(S, a, pe);" => "        else {\n            t = _hl_psid(S, a, pe);" -> "P3"
 # mutant: pointer_global_forwarded_unread src/frontend/parse/pair_scan.cyr _tok_name_sid "    if (g == 0 && _pbw_on == 1) { g = _gv_ptr_sid(S, _findvar_core(S, noff)); }" => "" -> "P4"
-# mutant: pointer_behind_a_star_forwarded_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "            if (t <= 0) { t = _gu_okc(_tok_ta_pderef(S, a, ti, b)); }" => "" -> "P5"
+# mutant: pointer_behind_a_star_forwarded_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "        if (t <= 0) { t = _gu_okc(_tok_ta_arith(S, a, ti, b, e)); }" => "" -> "P5"
 # mutant: str_result_taken_for_a_dyn src/frontend/parse/types/dyn.cyr _dyn_ssfn "if (GFRS(S, fi) == _STR_SID(S)) { return _dyn_f5(S, a); }" => "" -> "P9a"
 # mutant: str_chain_taken_for_a_dyn src/frontend/parse/types/dyn.cyr _dyn_smchain "return _dyn_ssfn(" => "return _dyn_sfn(" -> "P9d"
 #

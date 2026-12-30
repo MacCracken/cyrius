@@ -93,10 +93,13 @@ fn EMIT_STRUCT_FIELD_W(S, vcnt, boff, width): i64 {
 # The token ending the struct literal element at `ti`: its depth-0 `,` or `}`; -1 at anything else. CHANGELOG [6.7.16]
 fn _slit_eend(S, ti): i64 {
     var d = 0;
+    var b = 0;   # 6.8.7: the `{` open: a `;` in a closure's body ends nothing
     var i = ti;
     var n = GTCNT(S);
     while (i < n) {
         var t = TOKTYP(S, i);
+        if (t == 13) { b = b + 1; }
+        elif (t == 14) { b = b - 1; }
         if (t == 10 || t == 13 || t == 28) { d = d + 1; }
         elif (t == 11 || t == 14 || t == 29) {
             if (d == 0) {
@@ -106,7 +109,8 @@ fn _slit_eend(S, ti): i64 {
             d = d - 1;
         }
         elif (t == 31) { if (d == 0) { return i; } }
-        elif (t == 5 || t == 12) { return 0 - 1; }
+        elif (t == 12) { return 0 - 1; }
+        elif (t == 5) { if (b <= 0) { return 0 - 1; } }
         elif (t == 2 && d == 0) { var o = _targs_copen(S, i); if (o > 0) { i = o - 1; } }   # 6.8.6: a type-argument list's `,`
         i = i + 1;
     }

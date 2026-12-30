@@ -4,7 +4,8 @@
 # A struct over 8 bytes into a parameter declared an integer or a float is refused in a generic too (the refusals:
 # tests/gates/frontend/struct_result_type_refused.sh SWH). These are the arguments beside it that a rule lets through,
 # with their values: a struct into a parameter typed by the type parameter, by copy; the word of an 8-byte struct, the
-# address in a `Str`, a pointer or a handle, the first word where the parameter is untyped. The same words
+# address in a `Str`, a pointer or a handle, the first word where the parameter is untyped. 6.8.7 (the user's D3): not the
+# first word where the call makes U an i64, `g<i64>(l, 8)` (tests/gates/frontend/refused_in_every_spelling.sh). The same words
 # into a fn called above its definition, through a `dyn`, and as an operator's right operand. CHANGELOG [6.8.2]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -65,7 +66,8 @@ fn words(): i64 {
     assert_eq(g(1, p), &l, "a pointer");
     assert_eq(load64(g(1, h) + 8), 31, "a handle");
     assert_eq(str_len(g(1, str)), 5, "a Str");
-    assert_eq(g<i64>(l, 8), 8, "x: U written i64 takes the struct's word (6.8.2's a8)");
+    assert_eq(g<i64>(l.a, 8), 8, "x: U written i64 takes a word; the struct itself is refused since 6.8.7");
+    assert_eq(sum<P3>(l, 8), 458, "... and x: U written P3 the struct");
     assert_eq(wd(1, l), 4, "an untyped parameter takes the first word");
     return 0;
 }

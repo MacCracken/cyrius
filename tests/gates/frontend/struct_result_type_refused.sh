@@ -269,7 +269,7 @@
 #
 # SWH (6.8.2): a struct over 8 B into a generic's integer or float parameter (its block, after SWGK3).
 # mutant: M-SWH1 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (GFTP(S, fi) != 0) { return 0; }\n    if (pk < 2) { return 0; }" -> "SWH0 the filed repro"
-# mutant: M-SWH2 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (pk < 2) { if (GFTP(S, fi) == 0) { return 0; } }" -> "SWHK2 "
+# mutant: M-SWH2 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (pk < 2) { if (GFTP(S, fi) == 0) { return 0; } }" -> "SWHK6 "
 # mutant: M-SWHF src/frontend/parse/expr/stamp.cyr _bx_pscan "return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S)));" => "if (_bx_tkind(S, PEEKV(S)) == 2) { return 0; } return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S)));" -> "SWHF1 a plain fn"
 # mutant: M-SWHO1 src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }\n" => "" -> "SWHO1 an operator"
 # mutant: M-SWHO2 src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }" => "_ssc_arg(S, fi, 1, rb);" -> "SWHO11 "
@@ -3523,7 +3523,8 @@ syscall(60, m());
 ' "$3" "syscall(60, $3);"
 }
 swhk "SWHK1 a struct into x: U, inferred and written" "return two(GL) * 10 + g(GL, 4) + two<P3>(GL);" 26
-swhk "SWHK2 x: U where the call makes U an i64 (6.8.2's a8)" "return g<i64>(GL, 4);" 4
+# 6.8.7 (the user's D3): the struct itself is refused there, where 6.8.2's a8 took its word: ID in refused_in_every_spelling.sh
+swhk "SWHK2 x: U where the call makes U an i64: a field of the struct" "return g<i64>(GL.a, 4);" 4
 swhk "SWHK3 an 8-byte struct: its word" "var s = S8 { 9 }; return g(1, s) + g(s, s);" 18
 swhk "SWHK4 a Str, a *P3 and a handle: the address" 'var s: Str = str_from("abc"); var p: *P3 = &GL; var h: P3 = alloc(24); h.b = 7; return load64(g(1, s) + 8) * 10 + load64(g(1, p) + 8) + load64(g(1, h) + 8);' 39
 swhk "SWHK5 an array's name, a u128, a field of the struct" "var t: i64[3]; t[0] = 7; var u: u128 = 9; return g(1, t) * 10 + g(1, u) + g(1, GL.b);" 81

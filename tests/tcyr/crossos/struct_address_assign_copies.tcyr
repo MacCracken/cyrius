@@ -1,0 +1,177 @@
+# struct_address_assign_copies.tcyr — 6.8.7 (D4, the user's decision, 2026-12-29;
+# issues/archived/2026-12-28-an-address-assigned-to-an-inline-struct-is-its-first-word.md)
+#
+# `o = &o2;` of two structs of one type copies o2, as `o = o2;` and `o = p;` with `p: *T` do. It stored o2's address in
+# o's first field, left the others alone and said nothing. The same for a global, a by-value parameter, `*p`, a field that is a
+# struct and a for step. A handle and a pointer field are rebound, as before. The address of another struct is refused:
+# tests/gates/frontend/refused_in_every_spelling.sh, group O.
+#
+# CROSS-HOST: the copy is made of loads and stores of 1, 2, 4 and 8 bytes, each backend's, and what lies behind the destination
+# is read as well. Run on ecb / ach (Mach-O), cass (PE), pi (aarch64) and rv (riscv64) by the release gate. CHANGELOG [6.8.7]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+struct A1 { a: i8; }
+struct A3 { a: i8; b: i8; c: i8; }
+struct A4 { a: i16; b: i16; }
+struct A8 { a: i32; b: i32; }
+struct A16 { a: i64; b: i64; }
+struct A40 { a: i64; b: i64; c: i64; d: i64; e: i64; }
+struct Bx<T> { v: T; n: i64; }
+# what stands behind a destination: a byte more than the struct would show in `z`
+struct W1 { s: A1; z: i8; }
+struct W3 { k: i8; s: A3; z: i8; }
+struct W4 { s: A4; z: i32; }
+struct W16 { k: i64; s: A16; z: i64; p: *A16; }
+struct W40 { k: i64; s: A40; z: i64; }
+
+var g16: A16 = A16 { 1, 2 };
+var h16: A16 = A16 { 5, 6 };
+var g40: A40 = A40 { 1, 2, 3, 4, 5 };
+var gw: W16 = W16 { 7, g16, 9, 0 };
+
+fn small(): i64 {
+    test_group("structs of 1, 3, 4 and 8 bytes, a local and a field");
+    var o1 = A1 { 1 };
+    var s1 = A1 { 0 - 5 };
+    o1 = &s1;
+    assert_eq(o1.a, 0 - 5, "1 byte");
+    var w1: W1;
+    w1.z = 9;
+    w1.s = &s1;
+    assert_eq(w1.s.a * 10 + w1.z, 0 - 41, "... into a field, and the byte behind it stays");
+    var o3 = A3 { 1, 2, 3 };
+    var s3 = A3 { 5, 6, 7 };
+    o3 = &s3;
+    assert_eq(o3.a * 100 + o3.b * 10 + o3.c, 567, "3 bytes");
+    var w3: W3;
+    w3.k = 4;
+    w3.z = 9;
+    w3.s = &s3;
+    assert_eq(w3.k * 10000 + w3.s.a * 1000 + w3.s.b * 100 + w3.s.c * 10 + w3.z, 45679, "... into a field, and both neighbours stay");
+    var o4 = A4 { 1, 2 };
+    var s4 = A4 { 0 - 5, 600 };
+    o4 = &s4;
+    assert_eq(o4.a + o4.b, 595, "4 bytes");
+    var w4: W4;
+    w4.z = 0 - 9;
+    w4.s = &s4;
+    assert_eq(w4.s.a + w4.s.b + w4.z, 586, "... into a field");
+    var o8 = A8 { 1, 2 };
+    var s8 = A8 { 0 - 5, 70000 };
+    o8 = &s8;
+    assert_eq(o8.a + o8.b, 69995, "8 bytes");
+    return 0;
+}
+fn par(x: A16, y: A40): i64 { x = &h16; y = &g40; x.a = x.a + 10; return x.a * 100 + x.b * 10 + y.e; }
+fn put(p: *A16): i64 { *p = &h16; return 0; }
+fn big(): i64 {
+    test_group("structs of 16 and 40 bytes in every destination");
+    var o = A16 { 1, 2 };
+    var o2 = A16 { 5, 6 };
+    o = &o2;
+    assert_eq(o.a * 10 + o.b, 56, "a local: the filed program's struct");
+    o2.a = 9;
+    assert_eq(o.a, 5, "... is a copy");
+    o = (&g16);
+    assert_eq(o.a * 10 + o.b, 12, "a global's address, in parentheses");
+    g16 = &o2;
+    assert_eq(g16.a * 10 + g16.b, 96, "into a global");
+    g16 = A16_mk(1, 2);
+    var f = A40 { 0, 0, 0, 0, 0 };
+    f = &g40;
+    assert_eq(f.a * 10000 + f.b * 1000 + f.c * 100 + f.d * 10 + f.e, 12345, "40 bytes");
+    assert_eq(par(o, f), 1565, "a by-value parameter of 16 and of 40 bytes");
+    assert_eq(h16.a * 10 + h16.b, 56, "... writes its own copy");
+    put(&o);
+    assert_eq(o.a * 10 + o.b, 56, "*p = &h16;");
+    var w: W16;
+    w.k = 7;
+    w.z = 9;
+    w.s = &o2;
+    assert_eq(w.k * 1000 + w.s.a * 100 + w.s.b * 10 + w.z, 7969, "a field, and both neighbours stay");
+    var pw: *W16 = &w;
+    pw.s = &h16;
+    assert_eq(w.k * 1000 + w.s.a * 100 + w.s.b * 10 + w.z, 7569, "a field through a pointer");
+    var w40: W40;
+    w40.k = 7;
+    w40.z = 9;
+    w40.s = &g40;
+    assert_eq(w40.k * 100 + w40.s.e * 10 + w40.z, 759, "a field of 40 bytes");
+    for (var i = 0; i < 1; o = &o2) { i = i + 1; }
+    assert_eq(o.a * 10 + o.b, 96, "a for step");
+    o = &o;
+    assert_eq(o.a * 10 + o.b, 96, "itself");
+    return 0;
+}
+fn A16_mk(a: i64, b: i64): A16 { var r = A16 { a, b }; return r; }
+fn gen<T>(p: *T, x: T): i64 { *p = &x; var y: T = x; y = &x; return sizeof(T); }
+fn gar<T>(p: *T, x: T): i64 { var a: T[2]; var pa: *T = &a; *pa = x; *p = &a; return sizeof(T); }
+fn others(): i64 {
+    test_group("a closure, a generic, an array and a generic struct");
+    var o2 = A16 { 5, 6 };
+    var f = |n| { g16 = &o2; var l = A16 { 1, 2 }; l = &g16; return l.a * 10 + l.b + n; };
+    assert_eq(fncall1(f, 1), 57, "in a closure: a captured struct's address into a global, and into its own local");
+    var o = A16 { 1, 2 };
+    assert_eq(gen(&o, o2), 16, "in a generic");
+    assert_eq(o.a * 10 + o.b, 56, "... at T = A16");
+    var ar: A16[2];
+    store64(&ar, 3);
+    store64(&ar + 8, 4);
+    o = &ar;
+    assert_eq(o.a * 10 + o.b, 34, "an array's address is its first element's");
+    var b: Bx<i32>;
+    b.v = 1;
+    b.n = 2;
+    var b2: Bx<i32>;
+    b2.v = 0 - 5;
+    b2.n = 60;
+    b = &b2;
+    assert_eq(b.v + b.n, 55, "an instance of a generic struct");
+    var br: Bx<i32>[2];
+    var pb: *Bx<i32> = &br;
+    *pb = b2;
+    b.n = 0;
+    b = &br;
+    assert_eq(b.v + b.n, 55, "an array of instances");
+    o.b = 0;
+    assert_eq(gar(&o, o2), 16, "an array of a generic's T");
+    assert_eq(o.a * 10 + o.b, 56, "... at T = A16");
+    return 0;
+}
+fn rebound(): i64 {
+    test_group("what is rebound, as before");
+    var o2 = A16 { 5, 6 };
+    var h: A16 = alloc(16);
+    h.a = 1;
+    var old = load64(&h);
+    h = &o2;
+    assert_eq(h.a * 10 + h.b, 56, "a handle points at o2");
+    o2.a = 8;
+    assert_eq(h.a, 8, "... and no copy was made");
+    assert_eq(load64(old), 1, "... nor anything written where it pointed");
+    var w: W16;
+    w.p = &o2;
+    assert_eq(w.p.a, 8, "a pointer field");
+    var p: *A16 = &h16;
+    p = &o2;
+    assert_eq(p == &o2, 1, "a pointer");
+    return 0;
+}
+
+alloc_init();
+small();
+big();
+others();
+rebound();
+test_group("at top level");
+var t16 = A16 { 1, 2 };
+t16 = &h16;
+assert_eq(t16.a * 10 + t16.b, 56, "a name");
+gw.s = &h16;
+assert_eq(gw.k * 1000 + gw.s.a * 100 + gw.s.b * 10 + gw.z, 7569, "a field, and both neighbours stay");
+
+var r = assert_summary();

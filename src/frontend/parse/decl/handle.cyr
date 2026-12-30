@@ -1634,7 +1634,7 @@ fn _gz_unary(S, b, e): i64 {
     if (t == 7) { return 0; }
     if (t == 8) { return _gz_deref(S, b, e); }   # 6.7.10: `*p` — an operator dispatches on it
     if (_icall_sid_at(S, b) > 0) { return _gz_icall(S, b, e); }   # 6.7.11
-    if (t != 2) { return 0; }
+    if (t != 10 && _tok_callee(S, b) == 0) { return 0; }
     return _gz_chain(S, b, e);
 }
 # 6.7.11 — `fncallN(&f, ..)` / `callptr(&f, ..)` spanning [b, e), `f` returning a struct: that struct, a
@@ -1663,16 +1663,27 @@ fn _gz_chain(S, b, e): i64 {
     var k = 0;
     var i = b + 1;
     _gz_gb = 0;
-    var o = _gcall_open(S, b);
-    if (o >= 0) {
+    var ko = _icall_open_at(S, b);
+    var o = ko;
+    if (ko < 0) { o = _gcall_open(S, b); }
+    if (TOKTYP(S, b) == 10) {   # 6.8.7: `(g).m(..)`, `(*gp).m(..)`, `(gp + 0).m(..)`: the head by what is in it
+        i = _call_close(S, b) + 1;
+        if (i >= e) { return 0; }
+        t = _gz_ty(S, b + 1, i - 1);
+        k = _gz_k;
+        if (t <= 0) { t = _hl_psid(S, b + 1, i - 1); k = 6; }
+        _gz_k = 0;
+        _gz_gb = 0;
+    } elif (o >= 0) {
         var c = _call_close(S, o);
         if (c >= e) { return 0; }
-        t = _gz_call_rs(S, b);
+        if (ko < 0) { t = _gz_call_rs(S, b); }
         k = 1;
-        if (t == 0) { if (o == b + 1) {
-                t = _hl_fn_psid(FINDFN(S, TOKVAL(S, b)));   # `fn gp(): *T`
-                k = 6;
-            } }
+        if (t == 0) {
+            t = _hl_pchain(S, b, c + 1);   # `fn gp(): *T`; 6.8.7: a generic's `: *T` and a call through `&f` too
+            if (_hl_cp == 0) { t = 0; }
+            k = 6;
+        }
         i = c + 1;
     } else {
         var gvi = _findvar_core(S, TOKVAL(S, b));
@@ -2236,7 +2247,7 @@ fn _gzf_reg(S, gvi, typed, ti, k): i64 {
     if (ti <= 0) { return 0; }
     if (gvi < 0) { return 0; }
     var t = TOKTYP(S, ti);
-    if (t != 2) { if (t != 10) { if (t != 8) { return 0; } } }   # 6.7.23: `var G = *p;`
+    if (t != 10 && t != 8 && _tok_callee(S, ti) == 0) { return 0; }   # 6.7.23: `var G = *p;`; 6.8.7: `callptr(&f)`
     if (_gzf_v == 0) { _gzf_v = vec_new(); }
     vec_push(_gzf_v, gvi);
     vec_push(_gzf_v, ti);
@@ -2374,9 +2385,16 @@ fn _gzf_arr(S, b, o): i64 {
 fn _gzf_res(S, b, e): i64 {
     if (b >= e) { return 0; }
     var t = TOKTYP(S, b);
-    if (t == 10) { return _gzf_wrap(S, b, e); }
-    if (t != 2) { return 0; }
-    if (_icall_open_at(S, b) >= 0) {
+    if (t == 10) {
+        var w = _gzf_wrap(S, b, e);
+        if (w != 0) { return w; }
+        b = _ie_unparen(S, b, e);   # 6.8.7: `(g.f(5))`, `(g).f(5)`, as `_var_rhs_mchain` reads them
+        return _gzf_chain(S, b, _ie_pe);
+    }
+    if (_tok_callee(S, b) == 0) { return 0; }
+    var ko = _icall_open_at(S, b);
+    if (ko >= 0) {
+        if (_mchain_at(S, _call_close(S, ko) + 1) == 1) { return _gzf_chain(S, b, e); }   # 6.8.7: `fncall0(&gpf).f(5)`
         var ik = _gzf_rk(_icall_rs_at(S, b));   # 6.7.23 (D20): an f32 one too
         if (ik == 0) { return 0; }
         if (_gzf_lead(S, b, e) == 0) { return 0; }
@@ -3629,10 +3647,13 @@ fn _hl_dx_end(S, ti, term): i64 {
         return e;
     }
     var d = 0;
+    var b = 0;   # 6.8.7: the `{` open: a `;` in a closure's body ends nothing
     var i = ti;
     var n = GTCNT(S);
     while (i < n) {
         var t = TOKTYP(S, i);
+        if (t == 13) { b = b + 1; }
+        elif (t == 14) { b = b - 1; }
         if (t == 10 || t == 13 || t == 28) { d = d + 1; }
         elif (t == 11 || t == 14 || t == 29) {
             if (d == 0) {
@@ -3641,7 +3662,7 @@ fn _hl_dx_end(S, ti, term): i64 {
             }
             d = d - 1;
         }
-        elif (t == 5) { return 0 - 1; }
+        elif (t == 5) { if (b <= 0) { return 0 - 1; } }
         i = i + 1;
     }
     return 0 - 1;
@@ -3759,9 +3780,10 @@ fn _hl_cw(S, b, e): i64 {
     var t = _hl_pchain(S, b, dot);
     if (t <= 0) { return 0; }
     if (TOKTYP(S, dot + 1) != 2) { return 0; }
-    if (TOKTYP(S, dot + 2) == 10) {
-        if (_call_close(S, dot + 2) != e - 1) { return 0; }
-        return _fn_ret_ps(_meth_fn_at(S, t, TOKVAL(S, dot + 1), dot + 1));
+    var mo = _mch_mopen(S, t, dot + 1);
+    if (mo >= 0) {
+        if (_call_close(S, mo) != e - 1) { return 0; }
+        return _mch_word(S, _meth_fn_at(S, t, TOKVAL(S, dot + 1), dot + 1), t, dot + 1, mo);
     }
     if (e != dot + 2) { return 0; }
     var fi2 = FINDFIELD(S, t - 1, TOKVAL(S, dot + 1));
@@ -4464,4 +4486,29 @@ fn _gz_dx_late(S, dnoff, sid): i64 {
     }
     while (PEEKT(S) != 5) { STI(S, GTI(S) + 1); }
     return 1;
+}
+# ⛔ 6.8.7 (the user's D4, 2026-12-29) — `o = &o2;` OF TWO STRUCTS OF ONE TYPE COPIES o2, as `o = o2;` and `o = p;` with `p: *TT` do. It
+# stored the address in o's first field, left the others alone and said nothing. (`var o: TT = &o2;` is another thing: it
+# declares a handle, a second name of o2, and an assignment to a handle rebinds it.) The source [a, e) of an assignment to a
+# struct (`_hl_psrc_copy`: a name, `*p`, a for step) or to a field that is one (`_fsc_psrc`): `&x` of a struct x is a `*S` too, and
+# so is `&az` of an array of S, its first element (AGENT DEFAULT: `_pa_aamp`), `_hl_psamp` 1, for the step word of `&x` says a
+# byte; anything else is `_hl_psrc`'s. Another struct's address is refused by the callers, as a `*U` is. The declaration's reader
+# (`_gz_pnu_span`) asks `_hl_psrc` itself: `var g: W = &pt;` binds a handle there. CHANGELOG [6.8.7]
+var _hl_psamp = 0;
+fn _hl_psrc_asg(S, a, e): i64 {
+    _hl_psamp = 0;
+    if (e != a + 2) { return _hl_psrc(S, a, e); }
+    if (TOKTYP(S, a) != 27 || TOKTYP(S, a + 1) != 2) { return _hl_psrc(S, a, e); }
+    var s = _hl_amp_sid(S, TOKVAL(S, a + 1));
+    if (s <= 0) {
+        s = _pa_aamp(S, a + 1);
+        if (s > 0) { if (_pa_d != 1) { return 0; } }
+    }
+    if (s <= 0) { return 0; }
+    _hl_psamp = 1;
+    _hl_dnm = TOKVAL(S, a + 1);
+    _hl_dna = 0 - 1;
+    _hl_psa = a;
+    _hl_pse = e;
+    return s;
 }
