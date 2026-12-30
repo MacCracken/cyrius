@@ -1,24 +1,15 @@
 # Cyrius Package Format
 
-> **Doc currency note (reviewed at 6.7.9)**: the `cyrius.cyml` example
-> below uses keys `cyrius help manifest` declares (gated by
-> `tests/gates/toolchain/manifest_key_inventory.sh`). `cyrius init`
-> generates the canonical scaffold
-> (`programs/cyrius-init-templates/cyrius-cyml-bin`). Pre-v5.0.0 the
-> toolchain shipped as `cc3` / `cc2_aarch64`; pre-v5.5.x the manifest was
-> `cyrius.toml`.
+The files that make a cyrius project a package:
 
-## Overview
+| File | What it is | Who writes it |
+|---|---|---|
+| [`cyrius.cyml`](#cyriuscyml-the-project-manifest) | the project's manifest, like `Cargo.toml` | you; `cyrius init` makes the first one |
+| [`cyrius.lock`](#cyriuslock) | what the dependencies resolved to | `cyrius deps` and every verb that resolves |
+| [`dist/`](#distlib-bundles-dist) | a library as one file, for the projects that use it | `cyrius distlib` |
+| [a zugot recipe](#zugot-recipe-for-agnos-system-builds) | how AGNOS builds the package, like a `PKGBUILD` | you, in the zugot repository |
 
-Cyrius projects integrate with the AGNOS ecosystem via two files:
-
-1. **`cyrius.cyml`** — project manifest (like Cargo.toml), lives in the project repo
-2. **zugot recipe** — build recipe for AGNOS (like PKGBUILD), lives in the zugot repo
-
-`cyrius deps` writes a third, **`cyrius.lock`**, and a library publishes **distlib bundles**
-under `dist/` (both below).
-
-## cyrius.cyml — Project Manifest
+## cyrius.cyml, the project manifest
 
 ```toml
 [package]
@@ -27,7 +18,7 @@ version = "0.9.0"
 description = "PID 1 init system for AGNOS"
 license = "GPL-3.0-only"
 language = "cyrius"
-cyrius = "6.7.9"            # toolchain pin (cycc — the top compiler binary)
+cyrius = "6.8.7"            # the toolchain that builds it
 
 [build]
 entry = "src/main.cyr"
@@ -35,11 +26,11 @@ output = "build/kybernet"  # a default for a bare `cyrius build`, not an asserti
 
 [deps]
 stdlib = ["string", "fmt", "alloc", "io", "vec", "str", "syscalls"]
-# A fold (sigil, sandhi, …) is a stdlib leaf like any other; a [deps.NAME] table is a git / path dep.
+# A folded library (sigil, sandhi, …) is a stdlib leaf like any other; a [deps.NAME] table is a git / path dep.
 
-[test]                      # test / bench / fuzz compiles only (6.7.6)
+[test]                      # for the compiles of test, bench and fuzz alone
 files = ["src/test.cyr"]    # what a bare `cyrius test` runs first ([build] test: older spelling)
-stdlib = ["assert"]         # vendored + locked by every resolve; prepended to the test scope only
+stdlib = ["assert"]         # vendored and locked by every resolve, prepended to the tests only
 
 [deps.libro]
 git  = "https://github.com/MacCracken/libro"
@@ -52,25 +43,24 @@ Every key, its status (read / held / dropped / info), its environment variable a
 command-line argument are listed by `cyrius help manifest`; `cyrius build --print-config` shows
 the value each key resolved to and where it came from.
 
-Since 6.7.6 a `path` beside `git` / `tag` is read only when the developer switches local mode on
-(`CYRIUS_LOCAL=1`, `CYRIUS_LOCAL=libro`, or `--local`); every other build — CI included — resolves
-the tag, and local mode vendors into `build/local-deps/lib/`, never writing `lib/` or
-`cyrius.lock`. A path-only entry (no `git`) is the dep's source in every mode. `cyrius deps
---locked` is the CI check. The guide's *Build Tool & Dependencies* section has the whole rule.
+A `path` beside `git` and `tag` is read only when the developer switches local mode on
+(`CYRIUS_LOCAL=1`, `CYRIUS_LOCAL=libro`, or `--local`). Every other build, CI's too, resolves the tag.
+Local mode vendors into `build/local-deps/lib/` and never writes `lib/` or `cyrius.lock`. An entry
+with a `path` and no `git` has its source there in every mode. `cyrius deps --locked` is the check for
+CI. The whole rule: [guide](../guides/cyrius-guide.md#build-tool--dependencies).
 
-Test-only configuration (6.7.6) is `[test]` — `files`, `stdlib`, `modules`, `defines`, `timeout`
-— and `[test.embed]`, plus `scope = "test"` on a `[deps.NAME]`; all of it reaches the compiles of
-`cyrius test` / `bench` / `fuzz` and nothing else, and a directory's own `test.cyml` (those keys,
-no pin, no deps) appends to it for the tests under that directory. The guide's *Tests* section has
-the rules.
+`[test]` has `files`, `stdlib`, `modules`, `defines` and `timeout`. With `[test.embed]`, and with
+`scope = "test"` on a `[deps.NAME]`, it reaches the compiles of `cyrius test`, `bench` and `fuzz` and
+nothing else. A directory's own `test.cyml` (those keys, no pin, no deps) adds to it for the tests
+below that directory. The rules:
+[guide](../guides/cyrius-guide.md#tests-test-scope--test-testcyml-676).
 
 ## cyrius.lock
 
-Written by every successful resolve — `cyrius deps`, and the one `build`, `run`, `test`, `bench`,
-`fuzz`, `distlib`, `package` and the other compiling verbs run first when the manifest has deps
-(`--no-lock` suppresses it; local mode and `--locked` never write it) — and checked by
-`cyrius deps --verify`. Plain text, one record per line,
-tab-separated except the hash lines:
+Every successful resolve writes it: `cyrius deps`, and the one that `build`, `run`, `test`, `bench`,
+`fuzz`, `distlib`, `package` and the other compiling verbs run first when the manifest has deps.
+`cyrius deps --no-lock`, local mode and `--locked` do not. `cyrius deps --verify` checks it. It is plain
+text, one record a line, with tabs between the fields except in the hash lines:
 
 ```text
 commit	<sha>	<name>	<git>	<tag>     one per resolved git dep, sorted, first
@@ -78,9 +68,9 @@ commit	<sha>	<name>	<git>	<tag>     one per resolved git dep, sorted, first
 cyrius	<pin>                         the [package] cyrius pin, always the last line
 ```
 
-A dep whose tag now names a different commit than its `commit` line is refused (delete the
-lock to re-pin on purpose); an old tag's `commit` line is kept after a tag bump. The cyrius
-source repo itself keeps no lock — its `lib/` is authored stdlib, not vendored.
+A dep whose tag now names another commit than its `commit` line is refused; delete the lock to pin it
+again on purpose. After a move to a new tag the old tag's `commit` line stays. The lock in the cyrius
+repository itself is empty, because its `lib/` is written there and not vendored.
 
 ## Distlib bundles (`dist/`)
 
@@ -89,7 +79,7 @@ source repo itself keeps no lock — its `lib/` is authored stdlib, not vendored
 `dist/<name>-<profile>.cyr`, `--all` builds the base bundle and every profile, `--check` verifies
 without writing, and `--modular` writes one `dist/<name>/<module>.cyr` per module plus a
 `dist/<name>/index.cyml` map. One module may be at most 1,048,575 bytes: a larger one is
-refused by name and no bundle is written. A bundle starts with a fixed header —
+refused by name and no bundle is written. A bundle starts with a fixed header,
 
 ```text
 # <name>.cyr -- bundled distribution
@@ -98,22 +88,24 @@ refused by name and no bundle is written. A bundle starts with a fixed header �
 # Do not edit -- rebuild with: cyrius distlib
 ```
 
-(plus `# Profile: <profile>` for a profile) — then a `# Requires` block of `include
-"lib/<leaf>.cyr"` lines (the stdlib leaves the modules need, compile-verified), any `[embed]`
-entries, and each module under a `# --- <module>.cyr ---` marker with its own `include` lines
-stripped. The same leaves are written one per line to the sidecar **`dist/<name>.deps`**
-(`dist/<name>-<profile>.deps` for a profile), which `cyrius deps` reads to resolve a dep's stdlib
-leaves without a hand-written `requires`. The folded stdlibs in `lib/` are these bundles,
-vendored byte-identical from each fold's tag.
+with `# Profile: <profile>` behind the version for a profile. Then comes a `# Requires` block of
+`include "lib/<leaf>.cyr"` lines, the stdlib leaves that the modules need, found by compiling; then the
+`[embed]` entries; then each module under a line `# --- <module>.cyr ---`. A module's own
+`include "src/..."` lines are left out, for those files are in the bundle, and its `include "lib/..."`
+lines stay. The leaves also go into the sidecar **`dist/<name>.deps`** (`dist/<name>-<profile>.deps` for a
+profile), two comment lines and then one name a line. `cyrius deps` reads it, so that nobody has to
+write a dep's `requires` by hand. The folded libraries in `lib/` are such bundles, byte for byte from
+each library's tag.
 
 ## `cyrius package`
 
 `cyrius package` compiles `[build] entry` to `[build] output` (default `build/main`) and prints
 the project version (`[package] version`, else `./VERSION`). It fails by name when the entry is
-missing (`error: no such file: <entry>`, rc 1, nothing created — 6.7.12; it printed `package
-ready` and exited 0) or does not compile. It writes **no archive**: the `.ark` package format is
-not implemented, and `ark install` (`programs/ark.cyr`) resolves through a stub. Ship the binary
-the build produced (or the distlib bundle, for a library).
+missing (`error: no such file: <entry>`, exit 1, nothing created) or does not compile. ⚠ It does not read
+`[build] defines`, `strict`, `bounds`, `dce` and `fae`, so what it writes can differ from what
+`cyrius build` writes. It writes **no archive**: the `.ark` package format does not exist yet, and
+`ark install` (`programs/ark.cyr`) looks packages up through a stub. Ship the binary that `cyrius build`
+made, or the bundle of a library.
 
 ## zugot Recipe (for AGNOS system builds)
 
