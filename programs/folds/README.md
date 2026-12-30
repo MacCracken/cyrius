@@ -2,11 +2,10 @@
 
 Release helpers for the **folded stdlibs** — the language's own stdlib repos that `lib/` vendors
 (the list is [`docs/ecosystem.md`](../../docs/ecosystem.md)). Development tools, not shipped: no
-tarball or installer copies this folder. They are cyrius programs (6.7.17: they replaced
-`scripts/folds`' shell and Python, each with the same output on the same input —
-[`tests/gates/toolchain/dev_helpers_match_golden.sh`](../../tests/gates/toolchain/dev_helpers_match_golden.sh)),
-run from the cyrius checkout's root with `cyrius run` (their includes resolve from there), over
-[`../dev/helper_common.cyr`](../dev/helper_common.cyr).
+tarball or installer copies this folder. Run them from the cyrius checkout's root with `cyrius run`
+(their includes resolve from there).
+[`tests/gates/toolchain/dev_helpers_match_golden.sh`](../../tests/gates/toolchain/dev_helpers_match_golden.sh)
+holds their output.
 
 | File | What it does |
 |---|---|
@@ -17,10 +16,9 @@ run from the cyrius checkout's root with `cyrius run` (their includes resolve fr
 
 ## When it is used
 
-**Every fold release, before it is handed to the user for tagging**: run `sibci.cyr` on the fold at
-the release commit and read the summary. CLAUDE.md § *Ecosystem & stdlib*: a fold's CI runs
-isolated — a clean `git archive` copy, a throwaway `HOME` + `CYRIUS_HOME`, GitHub's shell
-semantics — never by hand-extracted steps. Folds only: a consumer's CI is never run from here.
+**Every fold release, before its tag**: run `sibci.cyr` on the fold at the release commit and read the
+summary. A fold's CI is never run by steps taken out by hand (CLAUDE.md § *Ecosystem & stdlib*). Folds
+only: a consumer's CI is never run from here.
 
 `cymlcheck.cyr` is used whenever a `.cyml` file is edited by hand — vidya's entry files at each
 release close, a fold's or this repo's `cyrius.cyml` — to compare the error count before and after.
@@ -40,7 +38,7 @@ cyrius run programs/folds/cymlcheck.cyr <root> [<file>...]  # <file>s relative t
 ```
 
 The summary line is `<fold> @ <commit> (pin <v>): rc=N ok=N fail=N skip=N`, followed by
-` (N need a program not on this box: make, xxd)` when some of the skipped steps do (6.8.1); the step
+` (N need a program not on this box: make, xxd)` when some of the skipped steps do; the step
 log is `<workdir>/<fold>/ci.log`. `<fold>` is the fold's NAME under `$CYRIUS_FOLDS_ROOT`, never a path:
 a path exits 2 before anything is removed, and a bad fold or commit (no pin read from the
 archive's `cyrius.cyml`) exits 2 before the store is copied, each with a named message. **Read
@@ -67,7 +65,7 @@ status is 0 and the summary line is the verdict.
   The shim, made at run time in a `mktemp -d` under the workdir, links `qemu-aarch64-static` (the
   name CI images use) to the caller's `qemu-aarch64`, and `cargo`, `rustc` and `rustup` each to the
   caller's — the first on its `PATH`, else in `$HOME/.cargo/bin` — under their own names (a rustup
-  proxy reads which tool it is from its name); a tool the caller has none of is left out (6.7.20).
+  proxy reads which tool it is from its name); a tool the caller has none of is left out.
   GitHub's runner has Rust installed by rustup, its `RUSTUP_HOME` and `CARGO_HOME` set.
 - **The steps** run under the step runner (`ci_steps.cyr`): a step's own `shell:`, else the job's, else the
   workflow's; `bash` is `bash --noprofile --norc -eo pipefail`, unspecified is `bash -e` (no
@@ -79,18 +77,14 @@ status is 0 and the summary line is the verdict.
   the box does not have (below); a `continue-on-error: true` step that fails is a NON-GATING `FAIL`
   line. The workflow, job and step `env:` apply (each over the one before), and a step runs
   in its `working-directory` (else the job's or the workflow's `defaults.run` one). Values are read
-  as YAML reads them — quoted, commented, and block scalars with their folding and chomping (since
-  6.7.17; run-ci.py misread each). `if:` is **not** evaluated: every step runs. `--list`'s
-  `(N lines)` is a step's own script lines: run-ci.py also counted the blank line before the next
-  key, so a block step on a real fold reads one lower than it did.
-- **What a step hands to the next ones** (6.8.1; until then it was written and never read): each step
-  gets empty `$GITHUB_ENV`, `$GITHUB_PATH` and `$GITHUB_OUTPUT` files, and what it wrote reaches the
+  as YAML reads them — quoted, commented, and block scalars with their folding and chomping. `if:` is
+  **not** evaluated: every step runs. `--list`'s `(N lines)` is a step's own script lines.
+- **What a step hands to the next ones**: each step gets empty `$GITHUB_ENV`, `$GITHUB_PATH` and `$GITHUB_OUTPUT` files, and what it wrote reaches the
   job's later steps — the variables (`NAME=value` and `NAME<<EOF` blocks), the directories in front of
   `PATH`, the outputs as `${{ steps.<id>.outputs.<name> }}` and, through the job's `outputs:`, as
   `${{ needs.<job>.outputs.<name> }}` in the jobs after it. A line that is neither form fails the step,
   as on GitHub.
-- **`${{ }}`** is rendered in the `env:` values, the scripts and `working-directory` (6.8.1; until then
-  everything but the repository's name rendered empty): `github.workspace` is the copy,
+- **`${{ }}`** is rendered in the `env:` values, the scripts and `working-directory`: `github.workspace` is the copy,
   `github.event.repository.name` the fold, `github.job` the job's id, `runner.temp` the run's own
   directory, `env.X` what the workflow's, job's and step's `env:` and `$GITHUB_ENV` set.
   `GITHUB_WORKSPACE`, `GITHUB_JOB` and `RUNNER_TEMP` say the same to every step. **Any other
@@ -115,7 +109,7 @@ status is 0 and the summary line is the verdict.
 ## Known local-vs-GitHub differences
 
 **A program the box does not have** (`make`, `xxd`) makes a step a `SKIP` that names it, and the
-summary line counts them (6.8.1). It is decided from the step's own shell alone: the step ended 127,
+summary line counts them. It is decided from the step's own shell alone: the step ended 127,
 and the last thing it printed is that shell's not-found message (`make: command not found`). It stays a
 `FAIL` when the message is another shell's or program's (a script the step runs, `env`, a `make`
 recipe), when it says something else (an unset variable: `V: not set`, `V: unbound variable`), when the
@@ -136,15 +130,12 @@ A job that needs a browser driver, an emulator or a Mac the dev box does not hav
 not on GitHub — read which job a `FAIL` line names before calling it a release defect. (Its launch steps
 start the driver in the background and end 1 when it does not answer, not 127, so they are no `SKIP`.) yantra's
 `e2e-firefox` (geckodriver), `e2e-webkit` (WebKitGTK's WebKitWebDriver), `e2e-android` (Appium +
-UiAutomator2) and `e2e-ios` jobs are the standing case; its Chromium jobs run where Chromium and
+UiAutomator2), `e2e-safari` and `e2e-ios` jobs are the standing case; its Chromium jobs run where Chromium and
 chromedriver are installed. The browser jobs leave their driver processes running after the step
 (the workflow backgrounds them): stop them by PID afterwards.
 
 A step that needs a tool outside `/usr/local/bin:/usr/bin:/bin` and the shim fails here though
 the dev box has it: the reset `PATH` does not reach it. For Rust the shim carries the caller's
-`cargo`, `rustc` and `rustup` (6.7.20 — until then a rustup `cargo` under `~/.cargo/bin` was not
-found, and with the throwaway `HOME` could not have found its toolchain: bayan 1.11.4's `fmtf
-vectors regenerate identically` step read `cargo: command not found`); on a box with no Rust at all
-that step is a `SKIP`. The `FAIL` line of a tool only the reset `PATH` hides says where the caller has
-it (6.8.1). Never run such a step by hand to call the run green — the run is the verdict; teach the
-shim the tool.
+`cargo`, `rustc` and `rustup`; on a box with no Rust at all a step that needs it is a `SKIP`. The
+`FAIL` line of a tool that only the reset `PATH` hides says where the caller has it. Never run such a
+step by hand to call the run green: the run is the verdict. Teach the shim the tool.
