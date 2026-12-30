@@ -51,8 +51,9 @@ Where they sit was set on 2026-12-23 and 2026-12-27: [roadmap.md](roadmap.md) §
 
 ### The DCE compaction arc
 
-**Done, but for the constant `if` arms.** Dead code leaves every kind of image but an `object;` file and cx bytecode, and every
-program that the CLI builds is without it by default since 6.8.6. On x86_64 the image is laid out once more behind the shorter
+**Done, but for the constant `if` arms.** Dead code leaves every kind of image but an `object;` file and cx bytecode, and the CLI
+takes it out by default since 6.8.6 (not for `cyrius package`:
+[issue](issues/2026-12-23-cyrius-package-compiles-without-the-build-keys.md)). On x86_64 the image is laid out once more behind the shorter
 code, and every address is written again from the fixup table (`_fx_relay`, `src/backend/x86/fixup.cyr`); aarch64 and riscv64
 share one pass of their own (`src/backend/common/dce_words.cyr`). No layout declines: only a table of the pass that cannot grow
 does, and the compiler's note says which (`_dce_compact_why`, `src/backend/common/runtime.cyr`). Gates:

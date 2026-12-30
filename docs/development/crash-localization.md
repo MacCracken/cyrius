@@ -31,7 +31,7 @@ script below does.
 
 **What is not in it:**
 
-- *A removed function.* A build by the CLI leaves out what nothing uses (the default since 6.8.6,
+- *A removed function.* `cyrius build` leaves out what nothing uses (the default since 6.8.6,
   on every native target; `cycc` alone does it with `CYRIUS_DCE=1`), and the file is written after
   that: every function that is left is at its final address. A dead function that the compiler keeps
   stays listed: on x86_64 one with an instruction that it cannot measure, and on every target one
