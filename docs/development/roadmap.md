@@ -83,7 +83,9 @@ It takes the four issues of 2026-12-30 with it (the user, 2026-12-30: "Next rele
 another struct](issues/2026-12-30-a-handle-takes-a-handle-of-another-struct.md) (the user: "Yes"), [four places that take what their twin
 refuses](issues/2026-12-30-four-places-that-take-what-their-twin-refuses.md), and [the address of an array of
 pointers](issues/2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md). A fifth goes with the pass, whose rules for a wiped key it shares: [`k = 0;` does not
-take a key off the stack](issues/2026-12-30-setting-a-local-to-0-does-not-wipe-a-key-from-the-stack.md) (the user, the same day: "Put it in 6.8.8").
+take a key off the stack](issues/2026-12-30-setting-a-local-to-0-does-not-wipe-a-key-from-the-stack.md) (the user, the same day: "Put it in 6.8.8"). The documentation
+sweep of that day added two (the user: "caught for repair in 6.8.8"): [`none()?` crashes](issues/2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md), and [its
+small finds](issues/2026-12-30-small-finds-of-the-documentation-sweep.md).
 
 The rest of S3 waits for a size from the user
 (neither was chosen for 6.8.5, 2026-12-25).

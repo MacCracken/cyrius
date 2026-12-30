@@ -1,7 +1,7 @@
 # Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments
 
 **Status:** 🟡 **OPEN** — found while every document was read against 6.8.7, 2026-12-30. The first four were run again by the reviewer; the others are as the readers reported them.
-**Placement:** unplaced; the user's. Each is a few lines; they fit into any release that touches the file.
+**Placement:** 6.8.8 (the user, 2026-12-30: "caught for repair in 6.8.8"). Each is a few lines.
 **Severity:** Low
 
 ## The compiler and the tools

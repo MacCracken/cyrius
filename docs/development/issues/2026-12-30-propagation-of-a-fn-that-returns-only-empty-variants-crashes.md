@@ -1,7 +1,7 @@
 # `none()?` crashes when every `return` of the fn is a variant without a field
 
 **Status:** 🟡 **OPEN** — run with 6.8.7, 2026-12-30.
-**Placement:** unplaced; the user's
+**Placement:** 6.8.8 (the user, 2026-12-30: "caught for repair in 6.8.8")
 **Discovered:** 2026-12-30, by the documentation sweep
 **Severity:** Medium: SIGSEGV with no message, compile rc 0
 **Affects:** cycc 6.8.7 on x86_64, aarch64 and riscv64 (each run)

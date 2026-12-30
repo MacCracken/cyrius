@@ -110,12 +110,14 @@ goes stale:
 Regenerate from the files (title = first heading, group = `**Placement:**`); never hand-count. The
 order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12-23 and 2026-12-27).
 
-**6.8.8** (5)
+**6.8.8** (7)
 
 - [`h = hz;` binds a handle to a handle of another struct, where a pointer to that struct is refused](2026-12-30-a-handle-takes-a-handle-of-another-struct.md)
 - [`o = if (c) { &o2 } else { &o3 };` stores an address in the first field of `o`, where `o = &o2;` copies](2026-12-30-an-if-of-addresses-assigned-to-a-struct-stores-an-address.md)
 - [Four places that still take what their twin refuses: a `Str` field, a handle from a destructure, a `: Str` call through `&f`, an operator's operand](2026-12-30-four-places-that-take-what-their-twin-refuses.md)
+- [`none()?` crashes when every `return` of the fn is a variant without a field](2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md)
 - [`k = 0;` does not take a key out of memory: a callee has saved the register it was in](2026-12-30-setting-a-local-to-0-does-not-wipe-a-key-from-the-stack.md)
+- [Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments](2026-12-30-small-finds-of-the-documentation-sweep.md)
 - [`**(&pa)` with `pa: *S[2]` crashes: the address of an array of pointers has no type](2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md)
 
 **7.0.0** (2)
@@ -133,11 +135,9 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 - [`CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade](2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md)
 
-**Unplaced** (3)
+**Unplaced** (1)
 
 - [`cyrius package` compiles the entry without `[build] defines`, `strict`, `bounds`, `dce` or `fae`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
-- [`none()?` crashes when every `return` of the fn is a variant without a field](2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md)
-- [Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments](2026-12-30-small-finds-of-the-documentation-sweep.md)
 
 ## Pointers
 
