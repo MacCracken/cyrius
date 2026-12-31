@@ -572,6 +572,141 @@ fn _ra_ref(b): i64 {
     if (o == 0x13 || o == 0x1B) { return 0; }       # adc, sbb: nothing emits them on a slot
     return 3;
 }
+# ⭐ 6.8.8 — THE READERS OF A WIPED LOCAL (parse/fn/wipe.cyr `_wz_bar` says what a wipe is, and why). Each reads a fn's finished code, an
+# instruction at a time; at one that it cannot read it answers what keeps the local in its slot. CHANGELOG [6.8.8]
+#
+# Follows every way on from `at`, right behind a store of the slot at displacement `d32`, until it reads the slot, stores it again or
+# leaves the fn (`leave`, `pop rbp`, `hi`). `k` 1, a constant's store: 1 when one way leaves without having read it, or no way reads it.
+# `k` 0: 1 when no way reads it. `k` 2, a constant's: past the reads, 1 when no way assigns another value (`_wz_others`). `tb` is `_wz_tb`.
+fn _wz_ways(base, hi, at, d32, tb, k): i64 {
+    store64(tb, at);
+    var n = 1;      # the places to go on from
+    var c = 0;      # the pairs [from, to) walked
+    var rd = 0;
+    while (n > 0) {
+        n = n - 1;
+        var p = load64(tb + n * 8);
+        var lim = hi;
+        var i = 0;
+        while (i < c) {
+            var a = load64(tb + 2048 + i * 16);
+            if (a > p) { if (a < lim) { lim = a; } }
+            elif (p < load64(tb + 2056 + i * 16)) { lim = 0; }
+            i = i + 1;
+        }
+        if (lim > 0) {
+            if (c >= 256) { return 1; }
+            store64(tb + 2048 + c * 16, p);
+            var out = 0;
+            while (p < lim) {
+                var len = DECODE_LEN(base, p);
+                var b = load8(base + p);
+                if (len <= 0) {
+                    len = _rasl_xlen(base, p);
+                    if (len <= 0) { return 1; }
+                } elif (_dl_c >= 0x80) {
+                    var t = _cf_jump_target(base, p);
+                    if (t >= 0) {
+                        if (n >= 256) { return 1; }
+                        store64(tb + n * 8, t);
+                        n = n + 1;
+                        if (b == 0xE9 || b == 0xEB) { lim = p; }
+                    }
+                } elif (len == 1) {
+                    if (b == 0xC9 || b == 0x5D || b == 0xC3) { out = 1; lim = p; }
+                } elif (len == 2) {
+                    if (b == 0xFF) { if ((load8(base + p + 1) & 0x38) == 0x20) {   # jmp r: a switch's table is right behind it
+                            n = _wz_table(base, p + 2, tb, n);
+                            if (n < 0) { return 1; }
+                            lim = p;
+                        } }
+                }
+                if (len >= 7) {
+                    if (load32(base + p + 3) == d32 || load32(base + p + 4) == d32) {
+                        var o = _ra_ref(base + p);
+                        if (o != 0 && load32(base + p + o) == d32) {
+                            if (load8(base + p + 1) == 0x89) {
+                                if (k == 2) { if (_wz_among(p, tb + 8192) == 1) { return 0; } }
+                                lim = p;
+                            } elif (k != 2) {
+                                if (k == 0) { return 0; }
+                                rd = 1;
+                                lim = p;
+                            }
+                        }
+                    }
+                }
+                p = p + len;
+            }
+            if (p >= hi) { out = 1; }
+            if (k == 1 && out == 1) { return 1; }
+            store64(tb + 2056 + c * 16, p);
+            c = c + 1;
+        }
+    }
+    return 1 - rd;
+}
+# 1 = `p` is one of the places that `_wz_others` wrote at `t`.
+fn _wz_among(p, t): i64 {
+    var i = load64(t);
+    while (i > 0) {
+        if (load64(t + i * 8) == p) { return 1; }
+        i = i - 1;
+    }
+    return 0;
+}
+# The cases of the jump table at `t` (`_dw_begin` has the fn's), each once in a row, put behind the `n` places of `tb`: how many there are
+# now, or -1 when there is no table or no room.
+fn _wz_table(base, t, tb, n): i64 {
+    var e = _wz_tblend(t);
+    if (e < 0) { return 0 - 1; }
+    var last = 0 - 1;
+    var j = t;
+    while (j < e) {
+        var d = load32(base + j);
+        if (d >= 0x80000000) { d = d - 0x100000000; }
+        if (t + d != last) {
+            last = t + d;
+            if (n >= 256) { return 0 - 1; }
+            store64(tb + n * 8, last);
+            n = n + 1;
+        }
+        j = j + 4;
+    }
+    return n;
+}
+# The end of the jump table that starts at `t`, or -1.
+fn _wz_tblend(t): i64 {
+    var i = 0;
+    while (i < _dw_n) {
+        if (load64(&_dw_tb + i * 16) == t) { return load64(&_dw_tb + i * 16 + 8); }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+# 1 = a call starts in [p, l].
+fn _wz_calls(base, p, l): i64 {
+    while (p <= l) {
+        var len = DECODE_LEN(base, p);
+        if (len <= 0) {
+            len = _rasl_xlen(base, p);
+            if (len <= 0) { return 1; }
+        }
+        var b = load8(base + p);
+        if (b == 0xE8) { return 1; }
+        if ((b & 0xF0) == 0x40) { if (load8(base + p + 1) == 0xFF) { b = load8(base + p + 2) & 0x38; if (b == 0x10) { return 1; } } }
+        elif (b == 0xFF) {
+            b = load8(base + p + 1) & 0x38;
+            if (b == 0x10) { return 1; }
+            if (b == 0x20) {   # jmp r: over its table
+                len = _wz_tblend(p + len) - p;
+                if (len <= 0) { return 1; }
+            }
+        }
+        p = p + len;
+    }
+    return 0;
+}
 fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
     _rasl_ok = 0;
     _dw_tbl = tbl;   # 6.7.20: the fn's switch tables (`_dw_begin`)

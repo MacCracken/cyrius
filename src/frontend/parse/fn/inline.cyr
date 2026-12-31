@@ -1774,6 +1774,7 @@ fn _inl_win_end(S, rec, lo, tn): i64 {
     if ((_inl_w(rec, 0) & 1) == 0) { return 0; }
     if (_inl_tk > lo) { _inl_xs = _inl_xs + _inl_tk - lo - tn; lo = _inl_tk; }   # a temp still pointed at
     SFLC(S, lo);
+    _wz_back(S, lo);   # 6.8.8: a wipe in the body is its own local's (parse/fn/wipe.cyr)
     if (top > _inl_rel) { _inl_rel = top; }
     return 0;
 }

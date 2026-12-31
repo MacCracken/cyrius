@@ -3846,6 +3846,9 @@ _chk_gate "$ROOT/tests/gates/codegen/fn_nodes_share.sh"
 # 6.8.8 — ... and written again: the compiler writes itself and the default one, values worked out by hand, asm and `#naked`
 # neighbours, what must still fault, fifteen tests in three modes, and fns that do not fit.
 _chk_gate "$ROOT/tests/gates/codegen/fn_written.sh"
+# 6.8.8 — `k = 0;` takes a key out of memory (the user's E7): x86_64 kept k in a register that each fn it called saved in its own
+# frame. 53 wipes on every target this box can run, what an ordinary `i = 0;` keeps, and how many locals of the compiler it is.
+_chk_gate "$ROOT/tests/gates/codegen/wiped_local_leaves_no_word.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"

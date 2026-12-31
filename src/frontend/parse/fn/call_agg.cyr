@@ -913,6 +913,7 @@ fn _op_rhs_pair_call(S, rb): i64 {
 #     `_op_operand_sv` decides the rest.
 fn _op_rhs(S, fi): i64 {
     var rb = GTI(S);
+    if (fi >= 0) { if (_op_rhs_arg(S, fi, rb) == 1) { return 0 - 1; } }
     var arm = 0;
     if (fi >= 0) { arm = _pm_struct(fi, 1); }
     var fw = _fla_want;
@@ -930,7 +931,7 @@ fn _op_rhs(S, fi): i64 {
         else { big = _op_big_arm(S, rb + k); }   # 6.7.6: a struct over 8 B
     }
     var str = 0;
-    if (arm == 0 && fi >= 0) { str = _mv_sarg(S, fi, 1); }
+    if (arm == 0 && fi >= 0) { str = _mv_sarg(S, fi, 1) | _mv_pstr(S, fi, 1); }   # a `Str` or a `*Str`
     if (str == 1) { _dro_want = 0 - 2 - (rb + _op_wrap(S, rb)); }
     var er = _err_n + _tsc_n;
     if (_eu_mk != 0) { _eu_tago(S, fi); }   # 6.7.23: `e + W`
@@ -967,6 +968,7 @@ fn _op_rhs(S, fi): i64 {
     # 6.8.2 (a7, AGENT DEFAULT beside D4): a struct over 8 B into an integer or float parameter, as `P3_add(q, q)` refuses
     # it: `q + q` with `fn P3_add(a: P3, n: i64)` passed the operand's ADDRESS, another number on each run. CHANGELOG [6.8.2]
     if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }
+    if (_err_n + _tsc_n == er) { if (fi >= 0) { _op_rhs_kind(S, fi, rb); } }   # 6.8.8
     _sfs_arg(S, fi, 1, rb, er);   # 6.7.23 (a17): `q * 2.0`, `q * 5`
     _pa_chk(S, fi, 1, rb, GTI(S));   # 6.7.16 (D97): a pointer to another struct
     # 6.7.10 (B7-1): a HANDLE of 8 B or less into a by-value parameter passes its struct (`b + a`);
@@ -979,6 +981,123 @@ fn _op_rhs(S, fi): i64 {
     var ev = GESVAR(S);
     if (bare == 0) { ev = 0 - 1; }
     return _op_operand_sv(S, fi, 1, ev, bare, sv);
+}
+# ⛔ 6.8.8 (AGENT DEFAULT b18) — AN OPERATOR'S RIGHT OPERAND IS WRAPPED AND FORMED AS ITS FN'S ARGUMENT IS, where the parse of a factor gives
+# none of it: `o + "abcd"` with `s: Str` was refused as a literal where `S_add(o, "abcd")` passes the `Str`; `o * t` and `o * (3, 4)` with a tuple
+# parameter were refused as values; and `o - &s` with `d: dyn Tr` passed the address for the dyn (SIGSEGV, compile rc 0). 1 = such an
+# operand, from token rb on, is parsed and in rax: the `Str`, the tuple's address, the dyn's. CHANGELOG [6.8.8]
+fn _op_rhs_arg(S, fi, rb): i64 {
+    if (_op_strl(S, fi, rb) == 1) { return 1; }
+    if (_pvf_param(S, fi, 1) != 0) { _op_vec_err(S, fi); return 0; }
+    if (_pm_cstr(fi, 1) != 0) { _op_cstr(S, fi, rb); }
+    var ps = GFPSID(S, fi, 1);
+    if (ps <= 0) { return 0; }
+    if (_op_td(S, ps) == 0) { return 0; }
+    if (_tup_is(S, ps) == 0) { if (_dyn_sarg_to(S, fi, 1, 0, _opr_end(S, rb), 1) == 1) { EPOPR(S); return 1; } }
+    var lp = _tup_lit_at(S, rb);
+    if (lp >= 0) {
+        if (_op_opd_cont(S, rb, TOKTYP(S, _pw_end)) == 1) { return 0; }
+        _tup_sarg_put(S, fi, 1, 0, lp);
+        EPOPR(S);
+        return 1;
+    }
+    var k = _op_wrap(S, rb);
+    var a = rb + k;
+    if (TOKTYP(S, a) != 2) { return 0; }
+    var t = TOKTYP(S, a + 1);
+    if (k > 0) { if (t != 11) { return 0; } }
+    elif (_op_opd_cont(S, rb, t) == 1) { return 0; }
+    t = _hl_name_ty(S, TOKVAL(S, a));
+    if (t <= 0 || _hl_cp != 0) { return 0; }
+    if (_op_td(S, t) == 0) { return 0; }
+    STI(S, a);
+    if (_sarg_nm(S, fi, 1, 0) == 0) { STI(S, rb); return 0; }
+    _pw_close(S, k);
+    EPOPR(S);
+    return 1;
+}
+# What the call says of an operand for a `: cstring`: a number is refused, a `Str` warned about. Both read a whole argument, which a `)` ends.
+fn _op_cstr(S, fi, rb): i64 {
+    var nm = L64(_fnt_names + fi * 8);
+    _check_int_lit_cstring_arg(S, fi, 1, nm);
+    var e = _opr_end(S, rb);
+    var t = TOKTYP(S, e);
+    _opp_put(S, e, t, 11);
+    _check_str_cstring_arg(S, fi, 1, nm);
+    return _opp_put(S, e, t, t);
+}
+# 1 = struct `s` is a tuple's or a dyn's.
+fn _op_td(S, s): i64 {
+    if (_tup_is(S, s) == 1) { return 1; }
+    if (_dyn_nx == 0) { return 0; }
+    return _dyn_is(S, s);
+}
+# 1 = the operand is a string literal, or a string const, for a `Str` parameter: rax is the `Str`. `"ab" * 2` behind a `+` is no literal.
+fn _op_strl(S, fi, rb): i64 {
+    if (_pm_str(fi, 1) == 0) { return 0; }
+    var t = TOKTYP(S, rb);
+    var e = rb + 1;
+    if (t == 10) {
+        e = _call_close(S, rb) + 1;
+        if (TOKTYP(S, _ie_unparen(S, rb, e)) == 15) { return 0; }   # its branches are refused, as the argument's (`_pa_chk`)
+        if (_strl_at(S, rb, e) < 0) { return 0; }
+    }
+    elif (t == 2) { if (_cst_str_nm(S, rb) == 0) { return 0; } }
+    elif (t != 30) { return 0; }
+    if (_op_opd_cont(S, rb, TOKTYP(S, e)) == 1) { return 0; }
+    var sf = FINDFN(S, _STR_FROM_NOFF(S));
+    PARSE_FACTOR(S);
+    _strl_wrap(S, sf);
+    return 1;
+}
+# The dispatch passes two words: a value-form vector went into no register that the operator fn reads, and it computed with what was there.
+fn _op_vec_err(S, fi): i64 {
+    if (_panic == 1) { return 0; }
+    if (_derr_seen(GTI(S), "_op_vec_err", fi, 0) == 1) { return 0; }
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": an operator passes no vector, and '");
+    PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+    PRSTR("' takes one - call it by its name\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    return 0;
+}
+# ... what the call refuses into a word parameter by the operand's type: a struct value into a pointer of another kind (`o - s` with `p: *i64`
+# passed s's first field as the address: SIGSEGV), a field of another struct into a `Str` or a struct of 8 B or less, an array's name into a
+# pointer, a vector. The operand [rb, cursor) is parsed. CHANGELOG [6.8.8]
+fn _op_rhs_kind(S, fi, rb): i64 {
+    var e = GTI(S);
+    _arr_parg(S, fi, 1, rb);
+    if (_pm_struct(fi, 1) == 1) { return 0; }
+    _vsc_arg(S, fi, 1, rb);
+    var ps = GFPSID(S, fi, 1);
+    if (ps <= 0) { if (_pptr_param(S, fi, 1) == 0) { return 0; } }
+    var sid = _hl_dinl(S, rb, e);
+    if (sid <= 0) { return 0; }
+    if (_dx_plain(S, sid) == 0) { return 0; }   # a `Str`: its word is an address
+    var a = _ie_unparen(S, rb, e);
+    var l = _ie_pe - 1;
+    STI(S, a);
+    if (ps > 0) { if (TOKTYP(S, l) == 2 && l > a) { _sarg_type_err(S, fi, 1, sid, TOKVAL(S, l)); } }
+    elif (l == a) { _agg_kind_err(S, TOKVAL(S, a), fi, "struct", _pps_other(S, fi, 1, sid)); }
+    else { _op_sval_err(S, fi, _src_span_nm(S, a, l + 1, TOKVAL(S, a))); }
+    STI(S, e);
+    return 0;
+}
+fn _op_sval_err(S, fi, nm): i64 {
+    if (_panic == 1) { return 0; }
+    if (_derr_seen(GTI(S), "_op_sval_err", fi, 0) == 1) { return 0; }
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": cannot pass '");
+    PRSTR(S + 0xEC00000 + nm);
+    PRSTR("' to a parameter that is not a pointer to its struct type in a call to '");
+    PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+    PRSTR("' - a struct value is no address\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    return 0;
 }
 # ⛔ 6.7.3 — the right operand [rb, cursor) of operator fn `fi`, already parsed, is ARGUMENT 1 of
 # that fn: its static struct against parameter 1's (`_sarg_type_err`) — a bare name (`p`, `(p)`),

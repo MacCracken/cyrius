@@ -161,7 +161,7 @@
 #   M7b the local / temp element stores through EFLSTORE -> AS1 and A3 (CYRIUS_IR=3: the swap reads 0)
 #   M12 a non-tuple annotation's literal taken as `(i64 x n)` -> R9d-R9g, PW4 (BUILT, or a cascade). The
 #       plan's M12 shape (`var t: T = 5;` built) is T2's M10b, the pointer-mode refusal, already measured.
-#   M20 `_tup_lit_stray` removed -> R8g, R9a, R9b, R9d-R9i, R9l-R9n, R9p-R9r, PW4, PW5, PW7-PW9, X4
+#   M20 `_tup_lit_stray` removed -> R8g, R9a, R9b, R9d-R9i, R9l-R9n, R9p-R9r, PW4, PW5, PW7, PW8, X4
 #       ("expected ')', got ','", or a second error after the named one)
 #   M21 `_tup_commas` without the closure / generic steps (`_tok_item_end` alone) -> C1-C4
 # THE EVIDENCE BEYOND THESE ROWS (T4, 2026-10-09): every .cyr / .tcyr / .fcyr / .bcyr in src lib programs cbt
@@ -578,14 +578,14 @@ refused r17c "a multi-value call 'mk' $R17" "R17c: a tail call, \`mk\` declared 
 refused r17d "a multi-value call 'mk' $R17" "R17d: the second argument, in a loop's tail call" "fn take2(k, t: (i64, i64)): i64 { return t.0 * 10 + t.1 + k; }\n${MK}fn f(): i64 {\n    var i = 0;\n    while (i < 3) {\n        if (i == 2) { return take2(1, mk(3)); }\n        i = i + 1;\n    }\n    return 0;\n}\nsyscall(60, f());\n"
 refused r17e "a multi-value call 'mk' $R17" "R17e: an explicit generic \`mk<i64>(3)\`" "fn mk<T>(a: T): (i64, i64) { return (a, a + 1); }\n${TK}fn f(): i64 { return take(mk<i64>(3)); }\nsyscall(60, f());\n"
 refused r17f "a multi-value call 'mk' $R17" "R17f: \`take((mk(3)))\`, parenthesised" "${MK}${TK}fn f(): i64 { return take((mk(3))); }\nsyscall(60, f());\n"
-refused r17g "a multi-value call 'B_mk' $R17" "R17g: a method \`take(b.mk(3))\`" "struct B { v; }\nimpl B { fn mk(self, a): (i64, i64) { return (a, a + self.v); } }\n${TK}fn f(): i64 {\n    var b: B;\n    b.v = 1;\n    return take(b.mk(3));\n}\nsyscall(60, f());\n"
+refused r17g "a multi-value call 'B.mk' $R17" "R17g: a method \`take(b.mk(3))\`" "struct B { v; }\nimpl B { fn mk(self, a): (i64, i64) { return (a, a + self.v); } }\n${TK}fn f(): i64 {\n    var b: B;\n    b.v = 1;\n    return take(b.mk(3));\n}\nsyscall(60, f());\n"
 refused r17h "a multi-value call 'P_add' $R17" "R17h: an operator \`take(p + q)\`" "${P}fn P_add(a: P, b: P): (i64, i64) { return (a.a + b.a, a.b + b.b); }\n${TK}fn f(): i64 {\n    var p = P { 1, 2 };\n    var q = P { 3, 4 };\n    return take(p + q);\n}\nsyscall(60, f());\n"
 # R17u (6.7.13, issues/archived/2026-10-14-undeclared-multi-value-call-into-tuple-parameter-crashes.md): an UNDECLARED
 # callee whose every return is \`(a, b)\` (counted by 6.7.11's pass 1, \`_mv_callee\`) is a multi-value call too — its
 # first value was pushed as the tuple's address (x86 / aarch64 rc 139, cx guest error 1, PE 5). The repros verbatim.
 MKU='fn mku(a) { return (a, a + 1); }\n'
 refused r17u1 "a multi-value call 'mku' $R17" "R17u1: \`take(mku(3))\`, mku undeclared (counted)" "${MKU}${TK}fn f(): i64 { return take(mku(3)); }\nsyscall(60, f());\n"
-refused r17u2 "a multi-value call 'B_mku' $R17" "R17u2: a method \`take(b.mku(3))\`, undeclared (counted)" "struct B { z; }\nimpl B { fn mku(self, a) { return (a, a + 1); } }\n${TK}fn f(): i64 { var b = B { 0 }; return take(b.mku(3)); }\nsyscall(60, f());\n"
+refused r17u2 "a multi-value call 'B.mku' $R17" "R17u2: a method \`take(b.mku(3))\`, undeclared (counted)" "struct B { z; }\nimpl B { fn mku(self, a) { return (a, a + 1); } }\n${TK}fn f(): i64 { var b = B { 0 }; return take(b.mku(3)); }\nsyscall(60, f());\n"
 refused r17u3 "a multi-value call 'mk3' is not a tuple argument - bind it first: \`var t: (i64, i64, i64) = mk3(..);\`" "R17u3: a counted 3-value callee into \`(i64, i64, i64)\`" 'fn mk3(a) { return (a, a + 1, a + 2); }\nfn take(t: (i64, i64, i64)): i64 { return t.0 * 100 + t.1 * 10 + t.2; }\nfn f(): i64 { return take(mk3(1)); }\nsyscall(60, f());\n'
 exits r17u4 45 "R17u4: a mixed-arity undeclared callee is not judged (its one-value path hands a tuple's address)" "var G: (i64, i64) = (4, 5);\nfn mkm(a) { if (a == 0) { return (1, 2); } return &G; }\n${TK}fn f(): i64 { return take(mkm(1)); }\nsyscall(60, f());\n"
 refused r17u5 "a multi-value call 'mk' $R17" "R17u5: the declared callee, the same text (control)" "${MK}${TK}fn f(): i64 { return take(mk(3)); }\nsyscall(60, f());\n"
@@ -605,7 +605,7 @@ LIT="cannot pass an integer to tuple parameter 't' (i64, i64) of 'take' - it tak
 refused4 r17v1 "2:27: $LIT" "R17v1: the issue's \`take(5)\` verbatim" 'fn take(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }\nfn f(): i64 { return take(5); }\nsyscall(60, f());\n'
 refused4 r17v2 "3:27: a multi-value call 'g2' $R17" "R17v2: the issue's \`take(g2(3))\`, \`g2\` declared \`: i64\`, verbatim" 'fn g2(a): i64 { return (a, a + 1); }\nfn take(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }\nfn f(): i64 { return take(g2(3)); }\nsyscall(60, f());\n'
 refused4 r17v3 "a multi-value call 'g2' $R17" "R17v3: ... \`g2\`'s values from \`ret2\` (counted since 6.7.14)" 'fn g2(a): i64 { ret2(a, a + 1); }\nfn take(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }\nfn f(): i64 { return take(g2(3)); }\nsyscall(60, f());\n'
-refused4 r17v4 "a multi-value call 'X_g2' is not a tuple argument" "R17v4: a method \`take(x.g2(3))\` declared \`: i64\`" 'struct X { v; }\nimpl X { fn g2(self, a): i64 { return (a, a + 1); } }\nfn take(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }\nfn f(): i64 { var x = X { 0 }; return take(x.g2(3)); }\nsyscall(60, f());\n'
+refused4 r17v4 "a multi-value call 'X.g2' is not a tuple argument" "R17v4: a method \`take(x.g2(3))\` declared \`: i64\`" 'struct X { v; }\nimpl X { fn g2(self, a): i64 { return (a, a + 1); } }\nfn take(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }\nfn f(): i64 { var x = X { 0 }; return take(x.g2(3)); }\nsyscall(60, f());\n'
 refused4 r17v5 "a multi-value call 'P_add' is not a tuple argument" "R17v5: an operator \`take(p + q)\`, \`P_add\` declared \`: i64\`" "${P}fn P_add(a: P, b: P): i64 { return (a.a + b.a, a.b + b.b); }\nfn take(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }\nfn f(): i64 { var p = P { 1, 2 }; var q = P { 3, 4 }; return take(p + q); }\nsyscall(60, f());\n"
 refused4 r17v6 "a multi-value call 'g2' is not a tuple argument - bind it first: \`var t: (f64, f64) = g2(..);\`" "R17v6: a \`: f64\` callee's two values into \`(f64, f64)\`" 'fn g2(x): f64 { return (f64_from(x), f64_from(x + 1)); }\nfn take(t: (f64, f64)): i64 { return f64_to(t.0) * 10 + f64_to(t.1); }\nfn f(): i64 { return take(g2(3)); }\nsyscall(60, f());\n'
 refused4 r17v7 "2:29: $LIT" "R17v7: \`take((5))\`, wrapped" 'fn take(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }\nfn f(): i64 { var a = take((5)); return a; }\nsyscall(60, f());\n'
@@ -918,7 +918,7 @@ refused r10c "a tuple literal stored at top level has no frame to be built in - 
 # `_asg_paren`, `_fsc_paren`, `_sarg_paren` (accept: S1; refuse: R9k R9o R9c wrapped below),
 # `_gci_src` / `_gci_take` (the zone fold claims first: S1), `_sci_pname` / `_scv_peel` (`_tup_var`
 # claims first), `_ret_peel` (both struct-return classes) and `_ret_expr_head`, `_op_big_arm` /
-# `_op_rhs_pair_call` (an operator's right operand: the factor's refusal).
+# `_op_rhs_pair_call` (an operator's right operand: the factor's refusal; into a tuple parameter the argument, `_op_rhs_arg`).
 B3='struct B3 { a; b; c; }\n'
 refused pw1 "cannot assign a tuple literal to 'p' - it is not a tuple" "PW1: \`p = ((1, 2));\`, a struct variable (_asg_paren)" "${TG}    var p: P;\n    p = ((1, 2));${TE}"
 refused pw2 "cannot store a tuple literal into field 'q' - it is not a tuple" "PW2: \`h.q = ((1, 2));\` (_fsc_paren)" "${TG}    var h: HP;\n    h.q = ((1, 2));${TE}"
@@ -928,7 +928,7 @@ refused pw5 "$RR" "PW5: \`return ((1, 2));\` from a 16-byte \`: P\` fn (_ret_pee
 refused pw6 "struct-return fn: return must be a local, a global or a field of the fn's struct" "PW6: \`return ((1, 2));\` from a 24-byte \`: B3\` fn (_ret_peel, the retptr class: its own refusal)" "${B3}fn mk(): B3 { return ((1, 2)); }\nfn f(): i64 {\n    var p: B3 = mk();\n    return p.a;\n}\nsyscall(60, f());\n"
 refused pw7 "$RR" "PW7: \`return ((1, 2)) + 1;\` (_ret_expr_head)" 'fn mk(): i64 { return ((1, 2)) + 1; }\nsyscall(60, mk());\n'
 refused pw8 "$S9" "PW8: \`p + (1, 2)\`, a by-value struct operand (_op_big_arm)" "${P}fn P_add(a: P, b: P): P {\n    var r: P;\n    r.a = a.a + b.a;\n    r.b = a.b + b.b;\n    return r;\n}\nfn f(): i64 {\n    var p = P { 1, 2 };\n    var q = p + (1, 2);\n    return q.a;\n}\nsyscall(60, f());\n"
-refused pw9 "$S9" "PW9: \`p + ((1, 2))\` into a tuple operand (_op_rhs_pair_call)" "${P}fn P_add(a: P, b: (i64, i64)): P {\n    var r: P;\n    r.a = a.a + b.0;\n    r.b = a.b + b.1;\n    return r;\n}\nfn f(): i64 {\n    var p = P { 1, 2 };\n    var q = p + ((1, 2));\n    return q.a;\n}\nsyscall(60, f());\n"
+exits pw9 2 "PW9: \`p + ((1, 2))\` into a tuple operand is P_add(p, (1, 2)) (6.8.8: refused before)" "${P}fn P_add(a: P, b: (i64, i64)): P {\n    var r: P;\n    r.a = a.a + b.0;\n    r.b = a.b + b.1;\n    return r;\n}\nfn f(): i64 {\n    var p = P { 1, 2 };\n    var q = p + ((1, 2));\n    return q.a;\n}\nsyscall(60, f());\n"
 
 # SEC — `secret var t = (..);` is wiped at the epilogue, all 8n bytes (the struct rule: the slot delta
 # PARSE_VAR's literal reserved). The frame-reuse scan of tests/tcyr/lang/secret.tcyr; the plain control

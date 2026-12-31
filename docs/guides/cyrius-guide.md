@@ -1235,8 +1235,12 @@ an assignment, a `for` step, in a fn and at top level. Never warned are
 - a string literal, alone, in parentheses, or plus or minus one integer operand (`"abc" + 1`);
 - `&x`, and a pointer;
 - an if-expression each of whose branches is one of these;
-- into a `*Str`, every value whose declared type is `Str`: a call, a method, a field, a name;
-- into a `*S`, a handle of the struct `S`.
+- into a `*Str` and a `Str` handle, every value whose declared type is `Str`: a call, through `&f` too, a method, a field, a
+  name;
+- into a `*S`, a handle of the struct `S`, and the name of an array of `*S`, which is its first element.
+
+A generic's body is asked at the types that it is called with: `s = x;` with `x: T` and `s` a `Str` says nothing until
+something calls it at an `i64` (6.8.8).
 
 An untyped name that holds an address warns: declare it, or take the warning as what it says, that a type is given up.
 
@@ -1641,6 +1645,9 @@ With `var pa: *S[2]`, `*(&pa)` is a `*S`, as `*(&p)` is with `p: *S` (6.8.8): `(
 `*(&pa) + 1` one S further, and a `**T` parameter of a generic takes S from `&pa`. The second element is a word,
 `load64(&pa + 8)`: `var h: S = load64(&pa + 8);` binds a handle to it.
 
+The name `pa` is that first element too, so `*pa` is the struct that it points at, as `*p` is (6.8.8): `var o: S = *pa;`,
+`(*pa).b`, `*pa = o;`, and `*pi` of a `*i32[2]` is an `i32`. `pa + n` is n bytes further, not n structs.
+
 ### Returning a struct by value (v6.6.6)
 
 A fn declared `: Point` returns the struct itself. One of 8 bytes or less travels in one register, one of 9 to 16 in
@@ -1876,7 +1883,9 @@ fn f() { var h: H; h.v = 5; return h + 3; }
   and `+` is pointer arithmetic.
 - **Without the fn** the build fails, *refusing to emit binary with 1 reachable undefined function(s)*, naming `H_add`.
 - **An operator fn takes exactly two parameters.** Each operand meets its parameter's rules as an argument of the call
-  does. A struct over 8 bytes is passed by address: a write through a `*T` first parameter reaches the field or the
+  does, and is made into one: `o + "abcd"` with a `s: Str` passes the `Str`, `o * t` and `o * (3, 4)` a tuple, `o - &s` forms
+  the `dyn` (6.8.8). Two literals in a row are one, so `o + "ab" + "cd"` is `o + "abcd"`. A vector is no operand: call the fn
+  by its name. A struct over 8 bytes is passed by address: a write through a `*T` first parameter reaches the field or the
   pointee. ⚠ An UNTYPED parameter takes the address too, where the call `P3_add(a, b)` passes the first word: declare
   it, `a: P3`.
 - **Operators group as they do on numbers**: `*` and `/` before `+` and `-`, a chain left to right. Each result picks
@@ -1924,11 +1933,13 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `idv<i64>(t)`, `pick(1, t)`, `t` a struct over 8 bytes for a parameter `: U` that the call makes an integer | `w(t)` with `fn w(n: i64)` |
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct | `&z` |
 | `o = &z;`, `h = &z;`, `var x: P = if (c) { &z } else { .. };`, `z` another struct | `o = pz;` with `pz: *Z` |
-| `var q: *Z = *(&pa);`, `vz(**(&pa))`, `var n: i64 = **(&pa);`, `pa` an array of `*P` (6.8.8) | `*(&p)` with `p: *P` |
+| `var q: *Z = *(&pa);`, `vz(**(&pa))`, `vz(*pa)`, `var n: i64 = *pa;`, `pa` an array of `*P` (6.8.8) | `*(&p)`, `*p` with `p: *P` |
 | `h = hz;`, `var h: P = hz;`, `s = hz;`, a handle of another struct into one, a `Str`'s too (6.8.8) | `h = pz;` |
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
 | `s = ("ab");`, `w.st = "ab";`, `W { KS, 1 }`, `return if (c) { s } else { "ab" };`, `(Str, i64)`'s `return ("ab", 1);`, `KS` a string const (6.8.8) | `var s: Str = "ab";` |
+| `var s: Str = p;`, `s = w.c;`, `w.st = nmc();`, `return p;`, `s, n = f();`, the value declared `: cstring` (6.8.8) | `var s: Str = "ab";` |
+| `pst = u;`, `x.pst = u;`, `*pp = u;`, `var pst: *Str = u;`, a `*Str` and `u` a struct of 8 bytes or less (6.8.8) | `pz = u;` with `pz: *Z` |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
 | `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, and for a pointer to another struct `H { *s, 1 }`, `return *s;`; `mks` returns a `Str`, `s` is one or a `*Str`, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
 | `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |
@@ -2710,6 +2721,11 @@ fn declared `: Str` and `if (c) { s } else { "abcd" }` say *a string literal is 
 {data, len} header): write str_from("..")*. So does the name of a string `const`. A `*Str` takes the address, as every
 pointer does.
 
+**So is a value that is declared `: cstring`** (6.8.8), for it is the same address: a variable, a parameter, a field, a fn's
+result. `var s: Str = p;` with `p: cstring` says *'p' is a cstring, the address of its bytes, no 'Str' (a {data, len} header):
+write str_from(p)*. ⚠ An argument is not checked: `slen(p)` hands `slen` the address as the header, so write
+`slen(str_from(p))`. A name with no type is a word that may hold either: `var a = p; var s: Str = a;` compiles.
+
 ### A `Str` passed to a `: cstring` parameter warns
 
 A `: cstring` parameter reads a NUL-terminated `char*`. Handing it a `Str` (a `{data, len}` header)
@@ -2776,7 +2792,8 @@ header; a **handle** (a `Str` variable that is not inline, a `Str` field, a fn's
 | `&u` of an inline `u`, the address of an array of `Str`, an if-expression of these or of `*Str`s (6.8.8) | a copy; `var h: Str = &u;` declares a handle | the address |
 | `*pp` | a copy, in the declaration too | the `*Str` that `*pp` reads |
 | `*a` of a handle | a copy, in the declaration too | `a` |
-| an untyped word, an if-expression of handles among them | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
+| an untyped word | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
+| an if-expression of handles | the same, with a warning | the handle it gives |
 
 So after `t = a` a later `a.len = 2` leaves `t.len`, while after `h = *p` a later `h.len = 2` is seen
 through `p`. The same holds at top level, in the declaration zone and after the first statement. Notes:
@@ -2784,9 +2801,10 @@ through `p`. The same holds at top level, in the declaration zone and after the 
 - **An if-expression of `Str` handles is untyped**: `t = if (c) { a } else { b };`
   stores the chosen handle's address in `t.data` (*assigning non-pointer to typed pointer*). Assign in each
   branch: `if (c) { t = a; } else { t = b; }`.
-- **Through a pointer** the slot is a `*Str` place: `*q = *p` with both `*Str` writes `p` over q's first
-  word, the header's data word. To copy a header into another, copy its fields:
-  `q.data = p.data; q.len = p.len;`.
+- **Through a pointer** the slot is a `*Str` place: `*q = *p` and `*q = p` with both `*Str` write `p` over q's
+  first word, the header's data word. To copy a header into another, copy its fields:
+  `q.data = p.data; q.len = p.len;`. The address of an inline `Str` copies, `*q = &u;`, as `t = &u;` does, and
+  so does an if-expression with such a branch (6.8.8; it wrote the address over the data word).
 - **An argument** follows the parameter: a `Str`, a `*Str` or a generic's `x: T` at `T = Str` is passed the
   address for `*p`, `**pp`, `*w.p` and `*a` (`str_len(*p)`, `h.eq(*p)`, `gg<Str>(*p)`), an untyped one the
   first word. So does the right operand of an operator that takes a `Str`, `o - *p` (6.8.8). Through a callee held in a variable, `fncall1(g, *p)` passes the first word and warns.
@@ -3707,6 +3725,50 @@ What a defer guarantees on the way out:
   generic and SIMD-parameter functions. Its defer runs at ITS return, once per call.
 - **Nor is a function whose body holds a `?`** — `#inline` on one warns ``#inline ignored: body
   has a postfix `?` ``, and a small generic function stays a call.
+
+## Wiping a key
+
+What a function's frame held stays in memory after it returns, until another call writes over it. There are two ways to
+take a key out:
+
+```cyrius
+fn tag(key, msg, n): i64 {
+    secret var pad[64];              # 0 again on every way out of the function
+    var k = load64(key);
+    var t = mix(&pad, msg, n);
+    t = t ^ (k * n);
+    k = 0;                           # what k held is gone
+    return t;
+}
+```
+
+- **`secret var buf[N];` and `secret var t = (a, b);`** promise that the bytes of the array or the tuple are 0 when the
+  function returns, on every way out. The compiler writes the wipe. It covers those bytes alone: a word that you load from
+  them into a local is that local's to wipe.
+- **`k = 0;`**, for a local, a parameter or a field of a struct local, promises that the value which k held is in no memory
+  that this function, or one it called, left behind. The compiler keeps the store, and it keeps such a local out of the
+  registers that the functions it calls would save (6.8.8, x86_64: before, a called function's frame could hold the word).
+
+What counts as such a wipe is a constant (`0`, `1`, `-1`, `0.0`, a `const`'s name, `k ^= k`, `k = k - k`, `k &= 0`, `k *= 0`)
+
+- that is, on some way out of the function, the last thing done with k: before an early `return`, before a `break`, at the
+  end of a loop's round; or
+- behind which k is assigned no other value, even when k is read there: `k = 0; if (k != 0) { .. }`,
+  `while (k != 0) { ..; k = 0; }`. A `var k` or a `var s: S` in a loop is a new one in each round;
+
+and any other assignment, `k = z;` or `k = if (c) { 0 } else { 1 };`, that is the last mention of k when no way on reads it.
+An ordinary `i = 0;`, a counter that is set back and counts again, is no wipe and costs nothing. So give a key a local of its
+own: one that is set to 0, read on every way on, and then assigned another value counts as a counter, in the next round of a
+loop too. And give a flag in a hot loop one of its own: a local that held data before counts as wiped, and stays in memory.
+
+What no assignment reaches:
+
+- **A copy without a name.** In `(k ^ f(x)) & 255` the stack holds k while `f` runs. Call first: `var y = f(x);`, then
+  `(k ^ y) & 255`.
+- **A copy with another name**: `var j = k;`, and the parameter of a function that you pass k to. Each is wiped where it lives.
+- **An argument on the stack.** A call with more than six arguments, on Windows more than four, hands some of them over there.
+  Pass the key's address.
+- **A scratch register** may hold the word until an instruction uses the register again.
 
 ## Math Builtins
 
@@ -6409,18 +6471,24 @@ t, v = quarter(6);               # None(), from the second ?
 
 - **It binds tighter than any other operator**: `foo()? * bar` is `(foo()?) * bar`, `3 * foo()?` is `3 * (foo()?)` and
   `-foo()?` is `-(foo()?)`. One exception: `*p?` is `(*p)?` and `&x?` is `(&x)?`.
-- **On a boxed enum** the `Err` path returns the box. `*rp?` loads the box that `rp` points at.
+- **On a boxed enum** the `Err` path returns the box, one value: in a fn that gives a pair elsewhere the caller reads its
+  address as the tag, and the `?` draws the warning of [Bind the pair as a pair](#bind-the-pair-as-a-pair) (6.8.8). `*rp?`
+  loads the box that `rp` points at.
 - **How it knows an `Option`**: from the `return`s of the fn that the operand calls, however that fn is declared and wherever
   it stands, through a method, a generic, a `dyn`, and `callptr(&f, ..)`. An `Option` is the `: stack` enum of that name with a
-  `Some(v)`; the variant that goes on is `Some`.
+  `Some(v)`; the variant that goes on is `Some`. One of your own whose `Some` has the tag 0 is any other enum here: tag 0 goes
+  on, and it may stand for a `Result` and a `Result` for it.
 - **Refused where it cannot know**, in a program that has an `Option` or an `Either`: a call through a variable
   (`callptr(p, x)?`, a closure held in one), a fn that only hands such a call on, a fn that gives an `Option` on one path and
   another enum on another, one declared `: Option` that gives none, and one, a `dyn`'s method too, whose return type names
   another enum than its `return`s. Bind both, or call the fn as `&f`. A box that comes through a variable takes a name first:
   `var r = callptr(p, x); var v = r?;`.
 - **Not on an `Either`**, by name: neither `Left` nor `Right` is the case to go on with. Bind both.
-- ⚠ **Hand an enum on only to a fn that returns the same one.** A `None` that `?` hands on from a fn that returns a `Result` is
-  read as an `Ok`, for its tag is 0, and nothing is said. Turn it into an `Err`: `if (is_none(t)) { return Err(e); }`.
+- **Refused where it would hand an `Option`'s `None` out of a fn that gives another enum, or another enum's failing case out of
+  a fn that gives an `Option`** (6.8.8): tag 0 is the `None` of the one and the `Ok` of the other, so the caller read a `None`
+  as an `Ok`. What a fn gives, its `return`s say; where none does, its return type, or the first `?` in it. Bind both, and
+  return a case of the enum that the fn gives: `var t, v = half(n); if (is_none(t)) { return Err(e); }`. A `Result` and an enum
+  of your own may stand for each other: in both, tag 0 goes on.
 - **On a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does, `?` tests the tag, which
   is all that such a fn gives; one that goes on goes on with 0 (6.8.8). `return None;`, `return Option.None;` and an
   if-expression of such variants are the same. `var t = none();` binds that tag.

@@ -735,6 +735,7 @@ fn _pf_closure(S, typ): i64 {
     } else {
         var cl_vb = _vop_clb;
         _vop_clb = GTI(S);   # 6.7.16 (D101): the expression body is the closure's return value
+        _qh_expr(S);
         PCMPE(S);
         _vop_clb = cl_vb;
     }
@@ -746,6 +747,7 @@ fn _pf_closure(S, typ): i64 {
     _defer_emit_walk(S);
     EFNEPI(S);
     _cwp_end(S, cl_cw, cl_ce);   # 6.8.5 (D4): an expression body's names
+    _qh_end(S);
     # v6.3.7 — patch the closure frame size now that GFLC is final (param +
     # body local count) and the high-water is known: `_cl_frame_bytes`.
     var cl_fsz = _cl_frame_bytes(S);

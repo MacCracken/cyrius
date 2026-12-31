@@ -178,8 +178,8 @@
 # refused inside its initialiser (`_tp_warn_decl`: a top-level 24 B call, whose one refusal is the no-frame one).
 # PTT0 PTT0z PTT0m the three filed repros verbatim; PTT1-PTT10 x {zone, after}: free, wrapped, `fncall1`, a wrapped
 # `callptr((&mk2), ..)`, `**P2`, a generic, a method, a wrapped method, an operator, a generic method; PTT11-PTT13 24 B
-# (one no-frame refusal, no warning); PTT14 after an earlier error (still no warning); PTTK1-PTTK3 8 B and `Str` keep
-# their word and the warning.
+# (one no-frame refusal, no warning); PTT14 after an earlier error (still no warning); PTTK1 PTTK2 8 B keeps
+# its word and the warning, PTTK3 a `Str` its handle with none (6.8.8: `fncall0(&mks)` warned).
 #   N36 the tree before it (R3's tip, c5c4a165)          -> RED 110: every PTT row x4 legs but PTT11zone-PTT13zone and
 #                                                           PTT14zone (the zone was quiet there); the PTT3 / PTT14 checks
 #   N37 `_scv_gcall_ann` without its pointer arm         -> RED 49: PTT0 PTT0z PTT1 PTT2 PTT5 PTT6 PTT14 x {zone, after}
@@ -827,7 +827,8 @@ if grep -qF "cannot initialise 'G: *P2' $PGT" "$T/PTT14after.x86_64.err" && grep
     ok "PTT14 the D14 refusal is the second error, after the earlier one"
 else bad "PTT14 the D14 refusal is missing after the earlier error"; fi
 printf '%s\nalloc_init();\nvar S: *Str = mks();\nvar T: *Str = (fncall0(&mks));\nsyscall(60, str_len(S) + str_len(T) + 24);\n' "$TH" > "$T/PTTK3.cyr"
-warned PTTK3 34 "control: after the first statement a \`Str\` into \`*Str\` keeps its handle and the warning, as in a fn"
+runs PTTK3 34 "control: after the first statement a \`Str\` into \`*Str\` keeps its handle, as in a fn"
+if grep -q "typed pointer" "$T"/PTTK3.*.err; then bad "PTTK3: a \`Str\` by \`fncall0(&mks)\` into a \`*Str\` warned (6.8.8)"; else ok "PTTK3 no typed-pointer warning, a free call or through &f (6.8.8)"; fi
 
 # --- (a): wrapped calls, run ---
 row A1 'fn f(): i64 { var x = ((mkp())); var y = (mk3()); var z = ((mk3())); return dq(x) + dq3(y) + dq3(z) - 68; }'

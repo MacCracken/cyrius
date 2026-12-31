@@ -144,8 +144,9 @@ fn _enum_ctor_class(S, fi, arity, ek): i64 {
 # `Option` early and goes on with the value of a `Some`, and an `Either` has no case to go on with. The flags of a constructor, which the pass over the
 # bodies (parse/pair_scan.cyr) carries through `return` and `?` as it does 256: 0x2000000 an `Option`, 0x4000000 an `Either`, 0x8000000 any
 # other enum. An `Option` is the `: stack` enum of that name with a variant `Some` that has a field, whoever declares it, as the return
-# type `: Option` goes by the name (AGENT DEFAULT b7); its good case is `Some`, whatever its tag. An `Either`: the name, with a `Left` and a
-# `Right` that have one. In a program with neither the enum is not carried and not asked. CHANGELOG [6.8.8]
+# type `: Option` goes by the name (AGENT DEFAULT b7); its good case is `Some`, whatever its tag. One whose `Some` has the tag 0 is any other
+# enum here: tag 0 goes on in it, and its `None` is a failing case to a caller that wants an `Ok`. An `Either`: the name, with a `Left` and
+# a `Right` that have one. In a program with neither the enum is not carried and not asked. CHANGELOG [6.8.8]
 var _qk_on = 0;       # 1 = the program declares an Option or an Either
 var _qk_mask = 0x10000300;   # the flags that `return` hands on: 256, 512 and `_q_unk`'s; with `_qk_on` the enum's too
 var _qk_some = 0;     # the tag of `Some`
@@ -154,7 +155,7 @@ var _qk_eit = 0;      # 1 = there is an Either
 # The kind of the enum `enoff` whose first member is token j.
 fn _enum_q_kind(S, enoff, j): i64 {
     var k = 0x8000000;
-    if (_noff_is(S, enoff, "Option", 6) == 1) { if (_enum_field_mem(S, j, "Some", 4) == 1) { k = 0x2000000; } }
+    if (_noff_is(S, enoff, "Option", 6) == 1) { if (_enum_field_mem(S, j, "Some", 4) == 1 && _enum_some0(S, j) == 0) { k = 0x2000000; } }
     elif (_noff_is(S, enoff, "Either", 6) == 1) {
         if (_enum_field_mem(S, j, "Left", 4) == 1) { if (_enum_field_mem(S, j, "Right", 5) == 1) { k = 0x4000000; } }
     }
@@ -174,6 +175,25 @@ fn _enum_vi_kind(S, vi): i64 {
 fn _enum_ann_kind(S, fi): i64 {
     if (GFRS(S, fi) == 0 - 17 && _qk_opt == 1) { return 0x2000000; }
     return 0x8000000;
+}
+# 1 = the `Some` of the enum whose first member is token j has the tag 0: it stands first, or behind an `= 0`.
+fn _enum_some0(S, j): i64 {
+    var v = 0;   # the tag of the member at j, below 0 when an expression gives it
+    while (TOKTYP(S, j) == 2) {
+        var nm = TOKVAL(S, j);
+        j = j + 1;
+        if (TOKTYP(S, j) == 10) { j = _call_close(S, j) + 1; }
+        if (TOKTYP(S, j) == 4) {
+            v = 0 - 1;
+            if (TOKTYP(S, j + 1) == 1) { v = TOKVAL(S, j + 1); }
+            j = j + 1;
+            while (TOKTYP(S, j) != 5 && TOKTYP(S, j) != 31 && TOKTYP(S, j) != 14 && TOKTYP(S, j) != 12) { j = j + 1; }
+        }
+        if (_noff_is(S, nm, "Some", 4) == 1) { return v == 0; }
+        if (v >= 0) { v = v + 1; }
+        if (TOKTYP(S, j) == 5 || TOKTYP(S, j) == 31) { j = j + 1; }
+    }
+    return 0;
 }
 # 1 = the member named by the `n` bytes at `nm` is written `NAME(x)` between token j and the enum's `}`.
 fn _enum_field_mem(S, j, nm, n): i64 {

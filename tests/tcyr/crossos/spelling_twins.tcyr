@@ -224,6 +224,25 @@ fn p8q() { var v = p8()?; return TwOk(v); }
 fn p8() { return (*(&tw_pa)).rg(3); }
 fn p9q() { var v = p9()?; return TwOk(v); }
 fn p9() { return tw_to(&tw_pa).rg(3); }
+fn p10(): i64 { var a: *TwS[2]; store64(&a, &tw_g); var o: TwS = *a; var q = TwS { 7, 7 }; q = *(a); return tw_of(o) * 100 + tw_of(q) + (*a).b + tw_of(*a); }
+fn p11(): i64 {   # by the name, stored through
+    var t = TwS { 3, 4 };
+    var i: i32 = 0 - 7;
+    var i2: i32 = 9;
+    var a: *TwS[2];
+    var ai: *i32[2];
+    store64(&a, &t);
+    store64(&ai, &i);
+    var r = *ai + 7;
+    *a = tw_g;
+    *ai = 5;
+    *ai += 1;
+    return tw_of(t) * 100 + r * 10 + i + i2 + (ai + 4 == &i + 4) * 1000;
+}
+fn p12(): i64 { var a: *TwS[2]; store64(&a, &tw_g); var f = |k| { var o: TwS = *a; return tw_of(o) + (*a).b * k; }; return fncall1(f, 10); }
+fn p13<T>(q: *T): T { var a: *T[2]; store64(&a, q); return *a; }
+fn p14q() { var v = p14()?; return TwOk(v); }
+fn p14() { return (*tw_pa).rg(3); }
 fn tw_to<T>(p: **T): *T { return *p; }
 
 # ── G ── a destructure
@@ -390,6 +409,23 @@ fn s1(): i64 {
     u.len = 7;
     return str_len(t) * 10 + u.len;
 }
+fn tw_put(p: *Str): i64 { var u = Str { "abc", 3 }; *p = &u; u.len = 7; return u.len; }
+fn s14(): i64 { var t = Str { "ab", 2 }; var n = tw_put(&t); return str_len(t) * 10 + n; }
+fn s15(c): i64 {
+    var t = Str { "ab", 2 };
+    var u = Str { "abc", 3 };
+    var q: *Str = tw_mkn(5);
+    var p: *Str = &t;
+    *p = if (c) { &u } else { q };
+    return t.len;
+}
+trait TwTr { fn twv(self): i64; }
+impl TwTr for TwS { fn twv(self): i64 { return self.a + self.b; } }
+fn TwS_mul(x: TwS, t: (i64, i64)): i64 { return x.a * 100 + t.0 * 10 + t.1; }
+fn TwS_div(x: TwS, d: dyn TwTr): i64 { return x.a * 10 + d.twv(); }
+fn s11(): i64 { var o = TwS { 1, 2 }; return (o - "abcd") * 100 + (o - ("ab")) * 10 + (TwS_sub(o, "abc")); }
+fn s12(): i64 { var o = TwS { 1, 2 }; var t = (3, 4); var f = |k| { var z = TwS { 1, 2 }; return z * t + k; }; return (o * t == 134) + (o * (3, 4) == 134) * 2 + (fncall1(f, 1) == 135) * 4; }
+fn s13(): i64 { var o = TwS { 1, 2 }; var s = TwS { 3, 4 }; var d: dyn TwTr = &s; return (o / &s) * 100 + (o / d) - o / &o; }
 fn s2(): i64 { var o = TwS { 1, 2 }; var u = tw_mkn(7); return (o - u) * 10 + (o - *u); }
 fn s3(): i64 {
     var o = TwS { 1, 2 };
@@ -478,6 +514,13 @@ var zp: TwS = **(&tw_pa);
 assert_eq(tw_of(zp) + (*(&tw_pa)).b, 14, "P8 a global one, at top level");
 { var t, v = p8q(); assert_eq(t * 100 + v, 4, "P9 a forwarder below its caller, (*(&tw_pa)).rg(3)"); }
 { var t, v = p9q(); assert_eq(t * 100 + v, 4, "P10 ... tw_to(&tw_pa).rg(3)"); }
+assert_eq(p10(), 1226, "P11 the array by its name: var o: TwS = *a; q = *(a); (*a).b; tw_of(*a)");
+assert_eq(p11(), 2215, "P12 *a = tw_g; *ai = 5; *ai += 1; and a step of the name is a byte");
+assert_eq(p12(), 32, "P13 in a closure");
+assert_eq(p13(&tw_i) + 20, 27, "P14 an array of a generic's own *T, returned");
+{ var t, v = p14q(); assert_eq(t * 100 + v, 4, "P15 a forwarder below its caller, (*tw_pa).rg(3)"); }
+var zq: TwS = *tw_pa;
+assert_eq(tw_of(zq) + (*tw_pa).b, 14, "P16 a global one, at top level");
 
 test_group("G a destructure of a call through &f takes the types of f's values");
 assert_eq(g1(), 33, "G1 var a, b = callptr(&tw_if), b an f64");
@@ -512,6 +555,11 @@ assert_eq(s7(1) * 1000 + s7(0), 123456, "S7 ... of 3 bytes");
 assert_eq(s8(), 554, "S8 a string literal in parentheses for a Str parameter is the Str");
 assert_eq(s9(), 54, "S9 ... for a T at a Str");
 assert_eq(s10(), 7, "S10 ... of a call that is returned");
+assert_eq(s11(), 423, "S11 o - a string literal, with an operator fn of a Str");
+assert_eq(s12(), 7, "S12 o * t, o * (3, 4), and of a captured tuple");
+assert_eq(s13(), 1704, "S13 o / &s, o / d, with an operator fn of a dyn");
+assert_eq(s14(), 37, "S14 *p = &u; through a *Str, a copy");
+assert_eq(s15(1) * 10 + s15(0), 35, "S15 *p = if (c) { &u } else { q };");
 
 test_group("W a step on what a generic method returns");
 assert_eq(w1(), 44, "W1 the plain ones: tw_w(o.mp(&n)), tw_w(tw_id(&n) + 1)");

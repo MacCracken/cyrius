@@ -23,11 +23,16 @@
 #   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
 #   ADs ... and of an inline `Str` (6.8.8): `t = &u;` put the address in t.data, with no message, where `t = p;` with `p: *Str` and `&names`
 #       of an array of `Str` copy the header
+#   ADp ... and `*p = &u;` through a `*Str` (6.8.8, the agent default b19), as `*p = &o2;` of a `*S`: it wrote u's address over the header's
+#       data word and kept the length. A name, a parameter, a field, `**pp`, `*gp()`, `*(p + 1)`, a handle, an array of pointers, `&names`, an
+#       if-expression with such a branch; `*q = p` with `p: *Str` stores p, as the user's D73 has it
 #   IE  `o = if (c) { &o2 } else { &o3 };` copies too (6.8.8, the user's E1): 2 before, the address in o's first field
 #   IE+ ... a field, `*q`, a global, a for step, with captured names, at top level, in a generic; a `*S` in any spelling as a branch, an if
 #       inside an if; a handle rebinds, and `var x: S = if ..` declares the handle it did. Every size: the same crossos test
 #   IR  `return if (c) { &a } else { p };` from a fn of a struct of 8 bytes or less is the struct (6.8.8), as `return &a;`: its address before
 #   OS  `o - *u` with an operator fn that takes a `Str` is `S_sub(o, *u)` (6.8.8): it passed the data word as the header
+#   OA  an operator's right operand is made into its fn's argument (6.8.8, the agent default b18): `o + "abcd"` with a `Str` parameter and
+#       `o * t`, t a tuple, were refused where the call takes them, and `o - &s` into a `dyn Tr` passed the address for the dyn (SIGSEGV)
 #   ME  an inline `Str`, and `*u`, among the values of a fn declared `(Str, i64)` is its header (6.8.8), as `return gt;`: the data word before
 #   EL  `*(&az)` of an array of structs is its first element, as `*p` of `var p: *P = &az;` is: the declaration read the element's
 #       first word as an address (SIGSEGV), `*(&az) = o;` stored one word
@@ -39,6 +44,9 @@
 #       took the first field for an address (SIGSEGV), `wpp(&pa)` ran at an i64 (82), `(*(&pa)).b` was refused, `var p: *S = *(&pa);` warned
 #   AP+ ... each beside its twin with a `p: *S`: a global, captured, a module's; through it stored, stepped (`*(&pa) + 1` is the next S, the
 #       agent default b1), to a number and an f64, an array of `**S`, in the declaration zone, a generic's own T
+#   AN  the NAME of such an array is its first element, so `*pa` is what that points at, as `*p` is (6.8.8, the agent default b30): `var o: S =
+#       *pa;` took S's first field for an address (SIGSEGV), `(*pa).b` and `*pa = s;` were refused, `*pi` of a `*i32[2]` read 8 bytes
+#   AN+ ... each beside its twin with a `p: *S`, in the places of AP+; `pa + n` steps a byte as before
 #   AF  ... and the forwarders of a pair below their callers on such receivers, the array a global: refused before
 #   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
 #       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
@@ -90,6 +98,10 @@
 # mutant: address_is_no_fields_source src/frontend/parse/decl/field.cyr _fsc_psrc "_hl_psrc_asg(S, a, pe)" => "_hl_psrc(S, a, pe)" -> "AD+b (x86"
 # mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_pa_amp(S, a + 1, e)" => "_hl_amp_sid(S, TOKVAL(S, a + 1))" -> "AD+c (x86"
 # mutant: str_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_pa_amp(S, a + 1, e);" => "_hl_amp_es(S, a + 1);" -> "ADs (x86"
+# mutant: str_through_a_pointer_is_a_word src/frontend/parse/deref_store.cyr _dst_struct "return _dst_stra(S, term, sid);" => "return 0;" -> "ADp (x86"
+# mutant: str_if_through_a_pointer_is_a_word src/frontend/parse/deref_store.cyr _dst_amp_br "    if (TOKTYP(S, a) != 15) { return 0; }" => "    return 0;" -> "ADq (x86"
+# mutant: str_if_asks_its_first_branch src/frontend/parse/deref_store.cyr _dst_amp_br "        if (_dst_amp_br(S, o + 1, c) == 1) { return 1; }" => "        return _dst_amp_br(S, o + 1, c);" -> "ADq (x86"
+# mutant: str_pointer_through_a_pointer_copies src/frontend/parse/deref_store.cyr _dst_stra "    if (_dst_amp_br(S, a, e) == 0) { return 0; }" => "" -> "ADr (x86"
 # mutant: if_of_addresses_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }\n" => "" -> "IE (x86"
 # mutant: branches_step_alike src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    _hl_psamp = 1;" => "    _hl_psamp = 0;" -> "IE+b (x86"
 # mutant: returned_if_is_an_address src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "{ return _hl_pval_ra(S, _cur_fn_ret_sid); }" => "{ return 0; }" -> "IR (x86"
@@ -117,6 +129,12 @@
 # mutant: known_callee_of_two_stars_unread src/frontend/parse/pair_scan.cyr _tpl_call "        return _gu_okc(_ic_pp_deep(S, _fn_ret_ps(kf), d));\n" => "        return 0;\n" -> "C3+c2 (x86"
 # mutant: double_pointer_operand_is_a_name src/frontend/parse/pair_scan.cyr _tok_pp_arith "    return _tok_pp_opnd(S, a, i, b, e, d);" => "    return 0;" -> "C3+c (x86"
 # mutant: address_of_a_pointer_unread src/frontend/parse/pair_scan.cyr _tok_pp_opnd "        return _tpl_name(S, a, i, b + 1, 1, d);" => "        return 0;" -> "C3+d (x86"
+# mutant: literal_operand_is_an_address src/frontend/parse/fn/call_agg.cyr _op_rhs_arg "    if (_op_strl(S, fi, rb) == 1) { return 1; }\n" => "" -> "OA (x86"
+# mutant: tuple_operand_is_no_address src/frontend/parse/fn/call_agg.cyr _op_td "    if (_tup_is(S, s) == 1) { return 1; }\n" => "" -> "OA+b (x86"
+# mutant: tuple_literal_operand_is_refused src/frontend/parse/fn/call_agg.cyr _op_rhs_arg "    if (lp >= 0) {" => "    if (lp < 0 - 9) {" -> "OA+b (x86"
+# mutant: dyn_operand_is_an_address src/frontend/parse/fn/call_agg.cyr _op_td "    return _dyn_is(S, s);" => "    return 0;" -> "OA+c (x86"
+# mutant: dyn_operand_takes_the_rest src/frontend/parse/types/dyn.cyr _dyn_sarg_to "if (opd == 1) { _fac_q(S); } else { PCMPE(S); }" => "PCMPE(S);" -> "OA+d (x86"
+# mutant: dereferenced_operand_is_a_strs_bytes src/frontend/parse/fn/call_agg.cyr _op_rhs " | _mv_pstr(S, fi, 1);" => ";" -> "OA+a (x86"
 # mutant: pointer_arrays_element_is_a_word src/frontend/parse/expr/deref.cyr _amp_pw "    return _amp_aw(S, b + 1);" => "    return 0;" -> "AP (x86"
 # mutant: pointer_arrays_element_has_no_struct src/frontend/parse/decl/handle.cyr _hl_amp_psid "    s = _pa_aamp(S, b + 1);" => "    s = 0;" -> "AP (x86"
 # mutant: double_pointer_arrays_element_is_a_pointer src/frontend/parse/decl/handle.cyr _hl_amp_psid "    if (_pa_d != 2) { return 0; }\n" => "" -> "AP+m (x86"
@@ -124,7 +142,18 @@
 # mutant: double_pointer_arrays_address_binds_an_i64 src/frontend/parse/types/ptr_ann.cyr _ic_pp_aw "    if (d > 2) { return _ic_pp_deep(S, w, d - 1); }\n" => "" -> "AP+m (x86"
 # mutant: double_pointer_array_binds_one_star_down src/frontend/parse/types/ptr_ann.cyr _ic_pp_aw "if (_pa_d == 2) { return _ic_pp_ok(S, s); }" => "return _ic_pp_ok(S, s);" -> "AP+m (x86"
 # mutant: array_of_scalar_pointers_binds_an_i64 src/frontend/parse/types/ptr_ann.cyr _ic_pp_aw "    return _ic_pscalar(w);" => "    return 0 - 8;" -> "AP+m (x86"
-# mutant: pointer_array_is_no_receiver src/frontend/parse/pair_scan.cyr _tpl_name "    if (amp == 1) { if (_arr_gelem_toks(S, at) == 1) { return _tpl_ann(S, _aet_s, 1, d); } }\n" => "" -> "AF (x86"
+# mutant: pointer_array_is_no_receiver src/frontend/parse/pair_scan.cyr _tpl_name "    if (_arr_gelem_toks(S, at) == 1) { return _tpl_ann(S, _aet_s, amp, d); }\n" => "" -> "AF (x86"
+# mutant: named_pointer_array_is_no_receiver src/frontend/parse/pair_scan.cyr _tok_ta_glob "if (t > 0 && _pa_d == 2) {" => "if (t < 0) {" -> "AF (x86"
+# mutant: name_of_an_array_has_no_word src/frontend/parse/expr/deref.cyr _anm_pw "    return _amp_aw(S, b);" => "    return 0;" -> "AN (x86"
+# mutant: name_of_an_array_has_no_struct src/frontend/parse/decl/handle.cyr _hl_osid "    if (_anm_pw(S, a, e) == 0) { return 0; }" => "    if (e > 0) { return 0; }" -> "AN (x86"
+# mutant: name_of_a_double_pointer_array_is_a_pointer src/frontend/parse/decl/handle.cyr _hl_osid "    if (_pa_d != 2) { return 0; }\n" => "" -> "AN+m (x86"
+# mutant: named_element_is_read_as_a_word src/frontend/parse/expr/deref.cyr _deref_read "    _anm_mark(S, d);\n" => "" -> "AN+m (x86"
+# mutant: named_element_is_stored_as_a_word src/frontend/parse/deref_store.cyr _deref_store "    _anm_mark(S, d);\n" => "" -> "AN+m (x86"
+# mutant: named_element_of_two_stars_is_a_word src/frontend/parse/decl/handle.cyr _hl_dref_psid "_ps_pin(_hl_opw(S, a, e))" => "_ps_pin(_hl_pw(S, a, e))" -> "AN+m (x86"
+# mutant: named_vectors_element_is_a_lane src/frontend/parse/expr/deref.cyr _dop_vd "    if (vd == 0) { vd = _ps_vdesc(_anm_pw(S, a, e)); }" => "" -> "AN+v (x86"
+# mutant: named_float_element_is_an_integer src/frontend/parse/decl/gvar.cyr _flt_ptee "_hl_opw(S, a, e)" => "_hl_pw(S, a, e)" -> "AN+m (x86"
+# mutant: named_declaration_binds_a_word src/frontend/parse/decl/handle.cyr _sci_star "    if (_anm_pw(S, ti + 1, ti + 2) != 0) { return 0; }" => "" -> "AN (x86"
+# mutant: named_array_of_str_passes_its_bytes src/frontend/parse/fn/call_args.cyr _sarg_istr_dx "_hl_osid(S, a + 1, pe)" => "_hl_psid(S, a + 1, pe)" -> "AN+m (x86"
 # mutant: dereference_given_by_value_unread src/frontend/parse/pair_scan.cyr _tok_ta_deref "    return _tok_ta_arg(S, a, i, at, 1);" => "    return 0;" -> "C3+e (x86"
 # mutant: handle_given_by_value_unread src/frontend/parse/pair_scan.cyr _tok_ta_deref "{ return _tok_ta_decl(S, a, i, TOKVAL(S, at)); }" => "{ var r = _tok_ta_decl(S, a, i, TOKVAL(S, at)); if (_ttd_ptr == 0) { return 0; } return r; }" -> "C3+e4 (x86"
 set -u
@@ -494,6 +523,67 @@ gt = &gu;
 syscall(60, m());
 P
 
+sth() {   # <id> <what>, the program below its head on stdin: 56
+    { cat <<'H'; cat; } > "$T/sth"
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct W { n: i64; ps: *Str; }
+var gt: Str = Str { "g", 1 };
+var gu: Str = Str { "gugugu", 6 };
+var gv: Str = Str { "gvg", 3 };
+var names: Str[2];
+fn gpf(): *Str { return &gt; }
+fn set(p: *Str): i64 { var u = Str { "abcde", 5 }; *p = &u; u.len = 9; return 0; }
+H
+    row "$1" 56 "$2" < "$T/sth"
+}
+sth ADp "*p = &u; through a *Str: a name, a parameter, a field, **pp, *gp(), *(p + 1), a handle, *pa, &names, a capture, a for step, at top level" <<'P'
+fn is(t: *Str, u: *Str): i64 { return (t.len == u.len) && (t.data == u.data); }
+fn m(): i64 {
+    var t = Str { "q", 1 }; var p: *Str = &t; var r = 0;
+    *p = &gu; r += is(&t, &gu);
+    set(&t); r += (t.len == 5) && (load8(t.data) == 97);
+    var w = W { 1, &t }; *w.ps = &gv; r += is(&t, &gv);
+    var pp: **Str = &p; **pp = &gu; r += is(&t, &gu);
+    *gpf() = &gv; r += is(&gt, &gv);
+    var az: Str[2]; var pz: *Str = &az; *(pz + 1) = &gu; r += is(pz + 1, &gu);
+    var h: Str = str_from("abcdefgh"); var h2: Str = h; *h = &gv; r += (h2.len == 3) && (h2 == h);
+    var pa: *Str[2]; store64(&pa, &t); *pa = &gv; r += is(&t, &gv);
+    store64(&names, gu.data); store64(&names + 8, 6); *p = &names; r += is(&t, &gu);
+    var f = |k| { *p = &gv; return k; }; fncall1(f, 1); r += is(&t, &gv);
+    for (var i = 0; i < 1; *p = &gu) { i += 1; }
+    return r + is(&t, &gu);
+}
+alloc_init();
+var gp: *Str = &gt;
+*gp = &gu;
+var g1 = (gt.len == 6) && (load8(gt.data + 1) == 117);
+syscall(60, m() * 4 + g1 * 12);
+P
+sth ADq "... an if-expression with such a branch: two addresses, one and a *Str, an if inside an if, an elif, in parentheses" <<'P'
+fn one(c): i64 {
+    var t = Str { "q", 1 }; var q: *Str = &gv; var p: *Str = &t;
+    *p = (if (c == 0) { (&gu) } elif (c == 1) { q } else { if (c == 2) { &gu } else { q } });
+    return t.len * 10 + (t.data == gu.data) + (t.data == gv.data) * 2;
+}
+fn two(c): i64 { var t = Str { "q", 1 }; var p: *Str = &t; *p = if (c) { &gu } else { &gv }; return t.len; }
+fn three(c): i64 { var t = Str { "q", 1 }; var q: *Str = &gv; var p: *Str = &t; *p = if (c) { q } else { &gu }; return t.len; }
+fn m(): i64 { return (one(0) == 61) + (one(1) == 32) + (one(2) == 61) + (one(3) == 32) + (two(1) == 6) + (two(0) == 3) + (three(1) == 3) + (three(0) == 6); }
+syscall(60, m() * 7);
+P
+sth ADr "... and a pointer's own word is stored as before: *p = q; and an if-expression of two *Strs (the user's D73)" <<'P'
+fn m(): i64 {
+    var t = Str { "q", 1 }; var q: *Str = &gv; var p: *Str = &t; var r = 0;
+    *p = q; r += (t.len == 1) && (t.data == q);
+    *p = if (r) { q } else { p }; r += (t.len == 1) && (t.data == q);
+    *p = *q; return r + (t.len == 1) + (t.data == q);
+}
+syscall(60, m() * 14);
+P
+
 # ── IE ── an if-expression of such addresses, or of pointers, assigned to a struct
 row IE 6 "o = if (o.a) { &o2 } else { &o3 };" <<'P'
 struct S { a: i64; b: i64; }
@@ -591,6 +681,62 @@ opstr OS "o - *u of a handle, by the operator and by name" 'var r = o - *u; var 
 opstr OS+a "*(&i) and *&i of an inline Str" 'var r = o - *(&i); return r.a + (t - *&i) - 56;'
 opstr OS+b "a *Str, a field, a call, **pps, in parentheses, at 8 bytes" 'var pps: **Str = &ps; var w: W; w.n = 0; w.st = u; var r = o - *ps; r.a += t - (*w.st); r.a += t - *mks(6); r.a += t - (**pps); return r.a - 168;'
 opstr OS+c "before another operator, whose left operand it is not" 'var r = o - *u - *ps; return (r.a - 6) / 10 + (t - *u) - (o.b - 1) - 56 + (t - *ps) * 0 + 0 + r.b * 0;'
+
+# ── OA ── an operand that its fn takes as an argument is made into one: a string literal, a tuple, a dyn
+opa() {   # <id> <what> <the program below its operator fns>: 56
+    { cat <<'P'; printf '%s\nalloc_init();\nsyscall(60, m());\n' "$3"; } > "$T/opa"
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct S { a: i64; b: i64; }
+struct Q { a: i64; }
+struct R { a: i64; b: i64; c: i64; }
+struct W { t: (i64, i64); }
+trait Tr { fn tr(self): i64; }
+impl Tr for S { fn tr(self): i64 { return self.a + self.b; } }
+impl Tr for i64 { fn tr(self): i64 { return self + 1; } }
+fn S_add(o: S, s: Str): i64 { return o.a * 10 + str_len(s); }
+fn S_mul(o: S, t: (i64, i64)): i64 { return o.a * 100 + t.0 * 10 + t.1; }
+fn S_sub(o: S, d: dyn Tr): i64 { return o.a * 10 + d.tr(); }
+#inline
+fn Q_add(o: Q, s: Str): Q { var r = Q { o.a + str_len(s) }; return r; }
+#inline
+fn Q_mul(o: Q, t: (i64, i64)): Q { var r = Q { o.a * t.0 + t.1 }; return r; }
+fn Q_sub(o: Q, s: *Str): i64 { return o.a * 10 + s.len; }
+fn R_add(o: R, s: Str): R { var r = R { o.a + str_len(s), o.b + 1, o.c }; return r; }
+fn R_mul(o: R, t: (i64, i64)): R { var r = R { o.a * t.0, o.b * t.1, o.c }; return r; }
+fn R_sub(o: R, d: dyn Tr): R { var r = R { o.a - d.tr(), o.b, o.c }; return r; }
+const KS = "abc";
+var gt: (i64, i64) = (3, 4);
+var gs: S = S { 1, 2 };
+P
+    row "$1" 56 "$2" < "$T/opa"
+}
+opa OA "o + \"abcd\", S_add(o, \"abcd\")" 'fn m(): i64 { var o = S { 1, 2 }; return (o + "abcd") + (S_add(o, "abcd") == 14) * 42; }'
+opa OA+a "a const, in parentheses, joined, and a step; a *Str" 'fn m(): i64 { var o = S { 0, 2 }; var q = Q { 1 }; var p: *Str = str_from("xy"); return (o + KS) + (o + ("abcd")) + (o + ("ab" + "cd")) + (o + ("abcd" + 1)) + (q - "abcde") + (q - *p) + (o + "abcd" + 1) + 10; }'
+opa OA+b "o * t by a local, a global, a parameter, a capture, in parentheses, a literal and a field" 'fn g(o: S, t: (i64, i64)): i64 { return o * t; }
+fn m(): i64 {
+    var o = S { 1, 2 }; var t = (3, 4); var w: W; w.t = t;
+    var f = |k| { var z = S { 1, 2 }; return z * t + k; };
+    var n = (o * t == 134) + (o * gt == 134) * 2 + (g(o, t) == 134) * 4 + (fncall1(f, 1) == 135) * 8 + (o * ((t)) == 134) * 16 + (o * (3, 4) == 134) * 32 + (o * w.t == 134) * 64 + (o * ((3, 4)) == 134) * 128;
+    t.0 = 5;
+    return (n == 255) * 50 + (o * t == 154) * 6;
+}'
+opa OA+c "o - &s, a scalar, a dyn and a field of one, into a dyn" 'fn m(): i64 {
+    var o = S { 1, 2 }; var s = S { 3, 4 }; var k: i64 = 6; var d: dyn Tr = &s; var p: *S = &s;
+    return (o - &s == 17) * 10 + (o - k == 17) * 10 + (o - d == 17) * 10 + (o - p == 17) * 10 + (o - k + (o - d) == 34) * 10 + (o - 6 == 17) * 6;
+}'
+opa OA+d "chains of a struct over 8 bytes (two literals in a row are one), at 8 bytes inlined, and through a pointer" 'fn m(): i64 {
+    var r = R { 20, 1, 1 }; var t = (3, 4); var q = Q { 1 }; var p: *R = &r;
+    var x = r - &gs - &gs; var y = r + "abcd" + "xyz" + KS; var z = r * t * (2, 2) + "a"; var w = *p * t + "ab"; q = (q * t + "ab") * (2, 1);
+    return (x.a == 14) * 10 + (y.a == 30 && y.b == 3) * 10 + (z.a == 121 && z.b == 9) * 10 + (w.a == 62 && w.b == 5) * 10 + (q.a == 19) * 16;
+}'
+opa OA+e "at top level, in a closure and in a generic" 'var r1 = gs + "abcd";
+var r2 = gs * gt;
+fn g<T>(o: T): i64 { return o + "abcd"; }
+fn m(): i64 { var f = |k| { return (gs + "ab") + k; }; return r1 + (r2 == 134) * 14 + g(gs) + fncall1(f, 2); }'
 
 # ── ME ── a `Str` among the values that a fn returns
 val() {   # <id> <what> <the program below the includes>: 56
@@ -778,7 +924,78 @@ fn m(): i64 {
     return r + (load64(&pi) - &i == 4);
 }
 syscall(60, m());'
-for x in 'AF|gpp(&pa)' 'AF|(*(&pa))' 'AF|(**(&pa) )' 'AF|(*(&pa) + 0)' 'AF|gvv(&pa)' 'AF|idp(*(&pa))' 'AF|idv(**(&pa))' 'AF|g3(&ppa)' 'AF|gpp(*(&ppa))'; do
+# ── AN ── the name of an array of pointers, `*pa`
+ap AN 56 "var o: S = *pa;" 'fn m(): i64 { var pa: *S[2]; store64(&pa, &g); store64(&pa + 8, &g); var o: S = *pa; return o.a * 10 + o.b; }
+syscall(60, m());'
+ap AN+b 6 "(*pa).b" 'fn m(): i64 { var pa: *S[2]; store64(&pa, &g); return (*pa).b; }
+syscall(60, m());'
+USE='var o: S = *X; var k = S { 1, 2 }; k = *X; var j = S { 1, 2 }; j = *(X); var w: W; w.s = *X; var v = *X + h; var u = h + (*X); var c = 0;
+    if (of(o) + of(k) + of(j) + of(w.s) == 224 && of(v) == 134 && of(u) == 134) { c = 1; }
+    if ((*X).sum() + of(*X) + (*X).b + callptr(&of, *X) == 174) { c += 2; }
+    if (sz(*X) + load64(&X) - &g == 16) { c += 4; }'
+both AN+e "a local" 'fn m(): i64 { @ INIT USE return c * 11; }
+syscall(60, m());'
+both AN+f "a global, and one below the function" 'fn m(): i64 { INIT USE return c * 11; }
+@
+syscall(60, m());'
+both AN+g "captured by a closure" 'fn m(): i64 { @ INIT var f = |z| { USE return c * z; }; return fncall1(f, 11); }
+syscall(60, m());'
+both AN+h "a module's" 'mod mm;
+@
+fn m(): i64 { INIT USE return c * 11; }
+syscall(60, m());'
+both AN+i "in a method, in a generic and in an #inline body" 'impl W { fn t(self): i64 { @ INIT USE return c; } }
+fn k<Q>(q: Q): i64 { @ INIT USE return c; }
+#inline
+fn il(): i64 { @ INIT return (*X).b + of(*X); }
+fn m(): i64 { var w: W; return w.t() * 10 + k(1) + il() - 62; }
+syscall(60, m());'
+both AN+j "stored through: *X = o; *X = h; *X = *(&o);" 'fn m(): i64 { @ INIT var o = S { 1, 2 }; *X = o; if (of(g) != 12) { return 1; } *X = h; if (of(g) != 78) { return 2; }
+    *X = *(&o); g.b += 5; return (*X).a * 70 + (*X).b; }
+syscall(60, m());'
+both AN+k "in the declaration zone, and at top level" '@
+var z0 = first();
+var x: S = *X;
+var y = (*X).b;
+var n = (*X).sum();
+fn first(): i64 { INIT return 1; }
+x = *X;
+var q: S = *X;
+syscall(60, of(x) + y + n + of(q) - 97);'
+both AN+l "a generic's own T" 'fn k<T>(q: *T): i64 { @T store64(&X, q); var o: T = *X; *X = o; return sz(*X) + sz(o); }
+fn r<T>(q: *T): T { @T store64(&X, q); return *X; }
+var i: i32 = 7;
+fn m(): i64 { var t: S = r(&g); return k(&g) + of(t) + r(&i) + of(g) - 74; }
+syscall(60, m());'
+ap AN+m 92 "arrays of *i32, *u8, *f64, **S and *Str; pa + 8" 'include "lib/str.cyr"
+var i: i32 = 0 - 7;
+var i2: i32 = 9;
+var b: u8 = 200;
+var f: f64 = 2.5;
+var gp: *S = &g;
+var h: S = S { 7, 8 };
+var st: Str = Str { "abc", 3 };
+fn of(t: S): i64 { return t.a * 10 + t.b; }
+fn m(): i64 {
+    var pi: *i32[2]; var pb: *u8[2]; var pf: *f64[2]; var pp: **S[2]; var ps: *Str[2];
+    store64(&pi, &i); store64(&pb, &b); store64(&pf, &f); store64(&pp, &gp); store64(&ps, &st);
+    var r = (*pi == 0 - 7) - 1;
+    var d = *pf;
+    var o: S = **pp;
+    var u: Str = *ps;
+    r += (*pb == 200) + f64_to(d * 2.0) + of(o) + (*pp).b + str_len(*ps) + u.len;
+    *pi = 5; *pb += 60; *pf = 3.5; *pp = &h;
+    d = *pf;
+    r += (i == 5) + (i2 == 9) + (b == 4) + f64_to(d * 2.0) + gp.b - 1;
+    return r + (pi + 4 == &i + 4);
+}
+syscall(60, m());'
+ap AN+v 23 "arrays of *f64v2" 'include "lib/simd.cyr"
+fn lanes(v: f64v2): i64 { return f64_to(f64_add(f64_mul(f64v2_lo(v), 10.0), f64v2_hi(v))); }
+fn rv(p: *f64v2): f64v2 { var pv: *f64v2[2]; store64(&pv, p); return *pv; }
+fn m(): i64 { var w: f64v2 = f64v2_make(2.0, 3.0); var pv: *f64v2[2]; store64(&pv, &w); var v: f64v2 = *pv; var x = *pv; v = *pv; return (lanes(v) + lanes(*pv) + lanes(x) + lanes(rv(&w))) / 4; }
+syscall(60, m());'
+for x in 'AF|(*pa)' 'AF|(**ppa)' 'AF|idv(*pa)' 'AF|idp(*ppa)' 'AF|gpp(&pa)' 'AF|(*(&pa))' 'AF|(**(&pa) )' 'AF|(*(&pa) + 0)' 'AF|gvv(&pa)' 'AF|idp(*(&pa))' 'AF|idv(**(&pa))' 'AF|g3(&ppa)' 'AF|gpp(*(&ppa))'; do
     cat > "$T/af" <<P
 enum R: stack { OK(v); ER(e); }
 struct S { a: i64; b: i64; }
@@ -802,13 +1019,15 @@ P
     row "${x%%|*}" 4 "return ${x#*|}.rg(3); below its caller" < "$T/af"
 done
 
-# ── N ── the compiler's own work: $CC alone, for the readers are the front end's
+# ── N ── the compiler's own work: $CC alone, for the readers are the front end's. The enum is there for the pass over the tokens, which reads
+# no call since 6.8.8 in a program without a `: stack` constructor.
 NMAX=300000000
 nest() {   # <file> <how many> <one call, @ its argument> <the innermost argument> <the line, @ the calls>
     e=$4
     i=0
     while [ "$i" -lt "$2" ]; do e=$(printf '%s' "$3" | sed "s|@|$e|"); i=$((i + 1)); done
     cat > "$1" <<P
+enum En: stack { Ye(v); No(e); }
 struct S { a: i64; b: i64; }
 struct Pr<T, U> { a: T; b: U; }
 impl S { fn h<T>(self, p: *T): *T { return p; } fn q<T, U>(self, p: *Pr<T, U>): *Pr<T, U> { return p; } }
@@ -877,7 +1096,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=761   # 108 programs on 7 targets, 5 compiles in seconds
+floor=997   # 141 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

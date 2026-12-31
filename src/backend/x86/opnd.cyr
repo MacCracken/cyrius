@@ -332,9 +332,11 @@ fn _rx_void(S, lo, hi): i64 {
     _setcc_end = 0 - 1;
     var sh = _sh_end;
     var ll = _ll_st;
+    var el = _ll_el;
     _kfold_reset();
     if (sh <= lo) { _sh_end = sh; }   # a shift that ended before it stands as it was
     if (ll < lo) { _ll_st = ll; }     # so does a chain that began before it
+    if (el <= lo) { _ll_el = el; }    # and a load left out right there: the store before it stays
     _flags_reflect_rax = 0;
     _flags_cp = 0 - 1;
     _cg_stamps_void(lo, hi);

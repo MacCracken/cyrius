@@ -29,6 +29,10 @@ fn ECALLPTR_PE(S, n): i64 { return 0; }              # a stack callee, called th
 fn ESTOREPARM_SIMD_WIN64(S, pidx, named_idx, nbytes): i64 { return 0; }   # MS x64 passes a vector by pointer
 fn _pe_user_import(S, dti, sti): i64 { return 0; }   # `#pe_import`: a no-op where the output is no PE
 fn _ra_ref(b): i64 { return 0; }   # x86/decode.cyr: a slot reference the general register picker rewrites (x86's alone)
+# what parse/fn/wipe.cyr asks (x86/emit.cyr, x86/decode.cyr): no other backend keeps a local in a register that a callee saves
+fn _wz_konst(at): i64 { return 0; }
+fn _wz_ways(base, hi, at, d32, tb, k): i64 { return 0; }
+fn _wz_calls(base, p, l): i64 { return 0; }
 fn EKONST_BACK(S, st): i64 { return 0 - 1; }   # x86/opnd.cyr: a range `for`'s constant end needs no slot (x86's alone)
 fn ECALL_LATE(n): i64 { return 0; }   # x86/emit.cyr: an indirect call's callee is worked out behind its arguments (x86's alone)
 fn ECALLRAX(S, idx): i64 { return 0; }   # ... and called in rax

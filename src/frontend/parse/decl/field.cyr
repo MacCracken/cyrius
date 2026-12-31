@@ -214,6 +214,12 @@ fn _fld_ld_slot(S, idx, off, w): i64 {
     EFLLOAD(S, s);
     return 1;
 }
+# The store of rax into field slot `s`, noted for the key wipe.
+fn _fld_st_slot(S, s): i64 {
+    EFLSTORE(S, s);
+    _wz_note(S, s, 1);   # 6.8.8: `s.k = 0;`, `s.k ^= s.k;` (parse/fn/wipe.cyr)
+    return 0;
+}
 
 # ⛔ 6.7.5 (B8) — COMPOUND ASSIGNMENT ON A FIELD, `x.f OP= e` (BACKLOG-13): it was `expected '=',
 # got '+'` on every field lvalue. The field's ADDRESS is computed ONCE, BEFORE the right-hand side,
@@ -293,7 +299,7 @@ fn _fld_compound(S, idx, sid, off, hop, cop): i64 {
     _asg_compound_op(S, cop, lt);
     if (fs >= 0) {
         _asg_narrow_warn(S, w);
-        return EFLSTORE(S, fs);
+        return _fld_st_slot(S, fs);
     }
     return _asg_store_w(S, w);
 }
@@ -377,7 +383,7 @@ fn _agc_copy_bytes(S, dli, dgv, sli, sgv, nb): i64 {
             EFIELD_LOAD_W(S, w);
         }
         var ds = _agc_slot(S, dli, dgv, off, w);
-        if (ds >= 0) { EFLSTORE(S, ds); }   # 6.8.0
+        if (ds >= 0) { _fld_st_slot(S, ds); }   # 6.8.0
         else {
             EPUSHR(S);
             _agc_addr_x1(S, dli, dgv, off);
@@ -788,7 +794,7 @@ fn _fsc_word(S, idx, sid, off, o, w): i64 {
         EFIELD_LOAD_W(S, w);
     }
     var ds = _fld_slot(S, idx, off + o, w);
-    if (ds >= 0) { return EFLSTORE(S, ds); }   # 6.8.0: the destination's
+    if (ds >= 0) { return _fld_st_slot(S, ds); }   # 6.8.0: the destination's
     EPUSHR(S);
     _resolve_field_base_addr(S, idx, sid);
     if (off + o > 0) { EADDIMM_X1(S, off + o); }
@@ -2676,7 +2682,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     if (hop < 0) {   # 6.8.0: an 8-byte field of an inline aggregate in this frame is its slot
         var fs = _fld_slot(S, idx, off, fst_sz);
         if (fs >= 0) {
-            EFLSTORE(S, fs);
+            _fld_st_slot(S, fs);
             return _fst_end(S, term);
         }
     }

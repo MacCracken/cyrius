@@ -730,6 +730,7 @@ fn _asg_store_slot(S, idx, g): i64 {
                 return 0;
             } }
         _fl_word0_to(S, idx);
+        _wz_note(S, idx, 1);   # 6.8.8: `k = 0;` (parse/fn/wipe.cyr)
         return 0;
     }
     _vecg_refuse(S, idx);   # 6.6.17 (a3)

@@ -11,18 +11,31 @@
 # with the registers written into it. It counts the 8-byte words that equal a secret one. The scan stands in the frame
 # that made the call, so no call of its own covers what the first one left. Before each, 48 KB of stack hold 0x5A.
 #
+# ⛔ 6.8.8 (the user's E7) — AND THE PLAIN BUILD LEFT ONE TOO. `k = 0;` cleared the register that x86_64's picker had put k in, and a fn
+# that k's fn had called and that took the same register had saved it in its own frame: a word below, which nobody clears. Rows W, a
+# wipe behind such a call and with no call behind the wipe. What is no such wipe, and what an ordinary `i = 0;` keeps:
+# tests/gates/codegen/wiped_local_leaves_no_word.sh.
+#
 # THE ROWS
 #   C1  the control: a fn that copies the words into its frame and clears nothing. The scan must see every one
 #   D1  a fn with one secret and seven locals beside it, more than there are registers for, all set to 0 at its end
 #   D2  sigil's poly1305_mac: r, 5r and s of the one-time key, as limbs and as words
 #   D3  its streaming calls, on a state of the caller's and on the one they keep
-# With the prototype: D1 1 word, D2 13. cx refuses lib/sigil.cyr by name, so there is no cx leg.
+#   W1  docs/development/issues/archived/2026-12-30-setting-a-local-to-0-does-not-wipe-a-key-from-the-stack.md as it was filed
+#   W2+ one way out of two, a loop's `break`, `k ^= k` and -1, a struct's field, a parameter, a replayed `#inline` body, a generic's
+#       instance, a local copied over, one that is read again behind its wipe
+# The rows W ask for the frames. A value that was the second operand of an operation may stay in a scratch register (aarch64 x1) until the
+# next one takes it, so none of them ends on an operation of two secret words.
+# With the prototype: D1 1 word, D2 13. With 6.8.7 on x86_64 (Linux, macOS, Windows): one or two words in every row W but W6. cx refuses
+# lib/sigil.cyr by name, so there is no cx leg.
 # CHANGELOG [6.8.7]
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
 include "lib/sigil.cyr"
+
+struct WKey { a: i64; b: i64; n: i64; }   # row W5
 
 alloc_init();
 
@@ -148,6 +161,144 @@ fn sum_and_wipe(p): i64 {
     return a;
 }
 
+# The filed program: k lives across the calls of a loop, and each `low` takes the register that k is in.
+var _wg = 0;
+fn w_h(x): i64 { _wg = _wg + (x & 7); return _wg; }
+fn w_low(p): i64 {
+    var a = 0;
+    var i = 0;
+    while (i < 4) { a = a + load8(p + i) + w_h(i); i = i + 1; }
+    return a;
+}
+fn w1(p, m): i64 {
+    var k = load64(p);
+    var n = 0;
+    var i = 0;
+    while (i < 3) { n = n + ((k >> i) & 255) + w_low(m); i = i + 1; }
+    k = 0;
+    return n;
+}
+# Takes all five registers that a callee saves.
+fn w_sv(n): i64 {
+    var a = n & 3; var b = n & 5; var c = n & 9; var d = n & 17; var e = n & 33;
+    for (var i = 0; i < 2; i += 1) {
+        a = a + w_h(b) + i; b = b + w_h(c) * a; c = c + w_h(d) + b; d = d + w_h(e) + c; e = e + w_h(a) + d;
+    }
+    return (a + b * c + d + e) & 255;
+}
+fn w2(p, m): i64 {
+    var k = load64(p);
+    var r = (k & 255) + w_sv(3);
+    if (m == 0) { k = 0; return r; }
+    return r + (k & 7);
+}
+fn w3(p): i64 {
+    var r = 0;
+    for (var i = 0; i < 9; i += 1) {
+        var k = load64(p);
+        r = r + (k & 255) + w_sv(r);
+        r = r + (k & 7);
+        if (r > 9) { k = 0; break; }
+        k = 0;
+    }
+    return r;
+}
+fn w4(p): i64 {
+    var k = load64(p);
+    var j = k;
+    var r = (k & 255) + w_sv(3);
+    r = r + (k & 7);
+    r = r + (j & 7);
+    k ^= k;
+    j = -1;
+    return r;
+}
+fn w5(p): i64 {
+    var s: WKey;
+    s.a = load64(p);
+    s.b = s.a;
+    s.n = 3;
+    var r = (s.a & 255) + w_sv(s.n);
+    r = r + (s.a & 7);
+    r = r + (s.b & 7);
+    s.a = 0;
+    s.b = 0;
+    return r;
+}
+fn w6(p): i64 { return w6p(load64(p), 3); }
+fn w6p(k, m): i64 {
+    var r = (k & 255) + w_sv(m);
+    r = r + (k & 7);
+    k = 0;
+    return r;
+}
+#inline
+fn w7i(k, m): i64 {
+    var r = (k & 255) + w_sv(m);
+    r = r + (k & 7);
+    k = 0;
+    return r;
+}
+fn w7(p): i64 { return w7i(load64(p), 3); }
+fn w8g<T>(p, x: T): i64 {
+    var k = load64(p);
+    var r = (k & 255) + w_sv(3);
+    r = r + (k & 7);
+    k = 0;
+    return r + sizeof(T);
+}
+fn w8(p): i64 { var x: i32 = 1; return w8g<i32>(p, x); }
+fn w9(p): i64 {
+    var z = _wg;
+    var k = load64(p);
+    var r = (k & 255) + w_sv(3);
+    r = r + (k & 7);
+    k = z;
+    return r;
+}
+fn w10(p): i64 {
+    var k = load64(p);
+    var r = (k & 255) + w_sv(3);
+    r = r + (k & 7);
+    k = 0;
+    if (k != 0) { return 1; }
+    return r;
+}
+# Read behind the wipe, and in a loop: the loop ends by it, and a sum takes it.
+fn w11(p): i64 {
+    var k = load64(p);
+    var r = 0;
+    while (k != 0) {
+        r = r + (k & 255) + w_sv(r);
+        r = r + (k & 7);
+        k = 0;
+    }
+    return r;
+}
+fn w12(p): i64 {
+    var r = 0;
+    for (var i = 0; i < 3; i += 1) {
+        var k = load64(p);
+        r = r + (k & 255) + w_sv(r);
+        k = k ^ r;
+        r = r + (k & 7);
+        k = 0;
+        r = r + k;
+    }
+    return r;
+}
+# Masked with 0, a field too, on one way out.
+fn w13(p, m): i64 {
+    var k = load64(p);
+    var s: WKey;
+    s.a = k;
+    s.b = 1;
+    s.n = 3;
+    var r = (k & 255) + w_sv(s.n) + (s.a & 7);
+    if (m == 0) { k &= 0; s.a ^= s.a; return r; }
+    return r + (k & 7) + (s.a & 7) + s.b;
+}
+
 # Every secret word into an array of its own frame, which nobody clears.
 fn leave_all(): i64 {
     var copy: i64[32];
@@ -177,6 +328,19 @@ fn after(op): i64 {
         poly1305_update(g_msg, 100);
         poly1305_finalize(g_tag);
     }
+    if (op == 11) { w1(_sw, &_wg); }
+    if (op == 12) { w2(_sw, 0); }
+    if (op == 13) { w3(_sw); }
+    if (op == 14) { w4(_sw); }
+    if (op == 15) { w5(_sw); }
+    if (op == 16) { w6(_sw); }
+    if (op == 17) { w7(_sw); }
+    if (op == 18) { w8(_sw); }
+    if (op == 19) { w9(_sw); }
+    if (op == 20) { w10(_sw); }
+    if (op == 21) { w11(_sw); }
+    if (op == 22) { w12(_sw); }
+    if (op == 23) { w13(_sw, 0); }
     base = &mark - DS_SCAN;
     i = 0;
     while (i < DS_SCAN) {
@@ -235,6 +399,22 @@ test_group("6.8.7 — a secret set to 0 is gone from dead stack and registers");
 look_for(0x1122334455667788);
 fill(3);
 assert_eq(after(1), 0, "D1 a fn with one secret and seven locals beside it leaves none of it");
+
+test_group("6.8.8 — ... and from the frames of the fns that it lived across");
+fn w_row(op): i64 { fill(3); return after(op); }
+assert_eq(w_row(11), 0, "W1 the filed program");
+assert_eq(w_row(12), 0, "W2 on one way out, the key read on the other");
+assert_eq(w_row(13), 0, "W3 in a loop, before a break and at its end");
+assert_eq(w_row(14), 0, "W4 k ^= k, and -1");
+assert_eq(w_row(15), 0, "W5 two fields of a struct");
+assert_eq(w_row(16), 0, "W6 a parameter");
+assert_eq(w_row(17), 0, "W7 in a replayed #inline body");
+assert_eq(w_row(18), 0, "W8 in a generic's instance");
+assert_eq(w_row(19), 0, "W9 another local copied over it");
+assert_eq(w_row(20), 0, "W10 a wipe that is asked for behind it");
+assert_eq(w_row(21), 0, "W11 ... by the loop that ends with it");
+assert_eq(w_row(22), 0, "W12 ... at the end of each round");
+assert_eq(w_row(23), 0, "W13 k &= 0 and s.a ^= s.a on one way out");
 
 _nsw = 0;
 key_words(g_key);
