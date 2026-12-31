@@ -289,19 +289,25 @@ vex_probe vdot 'LN = f64v256_dot(&AW, &AV, 4);'
 kept_regs "a fn holding f64v256_dot (C4, map 0F3A imm8) keeps its locals in registers" "$D/vdot.bin" "$D/vdot_off.bin"
 
 # ── AXIS 7 (6.8.0): an instruction's last byte joined to a 32-bit move is no move.
-straddle_probe() {   # straddle_probe <name> <a line put in the fn before x's first store>
+# x's false store is harm only in r12 (`add rax, 0x49; mov esp, eax`), so a has to hold rbx. Neither may end in a store
+# that nobody reads with a call before it: that is a wipe, and keeps a local out of the registers (6.8.8, parse/fn/wipe.cyr).
+straddle_probe() {   # straddle_probe <name> <a line put in the fn before x's first store> [read]: x is a u32, and is read last
+    st=i32; rl=''
+    [ "${3:-}" != read ] || { st=u32; rl='    store64(&GB + 72, p); var y = x; a = a + y - 77;'; }
     { echo 'var AV: f64[4];'
       echo 'var AW: f64[4];'
       echo 'var LN: f64 = 0.0;'
+      echo 'var GB[16];'
       echo 'fn h(v: i64): i64 { return v + 1; }'
       echo 'fn g(p: i64): i64 {'
       echo '    var a = p * 3;'
       echo "    $2"
-      echo '    var x: i32 = p + 72;'
-      echo '    a = a + h(p);'
+      echo "    var x: $st = p + 72;"
+      echo '    a = a + p;'
       echo '    x = p + 72;'
-      echo '    a = a + h(a);'
-      echo '    return a;'
+      echo "$rl"
+      echo '    a = a + h(p);'
+      echo '    return a + h(a);'
       echo '}'
       echo 'syscall(60, g(5) & 255);'; } > "$D/$1.cyr"
     "$CC" < "$D/$1.cyr" > "$D/$1.bin" 2>/dev/null || true; chmod +x "$D/$1.bin" 2>/dev/null
@@ -311,20 +317,22 @@ straddle_probe() {   # straddle_probe <name> <a line put in the fn before x's fi
 echo "axis 7 — an instruction's last byte joined to a 32-bit move is not a 64-bit move:"
 straddle_probe tail 'a = a + 0;'
 check "an instruction's tail in a plain fn (regalloc ON agrees with OFF)" "$(ran "$D/tail_off.bin")" "$(ran "$D/tail.bin")"
-check "and the shared answer is the correct one" 43 "$(ran "$D/tail_off.bin")"
+check "and the shared answer is the correct one" 53 "$(ran "$D/tail_off.bin")"
 straddle_probe tail87 'LN = f64_ln(f64_from(p));'
 check "an instruction's tail in a fn holding an x87 instruction (regalloc ON agrees with OFF)" \
   "$(ran "$D/tail87_off.bin")" "$(ran "$D/tail87.bin")"
-check "and the shared answer is the correct one" 43 "$(ran "$D/tail87_off.bin")"
+check "and the shared answer is the correct one" 53 "$(ran "$D/tail87_off.bin")"
 if grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
     straddle_probe tailavx 'f64v256_add(&AW, &AV, &AV, 4);'
     check "an instruction's tail in a fn holding an AVX instruction (regalloc ON agrees with OFF)" \
       "$(ran "$D/tailavx_off.bin")" "$(ran "$D/tailavx.bin")"
-    check "and the shared answer is the correct one" 43 "$(ran "$D/tailavx_off.bin")"
+    check "and the shared answer is the correct one" 53 "$(ran "$D/tailavx_off.bin")"
 else
     echo "  NOT RUN: an instruction's tail in a fn holding an AVX instruction — no AVX2 on this CPU"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
-# A fn the walk cannot read: more switch jump tables than `_dw_begin` follows (64), so every candidate is barred.
+# A fn the walk cannot read: more switch jump tables than `_dw_begin` follows (64), so every candidate is barred. The wipe's
+# rule alone bars each local there that ends in a store: x is read last, right behind a
+# store at offset 72: `mov [rcx + 72], rax` + `mov eax, [x]`, 48 89 41 48 8B 85.
 sw=''
 j=0
 while [ $j -lt 65 ]; do
@@ -333,10 +341,10 @@ while [ $j -lt 65 ]; do
     j=$((j + 1))
 done
 straddle_probe tailsw "var s = 0;
-$sw    a = a + s;"
+$sw    a = a + s;" read
 check "an instruction's tail in a fn the walk cannot read (65 switch tables) (regalloc ON agrees with OFF)" \
   "$(ran "$D/tailsw_off.bin")" "$(ran "$D/tailsw.bin")"
-check "and the shared answer is the correct one" 43 "$(ran "$D/tailsw_off.bin")"
+check "and the shared answer is the correct one" 53 "$(ran "$D/tailsw_off.bin")"
 # ANTI-VACUOUS: the fn really is one the walk gives up on — its candidates all barred, so no register given out.
 if [ -s "$D/tailsw.bin" ] && [ "$(frame_movs "$D/tailsw.bin")" = "$(frame_movs "$D/tailsw_off.bin")" ]; then
     check "premise: the 65-switch fn's candidates are all barred (no frame access removed)" "yes" "yes"
