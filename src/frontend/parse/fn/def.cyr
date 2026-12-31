@@ -5732,7 +5732,10 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # read four times, so the two per-byte walks below do not gain a second global load.
     # CHANGELOG [6.6.5] [6.8.1]
     var bp_x86 = _BACKEND_X86_CODE;
-    if (_gk_on == 0) {   # 6.8.1 (D4): a checked copy's code is dropped (parse/fn/stub_check.cyr)
+    # 6.8.8: 1 when the fn was written again as nodes, 2 when its prologue was too (`_fz_hook`, backend/x86/fixup.cyr)
+    var nodes = 0;
+    if (_gk_on == 0) { nodes = _fz_hook(S, fi, save_cp, fn_start); }
+    if (_gk_on == 0 && nodes == 0) {   # 6.8.1 (D4): a checked copy's code is dropped (parse/fn/stub_check.cyr)
         if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
         _fn_lase(S, fn_start, bp_x86);
         _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
@@ -5740,11 +5743,12 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # 6.8.0 — Win64: the float class's callee saves, in a save area below the locals (parse/fn/body_pass.cyr
     # `_fr_saves_fix`): the frame grows by their bytes. CHANGELOG [6.8.0]
     var fr_save = _fr_saves_fix(S, _fn_frame_bytes(S));
-    _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86);
+    if (nodes == 0) { _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86); }
     # Patch frame size
     var fsz = _fn_frame_bytes(S) + fr_save;
+    if (nodes == 1) { fsz = (fsz + _fz_more() + 15) & (0 - 16); }
     # v6.2.27: #naked emitted no ESUBRSP (frame_patch stayed 0) → nothing to patch.
-    if (_cur_fn_naked == 0) { EPATCHFRAME(S, frame_patch, fsz); }
+    if (_cur_fn_naked == 0 && nodes != 2) { EPATCHFRAME(S, frame_patch, fsz); }
     # Record fn code end (v4.4.0 DCE) — this is GCP after epilogue + LASE + frame patch.
     # Paired with fn_start at 0x1C4000[fi], the [start, end) range bounds the emitted
     # body bytes for this fn, usable by the FIXUP pass to NOP dead functions safely.
