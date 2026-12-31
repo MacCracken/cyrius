@@ -25,9 +25,17 @@
 # one above it. CYCC overrides the compiler (a candidate built from a patched src).
 # 6.7.11 — axis 8: a sibling with NO definition never takes the call (the user's decision (b)).
 # 6.8.8 — axis 9: a call routed to a `_ptr` sibling whose base nobody defines says nothing.
+# 6.8.8 — axis 10: what the compiler knows is an integer reaches the `_int` sibling in every spelling (agent default b50).
 #
 # mutant: routed_name_is_registered src/frontend/parse/fn/call.cyr PARSE_FNCALL "    if (fi < 0) { _rfi = _fnc_ptr_only(S, noff); }" => "" -> "the filed program"
 # mutant: any_unknown_name_is_routed src/frontend/parse/fn/call.cyr _fnc_ptr_only "    if (PEEKT(S) != 27) { return 0 - 1; }\n" => "" -> "a call that is not routed is undefined"
+# mutant: a_range_variable_is_a_text src/frontend/parse/ctrl.cyr PARSE_FOR "if (fili >= 0) { SLINTD(S, fili); }" => "if (fili >= 0) { fili = fili; }" -> "N1: a range's variable"
+# mutant: a_constant_is_a_text src/frontend/parse/fn/call_kind.cyr _ik_name "    if (GVECP(S, vi) == 1) { return 1; }\n" => "" -> "N3: a const that is a whole number"
+# mutant: one_known_operand_is_enough src/frontend/parse/fn/call_kind.cyr _ik_val "        if (_ik_val(S, p + 1, e) == 0) { return 0; }" => "        if (_ik_val(S, p + 1, e) == 1) { return 1; }" -> "S18: an untyped name's sum may be an address"
+# mutant: any_field_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_field "    return _cstr_tok_int(S, fi + 2);" => "    return 1;" -> "M16: a field declared T may hold anything"
+# mutant: a_generic_pointee_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_elem "    if (d == 8) {" => "    if (d == 99) {" -> "E8: an element of a generic's *T may be anything"
+# mutant: only_an_i64_call_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_code "    if (c < 0 - 8) { return 0; }" => "    if (c != 0 - 8) { return 0; }" -> "C1: a call declared i32"
+# mutant: a_wrapped_literal_is_passed src/frontend/parse/fn/call_kind.cyr _check_int_lit_cstring_arg "    if (TOKTYP(S, lt) != 1) { if (TOKTYP(S, lt) != 10) { return 0; } }" => "    if (TOKTYP(S, lt) != 1) { return 0; }" -> "literal (42) to cstring param"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC="${CYCC:-$ROOT/build/cycc}"
@@ -162,6 +170,9 @@ LIT='fn want(a: cstring): i64 { return 11; }
 '
 check "literal 42 to cstring param"  NOEMIT "$(run "$LIT"'fn main(): i64 { return want(42); }')"
 check "literal 0 (NULL) still legal" 11     "$(run "$LIT"'fn main(): i64 { return want(0); }')"
+# 6.8.8: in parentheses it is the same literal.
+check "literal (42) to cstring param" NOEMIT "$(run "$LIT"'fn main(): i64 { return want((42)); }')"
+check "literal ((0)) still legal"     11     "$(run "$LIT"'fn main(): i64 { return want(((0))); }')"
 
 # ---------------------------------------------------------------------------
 # AXIS 7 — a sibling defined BELOW the call is judged as one defined ABOVE it (6.7.9).
@@ -364,6 +375,40 @@ check "a base of its own is not lost: zz(5) and zz(&a)" "7 0 0" "$(wn "$PS"'fn z
 fn m(): i64 { var a = 2; return zz(&a) + zz(5); }
 syscall(60, m());
 ' zz)"
+
+# ---------------------------------------------------------------------------
+# AXIS 10 (6.8.8, agent default b50) — A VALUE THE COMPILER KNOWS IS AN INTEGER GOES TO THE `_int` SIBLING IN EVERY SPELLING.
+# `println` of a range's variable, a const, a field declared i64, `x + 1` and `-x` crashed (rc 139): only a name and a call
+# declared an integer were routed. Each row is an assertion of the test, which runs on every machine; here its red rows are
+# named. And the filed programs, by what they print.
+# ---------------------------------------------------------------------------
+echo "axis 10 — what is known to be an integer reaches the _int sibling:"
+TV="$ROOT/tests/tcyr/crossos/int_value_routes_int_overload.tcyr"
+got=NOEMIT
+( cd "$ROOT" && "$CC" < "$TV" > "$D/v.bin" 2> "$D/v.err" ) || rm -f "$D/v.bin"
+if [ -s "$D/v.bin" ]; then
+    chmod +x "$D/v.bin"
+    ( ulimit -c 0; timeout 60 "$D/v.bin" ) > "$D/v.out" 2>&1 || true
+    grep -a '^  FAIL: ' "$D/v.out" || true
+    got=$(grep -a ' passed, ' "$D/v.out" || true)
+fi
+n=$(grep -c 'assert_eq(' "$TV")
+check "int_value_routes_int_overload.tcyr: every assertion" "$n passed, 0 failed ($n total)" "$got"
+printf '%s' 'include "lib/syscalls.cyr"
+include "lib/string.cyr"
+struct S { n: i64; }
+const N = 5;
+fn m(x: i64): i64 {
+    for i in 0..2 { println(i); }
+    var s = S { 11 };
+    println(N); println(s.n); println(x + 1); println(-x);
+    return 0;
+}
+syscall(60, m(41));
+' > "$D/f.cyr"
+( cd "$ROOT" && "$CC" < "$D/f.cyr" > "$D/f.bin" 2> /dev/null ) || true
+chmod +x "$D/f.bin"
+check "println of the five filed forms" "0 1 5 11 42 -41 " "$( (ulimit -c 0; "$D/f.bin") 2> /dev/null | tr '\n' ' ' || true)"
 
 echo ""
 if [ "$fails" = "0" ]; then

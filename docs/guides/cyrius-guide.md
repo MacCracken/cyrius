@@ -7600,10 +7600,31 @@ println(s)             # a string and a newline
 `memcpy`, `memmove` and `memset` run anywhere, in an aarch64 image with the MMU off or on Device memory too: on aarch64 no
 access is wider than its own alignment.
 
-**`println(x)` goes by its argument**: a `Str` to `println_str`, a number to `println_int`. A number is a call declared
-`: i64`, or a name declared `i8` .. `u64`, as the whole argument (`var n: i64 = 42; println(n);`). ⚠ An untyped name is taken
-for a string, for it may hold one: write `println_int(x)`, or give it a type. A fn of your own gets the same treatment when
-its first parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
+**`println(x)` goes by its argument**: a `Str` to `println_str`, a number to `println_int`. A number is any value that the compiler
+knows is an integer or a `bool` (6.8.8; until then only a name declared `i8` .. `u64` and a call declared `: i64`, and every other
+spelling crashed):
+
+```
+include "lib/string.cyr"
+
+struct Item { n: i64; name; }
+const MAX = 5;
+
+fn show(item: *Item, x: i64): i64 {
+    for i in 0..2 { println(i); }   # a range's variable
+    println(MAX);                   # a const, an enum's constant
+    println(item.n);                # a field, an element, a method or a call declared an integer
+    println(x + 1);                 # a sum whose operands are all known; -x, a comparison, sizeof(Item)
+    println(item.name);             # declared nothing: taken for a string
+    return 0;
+}
+```
+
+⚠ What declares nothing is taken for a string, for it may hold one: an untyped name, field or call, and a sum with one of them.
+So is a pointer, a tuple's element (a tuple holds a string as an `i64`), and a field declared `T` in a generic struct. Write
+`println_int(x)`, or give it a type. A string in a field declared `i64` prints as a number: declare that field `cstring`. A number
+written out is refused, `println(42)`: write `println_int(42)`. A fn of your own gets the same treatment when its first parameter is a
+`cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
 
 ## Standard Libraries
 

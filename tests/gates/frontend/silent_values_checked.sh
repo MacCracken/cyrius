@@ -14,7 +14,8 @@
 #   R  a name DECLARED an integer (a local, a parameter — #inline too —, a closure capture, a global)
 #      as the whole first argument routes to the base's `_int` overload: `println(n)` with `n: i64`
 #      ran println's cstring body over 42 (rc 139). The runtime half is
-#      tests/tcyr/crossos/int_name_routes_int_overload.tcyr (A rows).
+#      tests/tcyr/crossos/int_name_routes_int_overload.tcyr (A rows). 6.8.8: every other spelling of a value that is
+#      known to be an integer (int_value_routes_int_overload.tcyr, A rows; overload_arity_dispatch.sh, axis 10).
 #   O  `OP=` on a SIMD vector (a local or parameter), a TYPED array (`var a: T[N]`, any T, local, global
 #      or static) or a slice is REFUSED by name, as 6.7.5 refused it on a struct: each integer-operated
 #      on the first word (`a += 8` added to a[0], `s += 1` to `.ptr`), as a statement and a for step.
@@ -355,6 +356,7 @@ tcyr_all() {   # <tag> <tcyr path> <assertion floor>
 }
 tcyr_all AF tests/tcyr/crossos/f32_scalar_init_rounds.tcyr 30
 tcyr_all AR tests/tcyr/crossos/int_name_routes_int_overload.tcyr 20
+tcyr_all AV tests/tcyr/crossos/int_value_routes_int_overload.tcyr 72
 tcyr_all AU tests/tcyr/crossos/u128_compound_matches_long_form.tcyr 14
 tcyr_all AU2 tests/tcyr/crossos/u128_add_sub_carry.tcyr 33
 tcyr_all AC tests/tcyr/crossos/u128_compare_all_bits.tcyr 92

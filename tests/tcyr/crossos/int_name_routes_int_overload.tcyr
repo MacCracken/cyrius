@@ -7,7 +7,7 @@
 # lib/string.cyr's println_int has always said it is reached for an annotated local or global. A name
 # declared i8..i64 / u8..u64 — a local, a parameter (an #inline one too), a closure's capture of one,
 # a global in either zone — is a number, never a pointer, and routes; an untyped name, a `*T`
-# parameter and an expression (`n + 0`) do not (ADR-002: an untyped word may hold a pointer). The
+# parameter do not (ADR-002: an untyped word may hold a pointer; 6.8.8: `n + 0` routes too). The
 # per-backend legs are tests/gates/frontend/silent_values_checked.sh.
 #
 # ⚠ CROSS-HOST: the route is front-end only, but println_int's output path (print_num + the write)
@@ -45,7 +45,7 @@ fn tmain(): i64 {
     assert_eq(which(h), 2, "R3: an i32 local");
     assert_eq(which(q), 2, "R4: a u64 local");
     assert_eq(which(u), 1, "R5: an untyped local does not route");
-    assert_eq(which(n + 0), 1, "R6: an expression does not route (the whole argument is a name)");
+    assert_eq(which(n + 0), 2, "R6: a sum of declared integers routes (6.8.8; int_value_routes_int_overload.tcyr)");
     assert_eq(via_i64(1), 2, "R7: an i64 parameter");
     assert_eq(via_u8(1), 2, "R8: a u8 parameter");
     assert_eq(via_ptr(&n), 1, "R9: a *i64 parameter does not route");

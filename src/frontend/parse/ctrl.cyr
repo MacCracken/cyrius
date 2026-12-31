@@ -2074,6 +2074,7 @@ fn PARSE_FOR(S): i64 {
             # RANGE for-in (.. already consumed, is_range==1)
             # rax has start value from PEXPR above
             var fili = _HTNAMED(S, finoff);   # 6.6.8: a global at top level — see there
+            if (fili >= 0) { SLINTD(S, fili); } else { SVINTD(S, 0 - 2 - fili, 1); }   # 6.8.8: a number (`_ik_name`)
             _HTSTORE(S, fili);
             # End value into hidden global; 6.8.7: a constant one takes none (x86_64), it is the compare's own operand
             var fiecp = GCP(S);
