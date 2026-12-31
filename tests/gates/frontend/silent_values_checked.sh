@@ -356,7 +356,7 @@ tcyr_all() {   # <tag> <tcyr path> <assertion floor>
 }
 tcyr_all AF tests/tcyr/crossos/f32_scalar_init_rounds.tcyr 30
 tcyr_all AR tests/tcyr/crossos/int_name_routes_int_overload.tcyr 20
-tcyr_all AV tests/tcyr/crossos/int_value_routes_int_overload.tcyr 87
+tcyr_all AV tests/tcyr/crossos/int_value_routes_int_overload.tcyr 100
 tcyr_all AU tests/tcyr/crossos/u128_compound_matches_long_form.tcyr 14
 tcyr_all AU2 tests/tcyr/crossos/u128_add_sub_carry.tcyr 33
 tcyr_all AC tests/tcyr/crossos/u128_compare_all_bits.tcyr 92

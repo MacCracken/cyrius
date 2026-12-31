@@ -39,6 +39,13 @@
 # mutant: a_ranges_end_is_not_asked src/frontend/parse/ctrl.cyr PARSE_FOR "            if (firk == 0) { firk = _ik_rend(S); }" => "" -> "N14: a range whose end is a number"
 # mutant: a_slices_len_is_a_text src/frontend/parse/fn/call_kind.cyr _ik_field "_noff_is(S, TOKVAL(S, dt + 1), \"len\", 3); } }" => "0; } }" -> "E19: a slice's len"
 # mutant: only_an_i64_call_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_code "    if (c < 0 - 8) { return 0; }" => "    if (c != 0 - 8) { return 0; }" -> "C1: a call declared i32"
+# mutant: a_closure_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_cmp "    if (t == 35 || t == 54) { return 0; }\n" => "" -> "S26: a closure whose body compares"
+# mutant: a_t_of_i64_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_call "            if (w == 0 - 8) { return 0; }\n" => "" -> "C7: ... and at i64 it may be anything"
+# mutant: a_method_of_t_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_ret "    if (_gen_ret_tparam(S, fi) >= 0) { return 0; }\n" => "" -> "M24: a method declared T may give anything"
+# mutant: a_float_field_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_field "    if (GFFK(S, si, fi) != 0) { return 0; }\n" => "" -> "M20: an f64 and an f32 field are no integers"
+# mutant: a_float_element_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_elem "    if (_ek_lt(d) != 0) { return 0; }\n" => "" -> "E22: an f32 element is no integer"
+# mutant: a_literal_is_routed src/frontend/parse/fn/call_kind.cyr _ik_arg "    if (_ik_lit(S, a) == 1) { return 0; }\n" => "" -> "literal 0, with an _int sibling"
+# mutant: any_base_is_routed src/frontend/parse/fn/call.cyr _fnc_int_sib "    if (GFRS(S, fi) != 0 - 8) { return 0 - 1; }\n" => "" -> "a base that returns no i64"
 # mutant: an_empty_value_without_end src/frontend/parse/fn/call_kind.cyr _ik_one "            if (e == a + 2) { return 0; }" => "" -> "an empty value, ()"
 # mutant: a_wrapped_literal_is_passed src/frontend/parse/fn/call_kind.cyr _check_int_lit_cstring_arg "    if (TOKTYP(S, lt) != 1) { if (TOKTYP(S, lt) != 10) { return 0; } }" => "    if (TOKTYP(S, lt) != 1) { return 0; }" -> "literal (42) to cstring param"
 set -e
@@ -178,6 +185,14 @@ check "literal 0 (NULL) still legal" 11     "$(run "$LIT"'fn main(): i64 { retur
 # 6.8.8: in parentheses it is the same literal.
 check "literal (42) to cstring param" NOEMIT "$(run "$LIT"'fn main(): i64 { return want((42)); }')"
 check "literal ((0)) still legal"     11     "$(run "$LIT"'fn main(): i64 { return want(((0))); }')"
+# ... the same with an `_int` sibling: no literal is routed. And a base that does not return an i64 is never routed (6.0.3).
+SIB="$LIT"'fn want_int(a: i64): i64 { return 22; }
+fn data(a: cstring) { return 11; }
+fn data_int(a: i64): i64 { return 22; }
+'
+check "literal 42, with an _int sibling" NOEMIT "$(run "$SIB"'fn main(): i64 { return want(42); }')"
+check "literal 0, with an _int sibling"  11     "$(run "$SIB"'fn main(): i64 { return want(0); }')"
+check "a base that returns no i64"       11     "$(run "$SIB"'fn go(x: i64): i64 { return data(x + 1); } fn main(): i64 { return go(1); }')"
 # ... and an argument that is no value is an error, with an `_int` sibling too: the reader of the value asked `()` without end.
 for x in '()' '(())' '-()' '1 + ()'; do
     printf 'fn wa(a: cstring): i64 { return 1; }\nfn wa_int(a: i64): i64 { return 2; }\nfn main(): i64 { return wa(%s); }\n' "$x" > "$D/n.cyr"

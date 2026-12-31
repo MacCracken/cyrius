@@ -15,6 +15,7 @@ include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
 include "lib/slice.cyr"
+include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/assert.cyr"
 
@@ -29,16 +30,20 @@ var G: i64 = 40;
 var GA: i32[4];
 var GT = "g";
 struct In { a: i64; b: i64; }
-struct Rec { n: i64; t; w: i32; b: bool; c: cstring; p: *u8; f: f64; s: Str; q: In; arr: i64[2]; nar: i16[2]; }
+struct Rec { n: i64; t; w: i32; b: bool; c: cstring; p: *u8; f: f64; g: f32; s: Str; q: In; arr: i64[2]; nar: i16[2]; v: Vec; }
 struct Box<T> { v: T; }
+enum Ev: union { Txt(cstring); Num(i64); }
+var GB: bool = true;
 impl Rec {
     fn num(self): i64 { return self.n; }
     fn txt(self) { return self.t; }
+    fn as<T>(self, x: T): T { return x; }
     fn own(self): i64 { return which(self.n) * 10 + which(self.t); }
 }
 fn mk32(): i32 { return 9; }
 fn mktxt(): cstring { return "m"; }
 fn mkany() { return "a"; }
+fn mk64(): i64 { return 9; }
 fn idt<T>(x: T): T { return x; }
 fn first<T>(p: *T): i64 { return which(p[0]); }
 
@@ -78,6 +83,9 @@ fn names(): i64 {
     var ok: bool = true;
     assert_eq(which(ok), 2, "N10: a bool");
     assert_eq(which(true), 2, "N11: `true`");
+    assert_eq(which(GB), 2, "N17: a global bool");
+    var fb = || { return which(ok); };
+    assert_eq(fncall0(fb), 2, "N18: a closure's capture of a bool");
     return 0;
 }
 
@@ -106,6 +114,8 @@ fn sums(x: i64, y: u8, u): i64 {
     assert_eq(which(if (x) { u } else { 0 }), 1, "S22: ... of an untyped name and 0");
     assert_eq(which("ab" + "cd"), 1, "S23: a joined literal");
     assert_eq(which(GT + 0), 1, "S24: an untyped global's sum");
+    assert_eq(which(!u), 2, "S25: !u of an untyped name");
+    assert_eq(which(|a| a == 1), 1, "S26: a closure whose body compares");
     return 0;
 }
 
@@ -127,6 +137,12 @@ fn members(): i64 {
     assert_eq(which(r.t), 1, "M11: an untyped field");
     assert_eq(which(r.c), 1, "M12: a cstring field");
     assert_eq(which(r.p), 1, "M13: a pointer field");
+    assert_eq(which(r.f) * 10 + which(r.g), 11, "M20: an f64 and an f32 field are no integers");
+    assert_eq(which(r.s.data), 1, "M21: a Str's data pointer");
+    var e: Ev = Num(4);
+    assert_eq(which(e.tag), 2, "M22: an inline enum's tag");
+    assert_eq(which(r.v), 1, "M23: a Vec field is a handle");
+    assert_eq(which(r.as("x")), 1, "M24: a method declared T may give anything");
     assert_eq(which(r.txt()), 1, "M14: a method that declares nothing");
     assert_eq(r.own(), 21, "M15: self.n and self.t");
     var b = Box<i64> { "boxed" };
@@ -154,6 +170,11 @@ fn elements(): i64 {
     assert_eq(which(*n + 1), 2, "E13: ... in a sum");
     assert_eq(which(a[1] + 1), 1, "E14: an i64 element's sum");
     assert_eq(which(a[1] == 0), 2, "E15: ... and its comparison");
+    var pn: *i32 = &GA;
+    var pp: **i32 = &pn;
+    assert_eq(which(*pp) * 10 + which(**pp), 12, "E21: *pp of a **i32 is a pointer, **pp is a number");
+    var ff: f32[2];
+    assert_eq(which(ff[0]), 1, "E22: an f32 element is no integer");
     var f: bool[2];
     assert_eq(which(f[1]), 2, "E16: a bool array's");
     var sn: slice<i32> = &GA;
@@ -178,8 +199,11 @@ fn calls(): i64 {
     assert_eq(which(mktxt()), 1, "C2: a call declared cstring");
     assert_eq(which(mkany()), 1, "C3: a call that declares nothing");
     assert_eq(which(idt<i32>(5)), 2, "C4: a generic's T at i32");
+    assert_eq(which(idt<i64>("t")), 1, "C7: ... and at i64 it may be anything");
     assert_eq(which(callptr(&mk32)), 2, "C5: callptr(&f)");
     assert_eq(which(-mk32()), 2, "C6: a call under a minus");
+    var u = "u";
+    assert_eq(which(mk64() + u), 2, "C8: a call declared i64 first, whatever stands behind it (since 6.0.3)");
     return 0;
 }
 

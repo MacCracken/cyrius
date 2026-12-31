@@ -7640,13 +7640,14 @@ fn show(item: *Item, x: i64): i64 {
 }
 ```
 
-⚠ What declares nothing is taken for a string, for it may hold one: an untyped name, field or call, and a sum with one of them.
-So is a pointer, a tuple's element (a tuple holds a string as an `i64`), a field declared `T` in a generic struct, the variable of a
-range between two addresses (`for p in s..s + 3`), and an element of 8 bytes: an `i64[N]` is how a program keeps a list of strings,
-for a `cstring[N]` takes no subscript, so `println(names[i])` prints a string. Write `println_int(x)` for a number there. An `i32`,
-a `u8` or a `bool` element is a number. A string in a field declared `i64` prints as a number: declare that field `cstring`. A number
-written out is refused, `println(42)`: write `println_int(42)`. A fn of your own gets the same treatment when its first parameter is a
-`cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
+⚠ What declares nothing is taken for a string, for it may hold one: an untyped name, field or call, and a sum with one of them
+(behind a call declared an integer, `f(x) + u`, it is a number). So is a pointer, a tuple's element (a tuple holds a string as an
+`i64`), a field declared `T` in a generic struct, `g<i64>(..)` of a fn declared `: T`, the variable of a range between two
+addresses (`for p in s..s + 3`), and an element of 8 bytes: an `i64[N]` is how a program keeps a list of strings, for a
+`cstring[N]` takes no subscript, so `println(names[i])` prints a string. Write `println_int(x)` for a number there. An `i32`, a
+`u8` or a `bool` element is a number. A string in a field declared `i64` prints as a number: declare that field `cstring`. A
+number written out is refused, `println(42)`: write `println_int(42)`. A fn of your own gets the same treatment when its first
+parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
 
 ## Standard Libraries
 
