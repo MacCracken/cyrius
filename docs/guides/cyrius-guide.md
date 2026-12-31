@@ -2801,9 +2801,10 @@ through `p`. The same holds at top level, in the declaration zone and after the 
 - **An if-expression of `Str` handles is untyped**: `t = if (c) { a } else { b };`
   stores the chosen handle's address in `t.data` (*assigning non-pointer to typed pointer*). Assign in each
   branch: `if (c) { t = a; } else { t = b; }`.
-- **Through a pointer** the slot is a `*Str` place: `*q = *p` with both `*Str` writes `p` over q's first
-  word, the header's data word. To copy a header into another, copy its fields:
-  `q.data = p.data; q.len = p.len;`.
+- **Through a pointer** the slot is a `*Str` place: `*q = *p` and `*q = p` with both `*Str` write `p` over q's
+  first word, the header's data word. To copy a header into another, copy its fields:
+  `q.data = p.data; q.len = p.len;`. The address of an inline `Str` copies, `*q = &u;`, as `t = &u;` does, and
+  so does an if-expression with such a branch (6.8.8; it wrote the address over the data word).
 - **An argument** follows the parameter: a `Str`, a `*Str` or a generic's `x: T` at `T = Str` is passed the
   address for `*p`, `**pp`, `*w.p` and `*a` (`str_len(*p)`, `h.eq(*p)`, `gg<Str>(*p)`), an untyped one the
   first word. So does the right operand of an operator that takes a `Str`, `o - *p` (6.8.8). Through a callee held in a variable, `fncall1(g, *p)` passes the first word and warns.

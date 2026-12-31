@@ -18,7 +18,7 @@
 fn _dst_struct(S, term, d): i64 {
     var sid = _hl_dpsid(S, d + 1, GTI(S));
     if (sid <= 0) { return 0; }
-    if (_dx_plain(S, sid) == 0) { return 0; }
+    if (_dx_plain(S, sid) == 0) { return _dst_stra(S, term, sid); }
     if (_hl_dstep(_ps_step(GPSC(S)), STRUCTSZ(S, sid - 1)) == 0) { return 0; }
     var nm = _hl_lastnm(S, d + 1, GTI(S), TOKVAL(S, d + 1));
     if (PEEKT(S) != 4) {
@@ -33,6 +33,46 @@ fn _dst_struct(S, term, d): i64 {
     _dst_word(S, h, STRUCTSZ(S, sid - 1));
     _expect_step(S, term);
     return 1;
+}
+# ⛔ 6.8.8 (AGENT DEFAULT b19) — `*p = &u;` THROUGH A `*Str` COPIES u'S HEADER, as `t = &u;` (6.8.8) and `*p = &o2;` of a `*S` (6.8.7) do.
+# It stored u's address in the header's first word, with no message, and left the length. The operand of the `*` points at a `Str` (`sid`;
+# a name, a field, `**pp`, a handle), rax = where; the value is the address of an inline `Str` or of an array of `Str`, or an
+# if-expression whose every branch points at one and at least one branch is such an address (`_dst_amp_br`). `*q = p` and `*q = *p` with
+# `p: *Str` store p itself (6.7.16's D73), and so does an if-expression of such pointers alone. 1 = done (`term` consumed); 0 = not
+# this shape (cursor untouched). CHANGELOG [6.8.8]
+fn _dst_stra(S, term, sid): i64 {
+    if (sid != _STR_SID(S) || PEEKT(S) != 4) { return 0; }
+    var e = _hl_dx_end(S, GTI(S) + 1, term);
+    if (e < 0) { return 0; }
+    var a = _ie_unparen(S, GTI(S) + 1, e);
+    e = _ie_pe;
+    if (_dst_amp_br(S, a, e) == 0) { return 0; }
+    if (_hl_psrc_asg(S, a, e) != sid) { return 0; }
+    STI(S, GTI(S) + 1);   # `=`
+    var h = _HTEMP(S);
+    _HTSTORE(S, h);
+    PCMPE(S);
+    var v = _HTEMP(S);
+    _HTSTORE(S, v);
+    _agc_copy_bytes(S, _dh_li(h), _dh_gv(h), _dh_li(v), _dh_gv(v), STRUCTSZ(S, sid - 1));
+    _expect_step(S, term);
+    return 1;
+}
+# 1 = the value [a, e) is `&x`, or an if-expression with a branch that is (parentheses around each are read through).
+fn _dst_amp_br(S, a, e): i64 {
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    if (TOKTYP(S, a) == 27) { return 1; }
+    if (TOKTYP(S, a) != 15) { return 0; }
+    while (a < e) {
+        var o = _pa_iopen(S, a);
+        if (o < 0) { return 0; }
+        var c = _pa_brace(S, o);
+        if (c < 0) { return 0; }
+        if (_dst_amp_br(S, o + 1, c) == 1) { return 1; }
+        a = c + 1;
+    }
+    return 0;
 }
 # ⛔ 6.7.17 (D14, the user's decision, 2026-10-22: "copy through the slot") — A STRUCT VALUE STORED INTO A `*S` SLOT
 # REACHED THROUGH A DEREFERENCE OR A FIELD IS COPIED INTO THE S THE SLOT POINTS AT, as `pq = r` into a `*Q` name copies

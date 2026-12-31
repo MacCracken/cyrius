@@ -23,6 +23,9 @@
 #   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
 #   ADs ... and of an inline `Str` (6.8.8): `t = &u;` put the address in t.data, with no message, where `t = p;` with `p: *Str` and `&names`
 #       of an array of `Str` copy the header
+#   ADp ... and `*p = &u;` through a `*Str` (6.8.8, the agent default b19), as `*p = &o2;` of a `*S`: it wrote u's address over the header's
+#       data word and kept the length. A name, a parameter, a field, `**pp`, `*gp()`, `*(p + 1)`, a handle, an array of pointers, `&names`, an
+#       if-expression with such a branch; `*q = p` with `p: *Str` stores p, as the user's D73 has it
 #   IE  `o = if (c) { &o2 } else { &o3 };` copies too (6.8.8, the user's E1): 2 before, the address in o's first field
 #   IE+ ... a field, `*q`, a global, a for step, with captured names, at top level, in a generic; a `*S` in any spelling as a branch, an if
 #       inside an if; a handle rebinds, and `var x: S = if ..` declares the handle it did. Every size: the same crossos test
@@ -95,6 +98,9 @@
 # mutant: address_is_no_fields_source src/frontend/parse/decl/field.cyr _fsc_psrc "_hl_psrc_asg(S, a, pe)" => "_hl_psrc(S, a, pe)" -> "AD+b (x86"
 # mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_pa_amp(S, a + 1, e)" => "_hl_amp_sid(S, TOKVAL(S, a + 1))" -> "AD+c (x86"
 # mutant: str_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_pa_amp(S, a + 1, e);" => "_hl_amp_es(S, a + 1);" -> "ADs (x86"
+# mutant: str_through_a_pointer_is_a_word src/frontend/parse/deref_store.cyr _dst_struct "return _dst_stra(S, term, sid);" => "return 0;" -> "ADp (x86"
+# mutant: str_if_through_a_pointer_is_a_word src/frontend/parse/deref_store.cyr _dst_amp_br "    if (TOKTYP(S, a) != 15) { return 0; }" => "    return 0;" -> "ADq (x86"
+# mutant: str_pointer_through_a_pointer_copies src/frontend/parse/deref_store.cyr _dst_stra "    if (_dst_amp_br(S, a, e) == 0) { return 0; }" => "" -> "ADr (x86"
 # mutant: if_of_addresses_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }\n" => "" -> "IE (x86"
 # mutant: branches_step_alike src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    _hl_psamp = 1;" => "    _hl_psamp = 0;" -> "IE+b (x86"
 # mutant: returned_if_is_an_address src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "{ return _hl_pval_ra(S, _cur_fn_ret_sid); }" => "{ return 0; }" -> "IR (x86"
@@ -514,6 +520,66 @@ fn m(): i64 {
 alloc_init();
 gt = &gu;
 syscall(60, m());
+P
+
+sth() {   # <id> <what>, the program below its head on stdin: 56
+    { cat <<'H'; cat; } > "$T/sth"
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct W { n: i64; ps: *Str; }
+var gt: Str = Str { "g", 1 };
+var gu: Str = Str { "gugugu", 6 };
+var gv: Str = Str { "gvg", 3 };
+var names: Str[2];
+fn gpf(): *Str { return &gt; }
+fn set(p: *Str): i64 { var u = Str { "abcde", 5 }; *p = &u; u.len = 9; return 0; }
+H
+    row "$1" 56 "$2" < "$T/sth"
+}
+sth ADp "*p = &u; through a *Str: a name, a parameter, a field, **pp, *gp(), *(p + 1), a handle, *pa, &names, a capture, a for step, at top level" <<'P'
+fn is(t: *Str, u: *Str): i64 { return (t.len == u.len) && (t.data == u.data); }
+fn m(): i64 {
+    var t = Str { "q", 1 }; var p: *Str = &t; var r = 0;
+    *p = &gu; r += is(&t, &gu);
+    set(&t); r += (t.len == 5) && (load8(t.data) == 97);
+    var w = W { 1, &t }; *w.ps = &gv; r += is(&t, &gv);
+    var pp: **Str = &p; **pp = &gu; r += is(&t, &gu);
+    *gpf() = &gv; r += is(&gt, &gv);
+    var az: Str[2]; var pz: *Str = &az; *(pz + 1) = &gu; r += is(pz + 1, &gu);
+    var h: Str = str_from("abcdefgh"); var h2: Str = h; *h = &gv; r += (h2.len == 3) && (h2 == h);
+    var pa: *Str[2]; store64(&pa, &t); *pa = &gv; r += is(&t, &gv);
+    store64(&names, gu.data); store64(&names + 8, 6); *p = &names; r += is(&t, &gu);
+    var f = |k| { *p = &gv; return k; }; fncall1(f, 1); r += is(&t, &gv);
+    for (var i = 0; i < 1; *p = &gu) { i += 1; }
+    return r + is(&t, &gu);
+}
+alloc_init();
+var gp: *Str = &gt;
+*gp = &gu;
+var g1 = (gt.len == 6) && (load8(gt.data + 1) == 117);
+syscall(60, m() * 4 + g1 * 12);
+P
+sth ADq "... an if-expression with such a branch: two addresses, one and a *Str, an if inside an if, an elif, in parentheses" <<'P'
+fn one(c): i64 {
+    var t = Str { "q", 1 }; var q: *Str = &gv; var p: *Str = &t;
+    *p = (if (c == 0) { (&gu) } elif (c == 1) { q } else { if (c == 2) { &gu } else { q } });
+    return t.len * 10 + (t.data == gu.data) + (t.data == gv.data) * 2;
+}
+fn two(c): i64 { var t = Str { "q", 1 }; var p: *Str = &t; *p = if (c) { &gu } else { &gv }; return t.len; }
+fn m(): i64 { return (one(0) == 61) + (one(1) == 32) + (one(2) == 61) + (one(3) == 32) + (two(1) == 6) + (two(0) == 3); }
+syscall(60, m() * 9 + 2);
+P
+sth ADr "... and a pointer's own word is stored as before: *p = q; and an if-expression of two *Strs (the user's D73)" <<'P'
+fn m(): i64 {
+    var t = Str { "q", 1 }; var q: *Str = &gv; var p: *Str = &t; var r = 0;
+    *p = q; r += (t.len == 1) && (t.data == q);
+    *p = if (r) { q } else { p }; r += (t.len == 1) && (t.data == q);
+    *p = *q; return r + (t.len == 1) + (t.data == q);
+}
+syscall(60, m() * 14);
 P
 
 # ── IE ── an if-expression of such addresses, or of pointers, assigned to a struct
@@ -1026,7 +1092,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=976   # 138 programs on 7 targets, 5 compiles in seconds
+floor=997   # 141 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -409,6 +409,16 @@ fn s1(): i64 {
     u.len = 7;
     return str_len(t) * 10 + u.len;
 }
+fn tw_put(p: *Str): i64 { var u = Str { "abc", 3 }; *p = &u; u.len = 7; return u.len; }
+fn s14(): i64 { var t = Str { "ab", 2 }; var n = tw_put(&t); return str_len(t) * 10 + n; }
+fn s15(c): i64 {
+    var t = Str { "ab", 2 };
+    var u = Str { "abc", 3 };
+    var q: *Str = tw_mkn(5);
+    var p: *Str = &t;
+    *p = if (c) { &u } else { q };
+    return t.len;
+}
 trait TwTr { fn twv(self): i64; }
 impl TwTr for TwS { fn twv(self): i64 { return self.a + self.b; } }
 fn TwS_mul(x: TwS, t: (i64, i64)): i64 { return x.a * 100 + t.0 * 10 + t.1; }
@@ -548,6 +558,8 @@ assert_eq(s10(), 7, "S10 ... of a call that is returned");
 assert_eq(s11(), 423, "S11 o - a string literal, with an operator fn of a Str");
 assert_eq(s12(), 7, "S12 o * t, o * (3, 4), and of a captured tuple");
 assert_eq(s13(), 1704, "S13 o / &s, o / d, with an operator fn of a dyn");
+assert_eq(s14(), 37, "S14 *p = &u; through a *Str, a copy");
+assert_eq(s15(1) * 10 + s15(0), 35, "S15 *p = if (c) { &u } else { q };");
 
 test_group("W a step on what a generic method returns");
 assert_eq(w1(), 44, "W1 the plain ones: tw_w(o.mp(&n)), tw_w(tw_id(&n) + 1)");
