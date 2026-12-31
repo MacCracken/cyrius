@@ -28,6 +28,7 @@
 # mutant: stray_ends_it lib/net.cyr _net_agnos_dns_recv "if (n > 0 && load64(&from)" => "if (n > 0 && load64(&from) != load64(h + 8)) { return 0; }\n        if (n > 0 && load64(&from)" -> "2 ten datagrams of another sender do not end the wait"
 # mutant: busy_loop lib/net.cyr _net_agnos_dns_recv "sys_sleep_ms(1);" => "" -> "3 no answer within 300 ms"
 # mutant: no_clock lib/net.cyr _net_agnos_dns_recv "if (slept > el) { el = slept; }" => "" -> "3 a clock that stands still"
+# mutant: second_try_whole lib/net.cyr _net_dns_exchange "if (tries == 0 || now == t0)" => "if (tries == 0)" -> "3 a clock that stands still"
 # mutant: sleeps_only lib/net.cyr _net_agnos_dns_recv "var el = (clock_now_ns() - t0) / 1000000;" => "var el = 0;" -> "3 sleeps that last longer than asked"
 # mutant: never_again lib/net.cyr _net_dns_exchange "tries < 2" => "tries < 1" -> "3 a lost query is asked again after 2 s"
 # mutant: files_time lib/net.cyr _net_dns_lookup "if (lim == 0) { return 0 - 1; }" => "if (lim == 0) { lim = 5; }" -> "3 0 ms: nothing is sent"
@@ -132,7 +133,8 @@ check "3 a lost query is asked again after 2 s, on the same port, and answered" 
 run ms0 A
 check "3 0 ms: nothing is sent, no port taken" "-1 0 0 0" "$(said) $(n 51) $(n 52)"
 run ms3 z
-check "3 a clock that stands still: the sleeps are the time" "-1 2" "$(said | cut -d' ' -f1) $(n 52)"
+check "3 a clock that stands still: the sleeps are the time, and two sends of 150 ms are the 300" "-1 2 300" \
+    "$(said | cut -d' ' -f1) $(n 52) $(n 41)"
 run ms3 w
 check "3 sleeps that last longer than asked: over at 300 ms all the same" "-1 300" "$(said)"
 run ms3 "S*"

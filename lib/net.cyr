@@ -2104,10 +2104,11 @@ fn _net_dns_exchange(h, q, qlen, ms): i64 {
     var tries = 0;
     while (found == 0 - 2 && tries < 2) {
         if (!_net_dns_send(h, q, qlen)) { return 0 - 1; }
-        var until = clock_now_ns() + 2000000000;
+        var now = clock_now_ns();
+        var until = now + 2000000000;
         if (ms >= 0) {
             var cut = t0 + ms * 1000000;
-            if (tries == 0) { cut = t0 + ms * 500000; }
+            if (tries == 0 || now == t0) { cut = t0 + ms * 500000; }      # a clock that stands still: half for each
             if (cut < until) { until = cut; }
         }
         var reads = 0;
