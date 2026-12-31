@@ -505,14 +505,14 @@ fn _fz_nused(): i64 {
 }
 # [rbp + d] = 0.
 fn _fe_zero(d): i64 { _o2(0xC748); _o_bp(0, d); return _o4(0); }
-# ⛔ A fn with an array of 1 KB or more writes 0 to the words above it that it does not use: the save slots without a
-# register, and the slots of locals that got one. Such a fn may be there to clear the dead stack that its caller's
-# callees left (it fills the array with 0), and those are the words it misses. As the emitters write fns, all have the
-# same 40 bytes of save slots at the same place, so nothing that another fn saved lies in them; a rewritten fn has
-# none, and what its callees save does. n: how many registers the prologue saved.
+# ⛔ A fn with an array or a struct of 1 KB or more writes 0 to the words above it that it does not use: the save slots
+# without a register, and the slots of locals that got one. Such a fn may be there to clear the dead stack that its
+# caller's callees left (it fills the array with 0), and those are the words it misses. As the emitters write fns, all
+# have the same 40 bytes of save slots at the same place, so nothing that another fn saved lies in them; a rewritten
+# fn has none, and what its callees save does. n: how many registers the prologue saved.
 fn _fe_hole(n): i64 {
     var a = _z(Z_BIG);
-    if (a < 0 || _z(Z_FSZ) < 1024) { return 0; }
+    if (a < 0) { return 0; }
     while (n < _cur_fn_regalloc) { n = n + 1; _fe_zero(0 - n * 8); }
     var i = 0;
     while (i < a && i < _z(Z_NS)) {

@@ -79,7 +79,7 @@ enum FzState {
     Z_LOST = 0x038; Z_S = 0x040;
     # the fn: its code [LO, HI), its slots that the pass follows, all globals, the global that is rax, 64-bit words in
     # a set of globals, the fixup being looked for, the fn's fixups [FX0, FXN), 1 = its code loads a second result, in
-    # rdx, the first slot of its first array of 1 KB or more (-1)
+    # rdx, the first slot of its first array or struct of 1 KB or more (-1)
     Z_LO = 0x048; Z_HI = 0x050; Z_NS = 0x058; Z_NG = 0x060; Z_A = 0x068; Z_W = 0x070; Z_FX = 0x078; Z_FX0 = 0x080;
     Z_FXN = 0x088; Z_TWO = 0x090; Z_BIG = 0x098;
     # how many: nodes, vregs, blocks, groups of six call arguments, notes, intervals, what Z_JUMPS has, and nodes that
@@ -594,6 +594,18 @@ fn _fz_taint(d, n): i64 {
     }
     return 0;
 }
+# The first slot of the fn's first local of 1 KB or more, an array or a struct (`_fe_hole`); -1 when it has none. What it
+# spans is in its last slot (SLAGG). A replay has none that large.
+fn _fz_big(S): i64 {
+    var a = 0 - 1;
+    var i = GFLC(S) - 1;
+    while (i > 126) {
+        var w = GLSPAN(S, i);
+        if (w > 127) { a = i - w + 1; i = a; }
+        i = i - 1;
+    }
+    return a;
+}
 # The 8 bytes at rbp + d = (k, v): a slot that is a vreg, or memory.
 fn _fz_slput(d, k, v): i64 {
     if (d < 0) {
@@ -654,7 +666,6 @@ fn _fz_to(tcp, said): i64 {
 #             call with more than six from the stack to their places
 #   2048 + n  a system call is next, and n of its registers are set, the number's too
 #   -1, -2    the fn loads a second result here, or a third
-#   -8 - s    an array of 1 KB or more starts at slot s
 # ⛔ Neither a call's arguments nor a second result can be told from the bytes: both guesses gave wrong programs.
 #inline
 fn _fz_npos(i): i64 { return load64(_fzs + Z_NOTES + i * 16); }
@@ -673,11 +684,6 @@ fn _fz_cnote(S, v): i64 {
     store64(_fzs + Z_NOTES + n * 16, c);
     store64(_fzs + Z_NOTES + n * 16 + 8, v);
     store64(_fzs + Z_NN, n + 1);
-    return 0;
-}
-# A local array of n slots from slot `slot` on (parse/decl/array.cyr).
-fn _fz_arr(S, slot, n): i64 {
-    if (n >= 128) { _fz_cnote(S, 0 - 8 - slot); }
     return 0;
 }
 # The fn that started at code position p is done and its code may move: its notes go.

@@ -1162,13 +1162,11 @@ fn _fz_lift0(S): i64 {
     store64(_fzs + Z_WIDE, 0);
     store64(_fzs + Z_FX, _z(Z_FX0));
     store64(_fzs + Z_TWO, 0);
-    store64(_fzs + Z_BIG, 0 - 1);
     var i = _z(Z_NN);
     while (i > 0 && _fz_npos(i - 1) >= _z(Z_LO)) {
         i = i - 1;
         var v = _fz_nval(i);
-        if (v < 0 - 7) { store64(_fzs + Z_BIG, 0 - 8 - v); }
-        elif (v == 0 - 2) { store64(_fzs + Z_P, _fz_npos(i)); return _fz_bail(80); }
+        if (v == 0 - 2) { store64(_fzs + Z_P, _fz_npos(i)); return _fz_bail(80); }
         elif (v < 0) { store64(_fzs + Z_TWO, 1); }
     }
     store64(_fzs + Z_CI, i);

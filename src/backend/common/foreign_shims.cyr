@@ -36,7 +36,6 @@ fn EZERO_BACK(S): i64 { return 0; }   # x86/emit.cyr: a constant that a call's s
 # a fn as nodes (common/fn_nodes.cyr; the hook: x86/fixup.cyr): no other backend has a reader and a writer
 fn _fz_hook(S, fi, save_cp, fn_start): i64 { return 0; }
 fn _fz_cnote(S, v): i64 { return 0; }
-fn _fz_arr(S, slot, n): i64 { return 0; }
 # files and directories
 fn EREAD_PE(S): i64 { return 0; }             # ReadFile
 fn EWRITE_PE(S): i64 { return 0; }            # WriteFile
