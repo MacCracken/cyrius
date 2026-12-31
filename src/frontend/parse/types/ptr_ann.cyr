@@ -216,6 +216,135 @@ fn _strl_err(S, ti, e): i64 {
     _had_error = 1;
     return 1;
 }
+# ⛔ 6.8.8 (AGENT DEFAULT b16) — A VALUE DECLARED `: cstring` IS NO `Str` EITHER, for it is the same address: `var s: Str = p;` with `p: cstring`,
+# `s = w.c;`, `return name();` read the length out of the bytes, in silence. Refused where the literal is, with the same way out. What the
+# value is declared, its own declaration says: a variable's, a parameter's, a capture's, a field's, a fn's return type. An argument is not
+# asked, as a literal is none there. An untyped name (`var a = p;`) is a word that may be either. CHANGELOG [6.8.8]
+# 1 = the name at `noff` is the built-in type `cstring`, not a type of the program's.
+fn _csv_nm(S, noff): i64 {
+    if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFFFFFFFF) != 0x676E6972747363) { return 0; }
+    if (_csn_bi(S, noff) == 0) { return 0; }
+    if (_csn_nm != 0) { if (load8(S + 0xEC00000 + noff + 7) == 0) { return 0; } }
+    return 1;
+}
+# The value's token when [ti, e), in any parentheses, is declared so, or has a branch that is; else -1.
+fn _csv_at(S, ti, e): i64 {
+    if (e <= ti) { return 0 - 1; }
+    var a = _ie_unparen(S, ti, e);
+    var be = _ie_pe;
+    if (TOKTYP(S, a) != 15) {
+        if (_csv_is(S, a, be) == 0) { return 0 - 1; }
+        _csv_e = be;
+        return a;
+    }
+    if (_pa_iend(S, a) != be) { return 0 - 1; }
+    while (a < be) {
+        var o = _pa_iopen(S, a);
+        var c = _pa_brace(S, o);
+        var r = _csv_at(S, o + 1, c);
+        if (r >= 0) { return r; }
+        a = c + 1;
+    }
+    return 0 - 1;
+}
+var _csv_e = 0;
+fn _csv_is(S, a, e): i64 {
+    if (e == a + 1) {
+        if (TOKTYP(S, a) != 2) { return 0; }
+        return _csv_name(S, TOKVAL(S, a));
+    }
+    if (_gz_split(S, a, e) != 0 - 1) { return 0; }
+    if (TOKTYP(S, a) == 8) {   # `*(&p)` is p
+        var n = _hl_dampn(S, a, e);
+        if (n < 0) { return 0; }
+        return _csv_name(S, TOKVAL(S, n));
+    }
+    var l = TOKTYP(S, e - 1);
+    if (l == 11) {
+        var o = _pair_lead_open(S, a);
+        if (o < 0) { return 0; }
+        if (_call_close(S, o) + 1 != e) { return 0; }
+        var f = _pair_call_fn(S, a);
+        if (f < 0) { return 0; }
+        if (GFRS(S, f) == 0 - 19) { return 1; }
+        return 0;
+    }
+    if (l != 2 || TOKTYP(S, e - 2) != 41) { return 0; }
+    var t = _pf_ty(S, a, e - 2);
+    if (t <= 0 || t >= 2048) { return 0; }
+    var fi = FINDFIELD(S, t - 1, TOKVAL(S, e - 1));
+    if (fi < 0) { return 0; }
+    var ti = _fld_nti_get(S, t - 1, fi);
+    if (ti <= 0) { return 0; }
+    if (TOKTYP(S, ti + 1) != 49 || TOKTYP(S, ti + 2) != 2) { return 0; }
+    return _csv_nm(S, TOKVAL(S, ti + 2));
+}
+# ... of a variable, as the factor finds it: a local or a parameter, a capture, a global.
+fn _csv_name(S, noff): i64 {
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) {
+            if (GLDSC(S, li) == 0) { return 0; }
+            return _csv_nm(S, L64(_dsc_tn + li * 8));
+        }
+        if (_hl_capn(S, noff) == 1) { return _csv_cap(S, _cl_snap_find(S, noff)); }
+    }
+    var n = _gv_tn_get(_findvar_core(S, noff));
+    if (n == 0) { return 0; }
+    return _csv_nm(S, n - 1);
+}
+# ... a capture's: its snapshot has the mark (bit 63), and the names unless it is a closure in a closure's.
+fn _csv_cap(S, esl): i64 {
+    if (esl < 0) { return 0; }
+    if (((L64(_cl_snap + _cl_snap_n * 8 + esl * 8) >> 63) & 1) == 0) { return 0; }
+    if (_dyn_nx == 0) { return 1; }   # no other name is marked in this unit
+    if (_cl_snap_n != _cl_snap_nl) { return 0; }
+    var b = L64(_cl_snap + _cl_snap_ps_off(_cl_snap_n) + 8);
+    if (b == 0) { return 0; }
+    return _csv_nm(S, L64(b + esl * 8));
+}
+# A string literal, or such a value, into a `Str` place that is no argument. 1 = refused.
+fn _strw_err(S, ti, e): i64 {
+    if (_strl_err(S, ti, e) == 1) { return 1; }
+    if (_syntax_only == 1 || _panic == 1) { return 0; }
+    var a = _csv_at(S, ti, e);
+    if (a < 0) { return 0; }
+    _tp_refd_at = a;
+    if (_tn_once(S, a) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": '");
+    PRSTR(S + 0xEC00000 + _src_span_nm(S, a, _csv_e, TOKVAL(S, a)));
+    PRSTR("' is a cstring, the address of its bytes, no 'Str' (a {data, len} header): write str_from(");
+    PRSTR(S + 0xEC00000 + _src_span_nm(S, a, _csv_e, TOKVAL(S, a)));
+    PRSTR(")\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 1;
+}
+# ... value k of the call to `fi`, whose annotation `_ppd_cel` read, into a `Str` of `s, n = f();` or of `return f();`. Refused at token at: 1.
+fn _csv_val(S, at, fi, k): i64 {
+    if (_ppd_at <= 0) { return 0; }
+    if (TOKTYP(S, _ppd_at) != 2) { return 0; }
+    if (_csv_nm(S, TOKVAL(S, _ppd_at)) == 0) { return 0; }
+    if (_tn_once(S, at) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, at);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": value ");
+    PRNUM(k + 1);
+    PRSTR(" of '");
+    PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+    PRSTR("' is a cstring, the address of its bytes, no 'Str' (a {data, len} header): bind it to a name of its own and write str_from(name)\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 1;
+}
 # The refusal of such a value [ti, e), once, at the value. `kind`: 0 a declaration, 1 an assignment or a literal's
 # element (`dn` the destination's name), 2 a return (`dn` 0, or the number of a multi-value return's element), 3 a store
 # whose destination is spelled by the tokens [`_ppd_ds`, `_ppd_de`) (`dn` the name when they have no spelling). In a
@@ -402,7 +531,7 @@ fn _ppd_mret(S, k, t): i64 {
     var ds = _ppd_esid(S, k);
     if (ds <= 0) { return 0; }
     var d = _ppd_d;
-    if (_ppd_h == 1 && GIDEP(S) == 0) { if (_strl_err(S, t, GTI(S)) == 1) { return 1; } }   # `: Str`, not `: *Str`
+    if (_ppd_h == 1 && GIDEP(S) == 0) { if (_strw_err(S, t, GTI(S)) == 1) { return 1; } }   # `: Str`, not `: *Str`
     if (GIDEP(S) == 0) { if (_ppd_say(S, 2 + 2 * _ppd_h, t, GTI(S), ds, d, k + 1) == 1) { return 1; } }
     if (d == 1 && ds == _STR_SID(S)) { return _istr_eret(S, t); }
     return 0;
@@ -438,8 +567,10 @@ fn _istr_erdx(S, k): i64 {
 }
 # ... an element's annotation at token `ann` (0: none): `_ppd_ann`'s, or (6.8.8) `Str`, by its name or as a generic's T: a handle, `_ppd_h` 1
 # and `_ppd_d` 1.
+var _ppd_at = 0;   # the annotation that it read last
 fn _ppd_eann(S, ann): i64 {
     _ppd_h = 0;
+    _ppd_at = ann;
     var s = _ppd_ann(S, ann);
     if (s > 0 || ann <= 0) { return s; }
     if (TOKTYP(S, ann) != 2 || TOKTYP(S, ann + 1) == 19) { return 0; }
@@ -500,10 +631,14 @@ fn _ppd_rfwd(S, st, a): i64 {
 # value k (`nm` -1), or the variable `nm` of `a, b = g();`. Refused at token `at`, once: 1.
 fn _ppd_csay(S, at, fi, k, ds, dd, dh, nm): i64 {
     if (_panic == 1) { return 0; }
+    _ppd_at = 0;
     var sa = _ppd_cel(S, fi, k);
     var d = _ppd_d;
     var h = _ppd_h;
-    if (sa <= 0) { return 0; }
+    if (sa <= 0) {
+        if (dh == 1 && ds == _STR_SID(S)) { return _csv_val(S, at, fi, k); }
+        return 0;
+    }
     if (sa == ds) { if (d == dd) { return 0; } }
     var w = 0;
     if (d == dd) { w = _ppd_hold(S, sa, ds); }

@@ -90,7 +90,7 @@ fn _sci_ppsrc(S, b, dnoff, pscale): i64 {
 # `h = hz;` bound h to the Z and read its fields as h's own, and so did `var h: S = hz;` of a global hz and at top level, where a local's was
 # refused. (6.6.16's C2 took it as a rebind at any pair of struct types.) A handle of the same struct rebinds. CHANGELOG [6.8.8]
 fn _sdp_err(S, b, e, dnoff, sid): i64 {
-    if (sid == _STR_SID(S)) { if (_strl_err(S, b, e) == 1) { return 1; } }   # 6.8.8: a string literal
+    if (sid == _STR_SID(S)) { if (_strw_err(S, b, e) == 1) { return 1; } }   # 6.8.8: a string literal, a `cstring`
     var u = _ppd_bad(S, b, e, sid, 1);
     if (u <= 0) { return 0; }
     var sv = GTI(S);

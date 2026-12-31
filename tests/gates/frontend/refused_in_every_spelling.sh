@@ -48,6 +48,8 @@
 #   LS        a string literal in a `Str` place (6.8.8): the address of its bytes went in as the header, so the length was read out of what
 #             stands behind them (0 for the filed program), or into t.data of an inline `Str`. An argument is wrapped in `str_from`: in
 #             parentheses, and for a generic's `x: T` at T = Str, it was not (K21)
+#   CS        a value declared `: cstring` in a `Str` place (6.8.8, the agent default b16): the same address, by a name, a field, a call, a
+#             capture, a global, one of several values
 #   DM        a handle, a `Str`'s too, bound by `a, h = f();` to a pointer to another struct (34 for the filed program), and a `Str` among
 #             f's values bound to a pointer or a handle of another struct. `var h: *S` in its place, and `h = pz;`, are refused
 #   SW        a `Str` that a call through `&f` or a dereference gives, in another struct's place: its word went into the first field (2 for
@@ -91,9 +93,21 @@
 # mutant: str_place_takes_any_pointer src/frontend/parse/decl/struct_copy.cyr _istr_vsid "    return _istr_vpt(S, st, e);" => "    return 0;" -> "SF (x86"
 # mutant: nested_str_leaf_takes_any_pointer src/frontend/parse/decl/struct_lit.cyr _spi_expr "    if (_spi_first_str(S, ft) == 1) { _istr_vptr(S, st, GTI(S), GETFNAME(S, _spi_first_si, _spi_first_fi)); }" => "" -> "SFa (x86"
 # mutant: inline_str_is_not_judged src/frontend/parse/assign.cyr _asg_dplain "    if (sid == _STR_SID(S)) { return 1; }" => "" -> "SFi (x86"
-# mutant: declared_str_takes_a_literal src/frontend/parse/decl/handle.cyr _sdp_err "    if (sid == _STR_SID(S)) { if (_strl_err(S, b, e) == 1) { return 1; } }" => "" -> "LS (x86"
-# mutant: str_place_takes_a_literal src/frontend/parse/decl/struct_copy.cyr _istr_vpt "    if (_strl_err(S, st, e) == 1) { return 0; }" => "" -> "LSf (x86"
-# mutant: str_among_the_values_takes_a_literal src/frontend/parse/types/ptr_ann.cyr _ppd_mret "{ if (_strl_err(S, t, GTI(S)) == 1) { return 1; } }" => "{ }" -> "LSr (x86"
+# mutant: declared_str_takes_a_literal src/frontend/parse/decl/handle.cyr _sdp_err "    if (sid == _STR_SID(S)) { if (_strw_err(S, b, e) == 1) { return 1; } }" => "" -> "LS (x86"
+# mutant: str_place_takes_a_literal src/frontend/parse/decl/struct_copy.cyr _istr_vpt "    if (_strw_err(S, st, e) == 1) { return 0; }" => "" -> "LSf (x86"
+# mutant: str_among_the_values_takes_a_literal src/frontend/parse/types/ptr_ann.cyr _ppd_mret "{ if (_strw_err(S, t, GTI(S)) == 1) { return 1; } }" => "{ }" -> "LSr (x86"
+# mutant: cstring_is_a_str src/frontend/parse/types/ptr_ann.cyr _strw_err "    if (a < 0) { return 0; }" => "    if (a >= 0 || a < 0) { return 0; }" -> "CS (x86"
+# mutant: cstring_is_unmarked src/frontend/parse/types/dyn_call.cyr _dsc_name "    if (_dyn_nx == 0) { if (_csv_nm(S, TOKVAL(S, ann)) == 0) { return 0; } }" => "    if (_dyn_nx == 0) { return 0; }" -> "CS (x86"
+# mutant: global_cstring_is_unmarked src/frontend/parse/types/dyn_call.cyr _gv_tn_set "        if (nm == 0) { return 0; }" => "        if (_dyn_nx == 0) { return 0; }" -> "CSt (x86"
+# mutant: any_marked_name_is_a_cstring src/frontend/parse/types/ptr_ann.cyr _csv_nm "    if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFFFFFFFF) != 0x676E6972747363) { return 0; }\n" => "" -> "K22d (x86"
+# mutant: own_cstring_is_the_builtin src/frontend/parse/types/ptr_ann.cyr _csv_nm "    if (_csn_nm != 0) { if (load8(S + 0xEC00000 + noff + 7) == 0) { return 0; } }\n" => "" -> "CSo (x86"
+# mutant: captured_cstring_is_a_word src/frontend/parse/types/ptr_ann.cyr _csv_name "        if (_hl_capn(S, noff) == 1) { return _csv_cap(S, _cl_snap_find(S, noff)); }\n" => "" -> "CSl (x86"
+# mutant: captured_name_unread src/frontend/parse/types/ptr_ann.cyr _csv_cap "    return _csv_nm(S, L64(b + esl * 8));" => "    return 0;" -> "CSd (x86"
+# mutant: cstring_field_is_a_word src/frontend/parse/types/ptr_ann.cyr _csv_is "    return _csv_nm(S, TOKVAL(S, ti + 2));" => "    return 0;" -> "CSf (x86"
+# mutant: cstring_call_is_a_word src/frontend/parse/types/ptr_ann.cyr _csv_is "        if (GFRS(S, f) == 0 - 19) { return 1; }\n" => "" -> "CSc (x86"
+# mutant: tail_call_hands_a_cstring_on src/frontend/parse/decl/struct_copy.cyr _istr_tcd "    if (GFRS(S, cfi) == 0 - 19) { return 1; }" => "" -> "CSc (x86"
+# mutant: address_of_a_cstring_dereferenced src/frontend/parse/types/ptr_ann.cyr _csv_is "        return _csv_name(S, TOKVAL(S, n));" => "        return 0;" -> "CSb (x86"
+# mutant: cstring_among_the_values src/frontend/parse/types/ptr_ann.cyr _ppd_csay "{ return _csv_val(S, at, fi, k); }" => "{ return 0; }" -> "CSm (x86"
 # mutant: str_argument_takes_a_branch src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (dw == 1 && sp == _STR_SID(S)) { if (_strl_err(S, a, e) == 1) { return 1; } }" => "" -> "LSp (x86"
 # mutant: literal_and_a_step_is_a_str src/frontend/parse/types/ptr_ann.cyr _strl_at "{ i = _strl_cl(S, i + 2); }" => "{ }" -> "LSs (x86"
 # mutant: named_literal_is_a_str src/frontend/parse/types/ptr_ann.cyr _strl_at "{ if (_cst_str_nm(S, a) == 0) { return 0 - 1; } }" => "{ return 0 - 1; }" -> "LSk (x86"
@@ -1119,6 +1133,99 @@ fn k<T>(t: T): i64 { var h: Str = @@"ab"; return str_len(h); }
 fn u<T>(t: T): i64 { var w: W; w.st = @@"ab"; return w.n; }
 fn m(): i64 { var x = G<Str> { @@"ab", 1 }; x.v = @@"ab"; return k(1) + x.n; }
 syscall(60, m());'
+# ── CS ── a value declared `: cstring` where a `Str` is wanted (the agent default b16)
+CSE() { echo "'$1' is a cstring, the address of its bytes, no 'Str' (a {data, len} header): write str_from($1)"; }
+with CS "var s: Str = p; with p: cstring, a parameter; assigned, in parentheses, in a for step, a branch" "$(CSE p)" 'fn m(p: cstring, s: Str): i64 {
+    var h: Str = @@p; s = @@p; s = (@@p); for (var i = 0; i < 1; s = @@p) { i += 1; }
+    s = if (g.a) { gt } else { @@p }; var k: Str = if (g.a) { (@@p) } else { gt }; return str_len(h) + str_len(s) + str_len(k);
+}
+syscall(60, m(0, 0));'
+with CSa "a local; a field, *ps, an inline Str, an element of a literal, *(&p)" "$(CSE p)" 'fn m(w: *W, ps: *Str): i64 {
+    var p: cstring = "ab"; var v: W; v.st = @@p; w.st = (@@p); *ps = @@p; var x = W { @@p, 1 }; var y = W { st: @@p, n: 1 }; var z = N { 1, @@p, 2, 3 };
+    var t = Str { "ab", 2 }; t = @@p; return x.n + y.n + z.k + v.n + t.len;
+}
+syscall(60, m(0, 0));'
+with CSb "*(&p)" "$(CSE '*(&p)')" 'fn m(p: cstring): i64 { var h: Str = @@*(&p); h = @@*(&p); return str_len(h); }
+syscall(60, m(0));'
+CSD='struct C { n: i64; c: cstring; }
+impl C { fn nm(self): cstring { return self.c; } }
+fn nmc(): cstring { return "ab"; }
+fn gcs<T>(x: T): cstring { return "ab"; }'
+with CSf "a field, behind a pointer, a call, parentheses" "$(CSE 'o.c')" "$CSD"'
+fn a(o: C): Str { return @@o.c; }
+fn b(o: *C): i64 { var s: Str = @@o.c; s = @@o.c; var w: W; w.st = @@o.c; return w.n; }
+syscall(60, 0);'
+with CSg "... (*o).c" "$(CSE '(*o).c')" "$CSD"'
+fn b(o: *C): i64 { var s: Str = @@(*o).c; return str_len(s); }
+syscall(60, 0);'
+with CSc "a call, returned too" "$(CSE 'nmc()')" "$CSD"'
+fn a(): Str { return @@nmc(); }
+fn b(c): Str { if (c) { return (@@nmc()); } return if (c) { gt } else { @@nmc() }; }
+fn c(): (Str, i64) { return (@@nmc(), 1); }
+fn m(): i64 { var s: Str = @@nmc(); s = @@nmc(); return str_len(s); }
+syscall(60, m());'
+with CSe "a method" "$(CSE 'o.nm()')" "$CSD"'
+fn m(o: *C): i64 { var s: Str = @@o.nm(); s = @@o.nm(); return str_len(s); }
+syscall(60, m(0));'
+with CSh "a call through &f" "$(CSE 'callptr(&nmc)')" "$CSD"'
+fn m(): i64 { var s: Str = @@callptr(&nmc); s = @@callptr(&nmc); return str_len(s); }
+syscall(60, m());'
+with CSi "a generic" "$(CSE 'gcs(1)')" "$CSD"'
+fn m(): i64 { var s: Str = @@gcs(1); s = @@gcs(1); return str_len(s); }
+syscall(60, m());'
+with CSm "one of several values, destructured and handed on" "value 1 of 'twc' is a cstring, the address of its bytes, no 'Str' (a {data, len} header): bind it to a name of its own and write str_from(name)" 'fn twc(): (cstring, i64) { return ("ab", 1); }
+fn on(): (Str, i64) { return @@twc(); }
+fn m(s: Str): i64 { var n = 0; @@s, n = twc(); return str_len(s) + n; }
+syscall(60, m(0));'
+with CSz "a global, in the declaration zone" "$(CSE G)" 'var G: cstring = "ab";
+var s: Str = @@G;
+var x = W { @@G, 1 };
+syscall(60, x.n + str_len(s));'
+with CSt "... at top level, and one below the fn" "$(CSE G)" 'fn m(): i64 { var h: Str = @@G; return str_len(h); }
+var G: cstring = "ab";
+g.a = 1;
+var s: Str = @@G;
+s = @@G;
+gt = @@G;
+syscall(60, m() + str_len(s));'
+with CSl "in a closure, captured and in a closure in it" "$(CSE p)" 'fn m(p: cstring): i64 { var f = |n| { var h: Str = @@p; var k = |z| { var q: Str = @@p; return str_len(q) + z; }; var w: W; w.st = @@p; return str_len(h) + fncall1(k, n); }; return fncall1(f, 1); }
+alloc_init();
+syscall(60, m("ab"));'
+with CSd "in a program with a dyn: a parameter, a capture, a global" "$(CSE p)" 'trait Tr { fn t(self): i64; }
+impl Tr for i64 { fn t(self): i64 { return self; } }
+fn u(): i64 { var h: Str = @@p; return str_len(h); }
+fn m(p: cstring, k: i64): i64 { var d: dyn Tr = k; var h: Str = @@p; var f = |n| { var q: Str = @@p; return str_len(q) + n; }; return d.t() + str_len(h) + fncall1(f, 1); }
+var p: cstring = "ab";
+alloc_init();
+syscall(60, m("ab", 2) + u());'
+with CSu "in a generic, called or not, and in an #inline body" "$(CSE p)" 'fn k<T>(t: T, p: cstring): i64 { var h: Str = @@p; return str_len(h); }
+fn u<T>(t: T, p: cstring): i64 { var w: W; w.st = @@p; return w.n; }
+#inline
+fn il(p: cstring): i64 { var h: Str = @@p; return str_len(h); }
+fn m(): i64 { return k(1, "ab") + il("ab"); }
+syscall(60, m());'
+with K22 "control: a Str of a cstring, an untyped name of one, a cstring where one is wanted, a *Str of it, what stands behind a call" 24 'struct C { n: i64; c: cstring; }
+fn nmc(): cstring { return "ab"; }
+fn st(p: cstring): Str { return str_from(p); }
+fn m(p: cstring): i64 {
+    var a = p; var h: Str = a; var s: Str = str_from(p); var c = C { 1, p }; var q: cstring = p; var r = nmc();
+    s = str_from(c.c); q = c.c; var n = str_len(s) + strlen(q) + strlen(r) + (h == p);
+    s = str_clone(str_from(nmc())); s = st(nmc()); { var p = str_from("abcd"); s = p; } n += str_len(s);
+    var f = |p| { var t: Str = p; return str_len(t); };
+    return n + fncall1(f, str_from("abcde")) + strlen(p);
+}
+alloc_init();
+syscall(60, m("abcd"));'
+with CSo "... a struct of the program, named cstring, is another struct" "cannot copy 'c' into a variable of a different struct/vector type: 's'" 'struct cstring { d: i64; n: i64; }
+struct C { n: i64; c: cstring; }
+fn m(p: *C): i64 { var s: Str = p.c@@; s = p.c@@; return s.len; }
+syscall(60, 0);'
+with K22d "... an i64, a bool and an enum in a program with a dyn: words" 12 'trait Tr { fn t(self): i64; }
+impl Tr for i64 { fn t(self): i64 { return self; } }
+enum Colours { RED; }
+fn m(k: i64): i64 { var d: dyn Tr = k; var b: i64 = str_from("abcde"); var c: Colours = b; var s: Str = c; return d.t() + str_len(s) + 5; }
+alloc_init();
+syscall(60, m(2));'
 with K21 "control: an argument is the Str, in parentheses and at a T too; a *Str, returned too, an untyped name and memory take the address" 76 'const KS = "abcdef";
 trait Tk { fn tk(self, s: Str): i64; }
 impl Tk for P { fn tk(self, s: Str): i64 { return str_len(s); } }
@@ -1345,7 +1452,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=2023   # 289 programs on 7 targets
+floor=2149   # 307 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
