@@ -3878,6 +3878,9 @@ _chk_gate "$ROOT/tests/gates/codegen/operands_without_the_stack.sh"
 # 6.8.8 — x86_64: with CYRIUS_FZ=1 every fn is read back from its own code as nodes and left as it was: the same bytes for the
 # compiler and seven tests in five modes; and that it does read, where each node was read, and the layout of its state.
 _chk_gate "$ROOT/tests/gates/codegen/fn_nodes.sh"
+# 6.8.8 — ... and how many: the compiler for three targets, the whole library for two, seven tests; each reason why a fn is
+# left alone, by its name; the flags where two ways meet; the registers of a system call.
+_chk_gate "$ROOT/tests/gates/codegen/fn_nodes_share.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"
