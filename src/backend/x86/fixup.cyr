@@ -2563,7 +2563,7 @@ fn _x86_regalloc_knobs(): i64 {
 #   CYRIUS_FZ_OFF=N   without a part of it (FzOff), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named),
 #                     CYRIUS_FZ_FROM=N not the first N: to find the fn, and the part, that a wrong program comes from
 #   CYRIUS_FZ_ROOM=N  a fn may have no more than about N bytes of new code (the table holds 4 MB)
-enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; FZO_TAIL = 16; }
+enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; FZO_TAIL = 16; FZO_XMM = 32; }
 fn _fz_knobs(): i64 {
     var e = _read_env("CYRIUS_FZ");
     if (e == 0) { return 0; }
@@ -2632,13 +2632,47 @@ fn _fz_past(S): i64 {
     }
     return 1;
 }
+# The parser's own rule for aggregates over the slots that were found to stay in memory: with one word all of them stay.
+# A vector that is moved whole is no reason for it; but with one of its slots in memory all of it is. 1 when the fn has such vectors.
+fn _fz_aggs(S): i64 {
+    var a = _fzs + Z_MEMNOW;
+    var i = 0;
+    var any = 0;
+    while (i < 256) {
+        any = any | load8(a + i);
+        store8(_fzs + Z_OUT + i, load8(a + i) & 6);
+        store8(a + i, load8(a + i) & 1);
+        i = i + 1;
+    }
+    _agg_bar(S, _z(Z_NS), a, a);
+    if ((any & 6) == 0) { return 0; }
+    any = 0;
+    var ch = 1;
+    while (ch != 0) {
+        ch = 0;
+        any = 0;
+        i = 1;
+        while (i < 256) {
+            if ((load8(_fzs + Z_OUT + i) & 2) != 0) {
+                if (load16(a + i - 1) == 0) { any = 1; }
+                elif (load16(a + i - 1) != 0x101) { store16(a + i - 1, 0x101); ch = 1; }
+            }
+            i = i + 1;
+        }
+    }
+    i = 1;
+    while (i < 256) {
+        if ((load8(_fzs + Z_OUT + i) & 2) != 0 && (load16(a + i - 1) & 0x101) == 0) { store16(a + i - 1, load16(a + i - 1) | 0x204); }
+        i = i + 1;
+    }
+    return any;
+}
 # The fn read until the slots that stay in memory are the ones it was read with: 1, or 0 with a reason.
 fn _fz_settle(S): i64 {
-    _wzero(_fzs + Z_MEMWAS, 256);
-    var go = 4;
+    var go = 5;
     while (go > 0) {
         if (_fz_lift(S) == 0) { return 0; }
-        _agg_bar(S, _z(Z_NS), _fzs + Z_MEMNOW, _fzs + Z_MEMNOW);
+        store64(_fzs + Z_VECS, _fz_aggs(S));
         if (_fz_past(S) == 0) { return 0; }
         var ch = 0;
         var i = 0;
@@ -2652,11 +2686,19 @@ fn _fz_settle(S): i64 {
     }
     return _fz_bail(67);
 }
-# The fn read, and what each block wants: 1, or 0 with a reason.
+# The fn read, and what each block wants: 1, or 0 with a reason. Two locals have one slot at different times where a replay gave
+# its slots back, a vector and two words too: each is a value of its own, as long as none is written while another one that
+# lies there is wanted. Where that is so all of them stay in memory, and the fn is read again.
 fn _fz_whole(S): i64 {
-    if (_fz_settle(S) == 0) { return 0; }
-    if (_fz_blocks() == 0) { return 0; }
-    return _fz_live();
+    _wzero(_fzs + Z_MEMWAS, 256);
+    store64(_fzs + Z_VECS, 0);
+    while (_fz_settle(S) == 1) {
+        if (_fz_blocks() == 0) { return 0; }
+        if (_fz_live() == 0) { return 0; }
+        if (_z(Z_VECS) == 0) { return 1; }
+        if (_fz_vfight() == 0) { return 1; }
+    }
+    return 0;
 }
 # The fn: its prologue ends at save_cp, where it saves the callee-saved registers, and what is read begins at
 # fn_start, behind them. Its vregs get registers, and it is written again. The answer is `_fz_hook`'s.
@@ -2672,8 +2714,6 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     if (n > 240) { n = 240; }
     store64(_fzs + Z_NS, n);
     store64(_fzs + Z_A, n);
-    store64(_fzs + Z_NG, n + 23);
-    store64(_fzs + Z_W, (n + 23 + 63) >> 6);
     store64(_fzs + Z_BIG, _fz_big(S));
     store64(_fzs + Z_GET8, 0);
     while (_fz_whole(S) == 0) {      # r8 read behind a call that gave it no value: once more, with one at each call

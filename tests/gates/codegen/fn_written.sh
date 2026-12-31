@@ -17,7 +17,8 @@
 #               that the caller takes from rax, three results handed on, an address made from a slot that has another value now,
 #               two and three results handed on by a fn that wipes, or asked for where the arms of a replayed body meet; slices;
 #               three results loaded, handed on and taken; masks of 32 bits; vector loops over memory of each width, with lanes
-#               behind the last whole register; float operations and compares with memory; x87 code.
+#               behind the last whole register; float operations and compares with memory; x87 code; locals and
+#               whole vectors in xmm registers, more than there are, over a call, at one place at different times.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
@@ -30,6 +31,7 @@
 #               that needs a frame has no room in it for slots that are gone.
 #   E           a fn that is declared again: the jump over its first five bytes stands, whatever waited there.
 #   D <source>  with CYRIUS_DCE=1 the same fns go as in the default build: a fn that ends without `leave; ret` too.
+#   V <fn>      a local that float code reads, an f32, a whole vector have an xmm register in a loop, and nothing is loaded.
 #   T <test>    a test of the corpus, in the three modes.
 #   R           a fn that does not fit is left alone (reason 50) with its jumps and its fixups: a compiler with some
 #               hundreds of those writes the default one's bytes.
@@ -55,6 +57,11 @@
 # mutant: third_result_on_the_way src/backend/x86/fn_write.cyr _fz_clobn "    if (op == FZ_GR8) { _fz_iadd(8, i * 2 - 1, i * 2); }" => "    if (op == FZ_NOP) { return 0; }" -> "B plain"
 # mutant: mask_in_the_frame src/backend/x86/fn_write.cyr _fe_alu "else { _o2(0x8B40 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }" => "else { _o2(0x8B41 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }" -> "C plain"
 # mutant: mask_asked_for_as_64_bits src/backend/x86/fn_write.cyr _fe_cmp "        if (bv == 0xFFFFFFFF) {" => "        if (bv == 0xFFFFFFFE) {" -> "B plain"
+# mutant: no_xmm_registers src/backend/x86/fn_write.cyr _fz_xkind "    if ((f & 3) != 2 " => "    if ((f & 3) != 3 " -> "V v_f64"
+# mutant: vectors_stay_in_memory src/backend/x86/fn_read.cyr _fz_ins "{ n = _fz_vecslot(w, _z(Z_G_DP)); }" => "{ n = 0; }" -> "V v_two"
+# mutant: xmm_over_a_call src/backend/x86/fn_write.cyr _fz_xplace "_z(Z_NCL), s, e) == 1) { k = 10; }" => "_z(Z_NCL), s, e) == 1) { }" -> "B plain"
+# mutant: upper_half_of_an_f32 src/backend/x86/fn_write.cyr _fe_gx "        if (w == 0x1997E && d < 32) { return _fe_low32(d & 15, x); }\n" => "" -> "B plain"
+# mutant: vectors_that_share_a_place src/backend/x86/fixup.cyr _fz_whole "if (_fz_vfight() == 0) { return 1; }" => "return 1;" -> "B plain"
 # mutant: frame_a_slot_short src/backend/x86/fn_write.cyr _fz_frame "            n = (s + 1 + _cur_fn_regalloc) * 8;" => "            n = (s + _cur_fn_regalloc) * 8;" -> "B plain"
 # mutant: rbp_for_nothing src/backend/x86/fn_read.cyr _fz_lift0 "    store64(_fzs + Z_BARE, 2);" => "    store64(_fzs + Z_BARE, 1);" -> "S frames"
 # mutant: stack_arguments_without_rbp src/common/fn_nodes.cyr _fz_met "    elif (_z(Z_BARE) == 2) { store64(_fzs + Z_BARE, 1); }\n" => "" -> "S rsp"
@@ -112,6 +119,8 @@ if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 74)) ]; then ok "C size: $n
 cat > "$T/b.cyr" <<'CYR'
 include "lib/syscalls.cyr"
 include "lib/slice.cyr"
+include "lib/alloc.cyr"
+include "lib/simd.cyr"
 struct Two { a: i64; b: i64; }
 struct Three { a: i64; b: i64; c: i64; }
 var g = 0;
@@ -269,6 +278,37 @@ fn v_floats(n): i64 {
     return f64_to(s * 4.0) * 1000 + f64_to(f64_exp(0.0) * 100.0 + f64_log2(8.0) * 10.0 + f64_ln(1.0) + a[2] / b[0] * 20.0);
 }
 fn b_vecs(x): i64 { return v_ints(x, 3) + v_ints(x - 1, 1) * 7 + v_floats(x + 2) * 11 + v_floats(x); }
+# locals in xmm registers: more of them than there are, over a call, read as words, made from an f32's 32 bits, wiped; the
+# operation that takes its right side where it is
+fn x_many(n, x: f64): i64 {
+    var a: f64 = x; var b: f64 = a + 1.0; var c: f64 = b * 2.0; var d: f64 = c - 3.0; var e: f64 = d + a; var f: f64 = e + b; var h: f64 = f - c; var i: f64 = h + 5.0; var j: f64 = i - a; var k: f64 = j + d; var l: f64 = k - e; var m: f64 = l + 0.5; var t = 0;
+    while (t < n) { var q: f64 = a; a = b + 1.0; b = c - d; c = d + e; d = e - f; e = f + h; f = h - i; h = i + j; i = j - k; j = k + l; k = l - m; l = m + q; m = q + a; if (m > 1000.0) { m = m - 1000.0; } t = t + 1; }
+    return f64_to((a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + h * 7.0 + i * 8.0 + j * 9.0 + k * 10.0 + l * 11.0 + m * 12.0) * 2.0);
+}
+fn x_over(n, x: f64): i64 { var s: f64 = x; var w: f64 = x * 0.5; for i in 0..n { s = s + w; if (i == 3) { g = g + 1; s = s + f64_from(o(i) + x_many(0, 1.5) * 0); } w = w * 2.0; } return f64_to(s * 8.0) + (w >> 52); }
+fn x_conv<T>(x: f64): T { var r: T = x; return r; }
+fn x_f32(n, x: f32): i64 { var s: f32 = x; var t: f32 = f32_from(0.25); for i in 0..n { var u: f32 = s * t; s = s + u; t = t + x; } var r = load32(&g_w); store32(&g_w, s); r = r + load32(&g_w); store32(&g_w, 11); return r + f64_to(f32_to(t) * 4.0); }
+fn x_wiped(x: f64): i64 { var k: f64 = x * 3.0; var j: f64 = k + x; g_i = f64_to(j); k = 0.0; j = 0.0; return g_i; }
+fn b_xmm(x): i64 { store64(&g_w + 24, x_conv<f32>(0.1)); return x_many(x * 4, 1.5) * 1000 + x_over(x + 3, 2.5) + x_f32(x, f32_from(1.5)) * 100000 + load64(&g_w + 24) * 7 + x_wiped(f64_from(x)); }
+# vectors that are moved whole: their loop, over a call, more than there are registers, two at one place at different times,
+# one whose lanes are read as words
+fn w_loop(n, a: f64v2, b: f64v2): f64v2 { var s: f64v2 = f64v2_mul(a, b); var i = 0; while (i < n) { var t: f64v2 = f64v2_mul(s, b); s = f64v2_add(s, t); s = f64v2_sub(s, a); if (i == 2) { g = g + x_many(0, 0.5) * 0 + o(1) - 1; } i = i + 1; } return s; }
+fn w_wide(n, a: f64v4, b: f64v4): f64v4 { var s: f64v4 = f64v4_add(a, b); var u: f64v4 = b; for i in 0..n { var t: f64v4 = f64v4_mul(s, b); s = f64v4_sub(t, a); u = f64v4_add(u, s); } return f64v4_add(u, s); }
+fn w_ints(n, a: i32v4, b: i32v4): i32v4 { var s: i32v4 = a; for i in 0..n { s = i32v4_mul(i32v4_add(s, b), a); s = i32v4_xor(s, b); } return s; }
+fn w_many(n, x: f64): i64 {
+    var a: f64v2 = f64v2_splat(x); var b: f64v2 = f64v2_add(a, a); var c: f64v2 = f64v2_mul(b, a); var d: f64v2 = f64v2_sub(c, b); var e: f64v2 = f64v2_add(d, c); var f: f64v2 = f64v2_sub(e, a); var h: f64v2 = f64v2_add(f, b); var i: f64v2 = f64v2_sub(h, d); var j: f64v2 = f64v2_add(i, e); var k: f64v2 = f64v2_sub(j, f); var l: f64v2 = f64v2_add(k, a);
+    for q in 0..n { var t: f64v2 = a; a = f64v2_sub(b, c); b = f64v2_add(c, d); c = f64v2_sub(d, e); d = f64v2_add(e, f); e = f64v2_sub(f, h); f = f64v2_add(h, i); h = f64v2_sub(i, j); i = f64v2_add(j, k); j = f64v2_sub(k, l); k = f64v2_add(l, t); l = f64v2_sub(t, a); }
+    var r: f64v2 = f64v2_add(f64v2_add(f64v2_add(a, b), f64v2_add(c, d)), f64v2_add(f64v2_add(e, f), f64v2_add(h, i))); r = f64v2_add(r, f64v2_mul(f64v2_add(j, k), l)); var lo: f64 = f64v2_lo(r); var hi: f64 = f64v2_hi(r); return f64_to(lo * 3.0 + hi);
+}
+fn w_places(x: f64): i64 {
+    var p: f64v2 = f64v2_make(x, 2.0); var y = f64_to(x) * 9; var q: f64v2 = f64v2_make(0.5, x); var z = y * y; var r: f64v2 = f64v2_mul(p, q); z = z + y;
+    var u: f64v2 = f64v2_make(x, x); r = f64v2_add(r, u); var lo: f64 = f64v2_lo(r); var hi: f64 = f64v2_hi(r); return f64_to(lo * 100.0 + hi) + z;
+}
+fn b_whole(x): i64 {
+    var a: f64v2 = w_loop(x + 2, f64v2_make(1.0, 2.0), f64v2_make(3.0, 0.5)); var b: f64v4 = w_wide(x, f64v4_make(1.0, 2.0, 3.0, 4.0), f64v4_make(2.0, 1.0, 0.5, 3.0)); var c: i32v4 = w_ints(x, i32v4_make(3, 5, 7, 9), i32v4_make(11, 13, 17, 19));
+    var l: f64 = f64v2_lo(a); var h: f64 = f64v2_hi(a); var o0: f64 = f64v4_lane0(b); var o1: f64 = f64v4_lane1(b); var o2: f64 = f64v4_lane2(b); var o3: f64 = f64v4_lane3(b); var s: f64 = l * 16.0 + h * 64.0 + o0 + o1 * 2.0 + o2 * 4.0 + o3 * 8.0;
+    return f64_to(s * 16.0) + w_many(x, 1.5) * 1000 + w_places(3.0) * 1000000 + (i32v4_lane0(c) + i32v4_lane1(c) * 3 + i32v4_lane2(c) * 5 + i32v4_lane3(c) * 7) * 10000000;
+}
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -276,7 +316,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -314,9 +354,11 @@ wiped 5545353529
 slice 303499716426086
 mask 98041424807692
 vecs 5237738168690576660
+xmm 114750317248288
+whole 145482155638064
 results 92663262654629
 meet 12351611160510
-calls 26
+calls 28
 WANT
 values() {      # <row> <out> <program...>
   _r=$1; _p=$2; shift 2
@@ -457,6 +499,35 @@ case $(begins s_one) in 53*) ;; *) _g="$_g s_one does not begin with push rbx," 
 case $(begins s_seventh) in 554889e5*) ;; *) _g="$_g s_seventh has no rbp for its seventh argument," ;; esac
 case $(begins s_mem) in 554889e5*4883ec*) ;; *) _g="$_g s_mem has no frame of less than 128 bytes," ;; esac
 if [ -z "$_g" ]; then ok "S no rbp where nothing is read by it, and no room for slots that are gone"; else bad "S frames:$_g see $(begins leaf) $(begins s_one) $(begins s_seventh) $(begins s_mem)"; fi
+
+# ── V: xmm registers ──────────────────────────────────────────────────────────────────────────
+# A place is 16 + x for xmm<x> and 32 + x for an f32 there; op29 is float code that loads (CYRIUS_FZ=3). (A replay's own
+# temporary past the fn's last slot is stored, as in the default build.)
+cat > "$T/v.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/simd.cyr"
+fn v_f64(n): f64 { var x: f64 = 0.5; var s: f64 = 0.0; for i in 0..n { var y: f64 = x * x; s = s + (x * 0.25 + 0.5) * y; x = x + 0.125; } return s; }
+fn v_f32(n, x: f32): f32 { var s: f32 = x; for i in 0..n { var u: f32 = s * x; s = s + u; } return s; }
+fn v_two(n, a: f64v2, b: f64v2): f64v2 { var s: f64v2 = f64v2_mul(a, b); var i = 0; while (i < n) { var t: f64v2 = f64v2_mul(s, b); s = f64v2_add(s, t); i = i + 1; } return s; }
+fn v_four(n, a: f64v4, b: f64v4): f64v4 { var s: f64v4 = f64v4_mul(a, b); var i = 0; while (i < n) { s = f64v4_add(f64v4_mul(s, b), a); i = i + 1; } return s; }
+syscall(60, 0);
+CYR
+CYRIUS_FZ=3 "$CC" < "$T/v.cyr" 2>&1 > /dev/null | awk '
+  function out() { if (f ~ /^v_/) { n = 0; for (v in at) n++; print f, n, mem + 0 } }
+  /^fz: fn / { out(); f = $5; split("", at); mem = 0; next }
+  / op29 / { mem++ }
+  { s = $0; while (match(s, / v[0-9]+@(2[2-9]|3[01]|3[89]|4[0-7]) /)) { at[substr(s, RSTART, RLENGTH)] = 1; s = substr(s, RSTART + RLENGTH - 1) } }
+  END { out() }' > "$T/v"
+while read -r f n; do
+  g=$(sed -n "s/^$f //p" "$T/v")
+  if [ "$g" = "$n 0" ]; then ok "V $f: $n values in xmm registers, nothing loaded"; else bad "V $f: values in xmm registers, and float loads: '$g', not '$n 0'"; fi
+done <<'ROWS'
+v_f64 3
+v_f32 3
+v_two 3
+v_four 6
+ROWS
 
 # ── E: declared again ─────────────────────────────────────────────────────────────────────────
 # The first five bytes of a fn that is declared again become a jump to the last one. Here they hold what waits to be
