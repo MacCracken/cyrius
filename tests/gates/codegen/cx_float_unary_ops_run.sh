@@ -22,6 +22,9 @@
 # one expected value → the native run reports "27 passed, 1 failed" and exits 1 → RED; restore
 # the old top-level `main(); var r = assert_summary();` ending → main's second run prints after
 # the summary → RED (and with a failing row it still exits 0, which the count check catches).
+# mutant: library_is_not_called src/backend/cx/emit.cyr _cx_fmath "    ECALLFIX(S, fi);\n" => "" -> "tests/tcyr/crossos/cx_float_unary_ops.tcyr on cxvm"
+# mutant: argument_stays_behind src/backend/cx/emit.cyr _cx_fmath "    ECALLPOPS(S, 1);\n" => "    ECALLCLEAN(S, 1);\n" -> "tests/tcyr/crossos/cx_float_unary_ops.tcyr on cxvm"
+# mutant: missing_library_is_silent src/backend/cx/emit.cyr _cx_fmath "        ERR_MSG(S, &m, w);\n" => "" -> "f64_sin without lib/math.cyr"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -60,8 +63,22 @@ check() {
   if ! tail -1 "$T/out" | grep -q "^$nwant passed, 0 failed"; then _bad "$f natively: output continues after the summary (main ran a second time): $(tail -1 "$T/out")"; return; fi
   pass=$((pass + 1))
 }
-check tests/tcyr/crossos/cx_float_unary_ops.tcyr 28
-check tests/tcyr/crossos/f64_negation.tcyr 38
+check tests/tcyr/crossos/cx_float_unary_ops.tcyr 36
+check tests/tcyr/crossos/f64_negation.tcyr 40
+# 6.8.8 — f64_sin, cos, exp, ln, log2, exp2 and atan call lib/math.cyr's software versions; cx refused them, and with them every program
+# that includes the ganita fold: its own tests run on cxvm.
+for f in math linalg matrix math_pack_integration math_inverse_trig math_inverse_hyperbolic ganita_f32_trig_large; do
+  t="tests/tcyr/math/$f.tcyr"
+  n=$(grep -cE 'assert[a-z_0-9]*\(' "$t" || true)
+  if "$T/cycc_cx" < "$t" > "$T/o.cyx" 2> "$T/e" && "$T/cxvm" < "$T/o.cyx" > "$T/out" 2>&1 && [ "$n" -ge 10 ] && grep -qE '^[1-9][0-9]+ passed, 0 failed' "$T/out"; then pass=$((pass + 1))
+  else _bad "$t on cxvm: $(grep '^error' "$T/e" | head -1) $(tail -1 "$T/out")"; fi
+done
+# ... and without the include each is refused by its name, nothing written
+for op in sin cos exp ln log2 exp2 atan; do
+  rc=0; echo "var x = f64_$op(1.0);" | "$T/cycc_cx" > "$T/o.cyx" 2> "$T/e" || rc=$?
+  w="error:<source>:1:$((${#op} + 17)): f64_$op on cx requires include \"lib/math.cyr\" (provides _f64_${op}_polyfill)"
+  if [ "$rc" = 1 ] && [ "$(grep '^error' "$T/e")" = "$w" ]; then pass=$((pass + 1)); else _bad "f64_$op without lib/math.cyr: rc $rc, $(head -1 "$T/e")"; fi
+done
 # 6.6.13 — f64_le / f64_ge (fle / fge) and f64_trunc (0x6E ftrunc) became builtins.
 check tests/tcyr/crossos/f64_le_ge_trunc_builtins.tcyr 39
 

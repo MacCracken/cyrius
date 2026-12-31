@@ -11,8 +11,7 @@ there before 6.6.0. What a program meets when it moves from an older release is 
 **Each module includes what it calls.** `include "lib/<m>.cyr"` on its own compiles on every target; an "Includes:" line
 names what a module brings in, and to include a file twice costs nothing. The cx bytecode target alone does not take them
 all: it refuses `tls`, `tls_native` and the sigil fold by name (too large for a `.cyx`), so `ws_server` and the sandhi and
-yantra folds, which include them, and it cannot compile the ganita fold, which calls float builtins cx lacks. Held per
-target by `tests/gates/toolchain/stdlib_modules_self_sufficient.sh`.
+yantra folds, which include them. Held per target by `tests/gates/toolchain/stdlib_modules_self_sufficient.sh`.
 
 ## Core Libraries
 
@@ -1368,8 +1367,8 @@ Every value is the **bit pattern** of a float in an i64 (an `f32_*` function's: 
 powers, the hyperbolic and the other trigonometric functions are in the ganita fold ([below](#ganita-linear-algebra)).
 
 **The software versions of the float builtins.** `f64_sin` and `f64_cos` call `_f64_sin_polyfill` and `_f64_cos_polyfill` of this file
-on every target but cx, so a program that uses them includes it. `f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2` and `f64_atan` do so on aarch64
-and riscv64, and run x87 instructions on x86_64. The cx bytecode target has none of the seven builtins: call the `_f64_*_polyfill` functions there.
+on every target, so a program that uses them includes it. `f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2` and `f64_atan` do so on aarch64,
+riscv64 and the cx bytecode target, and run x87 instructions on x86_64.
 
 All of them, the builtins and the software versions, are within 1 ulp and take IEEE's special values. The software versions use only
 additions, multiplications, divisions and integer operations, so they give the **same bits on every target**; the five that run x87 do

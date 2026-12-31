@@ -3728,7 +3728,7 @@ numbers, as `0.0 / 0.0` is; aarch64 makes `0x7FF8000000000000` of that.
 ### `exp`, `ln`, `log2`, `exp2`, `sin`, `cos`, `atan`
 
 `f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2`, `f64_sin`, `f64_cos` and `f64_atan` promise the same on x86_64,
-aarch64 and riscv64: a finite result within **1 ulp** of the correctly rounded value, for **every** finite
+aarch64, riscv64 and cx: a finite result within **1 ulp** of the correctly rounded value, for **every** finite
 argument, and the IEEE-754 / C special values:
 
 - `ln` / `log2` of ±0 is -inf, of **any** negative number NaN, of +inf +inf; `log2(2^k)` is exactly `k`;
@@ -3739,9 +3739,8 @@ argument, and the IEEE-754 / C special values:
 
 **Where the code is.** `f64_sin` and `f64_cos` call `lib/math.cyr`'s `_f64_sin_polyfill` / `_f64_cos_polyfill`
 on every target, so they need `include "lib/math.cyr"` everywhere; without it the compile fails with a message
-naming the include. The other five are x87 instructions on x86_64, and the `_f64_*_polyfill` fns on aarch64 and
-riscv64, which need the include there. ⚠ cx has none of the seven builtins (`this float op is not yet
-supported on the cx bytecode target`): call the polyfills there.
+naming the include. The other five are x87 instructions on x86_64, and the `_f64_*_polyfill` fns on aarch64,
+riscv64 and cx, which need the include there (cx refused all seven before 6.8.8).
 
 **What is NOT promised is the same bits on every target** for those five: x87 and the polyfill are both within 1 ulp,
 but can land on different sides of a rounding boundary. When a program needs identical output everywhere (a

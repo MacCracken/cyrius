@@ -538,21 +538,40 @@ fn ELOAD_LOCAL_ADDR(S, adisp): i64 {
 }
 
 # v5.11.37 path-A named ops — Class C refactor (f64 unary ops).
-# cx has no f64 opcodes in this slot. All 8 ops are IR-record
-# stubs; real CYX f64 op coverage (coordinated with cxvm) is
-# future work tracked in docs/audit/2026-04-27-cx-direct-emit-inventory.md.
-# cx arc B: fneg/fabs are real (host-backed opcodes 0x64/0x65). The transcendentals
-# (sin/cos/exp/ln/log2/exp2/atan) still FAIL LOUD — the VM has no libm opcodes (a
-# later cx-arc tail; `_cx_float_unsupported` defined below in the float block).
+# cx arc B: fneg / fabs are opcodes that cxvm runs on the host (0x64 / 0x65).
 fn EF64_NEG(S): i64  { CX_EMIT(S, 100, 0, 0, 0); return 0; }   # fneg r0, r0
 fn EF64_ABS(S): i64  { CX_EMIT(S, 101, 0, 0, 0); return 0; }   # fabs r0, r0
-fn EF64_SIN(S): i64  { _cx_float_unsupported(S); return 0; }
-fn EF64_COS(S): i64  { _cx_float_unsupported(S); return 0; }
-fn EF64_EXP(S): i64  { _cx_float_unsupported(S); return 0; }
-fn EF64_LN(S): i64   { _cx_float_unsupported(S); return 0; }
-fn EF64_LOG2(S): i64 { _cx_float_unsupported(S); return 0; }
-fn EF64_EXP2(S): i64 { _cx_float_unsupported(S); return 0; }
-fn EF64_ATAN(S): i64 { _cx_float_unsupported(S); return 0; }
+# ⛔ 6.8.8 — THE SEVEN THAT NEED A LIBRARY CALL lib/math.cyr's `_f64_<op>_polyfill`, as on aarch64 and riscv64: the value in r0 is its
+# argument. The VM has no opcode for them, and cx refused each by name ("this float op is not yet supported on the cx bytecode target"),
+# so no program that includes lib/ganita.cyr compiled for cx. Without the include it is refused, and nothing is called. CHANGELOG [6.8.8]
+fn EF64_SIN(S): i64 { return _cx_fmath(S, "_f64_sin_polyfill", 17); }
+fn EF64_COS(S): i64 { return _cx_fmath(S, "_f64_cos_polyfill", 17); }
+fn EF64_EXP(S): i64 { return _cx_fmath(S, "_f64_exp_polyfill", 17); }
+fn EF64_LN(S): i64 { return _cx_fmath(S, "_f64_ln_polyfill", 16); }
+fn EF64_LOG2(S): i64 { return _cx_fmath(S, "_f64_log2_polyfill", 18); }
+fn EF64_EXP2(S): i64 { return _cx_fmath(S, "_f64_exp2_polyfill", 18); }
+fn EF64_ATAN(S): i64 { return _cx_fmath(S, "_f64_atan_polyfill", 18); }
+fn _cx_fmath(S, pf, n): i64 {
+    var fi = _FINDFN_CSTR(S, pf, n);
+    if (fi < 0) {
+        var m: u8[128];
+        var w = _cx_fput(&m, 0, pf + 1, n - 10);   # f64_<op>
+        w = _cx_fput(&m, w, " on cx requires include \"lib/math.cyr\" (provides ", 49);
+        w = _cx_fput(&m, w, pf, n);
+        w = _cx_fput(&m, w, ")", 1);
+        ERR_MSG(S, &m, w);
+        return 0;
+    }
+    EPUSHR(S);
+    ECALLPOPS(S, 1);
+    ECALLFIX(S, fi);
+    return 0;
+}
+fn _cx_fput(m, w, p, n): i64 {
+    var i = 0;
+    while (i < n) { store8(m + w + i, load8(p + i)); i = i + 1; }
+    return w + n;
+}
 
 # EF64_CMP — f64 comparison (cx arc B follow-up: RE-ENABLED). The frontend
 # (PF64CMP, _PLOGIC_ATOM) leaves a (left) on the stack and b (right) in r0, as for
@@ -1550,10 +1569,6 @@ fn _cx_scope_refused(S): i64 {
         pos = _fm_name_next(pos, n);
     }
     return bad;
-}
-fn _cx_float_unsupported(S): i64 {
-    ERR_MSG(S, "this float op is not yet supported on the cx bytecode target", 60);
-    return 0;
 }
 # float literal: `v` indexes the side table, whose FLIT_NUM is the literal's binary64 bits,
 # correctly rounded by the lexer (_flit_bits in src/frontend/lex/number.cyr) — one 64-bit movi,
