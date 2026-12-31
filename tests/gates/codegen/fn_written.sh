@@ -14,7 +14,7 @@
 #               build, the pass in three modes, and for Intel macOS through tests/fixtures/darwin_x86_run.cyr. `(a && b) || c`
 #               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
 #               structs, divisions, shifts, globals of each width, more locals than registers, 300 slots, floats, an f64 result
-#               that the caller takes from rax, three results handed on.
+#               that the caller takes from rax, three results handed on, an address made from a slot that has another value now.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0.
@@ -30,6 +30,8 @@
 # mutant: naked_callee_unknown src/backend/x86/fn_read.cyr _fz_note "        if (v == 0 - 3) { nk = 4096; }\n" => "" -> "A "
 # mutant: unread_load_goes src/common/fn_nodes.cyr _fz_deadld "    if (k == 4) { return 1; }" => "    if (k > 0) { return 1; }" -> "X a load"
 # mutant: unread_remainder_goes src/common/fn_nodes.cyr _fz_pure "    if (op >= FZ_MOV && op <= FZ_NEG) { return 1; }" => "    if (op >= FZ_MOV && op <= FZ_MOD) { return 1; }" -> "X a "
+# mutant: address_of_an_old_value src/common/fn_nodes.cyr _fz_addr "        if (_fz_same(load64(p + N_AK), av, d) == 0 || _fz_same(bk, bv, d) == 0) { return 0; }\n" => "" -> "B plain"
+# mutant: index_of_an_old_value src/common/fn_nodes.cyr _fz_adix "    if (_fz_same(1, load64(e + N_AV), load64(_zv(bv) + V_DEF)) == 0) { return 0; }\n" => "" -> "B plain"
 # mutant: f64_result_not_in_rax src/backend/x86/fn_read.cyr _fz_movq " && _fz_isret(_z(Z_P) + 5) == 0) {" => ") {" -> "B plain"
 # mutant: third_result_lost src/common/fn_nodes.cyr _fz_gloc "if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }" => "if (_fz_try(h, s, e) == 1) { r = h; }" -> "B plain"
 # mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "
@@ -166,6 +168,18 @@ fn thirds(a, b, c, d): (i64, i64, i64) {
     return three(m, t);
 }
 fn b_third(x): i64 { var a, b, c = thirds(1, x, 30, 4); var d, e, f = thirds(2, x, 30, 4); return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
+# a replayed `#inline` body has its slot from the one before it, while an address or an index made from that one waits
+var g_a: i64[32]; var g_i = 0;
+#inline
+fn past(p, k): i64 { g_i = p; return p + k; }
+#inline
+fn plus3(x): i64 { g_i = x; return x + 3; }
+fn b_slots(i, j): i64 {
+    for k in 0..32 { g_a[k] = k * k + 5; }
+    store64(past(&g_a + i * 8, 8), load64(past(&g_a + j * 8, 16)) + 1);
+    g_a[plus3(i * 2)] = plus3(j * 2);
+    return g_a[i + 1] * 1000 + g_a[i * 2 + 3];
+}
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -173,7 +187,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -206,6 +220,7 @@ arms 141
 over 23
 back 1897
 third 27380320
+slots 127021
 calls 25
 WANT
 values() {      # <row> <out> <program...>
