@@ -78,8 +78,8 @@ enum FzState {
     Z_ON = 0x000; Z_WHY = 0x008; Z_OFF = 0x010; Z_CAP = 0x018; Z_FROM = 0x020; Z_SEEN = 0x028; Z_DUMP = 0x030;
     Z_LOST = 0x038; Z_S = 0x040;
     # the fn: its code [LO, HI), its slots that the pass follows, all globals, the global that is rax, 64-bit words in
-    # a set of globals, the fixup being looked for, the fn's fixups [FX0, FXN), results after the first that its code
-    # loads (1 rdx, 2 r8), the first slot of its first array of 1 KB or more (-1)
+    # a set of globals, the fixup being looked for, the fn's fixups [FX0, FXN), 1 = its code loads a second result, in
+    # rdx, the first slot of its first array of 1 KB or more (-1)
     Z_LO = 0x048; Z_HI = 0x050; Z_NS = 0x058; Z_NG = 0x060; Z_A = 0x068; Z_W = 0x070; Z_FX = 0x078; Z_FX0 = 0x080;
     Z_FXN = 0x088; Z_TWO = 0x090; Z_BIG = 0x098;
     # how many: nodes, vregs, blocks, groups of six call arguments, notes, intervals, jumps written, and nodes that
@@ -135,14 +135,14 @@ enum FzSmall {
 #              those it wants where it starts, those that are wanted where it ends
 #   Z_LANDS    4 bytes for each byte of the old code: 1 a jump lands here, b + 2 block b starts here
 #   Z_DEPTHS   the same: how many values are pushed there, + 1; FZ_NOFL when a way comes there with flags that do not
-#              say whether rax is 0, FZ_USEFL when a condition there took them to say it
+#              say whether rax is 0, FZ_USEFL when a condition there took them to say it, FZ_BACK when a jump back lands
 #   Z_NOTES    65,536 of a code position and a fact
 #   Z_CLL, Z_CLA, Z_CLC, Z_CLD   65,536 each: the nodes that spend every caller-saved register, rax, rcx, rdx
 #   Z_IVALS    65,536 intervals: from, to, the next one of the same register
 #   Z_JUMPS    131,072 of three words: where in the new code its rel32 is, the block it goes to, or -1 and the
 #              position it goes to
 #   Z_OUT      4 MB, the new code
-enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; }
+enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; FZ_BACK = 0x40000; }
 enum FzTable {
     Z_NODES = 0x3000; Z_VREGS = 0x603000; Z_BLOCKS = 0xA03000; Z_ARGS = 0xB03000; Z_LIVE = 0xC83000;
     Z_LANDS = 0xF03000; Z_DEPTHS = 0x1003000; Z_NOTES = 0x1103000; Z_CLL = 0x1203000; Z_CLA = 0x1283000;

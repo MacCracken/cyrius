@@ -14,7 +14,8 @@
 #               no other reasons than the ones that are known, so that no integer code is left alone for its shape.
 #   P <test>    the same of the shapes of some tests.
 #   W <fn>      each reason that a small program can have, by its name: asm, #naked, a closure, defer, secret var, ..
-#   F <fn>      `(a && b) || c`: the value of `a && b` is tested where its two ways meet, by the flags that both left.
+#   F <fn>      `(a && b) || c`: the value of `a && b` is tested where its two ways meet, by the flags that both left. And
+#               what stands behind an `if` with a `return` in both arms makes no node, though a jump lands there.
 #   S <target>  a system call has the registers that were set for it, the number's among them, and no others.
 #   A <fn>      each shape of an address, of a call's arguments and of a callee that x86-64's emitters write, as the nodes
 #               have it: the operation, the value, the width, the index, its scale, the displacement, the arguments in order.
@@ -35,6 +36,8 @@
 # mutant: f32_as_f64 src/backend/x86/fn_read.cyr _fz_xmov "== 0xF3) {" => "== 0) {" -> "A a_f32"
 # mutant: scale_forgotten src/backend/x86/fn_read.cyr _fz_gaddr "if (_z(Z_G_SC) > 0)" => "if (_z(Z_G_SC) > 3)" -> "A a_elem"
 # mutant: displacement_without_sign src/backend/x86/fn_read.cyr _fz_modrm "dp = _fz_i8(q + n);" => "dp = load8(_codebuf_base + q + n);" -> "A a_byte"
+# mutant: dead_arms_are_read src/backend/x86/fn_read.cyr _fz_land "    if (alive == 0 && load32(a) == 0) { return 0; }\n" => "" -> "F r_dead"
+# mutant: way_out_keeps_its_pushes src/backend/x86/fn_read.cyr _fz_jmp "        store64(_fzs + Z_SD, 0);\n" => "" -> "P crossos/question_operand_precedence"
 # mutant: count_of_one_reason src/common/fn_nodes.cyr _fz_count "    store64(p + 8, load64(p + 8) + 1);" => "    store64(p + 8, 1);" -> "T "
 # CHANGELOG [6.8.8]
 set -u
@@ -125,7 +128,7 @@ library agnos 968 935
 # ── P: the shapes of tests ───────────────────────────────────────────────────────────────────
 for t in crossos/operand_shapes crossos/argument_shapes crossos/generated_programs crossos/inline_struct_values \
          crossos/float_locals_in_registers crypto/tls_native_key_update text/regex crossos/store_shapes crossos/constant_operands \
-         crossos/memory_operand_shapes; do
+         crossos/memory_operand_shapes crossos/question_operand_precedence; do
   if ! report p "tests/tcyr/$t.tcyr" A=0; then bad "P $t: it does not build"; continue; fi
   read -r r n rb nb < "$T/p.n"
   only_known p linux
@@ -164,6 +167,7 @@ fn r_and(a, b): i64 { if ((a > 1 && b > 2) || a == 7) { return 5; } return 6; }
 fn r_nested(a, b): i64 { if (a == 9 || ((a > 1 && (b > 2 || a == 7)) || b == 4)) { return 5; } return 6; }
 fn r_loop(a, b): i64 { var n = 0; while ((a > n && b > n) || n == 2) { n = n + 1; } return n; }
 fn r_words(a, b): i64 { if (((a && b) || a == 7) && b < 9) { return 5; } return 6; }
+fn r_dead(a): i64 { if (a > 3) { return 701; } else { return 702; } return 703; }
 fn s_one(a, b): i64 { var q = a % b; return syscall(39) + q; }
 fn s_four(a, p, n): i64 { return syscall(1, a, p, n); }
 fn s_seven(a): i64 { return syscall(9, a, 1, 2, 3, 4, 5); }
@@ -191,6 +195,9 @@ for f in r_and r_nested r_loop r_words; do
   g=$(why w $f)
   if [ -s "$T/w.n" ] && [ -z "$g" ]; then ok "F $f is read"; else bad "F $f: ${g:-no report}"; fi
 done
+
+g=$(CYRIUS_ASYNC=1 CYRIUS_FZ=3 "$CC" < "$T/w.cyr" 2>&1 > /dev/null | awk '/^fz: fn /{ f = $5; next } f == "r_dead" { while (match($0, /#70[0-9]/)) { printf "%s ", substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH) } }')
+if [ "$g" = "#701 #702 " ]; then ok "F r_dead: $g"; else bad "F r_dead: nodes with '$g', not with #701 and #702 alone"; fi
 
 for t in linux macos agnos; do
   env CYRIUS_ASYNC=1 "$(env_of $t)" CYRIUS_FZ=3 "$CC" < "$T/w.cyr" 2>&1 > /dev/null |

@@ -1080,16 +1080,18 @@ fn _fz_isret(t): i64 {
 fn _fz_ret(): i64 {
     var ak = _sk(0);
     var bk = 0; var bv = 0;
-    if ((_z(Z_TWO) & 1) != 0) { bk = _sk(2); bv = _sv(2); }
-    if ((_z(Z_TWO) & 2) != 0) { _fz_bail(80); }
+    if (_z(Z_TWO) != 0) { bk = _sk(2); bv = _sv(2); }
     _fz_nd(FZ_RET, 0 - 1, ak, _sv(0), bk, bv);
     if (ak == 1) { if (_sv(0) >= _z(Z_NG)) { store64(_zv(_sv(0)) + V_HINT, 0); } }
     _fz_close(0 - 1, 0 - 1);
     return 0;
 }
-# A jump lands at p. alive: 0 the code before it does not come here, 1 it does, 2 it does and has closed its block.
+# A jump lands at p. alive: 0 the code before it does not come here, 1 it does, 2 it does and has closed its block. The
+# answer is `alive` for the code at p: 1, or 0 where nobody comes, for each jump to p stands in code that nothing
+# reaches itself (what follows an `if` with a `return` in both arms).
 fn _fz_land(p, alive): i64 {
     var a = _fzs + Z_DEPTHS + (p - _z(Z_LO)) * 4;
+    if (alive == 0 && load32(a) == 0) { return 0; }
     var d = load32(a) & 0xFFFF;
     if (alive == 0) {
         store64(_fzs + Z_SD, 0);
@@ -1100,11 +1102,11 @@ fn _fz_land(p, alive): i64 {
         _fz_bend();
         _fz_close(_z(Z_NB), 0 - 1);
     }
-    if (load32(a) == 0) { store32(a, 1 | FZ_NOFL); }      # only a jump back comes here
+    if ((load32(a) & 0xFFFF) == 0) { store32(a, load32(a) | 1 | FZ_NOFL); }      # only a jump back comes here
     _fz_open(p);
     _fz_fresh();
     if ((load32(a) & FZ_NOFL) == 0) { _rset(1, _z(Z_A)); _fz_fl(4, 0, p); }
-    return 0;
+    return 1;
 }
 # The next wide call's note from note i on goes to Z_WI, and where its shuffle starts to Z_WP: past every fn when
 # there is none.
@@ -1137,9 +1139,13 @@ fn _fz_end(p): i64 {
     _fz_close(0 - 1, 0 - 1);
     return n + 9;
 }
-# A jump to t. ⚠ In a fn that hands on a second result a jump to its end is the return itself: A has room for one.
+# A jump to t. ⚠ In a fn that hands on a second result a jump to its end is the return itself: A has room for one. The
+# end drops what is still pushed: a `?` that leaves the fn may stand in the middle of a sum.
 fn _fz_jmp(t): i64 {
-    if (_z(Z_TWO) != 0 && _fz_isret(t) == 1) { return _fz_ret(); }
+    if (_fz_isret(t) == 1) {
+        if (_z(Z_TWO) != 0) { return _fz_ret(); }
+        store64(_fzs + Z_SD, 0);
+    }
     _fz_to(t, _fz_said());
     _fz_bend();
     _fz_nd(FZ_JMP, 0 - 1, 0, 0, 0, 0);
@@ -1162,7 +1168,8 @@ fn _fz_lift0(S): i64 {
         i = i - 1;
         var v = _fz_nval(i);
         if (v < 0 - 7) { store64(_fzs + Z_BIG, 0 - 8 - v); }
-        elif (v < 0) { store64(_fzs + Z_TWO, _z(Z_TWO) | (0 - v)); }
+        elif (v == 0 - 2) { store64(_fzs + Z_P, _fz_npos(i)); return _fz_bail(80); }
+        elif (v < 0) { store64(_fzs + Z_TWO, 1); }
     }
     store64(_fzs + Z_CI, i);
     _fz_nextwide(i);
@@ -1180,7 +1187,10 @@ fn _fz_lift0(S): i64 {
         var src = L64(S + 0x1A0008 + i * 8);
         if (src > _z(Z_LO) && load8(_codebuf_base + src - 1) != 0xE8) {
             var tg = src + 4 + _fz_i32(src);
-            if (tg >= _z(Z_LO) && tg < _z(Z_HI)) { store32(_fz_mark(tg), 1); }
+            if (tg >= _z(Z_LO) && tg < _z(Z_HI)) {
+                store32(_fz_mark(tg), 1);
+                if (tg < src) { store32(_fzs + Z_DEPTHS + (tg - _z(Z_LO)) * 4, FZ_BACK); }
+            }
         }
         i = i + 1;
     }
@@ -1206,7 +1216,7 @@ fn _fz_lift(S): i64 {
     var p = _z(Z_LO);
     while (p < _z(Z_HI) && _z(Z_WHY) == 0) {
         store64(_fzs + Z_P, p);
-        if (load32(_fz_mark(p)) == 1) { _fz_land(p, alive); alive = 1; }
+        if (load32(_fz_mark(p)) == 1) { alive = _fz_land(p, alive); }
         if (alive != 0 && p >= _z(Z_WP)) { p = _fz_stepwide(p); store64(_fzs + Z_P, p); }
         var b = _codebuf_base + p;
         var o = load8(b);
