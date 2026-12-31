@@ -443,10 +443,19 @@ fn _fe_args(p): i64 {
     store64(_fzs + Z_MVX, 0);
     return 0;
 }
+# `syscall` with n registers set, and what its target wants around it (`_fz_sysc`).
+fn _fe_sysc(n): i64 {
+    if (_TARGET_AGNOS == 1 && n < 5) { _o1(0x45); _o2(0xD231); }     # xor r10d, r10d
+    _o2(0x050F);
+    if (_TARGET_MACHO != 1) { return 0; }
+    _o2(0x0373);                                                     # jnc +3
+    _o1(0x48);
+    return _o2(0xD8F7);                                              # neg rax
+}
 fn _fe_call(p, op): i64 {
     if (op == FZ_CALLI) { _o_get(10, 1, load64(p + N_BV)); }
     _fe_args(p);
-    if (op == FZ_SYSC) { return _o2(0x050F); }
+    if (op == FZ_SYSC) { return _fe_sysc(load64(p + N_X)); }
     if (op == FZ_CALLI) { _o1(0x41); _o2(0xD2FF); }                  # call r10
     else {
         _o1(0xE8);

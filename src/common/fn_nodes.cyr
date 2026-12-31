@@ -642,6 +642,7 @@ fn _fz_to(tcp): i64 {
 # What the code does not say, written down by the emitter that knows it (`_fz_cnote`): the code position, and
 #   n >= 0    a call whose n & 4095 arguments are in place here; the n >> 12 bytes before it bring the arguments of a
 #             call with more than six from the stack to their places
+#   2048 + n  a system call is next, and n of its registers are set, the number's too
 #   -1, -2    the fn loads a second result here, or a third
 #   -8 - s    an array of 1 KB or more starts at slot s
 # ⛔ Neither a call's arguments nor a second result can be told from the bytes: both guesses gave wrong programs.

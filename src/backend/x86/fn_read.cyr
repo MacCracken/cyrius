@@ -269,14 +269,19 @@ fn _fz_arg(a, k, v, nd, r): i64 {
     }
     return 0;
 }
-# How many arguments the call at p has, before its node is made. Its note says so, and every call has one.
-fn _fz_nargs(p): i64 {
+# The note of the call or the system call at p, the last one up to it: its low 12 bits, or -1.
+fn _fz_note(p): i64 {
     var n = 0 - 1;
     while (_z(Z_CI) < _z(Z_NN) && _fz_npos(_z(Z_CI)) <= p) {
         if (_fz_nval(_z(Z_CI)) >= 0) { n = _fz_nval(_z(Z_CI)) & 4095; }
         store64(_fzs + Z_CI, _z(Z_CI) + 1);
     }
-    if (n < 0) { return _fz_bail(35); }
+    return n;
+}
+# How many arguments the call at p has, before its node is made. Its note says so, and every call has one.
+fn _fz_nargs(p): i64 {
+    var n = _fz_note(p);
+    if (n < 0 || n >= 2048) { return _fz_bail(35); }
     if (n > 2 && n < 7) { _sk(2); }      # a remainder in rdx is made now, not behind the call
     return n;
 }
@@ -322,14 +327,22 @@ fn _fz_spent(t): i64 {
     store64(_fzs + Z_FK, 0);
     return 0;
 }
-# A system call: rax, and as many of the others as were set for it.
-fn _fz_sysc(): i64 {
-    if ((_z(Z_RSET) & 4) != 0) { _sk(2); }
+# The system call at p: rax and as many of the others as its note says. Its length with what its target puts behind
+# it: macOS says an error with the carry flag, and the emitter turns that into Linux's negative number (`jnc +3; neg
+# rax`). (agnos reads r10 in every call, and the emitter clears it where the call has no argument for it. That makes no
+# node here; the writer does it again.)
+fn _fz_sysc(p): i64 {
+    var len = 2;
+    if (_TARGET_MACHO == 1) {
+        if ((load64(_codebuf_base + p + 2) & 0xFFFFFFFFFF) != 0xD8F7480373) { return 0; }
+        len = 7;
+    }
+    var n = _fz_note(p) - 2048;
+    if (n < 1) { return _fz_bail(35); }
+    if (n > 3) { _sk(2); }
     var t = _fz_tmp();
     var nd = _fz_nd(FZ_SYSC, t, 0, 0, 0, 0);
     var q = _zn(nd);
-    var n = 1;
-    while (n < 7 && (_z(Z_RSET) & (1 << _fz_argr(q, n))) != 0) { n = n + 1; }
     store64(q + N_Y, _z(Z_NP));
     store64(q + N_X, n);
     if (_z(Z_NP) >= 16300) { return _fz_bail(18); }
@@ -342,7 +355,8 @@ fn _fz_sysc(): i64 {
         i = i + 1;
     }
     store64(_fzs + Z_NP, _z(Z_NP) + 2);
-    return _fz_spent(t);
+    _fz_spent(t);
+    return len;
 }
 # A call: tk 3 with the fixup tv, 6 to the code position tv, 1 through the vreg tv. What the registers held is spent.
 fn _fz_call(p, tk, tv): i64 {
@@ -857,7 +871,7 @@ fn _fz_onem(p, o, e, rex, W): i64 {
 fn _fz_one0f(p, q, rex, W, pre): i64 {
     var c = load8(_codebuf_base + q);
     if (pre != 0) { return _fz_blobrun(p); }
-    if (c == 0x05) { _fz_sysc(); return 2; }
+    if (c == 0x05) { return _fz_sysc(p); }
     if (c == 0x1F) { return DECODE_LEN(_codebuf_base, p); }          # a long nop
     var n = 0;
     if (c == 0xBA && load32(_codebuf_base + p) == 0xF1BA0F48) {      # a callee's tag bit, or `btr rcx, 63` alone
@@ -934,6 +948,7 @@ fn _fz_onereg(p, o, q, rex, W, pre): i64 {
     }
     if (pre == 0) {
         if (o == 0xE8) {                                             # call
+            if (_fz_i32(q) == 0 - 5) { return _fz_bail(85); }        # `call .` until its stub is there (_msx_stub_site)
             r = _fz_fxat(q);
             if (r >= 0) { _fz_call(p, 3, r); } else { _fz_call(p, 6, q + 4 + _fz_i32(q)); }
             return 5;
