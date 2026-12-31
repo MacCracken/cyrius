@@ -92,6 +92,11 @@
 # mutant: sign_ignored_for_any_constant src/backend/common/operand_words.cyr _ow_modz "_kfold_v != 0 || " => "" -> "R aarch64 DCE=0"
 # mutant: sign_ignored_for_any_operator src/backend/aarch64/emit.cyr ESETCC "if (op == 17 || op == 18) { _ow_modz(S); }" => "_ow_modz(S);" -> "R aarch64 DCE=0"
 # mutant: flags_of_another_word src/backend/aarch64/emit.cyr ETESTAZ "c >= 4 && c != _fx_lbl" => "c >= 4" -> "R aarch64 DCE=0"
+# mutant: rv_le_is_lt src/backend/riscv64/jump.cyr _rv_setk "    if (op == 21) { i = k + 1; }\n" => "" -> "R riscv64 DCE=0"
+# mutant: rv_past_the_field src/backend/riscv64/jump.cyr _rv_setk "_rv_imm12(k) == 0 || _rv_imm12(i) == 0" => "_rv_imm12(k) == 0" -> "R riscv64 DCE=0"
+# mutant: rv_not_turned_round src/backend/riscv64/jump.cyr _rv_setk "    if (_rv_setk_two(op) == 1) { EW(S, _rv_set2(op)); }\n" => "" -> "R riscv64 DCE=0"
+# mutant: rv_constant_forgotten src/backend/riscv64/jump.cyr ESETCC_FUSE "        _rv_addi(S, 11, 0, _rv_sk);                        # li a1, K\n" => "" -> "R riscv64 DCE=0"
+# mutant: rv_comparison_loads src/backend/riscv64/jump.cyr ESETCC "    if (_rv_setk(S, op) == 0) {\n" => "    if (S != 0) {\n" -> "W riscv64 a <= 100"
 # mutant: pad_left src/backend/aarch64/fixup.cyr FIXUP "    if ((cp & 7) != 0) { EW(S, 0xD503201F); }\n" => "" -> "P aarch64"
 # mutant: rv_pad_left src/backend/riscv64/fixup.cyr FIXUP "    if ((GCP(S) & 7) != 0) { EW(S, 0x00000013); }   # nop\n" => "" -> "P riscv64"
 # mutant: second_register_kept src/backend/common/operand_words.cyr _ow_pop "    if (_ow_clear(p, c - 4, k, _BOW_R1) == 0) { return 0; }\n" => "" -> "R aarch64 DCE=0"
@@ -147,7 +152,7 @@ return a - (b - i);|5|5
 return a - (b - (i - (v - (a - (b - i)))));|13|13
 return (a + b) * (i - v);|7|7
 return a - i % 7;|6|5
-return (a < b) + (i == 7);|8|8
+return (a < b) + (i == 7);|8|7
 return a - (b * 8 + 1);|5|5
 return a < b;|4|3
 return q[i];|3|5
@@ -178,6 +183,14 @@ q[i] = b * 3 + v;|9|10
 q[i] += v;|7|8
 q[i + 1] = q[i] - v;|10|13
 s.y += b - v;|8|8
+return a < 100;|3|2
+return a <= 100;|3|2
+return a >= 100;|3|3
+return a > 100;|3|3
+return a == 100;|3|3
+return a != 100;|3|3
+return a == 0;|3|2
+return a > 0;|3|2
 if (a == b) { return 1; }|6|7
 if (a < 100) { return 1; }|5|7
 if (a == 0) { return 1; }|5|6
@@ -211,7 +224,7 @@ EOT
     echo 'syscall(60, end(0));'
 } > "$T/shapes.cyr"
 NSHAPE=$(grep -c . "$T/table")
-[ "$NSHAPE" -ge 60 ] || bad "W: the table has lost rows ($NSHAPE)"
+[ "$NSHAPE" -ge 68 ] || bad "W: the table has lost rows ($NSHAPE)"
 
 # sizes <driver>: "<fn> <instructions>" for each fn of the program, from the addresses CYRIUS_SYMS writes, in address order
 sizes() {

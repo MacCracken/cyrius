@@ -26,6 +26,8 @@
 #      bytes stored in two pieces), a remainder, a comparison, a float in it
 #   L  a call's arguments, each made in its own register (6.8.8): none writes the register of an earlier one, though an
 #      inlined fn of three results writes the third and the fourth, a remainder the third, and each has several steps
+#   M  a comparison with a constant, as a value, as a condition and as an operand (6.8.8, riscv64: `slti` and `addi`): each
+#      operator at the ends of 12 bits and one past them, a on either side of the constant and at the ends of 64 bits
 #   G  a constant right operand is the instruction's own where a field holds it: each operator at the ends of the fields
 #      (12 bits signed and unsigned, a run of ones, a count of 0 to 63) and one past them
 # Every operator here gives another number when its sides are swapped. The expected values are literals.
@@ -354,6 +356,35 @@ fn m_flt(x: f64, n): i64 { return m_4(n - 1, f64_to(x * 2.0), n - f64_to(x), f64
 fn m_two(v: f64v2, a, b): i64 { return f64_to(f64v2_lo(v)) * 100 + f64_to(f64v2_hi(v)) * 10 + a - b; }
 fn m_vec(a, b): i64 { var v = f64v2_make(3.0, 4.0); return m_two(v, a - (b - 1), b - (a - 2)); }
 fn m_ptr(f, a, b): i64 { return callptr(f, a - 1, b - (a - 1), a * b, b % a) + fncall4(f, a, a - b, b, b - (a - 2)); }
+
+# --- M
+#define V(K) h = h * 3 + (a < K) + (a <= K) * 2 + (a > K) * 4 + (a >= K) * 8 + (a == K) * 16 + (a != K) * 32;
+#define B(K) if (a < K) { h += 1; } if (a <= K) { h += 2; } if (a > K) { h += 4; } if (a >= K) { h += 8; }
+#define E(K) if (a == K) { h += 16; } if (a != K) { h += 32; } h = h * 3 + (if (!(a < K)) { 1 } else { 0 });
+#define W(K) x = a < K; if (x) { h += 64; } h -= a >= K; if ((a == K) == (a <= K)) { h += 128; }
+var v_mid: i64[4] = { 0, 2047, -2048, 0x7FFFFFFFFFFFFFFF };
+fn v_of(a, k): i64 {
+    var h = (a < k) + (a <= k) * 2 + (a > k) * 4 + (a >= k) * 8;
+    return h + (a == k) * 16 + (a != k) * 32;
+}
+fn v_want(h, a, k): i64 {
+    var v = v_of(a, k);
+    h = (h * 3 + v + v) * 3 + ((v >> 3) & 1);
+    return h + (v & 1) * 64 - ((v >> 3) & 1) + (((v >> 4) & 1) == ((v >> 1) & 1)) * 128;
+}
+fn v_all(a): i64 {
+    var h = 0;
+    var x = 0;
+    V(0) B(0) E(0) W(0) V(1) B(1) E(1) W(1) V(-1) B(-1) E(-1) W(-1) V(100) B(100) E(100) W(100)
+    V(2046) B(2046) E(2046) W(2046) V(2047) B(2047) E(2047) W(2047) V(2048) B(2048) E(2048) W(2048)
+    V(2049) B(2049) E(2049) W(2049) V(-2047) B(-2047) E(-2047) W(-2047) V(-2048) B(-2048) E(-2048) W(-2048)
+    V(-2049) B(-2049) E(-2049) W(-2049) V(70000) B(70000) E(70000) W(70000)
+    var w = 0;
+    w = v_want(v_want(v_want(v_want(w, a, 0), a, 1), a, 0 - 1), a, 100);
+    w = v_want(v_want(v_want(v_want(w, a, 2046), a, 2047), a, 2048), a, 2049);
+    w = v_want(v_want(v_want(v_want(w, a, 0 - 2047), a, 0 - 2048), a, 0 - 2049), a, 70000);
+    return h == w;
+}
 
 # --- I
 fn i_rem(x): i64 {
@@ -1392,6 +1423,15 @@ fn main(): i64 {
     assert_eq(m_flt(6.25, 40), 418, "f64 operations in the arguments");
     assert_eq(m_vec(9, 4), 349, "integers beside a vector");
     assert_eq(m_ptr(&m_4, 9, 4), 207, "through a pointer");
+
+    test_group("M: a comparison with a constant");
+    var mi = 0;
+    var md = 0;
+    while (mi < 4) {
+        md = 0 - 3;
+        while (md < 4) { assert_eq(v_all(v_mid[mi] + md), 1, "twelve constants, six operators, four places"); md = md + 1; }
+        mi = mi + 1;
+    }
     return assert_summary();
 }
 var r = main();
