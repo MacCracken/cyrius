@@ -17,21 +17,21 @@
 #   (1) the crossos row (const_rhs_fold, every operator against 0 / 1 / 127 / 128 / 255 / 2^31 - 1 and the shapes
 #       round it) and the compiler's own build hold no `push; mov eax, K | xor eax, eax; mov rcx, rax; pop rax`
 #       and no `mov ecx, K | xor ecx, ecx` followed by `add / sub / and / or / xor / cmp rax, rcx`, `shl / shr /
-#       sar rax, cl` or `imul rcx`; the row holds at least 200 `OP rax, imm` / `test rax, rax` (the fold ran).
+#       sar rax, cl` or `imul rcx` (`imul rax, rcx` since 6.8.8); the row holds at least 200 `OP rax, imm` / `test rax, rax` (the fold ran).
 #   (2) the crossos row, default, CYRIUS_DCE=1 and CYRIUS_IR=3: every assertion passes.
 #   (3) CYRIUS_IR=1 is analysis only: its build of src/ is the default build's bytes (the four IR nodes become one
 #       IR_LOAD_IMM_X1 with the bytes).
-#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shape (`mov eax, a; OP rax,
-#       b`): `70000 * 3` (`imul rax, rax, 3`) and `70000 & 3`, neither of them the parser's, fold and compute
-#       (`0 - 1`, `xor eax, eax; sub rax, 1`, is shorter than its movabs and stays; it computes). And it never
+#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shape (`movabs rax, a; OP rax,
+#       b`): `0x123456789 * 3` (`imul rax, rax, 3`) and `0x123456789 & 3`, neither of them the parser's nor (6.8.8) the
+#       emitters', whose constants have 32 bits, fold and compute. And it never
 #       folds an op whose flags a jcc reads (`if (70000 - 69992)`: the condition skips its `test rax, rax` after
 #       an add / sub / and / or / xor, and a folded `mov eax, imm` writes no flags): the immediate form (sub /
 #       and), the shuttle forms (constants past imm32: `push; movabs; mov rcx, rax; pop rax` and the commutative
 #       `push; movabs; pop rcx`), an `&&` link, an `||` alternative and a `while` condition all branch right;
 #       `70000 * 3` (imul writes no ZF the condition trusts: it tests) still folds.
-#   (5) a field or slot offset (EADDIMM_X1) is `add rcx, imm8` up to 127 and `imm32` from 128: the row holds no
-#       `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at byte 128 as `48 81 c1 80 00 00 00`
-#       (an imm8 0x80 would be -128).
+#   (5) a field or slot offset is one byte up to 127 and four from 128, in `add rcx, imm` (EADDIMM_X1) and, since 6.8.8, in
+#       the store's own address: the row holds no `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at
+#       byte 128 is stored through `[rcx + 0x80]` with four bytes (`48 89 81 80 00 00 00`; a byte 0x80 would be -128).
 #   (6) a struct literal's slots are zeroed from one base stepped 8 a word (`mov [rcx], rax; add rcx, 8; mov
 #       [rcx], rax`), not a `lea` and an offset per word: the row holds that chain.
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
@@ -77,7 +77,7 @@ shapes() {
         for (i = 0; i < n; i++) {
             if (i + 3 < n && ins[i] == "50" && (ins[i+1] ~ /^b8 / || ins[i+1] == "31 c0") && ins[i+2] == "48 89 c1" && ins[i+3] == "58") sh++;
             if (i + 1 < n && (ins[i] ~ /^b9 / || ins[i] == "31 c9") && (ins[i+1] ~ /^48 (01|29|21|09|31|39) c8$/ \
-                || ins[i+1] ~ /^48 d3 (e0|e8|f8)$/ || ins[i+1] == "48 f7 e9")) mo++;
+                || ins[i+1] ~ /^48 d3 (e0|e8|f8)$/ || ins[i+1] == "48 f7 e9" || ins[i+1] == "48 0f af c1")) mo++;
             if (ins[i] ~ /^48 83 (c0|c8|e0|e8|f0|f8) / || ins[i] ~ /^48 (05|0d|25|2d|35|3d) / || ins[i] == "48 85 c0") oi++;
         }
         print sh, mo, oi
@@ -120,8 +120,8 @@ fi
 # ── row 4: CYRIUS_IR=3's constant fold over the new shapes ─────────────────────────────────────
 cat > "$T/fold.cyr" <<'PROBE'
 fn neg1(): i64 { return 0 - 1; }
-fn mul3(): i64 { return 70000 * 3; }
-fn and3(): i64 { return 70000 & 3; }
+fn mul3(): i64 { return 0x123456789 * 3; }
+fn and3(): i64 { return 0x123456789 & 3; }
 fn g1(x): i64 { var z = x - x; if (70000 - 69992) { return 1 + z; } return 0; }
 fn g2(x): i64 { var z = x - x; if (70000 & 24) { return 1 + z; } return 0; }
 fn g3(x): i64 { var z = x - x; if (70000 * 3) { return 1 + z; } return 0; }
@@ -132,8 +132,8 @@ fn g7(x): i64 { var z = x - x; if (70000 - 69992 || x == 9) { return 1 + z; } re
 fn g8(x): i64 { var z = x - x; var n = 0; while (70000 - 69992) { n = n + 1; if (n == 3) { return 1 + z; } } return 0; }
 var ok = 0;
 if (neg1() == 0 - 1) { ok = ok + 1; }
-if (mul3() == 210000) { ok = ok + 2; }
-if (and3() == 0) { ok = ok + 4; }
+if (mul3() == 0x369D0369B) { ok = ok + 2; }
+if (and3() == 1) { ok = ok + 4; }
 var br = g1(5) + g2(5) * 2 + g3(5) * 4 + g4(5) * 8 + g5(5) * 16 + g6(5) * 32 + g7(5) * 64 + g8(5) * 128;
 if (ok != 7) { syscall(60, 248 + ok); }
 syscall(60, 255 - br);
@@ -153,11 +153,12 @@ if [ -s "$T/$row" ]; then
             for (j = 1; j <= k; j++) { if (t[j] ~ /^[0-9a-f][0-9a-f]$/) { s = s (s == "" ? "" : " ") t[j] } else { break } }
             if (s ~ /^48 81 c1 [0-7][0-9a-f] 00 00 00$/) small++;
             if (s ~ /^48 83 c1 /) short++;
-            if (s == "48 81 c1 80 00 00 00") at128++;
+            if (s ~ /^48 (81 c1|89 8[0-7]|c7 8[0-7]) 80 00 00 00/) at128++;
+            if (s ~ /^48 (89 4[0-7]|c7 4[0-7]) 80/) small++;
         }
         END { print small + 0, short + 0, at128 + 0 }')
-    if [ "$1" = 0 ] && [ "$2" -ge 1 ] && [ "$3" -ge 1 ]; then ok "(5) $row: no add rcx, imm32 under 128, $2 add rcx, imm8, the byte-128 field an imm32"
-    else bad "(5) $row: $1 add rcx, imm32 under 128 (want 0), $2 add rcx, imm8 (want >= 1), $3 add rcx, 0x80 as imm32 (want >= 1)"; fi
+    if [ "$1" = 0 ] && [ "$2" -ge 1 ] && [ "$3" -ge 1 ]; then ok "(5) $row: no add rcx, imm32 under 128, $2 add rcx, imm8, the byte-128 field at four bytes"
+    else bad "(5) $row: $1 add rcx, imm32 under 128 or offsets 0x80 in a byte (want 0), $2 add rcx, imm8 (want >= 1), $3 offsets 0x80 in four bytes (want >= 1)"; fi
     set -- $("$OD" -d "$T/$row" 2> /dev/null | awk '
         /^ *[0-9a-f]+:/ {
             sub(/^ *[0-9a-f]+:[ \t]*/, ""); k = split($0, t, /[ \t]+/); s = "";

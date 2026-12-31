@@ -121,6 +121,7 @@ fn E8(S, v): i64 {
 fn EMOVI(S, v): i64 {
     var _ire = _ir_enabled;
     if (_ire >= 1) { ir_emit(S, IR_LOAD_IMM, 0, 0, v); if (_ire == 2) { return 0; } }
+    _ll_st = GCP(S);
     if (v == 0) {
         # xor eax, eax (2 bytes, clears rax — faster and smaller than movabs)
         _kmv_st = GCP(S); _kmv_v = 0;   # 6.7.20: `_kfold_pop` may fold it with a push round it
@@ -184,7 +185,7 @@ fn EPOPC(S): i64 {
 fn EPOPR(S): i64 {
     _xdepth = _xdepth - 1;
     var pp = _rx_take(S);
-    if (_kfold_pop(S) == 1) { return 0; }   # 6.7.20: `push; mov eax, K; mov rcx, rax; pop rax` -> `mov ecx, K`
+    if (_kfold_pop(S) == 1) { _ll_st = load64(_ps_r + 8); return 0; }   # 6.7.20: `push; mov eax, K; mov rcx, rax; pop rax` -> `mov ecx, K`
     if (_rx_pop(S, pp) == 1) { return 0; }  # 6.8.7: the same for any right side made in rax alone (x86/opnd.cyr)
     if (_IR_REC0(S, IR_POP_RAX) == 1) { return 0; }
     if (GCP(S) == _last_push_cp) {
@@ -199,6 +200,7 @@ fn EPOPR(S): i64 {
     if (GCP(S) == _last_emovca_cp) { after_movca = 1; }
     EB(S, 0x58);
     if (after_movca == 1) { _last_movca_popr_cp = GCP(S); }
+    if (pp >= 0) { _po_end = GCP(S); _po_p = pp; }   # 6.8.8: a store may take the push and it back (x86/opnd.cyr)
     _flags_reflect_rax = 0;
     return 0;
 }
@@ -298,7 +300,15 @@ fn _kfold_sh(S, op, r): i64 {
 }
 # `shl rax, n` was just written: an index scaled by 2, 4 or 8, maybe (6.8.7, x86/opnd.cyr `_ea_reg`).
 fn _sh_note(S, n): i64 {
-    if (n > 0 && n < 4) { _sh_end = GCP(S); _sh_n = n; }
+    if (n < 1 || n > 3) { return 0; }
+    _sh_end = GCP(S);
+    _sh_n = n;
+    _sh_mk = 0 - 1;
+    if (_ea_end == _sh_end - 4) { if (_ea_ix == 0 && _ea_d != 0) {     # 6.8.8: `a[i + 1]`: the 1 is 8 in the address
+            _sh_mk = _ea_ks;
+            _sh_me = _ea_end;
+            _sh_md = _ea_d << n;
+        } }
     return 0;
 }
 # A multiply by K: `imul rax, rax, imm8 / imm32` (48 6B C0 ib / 48 69 C0 id), rax's low 64 bits as
@@ -400,7 +410,7 @@ fn EADDR(S): i64 {
     var how = _alu_rr(S, IR_ADD, 0);
     if (how == 1) { return _ea_imm(S, st, _kfold_v); }
     if (how == 0) { return _ea_reg(S, GCP(S) - 3); }
-    return 0;
+    return _ea_mem(S);
 }
 # rax = rax OP rcx for row `d` of the ALU opcodes (add 0, or 1, and 4, sub 5, xor 6). Returns how: 1 OP rax, K when rcx is the
 # constant just folded; 2 OP rax, [m] when it is a load just written (6.8.7, x86/opnd.cyr); 0 the registers.
@@ -684,7 +694,11 @@ fn _x86_efi_main_call(S): i64 {
     EADD_RSP_IMM8(S, 0x20);
     return 0;
 }
-fn ESUBR(S): i64 { _alu_rr(S, IR_SUB, 5); return 0; }
+fn ESUBR(S): i64 {
+    var st = _kfold_st;
+    if (_alu_rr(S, IR_SUB, 5) == 1) { return _ea_imm(S, st, 0 - _kfold_v); }   # 6.8.8: `p - 8` is an address too
+    return 0;
+}
 fn EIMUL(S): i64 {
     if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; }
     if (_rx_kmul(S) == 1) { return 0; }
@@ -692,7 +706,7 @@ fn EIMUL(S): i64 {
     if (_rx_op(S, 0xAF) == 1) { return 0; }
     if (_IR_REC0(S, IR_MUL) == 1) { return 0; }
     _TRY_COMBINE_SHUTTLE(S);
-    E3(S, 0xE9F748);
+    EB(S, 0x48); E3(S, 0xC1AF0F);        # imul rax, rcx: 6.8.8, not `imul rcx`, which writes rdx too
     _flags_reflect_rax = 0;
     return 0;
 }
@@ -1073,6 +1087,7 @@ fn EVSTORE(S, idx): i64 {
 # emit var_load: mov rax, [g] + record fixup (a kernel: rcx = &var first)
 fn EVLOAD(S, idx): i64 {
     if (_IR_REC1(S, IR_LOAD_GLOBAL, idx) == 1) { return 0; }
+    _ll_st = GCP(S);
     if (_ev_rip(S) == 1) { return _ev_rip_ld(S, idx, 8); }
     _EVRCX(S, idx);
     ELODC(S);
@@ -1098,6 +1113,7 @@ fn _EMIT_NLOAD_RCX(S, width): i64 {
 # Width-aware var load: rcx = &var; load_width [rcx] → rax
 fn EVLOAD_W(S, idx, width): i64 {
     if (_IR_REC(S, IR_LOAD_GLOBAL, width, idx, 0) == 1) { return 0; }
+    _ll_st = GCP(S);
     if (_ev_rip(S) == 1) { return _ev_rip_ld(S, idx, width); }   # 6.8.7: the global is the operand
     _EVRCX(S, idx);   # global address → RCX
     # v6.3.35: RCX-based narrow loads (ModRM rm=001) — the old ELOAD8/16/32 read
@@ -1151,6 +1167,7 @@ fn EFLLOAD_W(S, idx, width): i64 {
     _prov_read(idx);
     if (_IR_REC(S, IR_LOAD_LOCAL, width, idx, 0) == 1) { return 0; }
     if (_ECORO_LOAD_W(S, idx, width) == 1) { return 0; }   # 6.7.17 (D27): a coroutine-frame slot
+    _ll_st = GCP(S);
     var disp = 0 - ((idx + 1) * 8);
     # v4.8.4-alpha6: #regalloc fns reserve [rbp-8] for the saved rbx,
     # so every user-visible local sits 8 bytes deeper in the frame.
@@ -1301,6 +1318,7 @@ fn ERETPTR(S, stash_disp): i64 {
 # emit var addr: rax = &var (object mode: LEA rax,[rip+disp32], else: MOV rax,imm64)
 fn EVADDR(S, idx): i64 {
     if (_IR_REC1(S, IR_LOAD_ADDR_G, idx) == 1) { return 0; }
+    _ll_st = GCP(S);
     if (_IS_OBJ(S) == 1) {
         # LEA rax, [rip+disp32]: 48 8D 05 <rel32>
         EB(S, 0x48); EB(S, 0x8D); EB(S, 0x05);
@@ -6768,6 +6786,7 @@ fn EFLLOAD(S, idx): i64 {
         _flags_reflect_rax = 0;
         return 0;
     }
+    _ll_st = GCP(S);
     E3(S, 0x858B48);
     var addr = _codebuf_base + GCP(S);
     S64(addr, (L64(addr) >> 32 << 32) | (disp & 0xFFFFFFFF));
@@ -6786,6 +6805,7 @@ fn EFLLOAD(S, idx): i64 {
 # Load variable address into rcx (x86: mov rcx, <addr>)
 fn EVADDR_X1(S, idx): i64 {
     var _ire = _ir_enabled; if (_ire >= 1) { ir_emit1(S, IR_LOAD_ADDR_G_X1, idx); }
+    _lx_st = GCP(S);
     # v6.1.6: PIC-gate the byte-array-literal address load. This was the one
     # &global address-emit site _IS_OBJ did NOT gate — an unconditional
     # absolute `mov rcx, imm64` that broke shared/object/PIE builds using a
@@ -6838,6 +6858,7 @@ fn EFLADDR_X1(S, lli): i64 {
     # v6.5.66 — a direct read of a param slot keeps its inline copy alive.
     _prov_read(lli);
     if (_ECORO_LEA(S, lli, 1) == 1) { return 0; }
+    _lx_st = GCP(S);
     var disp = 0 - ((lli + 1) * 8);
     if (_cur_fn_regalloc > 0) { disp = disp - _cur_fn_regalloc * 8; }
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
@@ -6861,6 +6882,7 @@ fn EFLADDR(S, lli): i64 {
     # v6.5.66 — a direct read of a param slot keeps its inline copy alive.
     _prov_read(lli);
     if (_ECORO_LEA(S, lli, 0) == 1) { return 0; }
+    _ll_st = GCP(S);
     var disp = 0 - ((lli + 1) * 8);
     if (_cur_fn_regalloc > 0) { disp = disp - _cur_fn_regalloc * 8; }
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }

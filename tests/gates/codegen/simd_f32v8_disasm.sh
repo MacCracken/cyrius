@@ -106,7 +106,11 @@ syscall(60, ec);
 EOF
 "$CC" < "$T" > "$B" 2>/dev/null || { echo "FAIL: f32v8 run-time-count probe did not compile"; exit 1; }
 elf_or_fail "$B"
-objdump -d "$B" 2>/dev/null > "$D" || { echo "SKIP: objdump could not disassemble"; exit 77; }
+# `main` alone: a sum of the library's own may be made in rcx as well (6.8.8), and `x + 7` is `add rcx,7` there
+CYRIUS_SYMS="$T.s" "$CC" < "$T" > "$B" 2>/dev/null
+set -- $(awk 'on { print a, $1; exit } $2 == "main" { a = $1; on = 1 } END { if (on) { print a, "ffffffffffffffff" } }' "$T.s"); rm -f "$T.s"
+[ $# -ge 2 ] || { echo "FAIL: f32v8 run-time-count probe: main is not in the symbol list"; exit 1; }
+objdump -d --start-address="0x$1" --stop-address="0x$2" "$B" 2>/dev/null > "$D" || { echo "SKIP: objdump could not disassemble"; exit 77; }
 check 3 "48 83 e9 07 *[[:space:]]+sub.*0x7.*rcx"        "sub rcx,7 (the ymm loop stops while 8 lanes remain)"
 check 3 "48 83 c1 07 *[[:space:]]+add.*0x7.*rcx"        "add rcx,7 (n restored for the scalar tail)"
 check 3 "48 83 c6 01 *[[:space:]]+add.*0x1.*rsi"        "add rsi,1 (the scalar tail's step)"

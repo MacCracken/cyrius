@@ -1,6 +1,6 @@
 #!/bin/sh
 # operands_without_the_stack.sh — 6.8.7, x86_64: an operator's operands do not go round the stack, nor a call's last
-# arguments, nor a load's address through a sum of its own.
+# arguments, nor a load's or (6.8.8) a store's address through a sum of its own.
 #
 # WHY. The parser gives every operator one shape: the left side, a push, the right side, a pop. On x86_64 that was 121,616
 # pushes in the compiler itself, 10,829 of them round a single load. The emitters read back what was just written
@@ -10,11 +10,16 @@
 # ROWS. Built by $CYCC, read by objdump (GNU or LLVM; named and red without one). What is held is what is gone, not which
 # instruction stands in its place.
 #   P <fn>       a fn of one expression has no push and no pop: each operator with a slot on its right; a right side that is
-#                a sum, a product, a global, a constant past 32 bits, an address, a load of each kind; a store; a subscript.
+#                a sum, a product, a global, a constant past 32 bits, an address, a load of each kind; a store; a subscript; a right
+#                side with an operator whose own right side is a register's (6.8.8).
 #   M <fn>       an operator whose right side is a slot reads it itself: no `mov` of that slot.
 #   A <fn>       a load through a sum does not make the sum: `p + 16`, `p + i * 8`, both, an element of an array of each
 #                size, a constant element, a field through a pointer, a field of a global, a field of that field. And
-#                `p + i` by a struct of 24 bytes is one multiply on the right of a sum.
+#                `p + i` by a struct of 24 bytes is one multiply on the right of a sum. 6.8.8: nor does one with a constant in its
+#                middle, `p + 16 + i * 8`, `a[i + 1]`, `p + (i - 3) * 8`, or one whose base is a pointer in a slot, `a[i]`.
+#   W <fn>       (6.8.8) a store makes no sum either, and copies no address: a field through a pointer, of a global and of the
+#                frame; an element, its index a sum; `store64` through a sum of three. A constant is the store's own operand.
+#                `p.f += v` and `p.d = x * x` add no offset to the pointer.
 #   G <fn>       a global read or written, of each size, is one instruction: no address of it in a register. In a `kernel;` image
 #                it is one (platform/kernel_upper_half_boots.sh runs what is copied elsewhere there): it is seen.
 #   F            a global further than 2 GiB from the code that reads it is refused, by a compiler built here without the cap on
@@ -36,7 +41,7 @@
 #   B <fn>       `for i in 0..50`: 50 is the compare's own operand on each pass, and is stored nowhere; an end that is a slot is
 #                kept (it is read once): it is seen.
 #   C            the compiler's own code: no push round one load, and at most 1 push in 40 instructions.
-#   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr, argument_shapes.tcyr and memory_operand_shapes.tcyr: default,
+#   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr, argument_shapes.tcyr, memory_operand_shapes.tcyr and store_shapes.tcyr: default,
 #                CYRIUS_DCE=1, CYRIUS_IR=3, both.
 #   E            CYRIUS_IR=3 keeps the landing in front of code that is taken back: a program that reads `a[3]` right behind
 #                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
@@ -46,6 +51,17 @@
 #   I            CYRIUS_IR=1 records and changes nothing: the default build's bytes, for the shapes test and the compiler.
 #
 # Mutants: tests/data/mutants/operands.txt and here:
+# mutant: second_register_unknown src/backend/x86/opnd.cyr _rx_chain "if ((live & 1) == 1) { t = 2; }" => "if ((live & 1) == 1) { return 0; }" -> "P nested"
+# mutant: element_shifted_first src/backend/x86/opnd.cyr _ea_mem "if (_rx_sh == 0 && _rx_mk < 0) { return 0; }" => "return 0;" -> "A elem_p"
+# mutant: middle_constant_added src/backend/x86/opnd.cyr _rx_from "    if (k == 1 && load64(r + 40) != 0) {" => "    if (k == 9) {" -> "A at_mid"
+# mutant: index_constant_added src/backend/x86/emit.cyr _sh_note "if (_ea_end == _sh_end - 4) {" => "if (_ea_end == 0) {" -> "A elem_i"
+# mutant: inner_constant_added src/backend/x86/opnd.cyr _rx_tail "    if (n == 4) { return 4; }\n" => "" -> "A at_in"
+# mutant: address_copied_first src/backend/x86/opnd.cyr _rx_store "if (c == _rb_end) {" => "if (c == 0) {" -> "W elem"
+# mutant: field_address_last src/backend/x86/opnd.cyr _rx_store "elif (c == _po_end) {" => "elif (c == 0) {" -> "W field"
+# mutant: field_at_zero_added src/backend/x86/opnd.cyr _rx_store "elif (c == _rx_end) {" => "elif (c == 0) {" -> "W const0"
+# mutant: constant_through_rax src/backend/x86/opnd.cyr _sa_const "    var b = _codebuf_base + p;\n" => "    var b = _codebuf_base + p;\n    if (n > 0) { return 0; }\n" -> "W const"
+# mutant: offset_waits_with_the_address src/backend/x86/opnd.cyr _rx_park "if (load64(_ps_r + 16) == 1 && load64(_ps_r + 40) != 0) {" => "if (load64(_ps_r + 16) == 9) {" -> "W fadd1"
+# mutant: chain_start_forgotten src/backend/x86/opnd.cyr _rx_void "    if (ll < lo) { _ll_st = ll; }" => "" -> "W elem1"
 # mutant: right_side_on_the_stack src/backend/x86/opnd.cyr _rx_pop "if (p < 0 || cp != _last_emovca_cp) { return 0; }" => "return 0;" -> "P sub"
 # mutant: left_side_on_the_stack src/backend/x86/opnd.cyr _rx_popc "if (p < 0) { return 0; }" => "return 0;" -> "A elem8"
 # mutant: operand_loaded_first src/backend/x86/opnd.cyr _rx_op "if (hi != _rx_end) { return 0; }" => "return 0;" -> "M sub"
@@ -66,8 +82,8 @@
 # mutant: element_through_rax src/backend/x86/float.cyr _fm_at "    if (c != _ml_end) { return 0 - 1; }" => "    return 0 - 1;" -> "L fmul"
 # mutant: result_through_rax src/backend/x86/opnd.cyr _rx_store "if (e == _fx_cp) {" => "if (e == 0 - 1) {" -> "L fset"
 # mutant: left_element_through_rax src/backend/x86/float.cyr _fx_left_m "if (_rx_fresh(S, p) == 0) { return 0; }" => "return 0;" -> "L fmul"
-# mutant: result_forgotten_when_parked src/backend/x86/opnd.cyr _rx_park "    if (x == c) { _fx_cp = c + 2; }\n" => "" -> "L fadd"
-# mutant: local_stored_through_rax src/backend/x86/float.cyr _fr_rw_load "if (sl > 0) {" => "if (sl > 9) {" -> "L floop"
+# mutant: result_forgotten_when_parked src/backend/x86/opnd.cyr _rx_park "    if (x == c) { x = GCP(S); }" => "    if (x < 0) { x = GCP(S); }" -> "L fadd"
+# mutant: local_stored_through_rax src/backend/x86/float.cyr _fr_rw_load "    if (load8(b + o) == 0x89) {" => "    if (load8(b + o) == 0x189) {" -> "L floop"
 # mutant: local_loaded_through_rax src/backend/x86/float.cyr _fr_s2 "    if (load8(b) == 0x48) { o = 1; }\n" => "    return 0;\n" -> "L floop"
 # mutant: constant_end_in_a_slot src/backend/x86/opnd.cyr EKONST_BACK "    if (_kmv_st != st || _kmv_at(GCP(S)) == 0) { return 0 - 1; }" => "    return 0 - 1;" -> "B range"
 # mutant: global_address_first src/backend/x86/emit.cyr _ev_rip "    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }\n" => "" -> "G gread"
@@ -121,6 +137,8 @@ fn not_(a, b): i64 { return a - ~b; }
 fn store(a, b): i64 { store64(a, b + 1); return 0; }
 fn index(a, b): i64 { arr[a] = b; return 0; }
 fn two(a, b): i64 { return (a ^ b) - (a & 255); }
+fn nested(a, b): i64 { return a - (b - (a ^ g)); }
+fn nested2(a: *i64, b): i64 { return b - a[b] * (b + 3); }
 fn at16(a, b): i64 { return load64(a + 16); }
 fn at_i(a, b): i64 { return load64(a + b * 8); }
 fn at_i4(a, b): i64 { return load32(a + b * 4 + 200); }
@@ -129,6 +147,25 @@ fn elem2(a, b): i64 { return brr[b]; }
 fn elem1(a, b): i64 { return crr[b]; }
 fn elem_k(a: *i64, b): i64 { return a[3]; }
 fn elem_0(a: *i64, b): i64 { return a[0]; }
+fn elem_p(a: *i64, b): i64 { return a[b]; }
+fn elem_i(a: *i64, b): i64 { return a[b + 1] ^ a[b - 1]; }
+fn at_mid(a, b): i64 { return load64(a + 16 + b * 8); }
+fn at_in(a, b): i64 { return load64(a + (b - 3) * 8); }
+fn at_mid1(a, b): i64 { return load8(a + 400 + b); }
+fn w_field(p: *S, v): i64 { p.b = v; return 0; }
+fn w_field0(p: *S, v): i64 { p.a = v - g; return 0; }
+fn w_gfield(a, v): i64 { gs.b = v; return 0; }
+fn w_const(p: *S, v): i64 { p.n = 0; p.b = 7; return 0; }
+fn w_const0(p: *S, v): i64 { p.a = 0; return 0; }
+fn w_elem(a: *i64, i, v): i64 { a[i] = v; return 0; }
+fn w_elem1(a: *i32, i, v): i64 { a[i + 1] = v; return 0; }
+fn w_gelem(i, v): i64 { arr[i - 1] = v; return 0; }
+fn w_elem2(a: *u8, i, v): i64 { a[i] = v; return 0; }
+fn w_st(p, i, v): i64 { store64(p + 16 + i * 8, v); return 1; }
+fn w_st3(p, i, v): i64 { store32(p + (i + 3) * 4 + 8, v - i); return 1; }
+struct F { a: i64; d: f64; e: f32; }
+fn w_float(p: *F, x: f64): i64 { p.d = x * x; return 0; }
+fn w_fadd1(p: *F, v): i64 { p.a += v; p.d += 1.5; return 0; }
 fn field(p: *S, b): i64 { return p.b; }
 fn field0(p: *S, b): i64 { return p.a; }
 fn gfield(a, b): i64 { return gs.b; }
@@ -181,6 +218,7 @@ fn id3(a, b, c): i64 { return a ^ b ^ c; }
 fn id6(a, b, c, d, e, f): i64 { return a ^ b ^ c ^ d ^ e ^ f; }
 fn slots(a, b): i64 { return id2(b, a) + 1; }
 fn sums(a, b): i64 { return id3(a + 1, load64(b + 8), a - b + 70000) + 1; }
+fn pairs(a: *i64, b): i64 { return id3(b, a[b], b - (b ^ g)) + 1; }
 fn six(a, b): i64 { return id6(a, b, a - b, g, b * 5, &g) + 1; }
 fn first(a, b): i64 { return id3(id1(a), b, 7) + 1; }
 fn tail(a, b): i64 { return id3(b, 9, a + 1); }
@@ -205,7 +243,7 @@ body() {
     awk -v lo="$1" -v hi="$2" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
         { a = $1; sub(/:$/, "", a); a = pad(a) } a >= pad(lo) && a < pad(hi) { sub(/^ *[0-9a-f]+:[ \t]*/, ""); print }' "$T/dis"
 }
-FNS="add sub mul and_ or_ xor_ less shl_ div rem sum product global far address func load1 load4 load8_ not_ store index two"
+FNS="add sub mul and_ or_ xor_ less shl_ div rem sum product global far address func load1 load4 load8_ not_ store index two nested nested2"
 for f in $FNS; do
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :); t=$(grep -cE '^55 ' "$T/b" || :)
@@ -220,13 +258,29 @@ for f in add sub mul and_ or_ xor_ less; do
     if [ "$n" = 1 ]; then ok "M $f"; else bad "M $f: $n loads of a slot (want 1, the left side's)"; fi
 done
 # A: no add to rax or rcx and no shift of either, no copy of the address, and one load of memory more than its operands need
-for f in at16:1 at_i:2 at_i4:2 elem8:1 elem2:1 elem1:1 elem_k:1 elem_0:1 field:1 field0:1 gfield:0 field2:2; do
+for f in at16:1 at_i:2 at_i4:2 elem8:1 elem2:1 elem1:1 elem_k:1 elem_0:1 elem_p:2 elem_i:3 at_mid:2 at_in:2 field:1 field0:1 gfield:0 field2:2; do
     w=${f#*:}; f=${f%:*}
     body "$f" > "$T/b"
-    n=$(grep -cE '^48 (01 c8|05 |0[13] |83 c[01] |81 c[01] |c1 e[01] |89 c1)' "$T/b" || :)
+    n=$(grep -cE '^48 (01 c8|05 |0[13] |2d |83 [ce][01] |83 e[89] |81 [ce][01] |81 e[89] |c1 e[01] |89 c1)' "$T/b" || :)
     m=$(grep -cE '^48 8b (85|8d|40|49|00|09) ' "$T/b" || :)
     if [ "$n" = 0 ] && [ "$m" -ge "$w" ]; then ok "A $f"; else bad "A $f: $n sums, shifts and copies of the address (want 0), $m loads"; fi
 done
+body at_mid1 > "$T/b"; n=$(grep -cE ' 90 01 00' "$T/b" || :); s=$(grep -cE '^48 0f b6 80 90 01 00' "$T/b" || :)
+if [ "$n" = 1 ] && [ "$s" = 1 ]; then ok "A at_mid1"; else bad "A at_mid1: 400 stands in $n instructions, $s of them the load (want 1 1)"; fi
+# W: what the values themselves need (`w`): v - i, v - g
+for f in field:0:1 field0:1:1 gfield:0:1 const:0:2 const0:0:1 elem:0:1 elem1:0:1 gelem:0:1 st:0:1 st3:1:1 float:0:1 fadd1:1:2; do
+    c=${f##*:}; f=${f%:*}; w=${f#*:}; f=${f%:*}
+    body "w_$f" > "$T/b"
+    n=$(grep -cE '^48 (01 |05 |0[13] |2[9bd] |83 [ce][012] |83 e[89a] |81 [ce][012] |81 e[89a] |c1 e[012] |89 c[1-7] )' "$T/b" || :)
+    s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :)
+    m=$(grep -cE '^((66 )?(4[89] )?(88|89|c6|c7) ([04][0-7]|8[012346])|f2 (41 )?0f 11 ([04]|8[012346]))' "$T/b" || :)
+    k=$(grep -cE '^(b8 07|48 89 [04][0-7])' "$T/b" || :); case $f in const*) ;; *) k=0 ;; esac
+    if [ "$s" = 0 ] && [ "$n" = "$w" ] && [ "$m" = "$c" ] && [ "$k" = 0 ]; then ok "W $f"
+    else bad "W $f: $s pushes and pops (want 0), $n sums, shifts, copies and zeroes (want $w), $m stores (want $c), $k constants through rax"; fi
+done
+# two bytes an element: the index and the base are one sum
+body w_elem2 > "$T/b"; n=$(grep -cE '^48 89 c' "$T/b" || :)
+if [ "$n" = 0 ]; then ok "W elem2"; else bad "W elem2: the address is copied $n times"; fi
 body step24 > "$T/b"; n=$(grep -cE '^48 (6b|69) c[09] ' "$T/b" || :); s=$(grep -cE '^(48 (89 c1|f7 e9)|50|b8) ?' "$T/b" || :)
 if [ "$n" = 1 ] && [ "$s" = 0 ]; then ok "A step24"; else bad "A step24: $n multiplies by a constant (want 1), $s copies, loads of it and pushes (want 0)"; fi
 for f in gread gread4 gwrite; do
@@ -251,7 +305,7 @@ for f in is0 isnt0 both0; do
     n=$(grep -cE '^(a8|a9|48 85) ' "$T/b" || :); s=$(grep -cE '^48 (99|01|29|c1|83|89 c2)' "$T/b" || :)
     if [ "$n" -ge 1 ] && [ "$s" = 0 ]; then ok "T $f"; else bad "T $f: $s instructions that work the remainder out (want 0), $n tests"; fi
 done
-for f in slots:0:0 sums:0:0 six:0:2 first:0:1 tail:0:0 second:4:1; do
+for f in slots:0:0 sums:0:0 pairs:0:0 six:0:2 first:0:1 tail:0:0 second:4:1; do
     w=${f#*:}; f=${f%%:*}; c=${w#*:}; w=${w%:*}
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :); m=$(grep -cE '^4[89] 89 c[0-9a-f] ' "$T/b" || :)
@@ -304,7 +358,7 @@ else bad "C the compiler: $2 pushes in $1 instructions (want under a fortieth of
 
 run() {   # <row> [VAR=value]...
     row=$1; shift
-    for p in operand argument memory_operand; do
+    for p in operand argument memory_operand store; do
         rc=0; env "$@" "$CC" < tests/tcyr/crossos/${p}_shapes.tcyr > "$T/p" 2> "$T/p.err" || rc=$?
         if [ $rc -ne 0 ] || [ ! -s "$T/p" ]; then bad "V $row: ${p}_shapes does not compile"; continue; fi
         chmod +x "$T/p"; "$T/p" > "$T/p.out" 2>&1 || rc=$?

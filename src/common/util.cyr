@@ -710,6 +710,9 @@ var _rb_end = 0 - 1;
 # load may take for its address.
 var _sh_end = 0 - 1;
 var _sh_n = 0;
+var _sh_mk = 0 - 1;   # 6.8.8: `[_sh_mk, _sh_me)` is the constant added right before that shift, `_sh_md` that shifted; -1: none
+var _sh_me = 0;
+var _sh_md = 0;
 var _x1_end = 0 - 1;
 var _x1_st = 0;
 var _x1_k = 0;
@@ -719,7 +722,15 @@ var _ea_end = 0 - 1;
 var _ml_end = 0 - 1;
 var _ml_st = 0;
 var _pk_end = 0 - 1;
+var _pk_st = 0;
 var _pp_end = 0 - 1;
+# 6.8.8 ... where the last code begins that wrote rax from nothing it held (`_ll_st`), and rcx (`_lx_st`): what stands from
+# there on may be a chain, x86/opnd.cyr `_rx_chain` reads it. Just past the last `pop rax` that was written as one, and the
+# position after its push.
+var _ll_st = 0 - 1;
+var _lx_st = 0 - 1;
+var _po_end = 0 - 1;
+var _po_p = 0;
 var _fx_box = 0 - 1;   # 6.8.0, x86 only: the CP of a `: f64` box left out after `movq rax, xmm0` (x86/float.cyr EMOVQ_X0_A)
 # 6.8.2 the vector-result tracker (shared home for the same reason), aarch64 only: just past a store of v0 (v0:v1 where
 # `_vr_n` is 2) into the vector local `_vr_li`, `_vr_cp` is the CP. While nothing follows it but the copies of an
@@ -737,7 +748,7 @@ fn _kfold_reset(): i64 {
 # 6.8.7: x86's operand records alone (x86/opnd.cyr), and the remainder's: where code moves and `_fx_cp` still counts.
 fn _opnd_reset(): i64 {
     _rx_end = 0 - 1; _rb_end = 0 - 1; _sh_end = 0 - 1; _x1_end = 0 - 1; _ea_end = 0 - 1; _dm_end = 0 - 1;
-    _ml_end = 0 - 1; _pk_end = 0 - 1; _pp_end = 0 - 1;
+    _ml_end = 0 - 1; _pk_end = 0 - 1; _pp_end = 0 - 1; _ll_st = 0 - 1; _lx_st = 0 - 1; _po_end = 0 - 1;
     return 0;
 }
 # Copy an 8 B/slot table's live oc entries into a fresh nc-slot buffer. The tail

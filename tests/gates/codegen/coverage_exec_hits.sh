@@ -470,9 +470,10 @@ else bad "H6 the large-static figure: '$w0' plain, '$w1' under the mode (want wi
 # H7 — the hit is emitted under the mode only (an absolute anchor S10's three mode-off spellings
 # cannot give): x86's `mov rax, [rax]; add rax, 1`, the 1 in four bytes as no other `+ 1` is written,
 # appears once per counted body (a, b, never, main) under the mode and never with it off. Where the
-# count's address waits meanwhile is not asked (the stack through 6.8.6, r11 since).
-HIT=' 48 8b 00 48 05 01 00 00 00'
-hits() { od -An -v -tx1 "$1" | tr -d '\n' | tr -s ' ' | grep -o "$HIT" | wc -l | tr -d ' '; }
+# count's address waits meanwhile is not asked (the stack through 6.8.6, r11 since), nor whether the fn's
+# number is the load's own displacement (`[rax + 8 * fi]`, since 6.8.8).
+HIT=' 48 8b (00|40 ..|80 .. .. .. ..) 48 05 01 00 00 00'
+hits() { od -An -v -tx1 "$1" | tr -d '\n' | tr -s ' ' | grep -oE "$HIT" | wc -l | tr -d ' '; }
 rc=0; (cd "$T" && env CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$D" "$CC" < h1.cyr > h7.on 2> /dev/null) || rc=$?
 rc0=0; (cd "$T" && env -u CYRIUS_COVERAGE "$CC" < h1.cyr > h7.off 2> /dev/null) || rc0=$?
 if [ "$rc" = 0 ] && [ "$rc0" = 0 ] && [ "$(hits "$T/h7.on")" = 4 ] && [ "$(hits "$T/h7.off")" = 0 ]; then
