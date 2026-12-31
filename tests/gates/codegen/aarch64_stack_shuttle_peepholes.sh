@@ -337,7 +337,7 @@ NA5=0; NA5W=0
 while read -r s; do
     [ "$s" = _coro_entry_cp ] && continue
     NA5W=$((NA5W + 1))
-    if grep -q "_cg_in($s, lo, hi)" "$SV"; then NA5=$((NA5 + 1)); else bad "A5: frontend stamp $s is not voided by _cg_stamps_void"; fi
+    if grep -q "if ($s >= lo) { if ($s <= hi) {" "$SV"; then NA5=$((NA5 + 1)); else bad "A5: frontend stamp $s is not voided by _cg_stamps_void"; fi
 done < "$T/stamps"
 
 echo "  A1: $NA1 of $((NK + 2)) derived word sequences (one-word literals, a local, a two-word literal)"
