@@ -169,6 +169,7 @@ fn _pf_ident(S): i64 {
                         return 0;
                     }
                     _cl_cap_load(S, cl_esl);                         # rax = captured value (6.7.3: + a bool's mark)
+                    _cwp_strh(S, cl_esl);                            # 6.8.8: an address behind an integer operator
                     return 0;
                 }
             }

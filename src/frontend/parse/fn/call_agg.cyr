@@ -951,6 +951,7 @@ fn _op_rhs(S, fi): i64 {
         }
     }
     if (str == 1) {
+        if (_cwp_is(S, rb) == 1) { _cwp_n = _cwp_n - 1; }   # 6.8.8: a captured `Str` handle, wanted (`_cwp_strh`)
         if (_dro_take(S, rb) == 1) {   # 6.8.8: `*u` of a `Str`, its header
             _dro_check(S, fi, 1);
             _HTLOAD(S, _dlo_h);

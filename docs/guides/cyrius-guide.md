@@ -6890,6 +6890,10 @@ name where a word is wanted is its first word. In a closure it would be the addr
 the address of the closure's copy here - write `&s` for the address, or a field: `s.x`*. `&s` and `s.x` mean the same in
 both.
 
+A `Str` that a call made, `var s = str_from("ab");`, is an address in the fn too, so its name stays its word: `s == 0`, `s + 8`, an
+argument. Behind `- * / % << >> >>>` and a unary `-` or `~` a closure refuses it (6.8.8), as `x - s` computes with an address there:
+*'s' is the address of its Str's header here - write a field: `s.data`*. The distance of two addresses, `t - s`, is read.
+
 ```
 struct K3 { x; y; z; }
 fn second(p): i64 { return load64(p + 8); }

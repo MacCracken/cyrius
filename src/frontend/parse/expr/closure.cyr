@@ -301,7 +301,8 @@ fn _cl_snap_slw(esl): i64 {
 # statement ends is refused (`_cwp_end`). The other readers of the struct never read the name for its value: an argument of
 # its type, `&s`, `s.x`, a method, a copy, `match`. A struct of 8 bytes or less, an array and a u128 are their word.
 # CHANGELOG [6.8.5]
-# The notes, four words each: the name's token, `_err_n` after the read, the name of the first field (-1: a slice's), and in a
+# The notes, four words each: the name's token, `_err_n` after the read, the name of the first field (-1: a slice's; -2: a
+# `Str` handle, `_cwp_strh`), and in a
 # generic's base the generic whose type parameters the name's tokens know (`_gtw_tf`): `rd(s)` in `idv(rd(s))` is read inside
 # the body that is written in place of the call, and that body's statement ends first.
 var _cwp_v = 0;
@@ -327,6 +328,41 @@ fn _cwp_note(S, esl): i64 {
     S64(e + 8, _err_n);
     S64(e + 16, f);
     S64(e + 24, _gtw_tf(_gtw_base(S)));
+    _cwp_n = _cwp_n + 1;
+    return 0;
+}
+# 6.8.8 (agent default b51) — A CAPTURED `Str` HANDLE BEHIND AN INTEGER OPERATOR IS REFUSED TOO: `x - s` with `var s = str_from("ab");`
+# is x minus the address of s's header, with no message, where an inline `Str` is refused (above). A handle's name is its word
+# (the guide: a `Str` variable holds an address), so a comparison, an argument, `s + 8` and a store read it as they did. No
+# address is meant behind `- * / % << >> >>>`, nor behind a unary `-` or `~`. The distance of two addresses is: `t - s` with t
+# typed as one. An operator fn that takes the `Str` takes the note back (`_op_rhs`). CHANGELOG [6.8.8]
+fn _cwp_strh(S, esl): i64 {
+    if (_panic + _syntax_only != 0) { return 0; }
+    if (_cl_snap_type(esl) >= 0) { return 0; }
+    if (_cl_snap_type(esl) != 0 - _STR_SID(S)) { return 0; }
+    if (_cl_snap_ptrp(esl) == 1) { return 0; }
+    var a = GTI(S) - 1;
+    var e = a + 1;
+    while (TOKTYP(S, a - 1) == 10 && TOKTYP(S, e) == 11) { a = a - 1; e = e + 1; }
+    e = _gz_bin(TOKTYP(S, e));
+    if (e >= 2) { return 0; }   # `x - s * 2`: s is the other operator's left operand
+    var t = TOKTYP(S, a - 1);
+    if (t == 4) { a = a - 1; t = TOKTYP(S, a - 1); }   # `r -= s`
+    if (t != 37) {
+        if (t != 7) { if (t < 116 || t > 118) { if (_gz_bin(t) != 2) { return 0; } } }   # 116 .. 118: `-% -| -?`
+        e = TOKTYP(S, a - 2);
+        if (e == 2) {
+            if (_hl_name_ty(S, TOKVAL(S, a - 2)) != 0) { return 0; }
+            if (_hl_name_pw(S, TOKVAL(S, a - 2)) != 0) { return 0; }
+            if (TOKTYP(S, a - 3) == 27) { return 0; }
+        } elif (t == 8) { if (e != 1) { if (e != 11) { if (e != 29) { return 0; } } } }   # `*s`: what s points at
+    }
+    if (_cwp_n >= _cwp_cap) { if (_cwp_grow() == 0) { return 0; } }
+    a = _cwp_e(_cwp_n);
+    S64(a, GTI(S) - 1);
+    S64(a + 8, _err_n);
+    S64(a + 16, 0 - 2);
+    S64(a + 24, 0 - 1);
     _cwp_n = _cwp_n + 1;
     return 0;
 }
@@ -505,9 +541,12 @@ fn _cwp_err(S, t, f): i64 {
     _err_head_at(S, t);
     PRSTR(": '");
     PRSTR(nm);
-    PRSTR("' is the address of the closure's copy here - write `&");
-    PRSTR(nm);
-    PRSTR("` for the address, or a field: `");
+    if (f == 0 - 2) { PRSTR("' is the address of its Str's header here - write a field: `"); f = GETFNAME(S, _STR_SID(S) - 1, 0); }
+    else {
+        PRSTR("' is the address of the closure's copy here - write `&");
+        PRSTR(nm);
+        PRSTR("` for the address, or a field: `");
+    }
     PRSTR(nm);
     PRSTR(".");
     if (f < 0) { PRSTR("ptr"); } else { PRSTR(S + 0xEC00000 + f); }

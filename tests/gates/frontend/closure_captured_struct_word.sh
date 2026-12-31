@@ -8,6 +8,8 @@
 # THE DEFECT (6.8.4 and before, every target). `100 - s` with `var s = K3 { 5, 6, 7 };` was 95 in the fn and, in a closure
 # that captured s, 100 minus the address of the closure's copy, with no message. Now: "'s' is the address of the closure's
 # copy here - write `&s` for the address, or a field: `s.x`".
+# 6.8.8 (agent default b51): a `Str` HANDLE (`var s = str_from("ab");`) behind `- * / % << >>` or a unary `-` / `~` was the address of
+# its header with no message; it is refused too, in words that are true of it (K10). Elsewhere a handle is its word (K7, K11).
 #
 # THE FIX. The read notes the name (`_cwp_note`, src/frontend/parse/expr/closure.cyr), what reads it as the struct takes the
 # note back (`_cwp_take`), and what is left at the end of the statement is refused (`_cwp_end`).
@@ -54,6 +56,9 @@
 # mutant: said_by_syntax_only src/frontend/parse/expr/closure.cyr _cwp_note "_panic + _syntax_only" => "_panic" -> "N2 "
 # mutant: notes_not_moved src/frontend/parse/expr/closure.cyr _cwp_grow "i < _cwp_n * 4" => "i < _cwp_n" -> "N3 "
 # mutant: operand_takes_inner_note src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (bare == 0) { ev = 0 - 1; }\n" => "" -> "P50 "
+# mutant: handle_not_noted src/frontend/parse/expr/closure.cyr _cwp_strh "    if (_cl_snap_type(esl) >= 0) { return 0; }" => "    if (_cl_snap_type(esl) >= 0 - 99999) { return 0; }" -> "K10 "
+# mutant: handle_operand_not_taken src/frontend/parse/fn/call_agg.cyr _op_rhs "        if (_cwp_is(S, rb) == 1) { _cwp_n = _cwp_n - 1; }" => "" -> "K11 "
+# mutant: distance_refused src/frontend/parse/expr/closure.cyr _cwp_strh "            if (_hl_name_ty(S, TOKVAL(S, a - 2)) != 0) { return 0; }\n" => "" -> "K11 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -269,6 +274,33 @@ one K4 "a struct of two f64" "$(c1 'var p = Far { 1.5, 2.5 };' 'return 1 + p;')"
 one K5 "a by-value parameter" 'fn g(k: K3): i64 { var f = |x| 100 - k; return fncall1(f, 0); } fn go(): i64 { var s = K3 { 5, 6, 7 }; return g(s); }' "$(ref k x)"
 one K6 "a struct of 9 bytes" "$(c1 'var b: Bx<i8> = Bx<i8> { 5, 6 };' 'return 1 + b;')" "$(ref b v)"
 one K7 "a struct of 8 bytes, a handle and a Str handle are their word" "$(c1 'var a = K1 { 5 }; var h: K3 = alloc(24); var t: Str = str_from("ab");' 'return rd(a) + (rd(h) == 0) + (rd(t) == 0) - 5;')" ""
+# 6.8.8 (agent default b51): behind an operator that gives no address from one, a `Str` handle is refused as the inline `Str` is.
+# Each statement alone: refused with one line; the same on `s.len` builds.
+hs="' is the address of its Str's header here - write a field: \`s.data\`"
+red=""
+while IFS= read -r st; do
+    for want_ in refused builds; do
+        nm=s; [ "$want_" = refused ] || nm=s.len
+        { echo "$HD"; c1 'var s = str_from("abcd");' "var r = 5; $(echo "$st" | sed "s/@/$nm/") return r;"; echo 'alloc_init(); var e = go(); sys_exit(e);'; } > "$T/o.cyr"
+        comp "$CC" "$T/o.cyr" "$T/o"
+        if [ "$want_" = refused ]; then [ "$rc" != 0 ] && [ "$N" = 1 ] && [ "$(said)" = "'s$hs" ] || red="$red [$st: rc $rc, $(head -1 "$T/got")]"
+        else [ "$rc" = 0 ] && [ "$N" = 0 ] || red="$red [$st on s.len: rc $rc, $(head -1 "$T/got")]"; fi
+    done
+done <<'X'
+r = x - @;
+r = 100 - (@);
+r = (x + 1) * @;
+r = 100 / @;
+r = 100 % @;
+r = x << @;
+r = x -% @;
+r = -@;
+r = ~@;
+r -= @;
+return x - @;
+X
+if [ -z "$red" ]; then ok "K10 a Str handle behind an integer operator (11 statements)"; else bad "K10 a Str handle behind an integer operator:$red"; fi
+one K11 "a Str handle that is an operator fn's Str, its word or a distance is read" 'fn K3_mul(a: K3, b: Str): i64 { return b.len; } fn mk3(): K3 { var k = K3 { 1, 2, 3 }; return k; } '"$(c1 'var s = str_from("abcd"); var k = K3 { 1, 2, 3 };' 'var t: Str = s; if (s == 0) { return 1; } return k * s + mk3() * s - 4 + (t - s) + (s - s) + load64(s + 8) + load64(8 + s) - rd(s) + rd(s) - 12;')" ""
 one K8 "two in one expression: each has its line" "fn go(): i64 { $SETK var f = |x| x + s + o; return fncall1(f, 0); }" "$(ref s x)
 $(ref o x)"
 # 6.8.7 (the user's D3): the first operand of an expression body is judged as behind a `return` (O3), so `s == o` has O3's one line
