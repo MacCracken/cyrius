@@ -87,7 +87,8 @@ enum FzState {
     Z_N = 0x0A0; Z_NV = 0x0A8; Z_NB = 0x0B0; Z_NP = 0x0B8; Z_NN = 0x0C0; Z_NI = 0x0C8; Z_NJ = 0x0D0; Z_NCL = 0x0D8;
     Z_NCA = 0x0E0; Z_NCC = 0x0E8; Z_NCD = 0x0F0;
     # the reader: the code position it is at, the block's first node, how many values are pushed; the flags (0
-    # unknown, 1 `cmp a, b`, 2 what a result says, 3 only whether it is 0), a, b (a kind and a value each)
+    # unknown, 1 `cmp a, b`, 2 what a result says, 3 only whether it is 0, 4 the same of rax where a block starts, 5
+    # `cmp b, a`), a, b (a kind and a value each; with 4 b's value is the block's code position)
     Z_P = 0x0F8; Z_BF = 0x100; Z_SD = 0x108; Z_FK = 0x110; Z_FAK = 0x118; Z_FAV = 0x120; Z_FBK = 0x128;
     Z_FBV = 0x130;
     # ... registers set since the last call (a bit each), 1 = the `add rsp` after a wide call is to come, the next
@@ -133,13 +134,15 @@ enum FzSmall {
 #   Z_LIVE     for each block four sets of Z_W words: the globals it reads before it writes them, those it writes,
 #              those it wants where it starts, those that are wanted where it ends
 #   Z_LANDS    4 bytes for each byte of the old code: 1 a jump lands here, b + 2 block b starts here
-#   Z_DEPTHS   the same: how many values are pushed there, + 1
+#   Z_DEPTHS   the same: how many values are pushed there, + 1; FZ_NOFL when a way comes there with flags that do not
+#              say whether rax is 0, FZ_USEFL when a condition there took them to say it
 #   Z_NOTES    65,536 of a code position and a fact
 #   Z_CLL, Z_CLA, Z_CLC, Z_CLD   65,536 each: the nodes that spend every caller-saved register, rax, rcx, rdx
 #   Z_IVALS    65,536 intervals: from, to, the next one of the same register
 #   Z_JUMPS    131,072 of three words: where in the new code its rel32 is, the block it goes to, or -1 and the
 #              position it goes to
 #   Z_OUT      4 MB, the new code
+enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; }
 enum FzTable {
     Z_NODES = 0x3000; Z_VREGS = 0x603000; Z_BLOCKS = 0xA03000; Z_ARGS = 0xB03000; Z_LIVE = 0xC83000;
     Z_LANDS = 0xF03000; Z_DEPTHS = 0x1003000; Z_NOTES = 0x1103000; Z_CLL = 0x1203000; Z_CLA = 0x1283000;
@@ -629,12 +632,18 @@ fn _fz_close(s0, tcp): i64 {
     store64(b + B_S1, tcp);
     return 0;
 }
-# A jump to code position tcp, with as many values pushed as now.
-fn _fz_to(tcp): i64 {
+# A way to code position tcp, with as many values pushed as now. said: 1 when the flags say whether rax is 0.
+fn _fz_to(tcp, said): i64 {
     if (tcp < _z(Z_LO) || tcp >= _z(Z_HI)) { return _fz_bail(11); }
     var a = _fzs + Z_DEPTHS + (tcp - _z(Z_LO)) * 4;
-    if (load32(a) == 0) { store32(a, _z(Z_SD) + 1); }
-    if (load32(a) != _z(Z_SD) + 1) { _fz_bail(12); }
+    var w = load32(a);
+    if ((w & 0xFFFF) == 0) { w = w | (_z(Z_SD) + 1); }
+    if ((w & 0xFFFF) != _z(Z_SD) + 1) { _fz_bail(12); }
+    if (said == 0) {
+        w = w | FZ_NOFL;
+        if ((w & FZ_USEFL) != 0) { _fz_bail(13); }      # a jump back, to a block that took them to say it
+    }
+    store32(a, w);
     return 0;
 }
 

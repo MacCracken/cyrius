@@ -164,25 +164,59 @@ fn _fz_ccswap(c): i64 {
     if (c == 0x8E) { return 0x8D; }
     return c;
 }
+# The flags of kind 4 are used: they stand as long as every way to this block says the same (`_fz_to`).
+fn _fz_count4(): i64 {
+    var w = _fzs + Z_DEPTHS + (_z(Z_FBV) - _z(Z_LO)) * 4;
+    store32(w, load32(w) | FZ_USEFL);
+    return 0;
+}
+# 1 when ZF is set where rax is 0 and clear where it is not. `(a && b)` as a value leaves it so on both ways, and what
+# tests it is behind the place where they meet: `test rax, rax; setne al; movzx rax, al; jmp L; .. xor eax, eax; L: jne
+# ..`. The value is then what the flags are of, or `a != b` of the comparison that set them. (It is asked before
+# `_fz_bend`, which gives the operands other names.)
+fn _fz_said(): i64 {
+    var fk = _z(Z_FK);
+    var k = _sk(0);
+    var v = _sv(0);
+    if (fk == 0 || k == 0) { return 0; }
+    var bk = 2;
+    var bv = 0;
+    if (fk == 1 || fk == 5) { bk = _z(Z_FBK); bv = _z(Z_FBV); }
+    if (k == _z(Z_FAK) && v == _z(Z_FAV) && bk == 2 && bv == 0) {
+        if (fk == 4) { _fz_count4(); }
+        return 1;
+    }
+    var d = _fz_def(k, v, FZ_SETC);
+    if (d < 0) { return 0; }
+    var p = _zn(d);
+    if (load64(p + N_X) != 0x85 || load64(p + N_AK) != _z(Z_FAK) || load64(p + N_AV) != _z(Z_FAV)) { return 0; }
+    if (load64(p + N_BK) != bk || load64(p + N_BV) != bv) { return 0; }
+    return _fz_same(1, load64(p + N_AV), d) & _fz_same(bk, bv, d);
+}
 # The flags as a comparison: a in Z_FAK, Z_FAV, which is a vreg then, b in Z_FBK, Z_FBV, a vreg or a constant of 32
 # bits. The condition that says the same of them, 0 when the flags are not known.
 fn _fz_cmpops(cc): i64 {
     var fk = _z(Z_FK);
     if (fk == 0) { return _fz_bail(13); }
-    if (fk == 3 && cc != 0x84 && cc != 0x85) { return _fz_bail(77); }
+    if (fk == 3 || fk == 4) {
+        if (cc != 0x84 && cc != 0x85) { return _fz_bail(77); }
+        if (fk == 4) { _fz_count4(); fk = 3; }
+    }
     var ak = _z(Z_FAK);
     var av = _z(Z_FAV);
     var bk = 2;
     var bv = 0;
-    if (fk == 1) { bk = _z(Z_FBK); bv = _z(Z_FBV); }
+    if (fk == 1 || fk == 5) { bk = _z(Z_FBK); bv = _z(Z_FBV); }
     if (ak == 2 && bk == 1) {
         ak = 1;
         bk = av;
         av = bv;
         bv = bk;
         bk = 2;
-        cc = _fz_ccswap(cc);
+        fk = 6 - fk;
     }
+    if (fk == 5) { cc = _fz_ccswap(cc); }
+    store64(_fzs + Z_FK, fk);
     if (ak != 1) { _fz_mat(ak, av); av = _rv(); }
     var mat = 0;
     if (bk > 2) { mat = 1; } elif (bk == 2) { mat = 1 - _fz_s32(bv); }
@@ -195,8 +229,10 @@ fn _fz_cmpops(cc): i64 {
 }
 # A jump to code position tcp on condition cc; `next` is behind it.
 fn _fz_jcc(cc, tcp, next): i64 {
+    var said = _fz_said();
     _fz_bend();
-    _fz_to(tcp);
+    _fz_to(tcp, said);
+    if (load32(_fz_mark(next)) != 0) { _fz_to(next, said); }
     cc = _fz_cmpops(cc);
     if (_z(Z_WHY) != 0) { return 0; }
     var op = FZ_CBR;
@@ -1023,19 +1059,21 @@ fn _fz_ret(): i64 {
 }
 # A jump lands at p. alive: 0 the code before it does not come here, 1 it does, 2 it does and has closed its block.
 fn _fz_land(p, alive): i64 {
-    if (alive == 1) {
-        _fz_bend();
-        _fz_close(_z(Z_NB), 0 - 1);
-    }
     var a = _fzs + Z_DEPTHS + (p - _z(Z_LO)) * 4;
-    var d = load32(a);
+    var d = load32(a) & 0xFFFF;
     if (alive == 0) {
         store64(_fzs + Z_SD, 0);
         if (d != 0) { store64(_fzs + Z_SD, d - 1); }
     } elif (d != 0 && d != _z(Z_SD) + 1) { _fz_bail(33); }
-    store32(a, _z(Z_SD) + 1);
+    if (alive == 1) {
+        _fz_to(p, _fz_said());
+        _fz_bend();
+        _fz_close(_z(Z_NB), 0 - 1);
+    }
+    if (load32(a) == 0) { store32(a, 1 | FZ_NOFL); }      # only a jump back comes here
     _fz_open(p);
     _fz_fresh();
+    if ((load32(a) & FZ_NOFL) == 0) { _rset(1, _z(Z_A)); _fz_fl(4, 0, p); }
     return 0;
 }
 # The next wide call's note from note i on goes to Z_WI, and where its shuffle starts to Z_WP: past every fn when
@@ -1072,8 +1110,8 @@ fn _fz_end(p): i64 {
 # A jump to t. ⚠ In a fn that hands on a second result a jump to its end is the return itself: A has room for one.
 fn _fz_jmp(t): i64 {
     if (_z(Z_TWO) != 0 && _fz_isret(t) == 1) { return _fz_ret(); }
+    _fz_to(t, _fz_said());
     _fz_bend();
-    _fz_to(t);
     _fz_nd(FZ_JMP, 0 - 1, 0, 0, 0, 0);
     return _fz_close(0 - 1, t);
 }
