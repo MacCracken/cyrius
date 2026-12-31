@@ -1,0 +1,221 @@
+# tls_libssl_reasons.tcyr — 6.8.8: why a connection failed, and a second try with TLS 1.2, on the LIBSSL backend: the
+# twin of groups T and W of tests/tcyr/crossos/tls_native_fallback.tcyr.
+#
+# ⛔ THE DEFECT. Each refusal of the server's certificate was TLS_ERR_PROTOCOL (-19), the answer for any broken protocol,
+# so a program could not say whether the certificate was from nobody it trusts or for another name; which alert the peer
+# had sent was not kept at all. tls_get_last_error and tls_get_peer_alert ask for it now, on both backends.
+#
+# ROWS: R the reasons, A the alert after the handshake (with a deadline and without one: two paths), F tls_set_fallback:
+# OpenSSL refuses a marked random itself, but only with SSL_MODE_SEND_FALLBACK_SCSV (measured on 3.5.10), which is why
+# the verb sets the mode and F3 holds it. The server is the native one, forked, over a socketpair.
+# libssl is a Linux x86_64 fdlopen bridge: a named SKIP elsewhere, or without libssl.so.3 / the helper.
+# MUTATIONS measured RED (not in tests/data/mutants: its driver runs a test without the helper): _tls_ssl_cert_err
+# answering TLS_ERR_PROTOCOL (R2, R3, R4), or without its two names (R3, R4); reason 373 left to TLS_ERR_PROTOCOL (F3),
+# reason 258 (R6); _tls_ssl_alert_number 0 (R5, A1, A2, F2), not kept by _tls_libssl_sticky (A1, A2), nor by
+# _tls_libssl_complete_fail (R5, F2); tls_set_fallback without the mode (F2, F3), or without the highest version (R5,
+# F2).
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/tls.cyr"
+
+var _lw_ran = 0;
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+# DER and PEM, self-signed P-256, CN = SAN DNS = localhost, 2026 .. 2036, and its key.
+var _lw_cert = 0;
+var _lw_key = 0;
+fn _lw_creds(): i64 {
+    _lw_cert = hex_decode(
+      "3082019230820139a003020102021437416048df98b49fd5b278db00ebd0e1f87b6d40300a06082a8648ce3d04030230" +
+      "143112301006035504030c096c6f63616c686f7374301e170d3236303130313030303030305a170d3336303130313030" +
+      "303030305a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d03" +
+      "0107034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8b3941fa80176641ad78da12b801a12494d49312b" +
+      "f5b0ac312f3d50bca2282126fddd03652013bf8b49c5a3693067301d0603551d0e041604143bdd6c2d487f854851f408" +
+      "356e66880375bd6743301f0603551d230418301680143bdd6c2d487f854851f408356e66880375bd6743300f0603551d" +
+      "130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce3d040302034700" +
+      "30440220365bd112f9b8faec50c9b4a2cf7ec487cc424901870b8156b349dba15e1cde8102200c1ec7f6eefec5bc9976" +
+      "f55a70608b07d669c78183fa08e9a863370d17e39df3",
+      812);
+    _lw_key = hex_decode(
+      "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420666340f5e33734c31438ae0a" +
+      "bd2370b72da193b44565625051bbc79a344535dda144034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8" +
+      "b3941fa80176641ad78da12b801a12494d49312bf5b0ac312f3d50bca2282126fddd03652013bf8b49c5",
+      276);
+    return 0;
+}
+var _lw_pem = "-----BEGIN CERTIFICATE-----\n" +
+    "MIIBkjCCATmgAwIBAgIUN0FgSN+YtJ/VsnjbAOvQ4fh7bUAwCgYIKoZIzj0EAwIw\n" +
+    "FDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDEwMTAwMDAwMFoXDTM2MDEwMTAw\n" +
+    "MDAwMFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\n" +
+    "AQcDQgAEDXpGvDB1EfJKU9z5c+Df4gWNtI19uLOUH6gBdmQa142hK4AaEklNSTEr\n" +
+    "9bCsMS89ULyiKCEm/d0DZSATv4tJxaNpMGcwHQYDVR0OBBYEFDvdbC1If4VIUfQI\n" +
+    "NW5miAN1vWdDMB8GA1UdIwQYMBaAFDvdbC1If4VIUfQINW5miAN1vWdDMA8GA1Ud\n" +
+    "EwEB/wQFMAMBAf8wFAYDVR0RBA0wC4IJbG9jYWxob3N0MAoGCCqGSM49BAMCA0cA\n" +
+    "MEQCIDZb0RL5uPrsUMm0os9+xIfMQkkBhwuBVrNJ26FeHN6BAiAMHsf27v7FvJl2\n" +
+    "9VpwYIsH1mnHgYP6COmoYzcNF+Od8w==\n" +
+    "-----END CERTIFICATE-----\n";
+var _lw_cafile = 0;
+
+# --- the server ---
+
+var _lw_mark = 0;                # 1: a server that marks its random and does not know the SCSV
+fn _lw_rand(b, n, flags): i64 {
+    var r = sys_getrandom(b, n, 0);
+    if (n == 32 && _lw_mark == 1) { memcpy(b + 24, "DOWNGRD\x01", 8); _lw_mark = 0; }
+    return r;
+}
+# The forked server: `lo` and `hi` are its versions. It reads one byte and answers with a fatal bad_record_mac. Its exit
+# code: the number of the alert it read in the handshake, 0 for a handshake that went well, 200 for another failure.
+fn _lw_serve(fd, lo, hi): i64 {
+    if (hi == TLS_VERSION_1_1) {
+        # a ServerHello of TLS 1.1 for any hello: 32 bytes of random, no session id, suite 0xC00A, no compression
+        var sh[47];
+        memset(&sh, 0x5A, 47);
+        memcpy(&sh, "\x16\x03\x02\x00\x2a\x02\x00\x00\x26\x03\x02", 11);
+        memcpy(&sh + 43, "\x00\xc0\x0a\x00", 4);
+        sys_write(fd, &sh, 47);
+        while (sys_read(fd, &sh, 47) > 0) { }
+        return 0;
+    }
+    tls_native_set_entropy(&_lw_rand);
+    var s = tls_native_new_server(_lw_cert, 406, _lw_key, 138);
+    tls_native_server_load_creds(s);
+    tls_native_set_version_range(s, lo, hi);
+    var r = tls_native_accept(s, fd);
+    if (r == TLS_ERR_ALERT) { return tls_native_get_peer_alert(s); }
+    if (r != TLS_OK) { return 200; }
+    var b[8];
+    if (tls_native_read(s, &b, 1) == 1) { _tn_send_fatal_alert(s, fd, TLS_AD_BAD_RECORD_MAC); }
+    while (sys_read(fd, &b, 8) > 0) { }
+    return 0;
+}
+
+# --- the client ---
+
+var _lw_trust = 0;               # 1: the server's certificate is a root
+var _lw_again = 0;               # 1: a second try
+var _lw_hook_rc = 0;
+fn _lw_hook(hctx, handle): i64 {
+    if (_lw_trust == 1) { if (tls_ctx_load_verify_locations(handle, _lw_cafile, 0) != 1) { return 1; } }
+    if (_lw_again == 1) { _lw_hook_rc = tls_set_fallback(handle); return _lw_hook_rc; }
+    return 0;
+}
+var _lw_ok = 0;                  # tls_connect_complete's answer, and the two reasons after it
+var _lw_err = 0;
+var _lw_alert = 0;
+var _lw_ver = 0;                 # OpenSSL's SSL_version
+var _lw_read = 0;                # with `talk` 1: what a tls_read answers behind one tls_write
+var _lw_srv = 0;                 # the server's exit code
+fn _lw_connect(lo, hi, host, talk, deadline): i64 {
+    var fds[8];
+    _lw_ok = 0 - 99;
+    if (sys_socketpair(1, 1, 0, &fds) != 0) { return 0; }
+    var a = load32(&fds) & 0xFFFFFFFF;
+    var b = load32(&fds + 4) & 0xFFFFFFFF;
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_close(b);
+        sys_exit(_lw_serve(a, lo, hi));
+    }
+    sys_close(a);
+    sock_set_recv_timeout(b, 10, 0);
+    var c = tls_connect_alloc(b, host, &_lw_hook, 0);
+    if (c != 0) {
+        if (deadline == 1) { tls_set_deadline(c, clock_now_ns() + 10000000000); }
+        _lw_ok = tls_connect_complete(c);
+        if (_lw_ok == 1) { _lw_ver = fncall1(tls_dlsym("SSL_version"), load64(c + 8)) & 0xFFFF; }
+        if (_lw_ok == 1 && talk == 1) {
+            var g[8];
+            tls_write(c, "g", 1);
+            _lw_read = tls_read(c, &g, 8);
+        }
+        _lw_err = tls_get_last_error(c);
+        _lw_alert = tls_get_peer_alert(c);
+        tls_close(c);
+    }
+    sys_close(b);
+    _lw_srv = 0 - 1;
+    var st[8];
+    store64(&st, 0);
+    if (pid > 1) { sys_waitpid(pid, &st, 0); _lw_srv = (load64(&st) >> 8) & 0xFF; }
+    _lw_mark = 0;
+    return 0;
+}
+# One row: `ok`, the last error and the peer's alert.
+fn _lw_row(ok, err, alert, name): i64 {
+    assert_eq(_lw_ok, ok, name);
+    assert_eq(_lw_err, err, "  tls_get_last_error");
+    return assert_eq(_lw_alert, alert, "  tls_get_peer_alert");
+}
+
+fn _lw_rows(): i64 {
+    _lw_ran = 1;
+    _lw_creds();
+    _lw_cafile = test_scratch("lw_ca.pem");
+    assert_eq(file_write_all(_lw_cafile, _lw_pem, strlen(_lw_pem)), strlen(_lw_pem), "the root's file");
+    var v2 = TLS_VERSION_1_2;
+    var v3 = TLS_VERSION_1_3;
+    test_group("R: why a handshake failed");
+    _lw_trust = 1;
+    _lw_again = 0;
+    _lw_connect(v2, v2, "localhost", 0, 0);
+    _lw_row(1, 0, 0, "R1 a server with TLS 1.2 alone: OpenSSL offers both versions, and connects");
+    _lw_trust = 0;
+    _lw_connect(v2, v3, "localhost", 0, 0);
+    _lw_row(0, TLS_ERR_CERT_INVALID, 0, "R2 a certificate that nobody trusts");
+    _lw_connect(v2, v3, "localhost", 0, 1);
+    _lw_row(0, TLS_ERR_CERT_INVALID, 0, "R2 the same with a deadline");
+    _lw_trust = 1;
+    _lw_connect(v2, v3, "example.com", 0, 0);
+    _lw_row(0, TLS_ERR_CERT_HOSTNAME_MISMATCH, 0, "R3 a trusted one, for another name");
+    _lw_connect(v2, v3, "127.0.0.1", 0, 0);
+    _lw_row(0, TLS_ERR_CERT_HOSTNAME_MISMATCH, 0, "R4 and for an address that is not in it");
+    _lw_again = 1;
+    _lw_connect(v3, v3, "localhost", 0, 0);
+    _lw_row(0, TLS_ERR_ALERT, TLS_AD_PROTOCOL_VERSION, "R5 TLS 1.2 at a server with TLS 1.3 alone: its alert");
+    _lw_again = 0;
+    _lw_connect(TLS_VERSION_1_1, TLS_VERSION_1_1, "localhost", 0, 0);
+    _lw_row(0, TLS_ERR_VERSION, 0, "R6 a server that answers with TLS 1.1");
+
+    test_group("A: the peer's alert behind the handshake");
+    _lw_again = 0;
+    _lw_connect(v2, v3, "localhost", 1, 0);
+    assert_eq(_lw_read, TLS_ERR_ALERT, "A1 tls_read");
+    _lw_row(1, TLS_ERR_ALERT, TLS_AD_BAD_RECORD_MAC, "A1 bad_record_mac");
+    _lw_connect(v2, v3, "localhost", 1, 1);
+    assert_eq(_lw_read, TLS_ERR_ALERT, "A2 tls_read with a deadline");
+    _lw_row(1, TLS_ERR_ALERT, TLS_AD_BAD_RECORD_MAC, "A2 bad_record_mac");
+
+    test_group("F: an announced second try with TLS 1.2");
+    _lw_again = 1;
+    _lw_connect(v2, v2, "localhost", 0, 0);
+    assert_eq(_lw_hook_rc, 0, "F1 tls_set_fallback answers 0");
+    _lw_row(1, 0, 0, "F1 a server with TLS 1.2 alone: connected");
+    assert_eq(_lw_ver, v2, "F1 with TLS 1.2");
+    _lw_connect(v2, v3, "localhost", 0, 0);
+    _lw_row(0, TLS_ERR_ALERT, TLS_AD_INAPPROPRIATE_FALLBACK, "F2 one that has TLS 1.3: inappropriate_fallback");
+    _lw_mark = 1;
+    _lw_connect(v2, v2, "localhost", 0, 0);
+    _lw_row(0, TLS_ERR_VERSION, 0, "F3 one that does not know the SCSV and marks its random: refused");
+    assert_eq(_lw_srv, TLS_AD_ILLEGAL_PARAMETER, "F3 with illegal_parameter");
+    assert_eq(tls_set_fallback(0), 0 - 1, "F4 without a handle");
+    return 0;
+}
+#endif
+#endif
+
+alloc_init();
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+tls_set_backend(TLS_BACKEND_LIBSSL);
+if (tls_available() == 1) { _lw_rows(); }
+#endif
+#endif
+if (_lw_ran == 0) {
+    assert_skip("libssl.so.3 or the fdlopen helper is not available (libssl runs on Linux x86_64 only)");
+}
+var r = assert_summary();

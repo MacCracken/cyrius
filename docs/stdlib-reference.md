@@ -2049,8 +2049,11 @@ TLS for a client and a server, over one of two backends: cyrius's own stack in `
 | `tls_close` | `tls_close(ctx) → 0` | End the connection. It does not close the socket. The native backend frees nothing: the memory goes back with the allocator it came from |
 | `tls_set_alpn` | `tls_set_alpn(handle, protos, protos_len) → 0/non-0` | The ALPN list to offer, each name with its length in front (`\x02h2`); call it in the hook. ⚠ 0 is success |
 | `tls_set_verify` | `tls_set_verify(handle, mode, callback) → 0/-1` | Change how the peer is verified; call it in the hook |
+| `tls_set_fallback` | `tls_set_fallback(handle) → 0/other` | Make this connection a second try with TLS 1.2, for a server that refused TLS 1.3 on the first one; call it in the hook, and return its answer from there. It offers TLS 1.2 alone and says that it is a second try, so a server that has TLS 1.3 refuses it, and nobody can force the older version by breaking the first one (6.8.8). [How to use it](development/lib-tls-contract.md#a-server-with-tls-12-only) |
 | `tls_get_alpn_selected` | `tls_get_alpn_selected(ctx, buf, bufmax) → len` | Negotiated ALPN protocol |
 | `tls_get_peer_spki_der` | `tls_get_peer_spki_der(ctx, buf, bufmax) → len/err` | Peer SubjectPublicKeyInfo DER (what a pin hashes) |
+| `tls_get_last_error` | `tls_get_last_error(ctx) → TLS_ERR_*/0` | Why a connection failed, asked before `tls_close`: the certificate's chain (`TLS_ERR_CERT_INVALID`), its name (`TLS_ERR_CERT_HOSTNAME_MISMATCH`), the peer's alert (`TLS_ERR_ALERT`), the clock, the socket and so on; 0 for one that has not failed (6.8.8) |
+| `tls_get_peer_alert` | `tls_get_peer_alert(ctx) → number/0` | Which alert it was: 70 the version is refused, 40 nothing in common, 48 the certificate's CA is not known, and so on; 0 for none (6.8.8) |
 
 The contract has the rest: the first and second half of a connect and of an accept (`tls_connect_alloc` / `tls_connect_complete`, `tls_accept_alloc(_in)` / `tls_accept_complete`, `tls_accept`), the trust store and client certificates (`tls_ctx_load_verify_locations`, `tls_ctx_set_verify_paths`, `tls_ctx_use_certificate_file`, `tls_ctx_use_private_key_file`), and, on libssl only, session resumption (`tls_get_session`, …) and TLS 1.3 early data (`tls_write_early_data`, …).
 

@@ -14,6 +14,9 @@
 #       version: a client with TLS 1.3 alone read handshake_failure (40), one with TLS 1.1 got a TLS 1.2 ServerHello
 #   C   the client: whom the call is for, the bytes of its hello
 #   T   whole handshakes, client and server, and somebody between them
+#   E   a handshake that fails always says why: each allocation of one refused in turn
+#   W   lib/tls.cyr's verbs over the native backend, with the four failures of voyager's filing (the certificate, its
+#       name, the version, the clock), which all looked the same. The libssl backend: crypto/tls_libssl_reasons.tcyr
 # Everything runs in this process over a transport in memory with a fixed source of random bytes, so it is the same on
 # every host. OpenSSL as the other side: tests/gates/platform/tls_fallback_openssl.sh.
 # MUTANTS: tests/data/mutants/tls_fallback.txt.
@@ -391,5 +394,154 @@ _t_cut = 2;
 assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_BOTH, 0), TLS_ERR_AUTHN,
   "T11 the random changed too: its signature is wrong");
 _t_cut = 0;
+
+# ================================================================
+test_group("E: a handshake that failed has a last error, whatever failed");
+# ================================================================
+# An Allocator over an arena that refuses its request number _e_no, and its count.
+var _e_n = 0;
+var _e_no = 0;
+fn _e_alloc(arena, n): i64 {
+    _e_n = _e_n + 1;
+    if (_e_n == _e_no) { return 0; }
+    return arena_alloc(arena, n);
+}
+# The handshake just talked, one side of it again with each of its allocations refused in turn: how many of those that
+# failed said nothing, or something else than their answer. How many were refused goes to _e_tried. (A TLS 1.2 server
+# that could not load its key before the handshake loads it in it, and ends well.)
+var _e_tried = 0;
+fn _e_sweep(side, ver, kind): i64 {
+    var a = arena_allocator_growable(262144);
+    store64(a, &_e_alloc);
+    var bad = 0;
+    var more = 1;
+    _e_no = 1;
+    while (more == 1) {
+        _e_n = 0;
+        _fb_in = _t_log[1 - side];
+        _fb_inn = _t_logn[1 - side];
+        _fb_at = 0;
+        _fb_out = _h2;
+        _fb_outn = 0;
+        _fb_seed = 100 + side;
+        var c = 0;
+        var rc = 0;
+        if (side == 0) {
+            c = tls_native_new_client_in(a, "localhost", 9);
+            if (c != 0) {
+                tls_native_set_verify(c, TLS_VERIFY_NONE);
+                tls_native_set_version_range(c, ver, ver);
+                rc = tls_native_connect(c, 0);
+            }
+        } else {
+            c = tls_native_new_server_in(a, _fb_cert, 406, _fb_key, 138);
+            if (c != 0) {
+                if (kind == _FB_12) { tls_native_set_version_range(c, TLS_VERSION_1_2, TLS_VERSION_1_2); }
+                tls_native_server_load_creds(c);
+                rc = tls_native_accept(c, 0);
+            }
+        }
+        if (_e_n < _e_no) { more = 0; }                # it had fewer: nothing was refused
+        if (more == 1 && c != 0 && rc != TLS_OK && tls_native_get_last_error(c) != rc) {
+            bad = bad + 1;
+        }
+        reset_via(a);
+        _e_no = _e_no + 1;
+    }
+    _e_tried = _e_no - 2;
+    return bad;
+}
+_h2 = alloc(_FB_ROOM);
+_t_talk(TLS_VERSION_1_3, 0, _FB_BOTH, 0);
+assert_eq(_e_sweep(0, TLS_VERSION_1_3, _FB_BOTH), 0, "E1 the TLS 1.3 client");
+assert_gt(_e_tried, 40, "E1 in more than 40 places");
+assert_eq(_e_sweep(1, TLS_VERSION_1_3, _FB_BOTH), 0, "E2 the TLS 1.3 server");
+assert_gt(_e_tried, 40, "E2 in more than 40 places");
+_t_talk(TLS_VERSION_1_2, 0, _FB_BOTH, 0);
+assert_eq(_e_sweep(0, TLS_VERSION_1_2, _FB_BOTH), 0, "E3 the TLS 1.2 client");
+assert_gt(_e_tried, 24, "E3 in more than 24 places");
+assert_eq(_e_sweep(1, TLS_VERSION_1_2, _FB_BOTH), 0, "E4 the TLS 1.2 server");
+assert_gt(_e_tried, 24, "E4 in more than 24 places");
+
+# ================================================================
+test_group("W: the same through lib/tls.cyr, and voyager's four failures told apart");
+# ================================================================
+# A connect in two halves to a server of `kind`, for the name `host`; its hook trusts the server's certificate with
+# `trust` 1 and calls tls_set_fallback with `again` 1. Leaves tls_connect_complete's answer in _w_ok, and
+# tls_get_last_error's and tls_get_peer_alert's.
+var _w_trust = 0;
+var _w_again = 0;
+var _w_hook_rc = 0;
+var _w_ok = 0;
+var _w_err = 0;
+var _w_alert = 0;
+var _w_ver = 0;
+fn _w_no_clock(): i64 { return 0; }
+fn _w_hook(hctx, handle): i64 {
+    if (_w_trust == 1) { tls_native_set_ca_bundle(handle, _fb_cert, 406, 1); }
+    if (_w_again == 1) { _w_hook_rc = tls_set_fallback(handle); return _w_hook_rc; }
+    return 0;
+}
+fn _w_connect(kind, host, trust, again): i64 {
+    _w_trust = trust;
+    _w_again = again;
+    _w_hook_rc = 0 - 99;
+    _t_logn[0] = 0;
+    _t_logn[1] = 0;
+    var i = 0;
+    while (i < 3) {
+        _fb_in = _t_log[1];
+        _fb_inn = _t_logn[1];
+        _fb_at = 0;
+        _fb_out = _t_log[0];
+        _fb_outn = 0;
+        _fb_seed = 100;
+        var c = tls_connect_alloc(0, host, &_w_hook, 0);
+        if (c == 0) { return 0 - 1; }
+        _w_ok = tls_connect_complete(c);
+        _w_err = tls_get_last_error(c);
+        _w_alert = tls_get_peer_alert(c);
+        _w_ver = tls_native_get_version(load64(c));
+        _t_logn[0] = _fb_outn;
+        if (_w_ok == 1 || _w_err != TLS_ERR_IO) { return 0; }
+        _t_side(1, 0, 0, kind, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+_w_connect(_FB_BOTH, "localhost", 1, 0);
+assert_eq(_w_ok, 1, "W1 a server and a certificate that are right: connected");
+assert_eq(_w_err, 0, "W1 no error");
+assert_eq(_w_alert, 0, "W1 no alert");
+_w_connect(_FB_BOTH, "localhost", 0, 0);
+assert_eq(_w_ok, 0, "W2 a certificate that nobody trusts: no connection");
+assert_eq(_w_err, TLS_ERR_CERT_INVALID, "W2 the reason is the certificate");
+_w_connect(_FB_BOTH, "example.com", 1, 0);
+assert_eq(_w_ok, 0, "W3 one for another name: no connection");
+assert_eq(_w_err, TLS_ERR_CERT_HOSTNAME_MISMATCH, "W3 the reason is the name");
+_w_connect(_FB_12, "localhost", 1, 0);
+assert_eq(_w_ok, 0, "W4 a server with TLS 1.2 alone: no connection");
+assert_eq(_w_err, TLS_ERR_ALERT, "W4 the reason is the server's alert");
+assert_eq(_w_alert, TLS_AD_PROTOCOL_VERSION, "W4 which is protocol_version");
+tls_native_set_transport(&_fb_read, &_fb_write, &_w_no_clock);
+_w_connect(_FB_BOTH, "localhost", 1, 0);
+assert_eq(_w_ok, 0, "W5 no clock: no connection");
+assert_eq(_w_err, TLS_ERR_CLOCK, "W5 the reason is the clock");
+tls_native_set_transport(&_fb_read, &_fb_write, &_fb_now);
+_w_connect(_FB_12, "localhost", 1, 1);
+assert_eq(_w_hook_rc, 0, "W6 tls_set_fallback sets the version itself, and answers 0");
+assert_eq(_w_ok, 1, "W6 the second try at W4's server: connected");
+assert_eq(_w_ver, TLS_VERSION_1_2, "W6 with TLS 1.2");
+_w_connect(_FB_BOTH, "localhost", 1, 1);
+assert_eq(_w_ok, 0, "W7 the second try at W1's server: no connection");
+assert_eq(_w_err, TLS_ERR_ALERT, "W7 the reason is the server's alert");
+assert_eq(_w_alert, TLS_AD_INAPPROPRIATE_FALLBACK, "W7 which is inappropriate_fallback");
+assert_eq(tls_set_fallback(0), 0 - 1, "W8 tls_set_fallback without a handle");
+_s = tls_native_new_server(_fb_cert, 406, _fb_key, 138);
+assert_eq(tls_set_fallback(_s), TLS_ERR_INVALID_PARAM, "W8 on a server's");
+assert_eq(load64(_s + TLS_CTX_OFF_MAX_VER), TLS_VERSION_1_3, "W8 which keeps its versions");
+assert_eq(tls_get_last_error(0), TLS_ERR_INVALID_PARAM, "W9 tls_get_last_error(0)");
+assert_eq(tls_get_peer_alert(0), TLS_ERR_INVALID_PARAM, "W9 tls_get_peer_alert(0)");
+assert_eq(tls_native_get_peer_alert(0), TLS_ERR_INVALID_PARAM, "W9 tls_native_get_peer_alert(0)");
 
 var r = assert_summary();
