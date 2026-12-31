@@ -476,7 +476,7 @@ refused K2b "cannot return the inline Str" "a frame's inline Str returned stays 
 printf '%s\n' 'struct P3 { x; y; z; }' 'var G = 5;' 'fn r(): P3 { return G; }' 'fn main(): i64 { return 0; }' 'syscall(60, main());' > "$T/K3.cyr"
 refused K3 "3:21: struct-return: identifier is not a local or a global of the fn's struct" "a scalar global into a 24-byte struct fn stays refused, naming what return takes (met)"
 printf '%s\n' 'struct P2 { x; y; }' 'var G = 5;' 'fn r(): P2 { return G; }' 'fn main(): i64 { return 0; }' 'syscall(60, main());' > "$T/K3b.cyr"
-refused K3b "3:21: a fn returning the 9-16 byte struct \`P2\` is returned in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it — got \`G\`" "a scalar global into a 16-byte struct fn: the pair refusal names what return takes (met)"
+refused K3b "3:21: a fn returning the 9-16 byte struct \`P2\` returns it in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it — got \`G\`" "a scalar global into a 16-byte struct fn: the pair refusal names what return takes (met)"
 printf '%s\n' 'struct P3 { x; y; z; }' 'fn r(): P3 { return 5; }' 'fn main(): i64 { return 0; }' 'syscall(60, main());' > "$T/K3c.cyr"
 refused K3c "2:21: struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it" "return 5; from a 24-byte struct fn names what return takes (met)"
 

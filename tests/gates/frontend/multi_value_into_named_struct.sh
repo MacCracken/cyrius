@@ -544,7 +544,7 @@ refused RT8 "a multi-value call 'mkg' $RTT" "a generic callee, in a method"
 row RT9 'fn g(): P { return mk(3); }
 fn f(): i64 { var p: P = g(); return p.a; }
 syscall(60, f());'
-refused RT9 "a fn returning the 9-16 byte struct \`P\` is returned in two registers" "9-16 B: its own text, unchanged"
+refused RT9 "a fn returning the 9-16 byte struct \`P\` returns it in two registers" "9-16 B: its own text, unchanged"
 row RT10 'struct Q { a; b; c; }
 fn g(): Q { return mk(3); }
 fn f(): i64 { var p: Q = g(); return p.a; }

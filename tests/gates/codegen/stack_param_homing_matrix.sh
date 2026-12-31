@@ -615,7 +615,7 @@ fn main(): i64 { var a: P2 = mk2(1, 2); return a.x; }
 var e = main();
 syscall(60, e);
 EOF
-refuse_all pair-return "$T/rp.cyr" "is returned in two registers, so .return. takes a local" 5
+refuse_all pair-return "$T/rp.cyr" "returns it in two registers, so .return. takes a local" 5
 # ... and the shapes it CAN carry must still build on every compiler: a bare local, a call to a fn
 # returning the same struct in the same two registers, a method and an overloaded operator.
 # This is the anti-vacuous half — a refusal that swallowed the legal forms would pass the block

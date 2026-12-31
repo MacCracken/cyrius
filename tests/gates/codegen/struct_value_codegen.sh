@@ -554,7 +554,7 @@ exits r28 127 "R28: a generic fn's return (a, b); replayed in a P3 fn still buil
 # mk2's stale second word (the filed repro: 41). The call must END the value (`_call_ends_at`): refused by name,
 # once ('got `mk2`'), as `return mk2(1).x;` is. `return mk2(1);` (the tail call), its wrap and a dispatching
 # `mk2(1) + p` are unchanged.
-RPR='a fn returning the 9-16 byte struct `Pt` is returned in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got `mk2`'
+RPR='a fn returning the 9-16 byte struct `Pt` returns it in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got `mk2`'
 RPH='struct Pt { x; y; }\nfn mk2(v): Pt { var t: Pt = Pt { v, v + 40 }; return t; }\n'
 RPM="fn main(): i64 { var p: Pt = Pt { 1, 2 }; var q: Pt = g(p); return q.x * 100 + q.y; }$E"
 refused_file r16 "$RPR" "R16: return mk2(1) == p; from a Pt fn (the filed repro, verbatim: 41, q.y = mk2's y)" "$ROPR-5-pair-return-leading-call-operator.cyr"
