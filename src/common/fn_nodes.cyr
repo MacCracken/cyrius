@@ -1046,11 +1046,12 @@ fn _fz_reads(p, v): i64 {
 # Follows every way on from node i of block b, which stored a constant into slot d. all 0: 1 when one of them
 # leaves the fn, and nobody has read the slot nor stored into it. all 1: past the reads, 1 when none comes to one
 # of the places that `_wz_others` wrote down. B_NEW says which blocks were seen; the ones to go on from are kept
-# where the new code will be.
+# where the new code will be. Past 256 blocks the store is taken for a wipe, as `_wz_ways` does.
 fn _fz_ways(i, b, d, all): i64 {
     var w = (d >> 6) * 8;
     var m = 1 << (d & 63);
     var n = 0;
+    var c = 0;
     var r = _fz_wayin(i + 1, b, d, all);
     while (r < 2) {
         if (r == 0) {
@@ -1061,6 +1062,8 @@ fn _fz_ways(i, b, d, all): i64 {
             if (s1 >= 0) { n = _fz_wayto(s1, n, i * 2 + all); }
         }
         if (n == 0) { return all; }
+        c = c + 1;
+        if (c > 256) { return 1; }
         n = n - 1;
         b = load64(_fzs + Z_OUT + n * 8);
         var q = _fzs + Z_LIVE + b * _z(Z_W) * 32 + w;      # what the block reads first, and what it stores into
