@@ -6,8 +6,8 @@
 #   0 rax 1 rcx 2 rdx 6 rsi 7 rdi 8 r8 9 r9    where the value crosses nothing that spends them
 #   3 rbx, 12 - 15                              the callee-saved ones, that the prologue saves
 #   r10, r11                                    never: the writer works in them, for one node
-# The frame keeps its layout: the save slots of the callee-saved registers below rbp, then the slots, then the new
-# places. So `asm`, a coroutine's frame and an aggregate's address mean what they did.
+# The frame keeps its layout as far as it is needed (`_fz_frame`): the save slots of the callee-saved registers below
+# rbp, then the slots, then the new places. So an aggregate's address means what it did.
 
 # ---- what fn_nodes.cyr asks of the machine ----
 # Register k of those that a call spends, in the order they are tried. (A global, which crosses blocks, starts at 3:
@@ -484,47 +484,41 @@ fn _fe_call(p, op): i64 {
 }
 
 # ---- the frame ----
-# 1 when the operand (k, v) is in the frame.
-fn _fz_memop(k, v): i64 {
-    if (k == 4) { return 1; }
-    if (k == 1) { if (_fl(v) > 15) { return 1; } }
-    return 0;
-}
-# 1 when a node reads or writes the frame. (A fn where none does has no `sub rsp`.) Z_BARE says whether the reader met
-# such an operand at all; its node may be gone. A new place has a node.
-fn _fz_memuse(): i64 {
-    if (_z(Z_XS) != 0) { return 1; }
-    if (_z(Z_BARE) == 1) { return 0; }
-    var i = 0;
-    while (i < _z(Z_N)) {
-        var p = _zn(i);
-        var op = load64(p + N_OP);
-        if (op != FZ_NOP) {
-            if (_fz_memop(load64(p + N_AK), load64(p + N_AV)) == 1) { return 1; }
-            if (_fz_memop(load64(p + N_BK), load64(p + N_BV)) == 1) { return 1; }
-            if (load64(p + N_DST) >= 0) { if (_fz_memop(1, load64(p + N_DST)) == 1) { return 1; } }
-            if (load64(p + N_IX) >= 0) { if (_fz_memop(1, load64(p + N_IX)) == 1) { return 1; } }
-            if (op == FZ_BLOB && load64(p + N_SC) == 1) { return 1; }
-            if (_fz_iscall(op) == 1) {
-                var n = load64(p + N_X);
-                var a = _fzs + Z_ARGS + load64(p + N_Y) * 96;
-                while (n > 0) {
-                    if (_fz_memop(load64(a), load64(a + 8)) == 1) { return 1; }
-                    a = a + 16;
-                    n = n - 1;
-                }
-            }
-        }
-        i = i + 1;
-    }
-    return 0;
-}
 # How many callee-saved registers the fn has taken.
 fn _fz_nused(): i64 {
     var n = 0;
     var k = _z(Z_USED);
     while (k > 0) { n = n + (k & 1); k = k >> 1; }
     return n;
+}
+# ⭐ THE FRAME IS WHAT THE NODES STILL NEED: the registers that the prologue saves, the slots down to the lowest one that
+# stays in memory (an aggregate's address is the lowest of its words, so nothing below that is reached), and the new
+# places. No slot in memory and no new place: no room is made, and without an operand at rbp there is no rbp either
+# (`_fz_met`). Z_XB is the bytes above the new places, Z_FSZ all of it.
+# ⛔ On agnos every fn has rbp, and gives its frame up with the bytes that the emitters write (`_fe_epi`): whoever walks
+# the stack there knows a frame that is down by them (DUST, backend/fae/dust.cyr).
+fn _fz_frame(S): i64 {
+    var n = _fz_nused() * 8;
+    if (_z(Z_BARE) == 0) {
+        var s = _z(Z_NS);
+        n = GFLC(S);
+        if (_flc_hwm > n) { n = _flc_hwm; }
+        if (n > s) { n = _fn_frame_bytes(S); }      # slots that the pass does not follow: all of them stay
+        else {
+            while (s > 0) { s = s - 1; if (load8(_fzs + Z_MEMNOW + s) != 0) { break; } }
+            n = (s + 1 + _cur_fn_regalloc) * 8;
+        }
+    }
+    if (_z(Z_XS) != 0 || _TARGET_AGNOS == 1) { store64(_fzs + Z_BARE, 0); }
+    store64(_fzs + Z_XB, n);
+    store64(_fzs + Z_FSZ, (n + _z(Z_XS) * 8 + 15) & (0 - 16));
+    return 0;
+}
+# 1 when a fn without room in its frame has to push 8 bytes more: a call wants rsp at a multiple of 16, and what is
+# pushed at the start of a fn is the return address, rbp where the fn has it, and its n saved registers.
+fn _fz_odd(n): i64 {
+    if (_z(Z_NCL) == 0) { return 0; }
+    return (n + _z(Z_BARE) + 1) & 1;
 }
 # [rbp + d] = 0.
 fn _fe_zero(d): i64 { _o2(0xC748); _o_bp(0, d); return _o4(0); }
@@ -546,7 +540,8 @@ fn _fe_hole(n): i64 {
 }
 # The prologue.
 fn _fe_pro(): i64 {
-    _o4(0xE5894855);                                                 # push rbp; mov rbp, rsp
+    var bare = _z(Z_BARE);
+    if (bare < 2) { _o4(0xE5894855); }                               # push rbp; mov rbp, rsp
     var n = 0;
     var k = 0;
     while (k < 5) {
@@ -557,20 +552,19 @@ fn _fe_pro(): i64 {
         }
         k = k + 1;
     }
-    # no local in memory: only the alignment is missing
-    if (_z(Z_BARE) == 1) {
-        if ((n & 1) != 0) { _fe_pad8(); }
+    if (bare > 0) {                      # no local in memory: only the alignment may be missing
+        if (_fz_odd(n) == 1) { _fe_pad8(); }
         return 0;
     }
     if (_z(Z_FSZ) > n * 8) { _o_g1i(5, 4, _z(Z_FSZ) - n * 8); }
     return _fe_hole(n);
 }
-# The saved registers back and the frame gone, up to the `ret` or the `jmp`.
-fn _fe_epi(): i64 {
+# The saved registers back and the frame gone, up to the `ret` or, tail 1, the `jmp`.
+fn _fe_epi(tail): i64 {
     var k = 5;
     var n = _fz_nused();
     var bare = _z(Z_BARE);
-    if (bare == 1 && (n & 1) != 0) { _o4(0x08C48348); }              # add rsp, 8
+    if (bare > 0) { if (_fz_odd(n) == 1) { _o4(0x08C48348); } }       # add rsp, 8
     while (k > 0) {
         k = k - 1;
         if ((_z(Z_USED) & (1 << k)) != 0) {
@@ -585,8 +579,12 @@ fn _fe_epi(): i64 {
             }
         }
     }
+    if (bare == 0) {
+        if (tail == 1 && _TARGET_AGNOS == 1) { return _o4(0x5DEC8948); }      # mov rsp, rbp; pop rbp
+        return _o1(0xC9);                                            # leave
+    }
     if (bare == 1) { return _o1(0x5D); }                             # pop rbp
-    return _o1(0xC9);                                                # leave
+    return 0;
 }
 
 # ---- a return, and what it leaves behind ----
@@ -649,7 +647,7 @@ fn _fz_handson(k, v): i64 {
 # 0 into the new places of the frame that hold a value without a name, where the fn wipes: it may be a copy of the
 # key that the pass made. (A slot's place is the slot's to wipe.)
 fn _fe_homes(): i64 {
-    if (_z(Z_BARE) == 1 || _z(Z_WK) == 0) { return 0; }
+    if (_z(Z_BARE) != 0 || _z(Z_WK) == 0) { return 0; }
     var i = _z(Z_NS);
     while (i < _z(Z_NV)) {
         if (_fl(i) > 1023) { _fe_zero(_fz_disp(_fl(i))); }
@@ -745,7 +743,7 @@ fn _fe_ret(p): i64 {
     if (two != 0) { _o_get(2, two, load64(p + N_BV)); }
     if (held == 1) { _o_rr(0x89, 11, 0); } elif (k != 0) { _o_get(0, k, v); }
     _fe_clear(k, v, two);
-    _fe_epi();
+    _fe_epi(0);
     return _o1(0xC3);
 }
 
@@ -825,7 +823,7 @@ fn _fe_node(i): i64 {
         _fe_args(p);
         _fe_homes();
         if (_fz_clears() == 1) { _fe_zregs(0xFC6, x); }
-        _fe_epi();
+        _fe_epi(1);
         _o1(0xE9);
         _o_fix(load64(p + N_BV));
         return _o4(0);
@@ -953,6 +951,8 @@ fn _fz_emit(): i64 {
         b = b + 1;
     }
     if (_z(Z_WHY) != 0) { return 0; }
+    # five bytes at least: a fn that is declared again has a jump to the last one written over it (`_fn_redirect`, parse/fn/def.cyr)
+    while (_z(Z_O) < 5) { _o1(0x90); }
     return 1;
 }
 # Code position c is what fixup fx is for. A second one that wants it (a loop's test is written twice) gets a record of

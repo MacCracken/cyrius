@@ -5649,12 +5649,24 @@ fn EFNREDIRECT(S, old_off, old_end, new_off): i64 {
     # Through `_wpjs_base`, not the fixed S + 0x60000: past 49,152 sources the registry lives in
     # alloc'd storage (6.6.20), and the fixed region read beyond it is the run registry — the
     # naked body's own record was missed and the rel32 repaired twice. CHANGELOG [6.7.14]
+    # 6.8.8: the first bytes of a fn that the pass on whole fns wrote may be a load of a global, or a call, for it has no
+    # prologue to stand behind. What waited to be filled in under the jump is taken out of both lists: a position of -1
+    # is stepped over.
     var i = 0;
+    var have = 0;
     while (i < _wpjs_n) {
-        if (L64(_wpjs_base + i * 8) == old_off + 1) { return 0; }
+        var p = L64(_wpjs_base + i * 8);
+        if (p == old_off + 1) { have = 1; }
+        elif (p > old_off && p < old_off + 5) { S64(_wpjs_base + i * 8, 0 - 1); }
         i = i + 1;
     }
-    _wpjs_add(S, old_off + 1);
+    i = 0;
+    while (i < GFCNT(S)) {
+        var f = _fixup_base + i * 16;
+        if (L64(f) >= old_off && L64(f) < old_off + 5) { S64(f, 0 - 1); }
+        i = i + 1;
+    }
+    if (have == 0) { _wpjs_add(S, old_off + 1); }
     return 0;
 }
 

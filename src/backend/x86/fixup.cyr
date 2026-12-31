@@ -2651,12 +2651,10 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     if (_fz_blocks() == 0) { return 0; }
     if (_fz_live() == 0) { return 0; }
     _fz_back();
-    store64(_fzs + Z_XB, _fn_frame_bytes(S));
     _fz_alloc();
     if (_z(Z_WHY) != 0) { return 0; }
     if (_z(Z_DUMP) == 1) { _fz_dump(); }
-    store64(_fzs + Z_BARE, 1 - _fz_memuse());
-    store64(_fzs + Z_FSZ, (_z(Z_XB) + _z(Z_XS) * 8 + 15) & (0 - 16));
+    _fz_frame(S);
     if (_fz_emit() == 0) { return 0; }
     _fz_place(S, save_cp - 11);
     return 1;

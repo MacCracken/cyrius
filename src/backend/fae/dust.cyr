@@ -237,7 +237,7 @@ fn _dust_frame(S, fi): i64 {
 fn _dust_saved(S, fi): i64 {
     if (GFRA(S, fi) == 0) { return 0; }
     var p = _dce_fn_at(fi) + 4;
-    if ((load32(_codebuf_base + p) & 0xFFFFFF) != 0xEC8148) { return 0; }
+    if ((load32(_codebuf_base + p) & 0xFFFFFF) != 0xEC8148) { return _dust_pushed(_codebuf_base + p); }
     p = p + 7;
     var k = 0;
     while (k < 5) {
@@ -245,6 +245,15 @@ fn _dust_saved(S, fi): i64 {
         k = k + 1;
     }
     return 31;
+}
+# ... of a fn that the pass on whole fns wrote (6.8.8, backend/x86/fn_write.cyr `_fe_pro`): it pushes the registers that it
+# uses, the first of the five first, so each has the same slot.
+fn _dust_pushed(p): i64 {
+    if (load8(p) != 0x53) { return 0; }                  # push rbx; then 41 54 .. 41 57
+    p = p + 1;
+    var k = 1;
+    while (k < 5 && load16(p) == 0x5341 + k * 256) { p = p + 2; k = k + 1; }
+    return (1 << k) - 1;
 }
 # The fn a thread of lib/thread_agnos.cyr starts in, or -1: its stack begins there.
 fn _dust_thread(S): i64 { return _find_fn_by_name(S, "_thr_entry", 10); }

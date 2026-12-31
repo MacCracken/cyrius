@@ -514,7 +514,7 @@ fn _fz_blob(p): i64 {
         else {                                                       # the frame, with 32 bits of displacement
             if (m < 0x80) { return 0; }
             _fz_taint(_fz_sx(load32(b + 3)), 32);
-            store64(_fzs + Z_BARE, 0);
+            _fz_met(_fz_sx(load32(b + 3)));
             store64(_fzs + Z_BL_M, 2);
         }
     }
@@ -724,7 +724,7 @@ fn _fz_gaddr(): i64 {
     var dp = _z(Z_G_DP);
     if (k == 3) {
         if (dp < 0) { _fz_taint(dp, 8); }
-        store64(_fzs + Z_BARE, 0);
+        _fz_met(dp);
         return _rset(4, dp);
     }
     if (k == 4) { return _rset(3, _z(Z_G_FX)); }
@@ -1250,7 +1250,7 @@ fn _fz_lift0(S): i64 {
     store64(_fzs + Z_WIDE, 0);
     store64(_fzs + Z_FX, _z(Z_FX0));
     store64(_fzs + Z_TWO, 0);
-    store64(_fzs + Z_BARE, 1);
+    store64(_fzs + Z_BARE, 2);
     var i = _z(Z_NN);
     while (i > 0 && _fz_npos(i - 1) >= _z(Z_LO)) {
         i = i - 1;

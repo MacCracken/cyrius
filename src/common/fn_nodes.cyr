@@ -111,7 +111,7 @@ enum FzState {
     # wiped slots behind the wipe, callee-saved registers taken (a bit each), new places in the frame, the frame bytes
     # above them
     Z_SEGE = 0x228; Z_WK = 0x230; Z_USED = 0x238; Z_XS = 0x240; Z_XB = 0x248;
-    # the writer: bytes written, how many there may be, 1 = the fn has no frame (`_fz_memuse`), the frame's size, bytes pushed for the
+    # the writer: bytes written, how many there may be, what frame the fn needs (`_fz_met`), the frame's size, bytes pushed for the
     # call being written, the argument that waits in r11 (a bit), the place whose ZF the last instruction left (-1), an
     # address in registers
     Z_O = 0x250; Z_ROOM = 0x258; Z_BARE = 0x260; Z_FSZ = 0x268; Z_PX = 0x270; Z_MVX = 0x278; Z_LASTZ = 0x280;
@@ -446,7 +446,7 @@ fn _fz_adix(av, bv): i64 {
 # through.
 fn _fz_addr(k, v): i64 {
     if (k == 3) { return _fz_adis(3, v, 0); }
-    if (k == 4) { store64(_fzs + Z_BARE, 0); return _fz_adis(4, 0, v); }
+    if (k == 4) { _fz_met(v); return _fz_adis(4, 0, v); }
     if (k != 1) { _fz_mat(k, v); return _fz_adis(1, _rv(), 0); }
     _fz_adis(1, v, 0);
     if ((_z(Z_OFF) & FZO_ADDR) != 0) { return 0; }
@@ -613,6 +613,13 @@ fn _fz_div(want, ak, av, bk, bv): i64 {
 fn _fz_slot(d): i64 {
     if ((d & 7) != 0) { return 0 - 1; }
     return ((0 - d) >> 3) - 1 - _cur_fn_regalloc;
+}
+# The reader meets an operand at rbp + d. What frame the fn needs, in Z_BARE: 0 one with room for its words, 1 only rbp
+# (an argument from the stack is above it), 2 none.
+fn _fz_met(d): i64 {
+    if (d < 0) { store64(_fzs + Z_BARE, 0); }
+    elif (_z(Z_BARE) == 2) { store64(_fzs + Z_BARE, 1); }
+    return 0;
 }
 # The n bytes at rbp + d are reached in another way than by the 8-byte moves of their slots: those slots stay in
 # memory.
@@ -1302,6 +1309,10 @@ fn _fz_gloc(g): i64 {
         }
     }
     k = 0;
+    # a value of little weight has a place in the frame, which costs it no save and no restore: not where nothing else
+    # asks for a frame
+    var lo = 2;
+    if (_z(Z_BARE) != 0 && _z(Z_XS) == 0) { lo = 0; }
     if (r < 0) {
         if (_fz_wcross(g, s, e) == 1) {
             k = _cur_fn_regalloc;
@@ -1309,7 +1320,7 @@ fn _fz_gloc(g): i64 {
         }
     }
     while (r < 0 && k < _cur_fn_regalloc) {
-        if ((_z(Z_USED) & (1 << k)) != 0 || load64(p + V_WT) > 2) {
+        if ((_z(Z_USED) & (1 << k)) != 0 || load64(p + V_WT) > lo) {
             if (_fz_listhit(_fz_csr(k), s, e) == 0) {
                 r = _fz_csr(k);
                 store64(_fzs + Z_USED, _z(Z_USED) | (1 << k));

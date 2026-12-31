@@ -28,6 +28,9 @@
 # mutant: closure_lost src/backend/fae/dust.cyr _dust_end "{ return fs + load32(_codebuf_base + fs - 4); }" => "{ return fs; }" -> "file"
 # mutant: naked_framed src/backend/fae/dust.cyr _dust_frame "{ return 2; }" => "{ return 0; }" -> "walk"
 # mutant: thread_goes_on src/backend/fae/dust.cyr _dust_piece "if (o == top) { fr = 1; }" => "" -> "dust"
+# mutant: pushes_unread src/backend/fae/dust.cyr _dust_saved "return _dust_pushed(_codebuf_base + p);" => "return 0;" -> "dust: the registers that a fn"
+# mutant: frame_taken_down_otherwise src/backend/x86/fn_write.cyr _fz_frame " || _TARGET_AGNOS == 1) {" => ") {" -> "walk: after it is taken down"
+# mutant: tail_call_takes_it_down_otherwise src/backend/x86/fn_write.cyr _fe_epi "if (tail == 1 && _TARGET_AGNOS == 1)" => "if (tail == 9)" -> "walk: at the jump"
 # mutant: saved_all src/backend/fae/dust.cyr _dust_saved "return (1 << k) - 1;" => "return 31;" -> "dust"
 # mutant: tail_jump_unknown tests/fixtures/fae/fae_ref.cyr walk "elif (tail_jump(c) == 1) { ret = peek(pid, sp); }" => "" -> "walk"
 # mutant: made_fn_file src/backend/fae/dust.cyr _dust_fid "if (_dfi_tab != 0) { v = L64(_dfi_tab + fi * 8); }" => "" -> "dust"
@@ -174,7 +177,7 @@ check "crossed: and the program runs" "exit 42 0 0 0 0" "$("$T/sct" "$T/big.elf"
 walk() {  # label mode expected [fn first|last]
     wl=$1; wm=$2; we=$3; shift 3
     sed "s/^var mode = 0;/var mode = $wm;/" "$F/crash.cyr" > "$T/c.cyr"
-    for m in "" CYRIUS_DCE=1; do
+    for m in "" CYRIUS_DCE=1 CYRIUS_FZ=1; do      # the last one: the fns written again as nodes (src/common/fn_nodes.cyr)
         fae "$T/c.fae" "$T/c.cyr" CYRIUS_FAE_ENTRY=src/crash.cyr $m || true
         ref elf "$T/c.fae" "$T/c.elf" > /dev/null
         check "walk: $wl ${m:-plain}" "$we" "$(ref walk "$T/c.fae" "$T/c.elf" "$@" | sed 's/ src.crash.cyr$//' | tr '\n' ',')"
@@ -196,6 +199,9 @@ check "dust: a thread's stack begins in _thr_entry" 1 "$(entry "$T/thr.fae" _thr
 check "dust: the top level is where a stack begins" "1 0 <source>" "$(entry "$T/thr.fae" '<top level>')"
 check "dust: one register saved, rbx" "0 1 <source>" "$(entry "$T/shapes.fae" one_kept)"
 check "dust: no register saved" "0 0 <source>" "$(entry "$T/shapes.fae" none_kept)"
+printf 'fn h(x): i64 { return x * 3 + 1; }\nfn three(a, b, c): i64 { return h(a) + a * b * c + h(b) * a + h(c) * b + c; }\nfn main(): i64 { return three(1, 2, 3); }\n' > "$T/kept.cyr"
+fae "$T/kept.fae" "$T/kept.cyr" CYRIUS_FZ=1 || true
+check "dust: the registers that a fn written as nodes pushes" "0 15 <source>" "$(entry "$T/kept.fae" three)"
 # Two closures, and the private `_helper` of two files: equal texts, four fns.
 mkdir "$T/two"
 for i in 1 2; do printf 'private\nfn _helper(x): i64 { var f = |y| y + %s; return x + (f != 0); }\npublic fn p%s(): i64 { return _helper(1); }\n' $i $i > "$T/two/h$i.cyr"; done

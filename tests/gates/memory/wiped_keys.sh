@@ -10,7 +10,7 @@
 #
 # ROWS (each program is built twice, plain and with CYRIUS_FZ=1, and both give the same answers)
 #   T          the tool builds
-#   shapes     38 wipes and burns written by hand; `left` clears nothing, and the scan has to see it
+#   shapes     39 wipes and burns written by hand; `left` clears nothing, and the scan has to see it
 #   returns    460 fns that wipe, hold 2 KB, or both, and hand back every kind of result
 #   seeds      240 generated programs, 2,880 fns; the default build leaves no word there either
 #   new        40 more, their first seed is the clock's
@@ -31,7 +31,7 @@
 # mutant: wipe_dropped src/common/fn_nodes.cyr _fz_dst "if (_fz_wipe(i, p, b, d, 0, load64(q + V_TO) < 0) == 0) {" => "if (d >= 0) {" -> "shapes"
 # mutant: wipe_at_a_loop_s_top src/common/fn_nodes.cyr _fz_held "    if (f <= load64(_zb(b) + B_END)) { return 1; }\n" => "" -> "shapes"
 # mutant: registers_kept_by_a_wipe src/common/fn_nodes.cyr _fz_wipe "(3 - read * 2)" => "1" -> "shapes"
-# mutant: new_places_kept src/backend/x86/fn_write.cyr _fe_homes "if (_z(Z_BARE) == 1 || _z(Z_WK) == 0) { return 0; }" => "return 0;" -> "shapes"
+# mutant: new_places_kept src/backend/x86/fn_write.cyr _fe_homes "if (_z(Z_BARE) != 0 || _z(Z_WK) == 0) { return 0; }" => "return 0;" -> "shapes"
 # mutant: wiped_local_saved_by_callees src/common/fn_nodes.cyr _fz_wcross "        return _fz_clob(_fzs + Z_CLL, _z(Z_NCL), s, e);" => "        return 0;" -> "shapes"
 # mutant: temporary_saved_by_callees src/common/fn_nodes.cyr _fz_wcross "    if (_z(Z_NCL) > 0) { return 1; }\n" => "" -> "shapes"
 # CHANGELOG [6.8.8]
@@ -59,7 +59,7 @@ left() {
   if [ "$_rc" -eq 0 ] && [ "${_n:-0}" -ge "$_f" ] && [ -n "$_n" ]; then ok "$_r: $_l"
   else bad "$_r: exit $_rc, $_l"; sed '$d' "$T/o" | sed -n 's/^/      /; 1,5p'; fi
 }
-left shapes 38 --shapes
+left shapes 39 --shapes
 left returns 0 --returns
 left seeds 2880 1 240
 s=$(($(date +%s) * 1000))

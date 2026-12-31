@@ -9,7 +9,7 @@
 # ROWS
 #   C <mode>    the compiler itself, plain, with CYRIUS_DCE=1 and with CYRIUS_PIE=1: written by the pass it writes the
 #               default compiler's bytes, and with the switch itself, once more.
-#   C size      it is at most 77 of 100 bytes of the default one.
+#   C size      it is at most 74 of 100 bytes of the default one.
 #   B <mode>    b.cyr: each value it prints is the one worked out by hand (a model of its own, in Python); the default
 #               build, the pass in three modes, and for Intel macOS through tests/fixtures/darwin_x86_run.cyr. `(a && b) || c`
 #               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
@@ -22,6 +22,10 @@
 #   G           a struct that is copied for a call in an `#inline` call's argument list, whose slots go back when the arguments
 #               are done and are another body's locals later: the call gets all three words. The default build is asked too,
 #               for its register picker judges aggregates by the same rule (`_agg_bar`).
+#   S           the frame (`_fz_frame`): rsp is a multiple of 16 at every call, with none to seven values kept over it, with
+#               words in the frame and with arguments on the stack; a fn that reads nothing by rbp has none, and one
+#               that needs a frame has no room in it for slots that are gone.
+#   E           a fn that is declared again: the jump over its first five bytes stands, whatever waited there.
 #   T <test>    a test of the corpus, in the three modes.
 #   R           a fn that does not fit is left alone (reason 50) with its jumps and its fixups: a compiler with some
 #               hundreds of those writes the default one's bytes.
@@ -43,6 +47,13 @@
 # mutant: third_result_lost src/common/fn_nodes.cyr _fz_gloc "if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }" => "if (_fz_try(h, s, e) == 1) { r = h; }" -> "B plain"
 # mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "
 # mutant: fixups_filled_too_soon src/backend/x86/fn_write.cyr _o_fix "{ return _o_wait(0 - 2, fx); }" => "{ store64(_fixup_base + fx * 16, 0 - 1); return _o_wait(0 - 2, fx); }" -> "R "
+# mutant: padding_the_other_way src/backend/x86/fn_write.cyr _fz_odd "    return (n + _z(Z_BARE) + 1) & 1;" => "    return (n + _z(Z_BARE)) & 1;" -> "S rsp"
+# mutant: frame_a_slot_short src/backend/x86/fn_write.cyr _fz_frame "            n = (s + 1 + _cur_fn_regalloc) * 8;" => "            n = (s + _cur_fn_regalloc) * 8;" -> "B plain"
+# mutant: rbp_for_nothing src/backend/x86/fn_read.cyr _fz_lift0 "    store64(_fzs + Z_BARE, 2);" => "    store64(_fzs + Z_BARE, 1);" -> "S frames"
+# mutant: stack_arguments_without_rbp src/common/fn_nodes.cyr _fz_met "    elif (_z(Z_BARE) == 2) { store64(_fzs + Z_BARE, 1); }\n" => "" -> "S rsp"
+# mutant: shorter_than_a_jump src/backend/x86/fn_write.cyr _fz_emit "    while (_z(Z_O) < 5) { _o1(0x90); }\n" => "" -> "E "
+# mutant: a_fixup_over_the_jump src/backend/x86/emit.cyr EFNREDIRECT "{ S64(f, 0 - 1); }" => "{ }" -> "E "
+# mutant: a_call_over_the_jump src/backend/x86/emit.cyr EFNREDIRECT "{ S64(_wpjs_base + i * 8, 0 - 1); }" => "{ }" -> "E "
 # mutant: absolute_globals src/backend/x86/fn_write.cyr _fe_ea "{ b = 16; }" => "{ b = 5; }" -> "C size"
 # CHANGELOG [6.8.8]
 set -u
@@ -86,7 +97,7 @@ for x in plain dce pie; do
   if [ "$(cat "$T/f_$x" 2>/dev/null)" = 0 ]; then GATE_ROWS=$((GATE_ROWS + 1)); else GATE_FAILS=$((GATE_FAILS + 1)); fi
 done
 n=$(wc -c < "$T/w_plain"); d=$(wc -c < "$T/cc")
-if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 77)) ]; then ok "C size: $n bytes, $((n * 100 / d)) of 100"; else bad "C size: $n bytes of $d, more than 77 of 100"; fi
+if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 74)) ]; then ok "C size: $n bytes, $((n * 100 / d)) of 100"; else bad "C size: $n bytes of $d, more than 74 of 100"; fi
 
 # ── B: values ────────────────────────────────────────────────────────────────────────────────
 cat > "$T/b.cyr" <<'CYR'
@@ -330,6 +341,86 @@ for m in $MODES; do
 done
 if [ -z "$_g" ]; then ok "G a struct copied for a call in an \`#inline\` call's arguments"; else bad "G a struct copied for a call in an \`#inline\` call's arguments:$_g not with 0"; fi
 
+# ── S: the frame ──────────────────────────────────────────────────────────────────────────────
+# `al` answers how far its frame is from a multiple of 16; every caller has another number of values over its calls, of
+# places in the frame and of arguments on the stack. `raw`, which has no frame of its own, answers rsp mod 16 at its call.
+cat > "$T/s.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+struct Three { a: i64; b: i64; c: i64; }
+fn al(x): i64 { asm { 0x48; 0x89; 0xE8; 0x83; 0xE0; 0x0F; 0x48; 0x01; 0xF8; } }                  # rbp & 15, + rdi
+#naked
+fn raw(): i64 { asm { 0x48; 0x89; 0xE0; 0x83; 0xE0; 0x0F; 0xC3; } }                               # rsp & 15
+fn leaf(a, b): i64 { return a * 3 + b; }
+fn s_none(): i64 { return al(0) + raw(); }
+fn s_one(a): i64 { return al(a) + a + raw(); }
+fn s_two(a, b): i64 { return al(a) + al(b) + a * b + raw(); }
+fn s_three(a, b, c): i64 { return al(a) + al(b) + al(c) + a * b * c + raw(); }
+fn s_four(a, b, c, d): i64 { return al(a) + al(b) + al(c) + al(d) + a * b * c * d + raw(); }
+fn s_five(a, b, c, d, e): i64 { return al(a) + al(b) + al(c) + al(d) + al(e) + a * b * c * d * e + raw(); }
+fn s_more(a, b, c, d, e, f): i64 { return al(a) + al(b) + al(c) + al(d) + al(e) + al(f) + a * b * c * d * e * f + al(a + f) + raw(); }
+fn s_stack(a, b, c, d, e, f, k): i64 { return al(k) + a + b + c + d + e + f + k + raw(); }
+fn s_seventh(a, b, c, d, e, f, k): i64 { return al(k) + a; }
+fn s_eight(a, b, c, d, e, f, k, l): i64 { return al(k) * al(l) + a - b + c - d + e - f + k + l + raw(); }
+fn s_mem(a): i64 { var t = Three { a, a + 1, a + 2 }; var p = &t; store64(p + 8, al(a)); return t.a + t.b * 10 + t.c * 100 + raw(); }
+fn s_leaves(a, b, c, d, e, f, k): i64 { return leaf(a, leaf(b, leaf(c, d))) - leaf(e, f) * k; }
+fn s_tail(a, b): i64 { if (a > 9) { return s_three(a, b, 2); } return s_more(a, b, a, b, 1, 2); }
+fn main(): i64 {
+    var r = s_none() + s_one(3) + s_two(2, 5) + s_three(1, 2, 3) + s_four(1, 2, 3, 4) + s_five(1, 2, 3, 4, 5) + s_more(1, 2, 3, 4, 5, 6);
+    r = r + s_stack(1, 2, 3, 4, 5, 6, 7) + s_seventh(1, 2, 3, 4, 5, 6, 9) + s_eight(1, 2, 3, 4, 5, 6, 7, 8) + s_mem(5) + s_leaves(1, 2, 3, 4, 5, 6, 7) + s_tail(3, 4) + s_tail(11, 4);
+    if (r != WANT) { return 1; }
+    return 0;
+}
+syscall(60, main());
+CYR
+# plain: raw is 8 at each of the calls, for the return address is pushed there
+want=$(( (0+8) + (3+3+8) + (2+5+10+8) + (6+6+8) + (10+24+8) + (15+120+8) + (21+720+7+8) + (7+28+8) + (9+1) + (56-3+15+8) + (5+5*10+7*100+8) + (3+(6+13)-(15+6)*7) + (3+4+3+4+1+2+3*4*3*4*2+5+8) + (11+4+2+88+8) ))
+sed "s/WANT/$want/" "$T/s.cyr" > "$T/s1.cyr"
+_g=""
+if built "$T/s1" "$CC" "$T/s1.cyr" A=0; then ran "$T/s1.o" "$T/s1"; else rc="no program"; fi
+[ "$rc" = 0 ] || _g=" the default build ends with $rc,"
+for m in $MODES; do
+  if built "$T/s1" "$CC" "$T/s1.cyr" "$m" CYRIUS_FZ=1; then ran "$T/s1.o" "$T/s1"; else rc="no program"; fi
+  [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
+done
+if [ -z "$_g" ]; then ok "S rsp is a multiple of 16 at each call, whatever the caller pushed"; else bad "S rsp is no multiple of 16 at a call, or a value is lost:$_g not with 0"; fi
+# begins <fn>: the first bytes of it, in hex (the image is mapped at 0x400000, code first)
+CYRIUS_FZ=1 CYRIUS_SYMS="$T/s.syms" "$CC" < "$T/s1.cyr" 2> /dev/null | od -An -v -tx1 | tr -d ' \n' > "$T/s.hex"
+begins() { _a=$(awk -v f="$1" '$2 == f { print $1 }' "$T/s.syms"); cut -c$((0x${_a:-400000} * 2 - 0x800000 + 1))-$((0x${_a:-400000} * 2 - 0x800000 + 24)) "$T/s.hex"; }
+_g=""
+case $(begins leaf) in 55*|""|7f45*) _g=" leaf pushes rbp," ;; esac                     # 55: push rbp
+case $(begins s_one) in 53*) ;; *) _g="$_g s_one does not begin with push rbx," ;; esac
+case $(begins s_seventh) in 554889e5*) ;; *) _g="$_g s_seventh has no rbp for its seventh argument," ;; esac
+case $(begins s_mem) in 554889e5*4883ec*) ;; *) _g="$_g s_mem has no frame of less than 128 bytes," ;; esac
+if [ -z "$_g" ]; then ok "S no rbp where nothing is read by it, and no room for slots that are gone"; else bad "S frames:$_g see $(begins leaf) $(begins s_one) $(begins s_seventh) $(begins s_mem)"; fi
+
+# ── E: declared again ─────────────────────────────────────────────────────────────────────────
+# The first five bytes of a fn that is declared again become a jump to the last one. Here they hold what waits to be
+# filled in: a call of code that is known (the third byte on), a global's address, a string's.
+cat > "$T/e.cyr" <<'CYR'
+var g = 5;
+fn dead_0(x): i64 { return x * 7 + g; }
+fn w(x): i64 { return x + 1; }
+fn e_call(): i64 { var r = w(0); return w(r) * 10 + r; }
+fn e_load(): i64 { return g; }
+fn e_text(): i64 { return "never"; }
+fn e_short(): i64 { return 0; }
+fn u(): i64 { return e_call() + e_load() * 10 + (e_text() + e_short() * 10) * 100; }
+fn dead_a(x): i64 { return x * 3 + g; }
+fn e_call(): i64 { return w(6); }
+fn dead_b(x): i64 { return dead_a(x) * 5; }
+fn e_load(): i64 { g = g + 1; return g; }
+fn e_text(): i64 { return w(7); }
+fn e_short(): i64 { return w(3); }
+fn main(): i64 { if (u() == 4867) { return 0; } return 1; }
+syscall(60, main());
+CYR
+_g=""
+for m in $MODES; do
+  if built "$T/e1" "$CC" "$T/e.cyr" "$m" CYRIUS_FZ=1; then ran "$T/e1.o" "$T/e1"; else rc="no program"; fi
+  [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
+done
+if [ -z "$_g" ]; then ok "E a fn that is declared again: every call reaches the last one"; else bad "E a fn that is declared again:$_g not with 0"; fi
+
 # ── T: tests of the corpus ───────────────────────────────────────────────────────────────────
 cat > "$T/t1.sh" <<'SH'
 o=$T/t.$$
@@ -342,7 +433,7 @@ SH
 export T CC
 for t in crossos/operand_shapes crossos/argument_shapes crossos/generated_programs crossos/inline_struct_values crossos/store_shapes \
          crossos/constant_operands crossos/memory_operand_shapes crossos/float_locals_in_registers crossos/question_operand_precedence \
-         crossos/divide_by_constant crossos/dead_stack_holds_no_key crossos/defer_every_return_path codegen/callptr \
+         crossos/divide_by_constant crossos/fn_redefinition_last_wins crossos/dead_stack_holds_no_key crossos/defer_every_return_path codegen/callptr \
          crypto/tls_native_key_update text/regex; do
   for m in $MODES; do echo "$t $m"; done
 done > "$T/list"
