@@ -1929,7 +1929,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
 | `s = ("ab");`, `w.st = "ab";`, `W { KS, 1 }`, `return if (c) { s } else { "ab" };`, `(Str, i64)`'s `return ("ab", 1);`, `KS` a string const (6.8.8) | `var s: Str = "ab";` |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
-| `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, `mks` returns a `Str`, `s` is one, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
+| `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, and for a pointer to another struct `H { *s, 1 }`, `return *s;`; `mks` returns a `Str`, `s` is one or a `*Str`, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
 | `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |
 | `var a, b, c = callptr(&two);`, `return callptr(&one);` in a fn declared `: (i64, i64)` | `= two()`, `return one();` |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `two` returns two values | `= two()`, `take(two())` |
@@ -2814,8 +2814,9 @@ struct the destination points at, as `h = l` does; only a `*Str` rebinds.
 
 `*p` of **another** struct is refused as an argument and, when it is over 8 bytes, as a literal's element and
 at a `return` of a typed pointer: *cannot return '\*p', which is the struct 'P3', from 'rpo', which returns
-'\*P2' - return it from a fn returning '\*P3', or bind a field*. ⚠ `*p` of a `*Str` is refused in none of the
-three: it gives the header's first word. A declaration `var h: *P2 = *p;` keeps the record's first word and
+'\*P2' - return it from a fn returning '\*P3', or bind a field*. `*p` of a `*Str` is a handle of a `Str`,
+refused wherever another struct or a pointer to one is wanted (6.8.8); into a `*u8` or an untyped place it is the
+header's first word, the data pointer. A declaration `var h: *P2 = *p;` of a `*P3` keeps the record's first word and
 warns (*assigning non-pointer to typed pointer*), and an untyped `var x = *p;` or an untyped fn's `return
 *p;` is the first word. To return the first field write `p.x`; to hand the record on as a pointer to no
 struct return `p`.

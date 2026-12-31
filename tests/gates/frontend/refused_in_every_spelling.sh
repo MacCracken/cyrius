@@ -51,7 +51,8 @@
 #   DM        a handle, a `Str`'s too, bound by `a, h = f();` to a pointer to another struct (34 for the filed program), and a `Str` among
 #             f's values bound to a pointer or a handle of another struct. `var h: *S` in its place, and `h = pz;`, are refused
 #   SW        a `Str` that a call through `&f` or a dereference gives, in another struct's place: its word went into the first field (2 for
-#             the filed program), or was the argument's address. `o = mks();` and `take(u)` are refused
+#             the filed program), or was the argument's address. `o = mks();` and `take(u)` are refused. And a dereferenced `*Str` where
+#             a pointer to another struct is wanted (97, the string's first byte, for the filed program)
 #   OP        an operator's right operand: a call of several values (SIGSEGV for the filed program), a dereference of another struct, and a
 #             constant for a tuple. `S_add(o, two())` is refused
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
@@ -99,9 +100,7 @@
 # mutant: small_struct_among_values_is_an_address src/frontend/parse/expr/stamp.cyr _mret_sval "if (_ppd_esid(S, k) <= 0) { return 0; }" => "return 0;" -> "SFx (x86"
 # mutant: destructure_binds_any_handle src/frontend/parse/types/ptr_ann.cyr _ppd_masg "                ds = _hl_hdl(S, t, t + 1);" => "                ds = 0;" -> "DM (x86"
 # mutant: handle_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_pbad "    if (u <= 0) { return 0; }" => "    if (u <= 0 || _ppd_h == 1) { return 0; }" -> "SWa (x86"
-# mutant: dereferenced_str_is_a_word src/frontend/parse/decl/struct_copy.cyr _istr_dxa "                if (_agg_dx_err(S, _agc_t, 0 - ps, noff) == 1) { _asg_tup_refd = 1; return 0; }\n" => "" -> "SWd (x86"
-# mutant: dereferenced_str_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_dstar "if (ps != _STR_SID(S) || _dx_plain(S, ft) == 0) { return 0; }" => "return 0;" -> "SWe (x86"
-# mutant: dereferenced_str_is_an_address src/frontend/parse/fn/call_agg.cyr _push_struct_expr_arg "        if (fl == 0) { _sarg_dx(S, fi, argc, st); }\n" => "" -> "SWp (x86"
+# mutant: dereferenced_str_is_no_handle src/frontend/parse/types/ptr_ann.cyr _ppd_bad "        if (sa <= 0) { sa = _ppd_dstr(S, b, be); }\n" => "" -> "SWu (x86"
 # mutant: small_struct_returns_any_word src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "    return _ret_sid_refuse(S, _pa_b, _istr_vpnm(S), 0 - 1, u, 4);" => "    return 0;" -> "SWr (x86"
 # mutant: operand_is_no_argument src/frontend/parse/fn/call_agg.cyr _op_rhs "    _op_mv_arg(S, fi, rb);" => "" -> "OP (x86"
 # mutant: tuple_operand_is_a_word src/frontend/parse/fn/call_args.cyr _op_mv_arg "    if (_tup_is(S, ps) == 1) { return _op_mv_tup(S, fi, ps, rb); }" => "    if (_tup_is(S, ps) == 1) { return 0; }" -> "OPt (x86"
@@ -1205,6 +1204,24 @@ syscall(60, m(0));'
 with SWp "... as an argument over 8 bytes" "cannot pass '*u' to a parameter of a different struct type in a call to 'take'" 'fn take(p: P): i64 { return p.b; }
 fn m(u: *Str): i64 { var n = take(@@*u); n = take((@@*u)); return n; }
 syscall(60, m(0));'
+SWT() { echo "'*u', a handle of 'Str'${1:-} - a pointer to a different struct type"; }
+HPU='struct HP { p: *P; n: i64; }'
+with SWu "... where a pointer to another struct is wanted: an element of a literal" "cannot assign 'p: *P' from $(SWT)" "$HPU"'
+fn m(u: *Str): i64 { var x = HP { @@*u, 1 }; var y: HP = HP { n: 1, p: (@@*u) }; return x.n + y.n; }
+syscall(60, m(0));'
+with SWv "... a field, a *P" "cannot assign 'x.p: *P' from $(SWT)" "$HPU"'
+fn m(u: *Str, v: Str): i64 { var x: HP; x.p = @@*u; { var u: Str = v; x.p = (@@*u); } x.p = if (x.n) { @@*u } else { &g }; return x.n; }
+syscall(60, m(0, 0));'
+with SWw "... declared" "cannot initialise 'q: *P' from $(SWT)" 'fn m(u: *Str): i64 { var q: *P = @@*u; { var q: *P = (@@*u); } return q.b; }
+syscall(60, m(0));'
+with SWx "... returned from a fn declared : *P" "cannot return $(SWT ", from 'a', which returns '*P'")" 'fn a(c, u: *Str): *P { if (c) { return @@*u; } return if (c) { &g } else { (@@*u) }; }
+syscall(60, a(1, 0).b);'
+with SWy "... one of several values" "cannot return $(SWT ", as value 2 of 'a', a '*P'")" 'fn a(u: *Str): (i64, *P) { return (1, @@*u); }
+fn m(): i64 { var n, q = a(0); return n + (q == 0); }
+syscall(60, m());'
+with SWz "... an argument, by value and a *P, of a branch" "cannot pass '*u' to a parameter of a different struct type in a call to 'take'" 'fn take(n, p: P, q: *P): i64 { return p.b + q.b + n; }
+fn m(u: *Str): i64 { var n = take(1, if (u) { @@*u } else { &g }, &g); n = take(1, g, if (u) { &g } else { @@*u }); return n + take(2, g, @@*u); }
+syscall(60, m(0));'
 with SWr "returned from a fn of a struct of 8 bytes" "a fn returning the struct \`Q\` takes a value of that struct, or a pointer to one — got \`callptr(&mks)\` (a \`*Str\`)" 'fn a(): Q { return @@callptr(&mks); }
 fn b(): Q { return (@@callptr(&mks)); }
 fn m(): i64 { return a().a + b().a; }
@@ -1290,7 +1307,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=1869   # 267 programs on 7 targets
+floor=1911   # 273 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

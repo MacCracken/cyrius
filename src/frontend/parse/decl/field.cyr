@@ -946,7 +946,7 @@ fn _fsc_call(S, ft, fnoff, term): i64 {
 fn _fsc_dstar(S, ft, fnoff, term): i64 {
     var ps = _hl_dstar_x(S, GTI(S), term, 1);
     if (ps <= 0) { return 0; }
-    if (_dx_plain(S, ps) == 0) { if (ps != _STR_SID(S) || _dx_plain(S, ft) == 0) { return 0; } }   # 6.8.8: `o.s = *u` of a `Str`, as `o = *u`
+    if (_dx_plain(S, ps) == 0) { return 0; }
     if (ps != ft) { _fsc_type_err(S, _hl_dname(S), fnoff, ps, ft); return 0; }   # 6.7.16: '*qq', as written
     _fsc_hsrc(_hl_dx_src(S));
     return 1;
