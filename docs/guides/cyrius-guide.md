@@ -4940,7 +4940,9 @@ a `---` line is prose, never configuration. A mistyped value (`dce = "yes"`) is 
 
 ### The toolchain pin
 
-`[package] cyrius = "X.Y.Z"` picks the toolchain: the CLI re-runs itself from `versions/<v>` before any verb. cycc
+`[package] cyrius = "X.Y.Z"` picks the toolchain: the CLI re-runs itself from `versions/<v>` before any verb. Without a pin it is
+the version of the `cyrius` that runs: its compiler is the `cycc` in the folder of that program, called by a path or by its bare
+name (6.8.8; until then a bare `cyrius` from `versions/<v>/bin` in PATH compiled with `~/.cyrius/bin/cycc`). cycc
 also compares the pin in the working directory's
 `cyrius.cyml` with its own version on every compile: a drifted pin warns (`warning: cyrius.cyml
 pins 0.0.1 but cycc is 6.8.7 — toolchain drift …`; `CYRIUS_NO_WARN_PIN_DRIFT=1` silences it), and

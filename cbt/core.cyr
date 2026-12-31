@@ -536,8 +536,7 @@ var ARCH_RISCV64 = 2;   # CHANGELOG [6.8.2]
 # ================================================================
 
 # Build a path: dir + "/" + name (C strings)
-# ⭐ v6.5.42 — THE DIRECTORY THIS WRAPPER BINARY ITSELF LIVES IN, or 0 if argv(0) carries no
-# path (invoked bare off $PATH, where there is nothing to be relative to).
+# ⭐ v6.5.42 — THE DIRECTORY THIS WRAPPER BINARY ITSELF LIVES IN, or 0 when nothing says where it is.
 #
 # THE DEFECT THIS EXISTS FOR. `find_tools()` derived `cycc` from `$CYRIUS_HOME`/`$HOME` and
 # NOTHING else, so `~/.cyrius/versions/6.5.32/bin/cyrius` resolved `~/.cyrius/bin/cycc` — the
@@ -564,14 +563,13 @@ fn _wrapper_dir(): i64 {
     a0 = _wrapper_exe_win(a0);
     #endif
     if (a0 == 0) { return 0; }
-    var last = 0 - 1;
-    var i = 0;
-    while (load8(a0 + i) != 0) {
-        if (load8(a0 + i) == 47) { last = i; }
-        i = i + 1;
+    var last = _wrapper_slash(a0);
+    if (last < 0) {   # a shell found it on $PATH by its bare name
+        a0 = _wrapper_self(a0);
+        if (a0 == 0) { return 0; }
+        last = _wrapper_slash(a0);
     }
-    # No '/' at all means we were found on $PATH by bare name. There is no sibling to prefer,
-    # and guessing one from the CWD would be worse than falling through to the installed path.
+    # Nothing says where it is: guessing the CWD would be worse than falling through to the installed path.
     if (last < 1) { return 0; }
     var sb = str_builder_new();
     var j = 0;
@@ -580,6 +578,30 @@ fn _wrapper_dir(): i64 {
         j = j + 1;
     }
     return str_data(str_builder_build(sb));
+}
+
+# The offset of the last '/' of `p`, or -1.
+fn _wrapper_slash(p): i64 {
+    var last = 0 - 1;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        if (load8(p + i) == 47) { last = i; }
+        i = i + 1;
+    }
+    return last;
+}
+
+# ⛔ 6.8.8 — THE PATH OF A WRAPPER THAT WAS CALLED BY ITS BARE NAME, or 0. With `~/.cyrius/versions/<v>/bin` first in PATH a bare
+# `cyrius` was <v>'s wrapper and compiled with `~/.cyrius/bin/cycc`, another version's; the pin drift warning alone said so.
+# argv(0) holds no directory there, so Linux is asked which file this program is, and another system for the file that
+# PATH gives the name (`path_which`: absolute entries only, never the CWD). CHANGELOG [6.8.8]
+fn _wrapper_self(a0): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    var buf = alloc(4096);
+    var n = xreadlink("/proc/self/exe", buf, 4095);
+    if (n > 0) { store8(buf + n, 0); return buf; }
+    #endif
+    return path_which(a0);
 }
 
 # The NUL-terminated UTF-16 string `wbuf` of `wn` code units as a fresh UTF-8 cstr, or 0.
@@ -1249,11 +1271,10 @@ fn find_tools(): i64 {
     # `_dep_is_cyrius_source_repo()` matches `[package].name` exactly, so `cyrius-x` and every
     # consumer are unaffected — never a filename probe, for the reason the v6.5.37 pin fix
     # documents at length. Safe to call here: `alloc_init()` runs before `find_tools()`.
-    # v6.5.42 — a wrapper that knows its own path prefers the cycc SITTING BESIDE IT: on POSIX one
-    # invoked by a path (argv[0] holds a `/`: the pin redirect's re-exec of versions/<v>/bin/cyrius,
-    # ./build/cyrius); a POSIX wrapper a shell found on $PATH by bare name has no sibling to prefer
-    # (`_wrapper_dir`); a Windows wrapper reads its own path from GetModuleFileNameW
-    # (`_wrapper_exe_win`), so its sibling always wins. Ordered
+    # v6.5.42 — a wrapper prefers the cycc SITTING BESIDE IT: one invoked by a path (argv[0] holds a
+    # `/`: the pin redirect's re-exec of versions/<v>/bin/cyrius, ./build/cyrius), and since 6.8.8 one
+    # that a shell found on $PATH by its bare name (`_wrapper_self`); a Windows wrapper reads its own
+    # path from GetModuleFileNameW (`_wrapper_exe_win`). Ordered
     # deliberately: AFTER the in-repo branch above, so v6.5.37's fix is not re-broken (in the
     # cyrius source repo ./build/cycc must still win), and BEFORE `installed_cc`, which is the
     # branch that was silently answering for every versioned wrapper.
