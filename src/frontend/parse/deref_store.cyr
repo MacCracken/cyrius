@@ -759,9 +759,9 @@ fn _dsr_val(S, ti): i64 {
 # `return`, `_ssc_tok`) passed its first word, silently (`take(q) + take(mkp()) + (1 + q) - 999` exited 1). Refused at
 # the value, naming it, in D101's shape: "a struct value cannot be passed to an integer parameter - 'q' is the struct
 # 'Q', passed to parameter 'x' of 'take'" (a call: "'mkp' returns the struct 'Q'"), ".. passed to 'syscall'", ".. cannot
-# be returned as i64 - ..", "a struct value cannot be used as an integer - ..". UNCHANGED, each by a written rule: an
-# untyped parameter and the argument of a callee held in a variable (`callptr(f, q)`) take the word (guide § D5: "an
-# untyped parameter the word"; a known `&f`'s argument is the direct call's, `_icall_sarg`: 6.7.23, every parameter
+# be returned as i64 - ..", "a struct value cannot be used as an integer - ..". UNCHANGED, each by a written rule (guide §
+# "A struct over 8 bytes is not a word"): an untyped parameter and the argument of a callee held in a variable
+# (`callptr(f, q)`) take the word (a known `&f`'s argument is the direct call's, `_icall_sarg`: 6.7.23, every parameter
 # 6.8.0's D2); a fn with no declared return hands back both words (`var a, b = f();` of a struct pair,
 # crossos/struct_pair_multi_value_crossing.tcyr); an operand after an integer one or under a unary `-` / `~` / `!` is
 # word arithmetic (guide § "An integer operator's result is an integer", 6.7.11; unary minus the user's decision of
@@ -1026,7 +1026,7 @@ fn _ssc_arg(S, fi, ord, t): i64 {
         u = _ssc_tpi(S, fi, ord);
         pk = u * 2;
     }
-    if (pk < 2) { return 0; }   # untyped (the word, guide § D5), `: T` at a struct, or bool (its own refusal)
+    if (pk < 2) { return 0; }   # untyped (the word, guide § "A struct over 8 bytes is not a word"), `: T` at a struct, or bool (its own refusal)
     if (GFPSID(S, fi, ord) != 0) { return 0; }   # a struct, `Str`, tuple, dyn parameter
     if (_pptr_param(S, fi, ord) == 1) { return 0; }
     if (_pps_param(S, fi, ord) > 0) { return 0; }

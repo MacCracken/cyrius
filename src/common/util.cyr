@@ -1938,7 +1938,7 @@ fn GVOFF(S, vi): i64 { return load64(_vgoff_base + vi * 8); }
 # alike. A 1/2/4-byte global is a narrow scalar or a tiny struct (arrays are floored to 8 in
 # PARSE_GVAR_ARR) and keeps its own alignment, so adjacent narrow globals stay PACKED and an
 # over-width store into one still lands on its neighbour where a test can see it. Everything
-# else is 8-aligned. The SIZE in `_vars_base` is untouched — it is also the load/store
+# else is 8-aligned here, and on x86 one over 8 bytes starts at 16 (`_gv_lay_part`'s m128 pad, for SSE). The SIZE in `_vars_base` is untouched — it is also the load/store
 # width. CHANGELOG [6.6.13]
 fn _GV_ALIGN(off, vsize): i64 {
     if (vsize == 1) { return off; }

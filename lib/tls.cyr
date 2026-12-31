@@ -2,11 +2,11 @@
 # Usage: include "lib/tls.cyr"
 # Includes its own definers: fdlopen.cyr (the libssl bridge, 6.6.9) and tls_native.cyr.
 #
-# Formal contract: `docs/development/lib-tls-contract.md` (pinned at 6.6.13).
-# That doc is the invariant layer — verb return semantics, lifecycle
-# ordering, and ABI guarantees. Changes to the per-fn docstrings below
-# MUST preserve those guarantees unless the contract is amended in
-# the same patch.
+# Formal contract: `docs/development/lib-tls-contract.md` (its head names the
+# release it holds for). That doc is the invariant layer — verb return
+# semantics, lifecycle ordering, and ABI guarantees. Changes to the per-fn
+# docstrings below MUST preserve those guarantees unless the contract is
+# amended in the same patch.
 #
 # 6.6.9: this file INCLUDES lib/fdlopen.cyr (below). It used to tell callers to include it first,
 # on the grounds that the preprocessor's 1 MB output cap could not absorb it; that cap is 24 MB

@@ -336,7 +336,7 @@ fn _asg_narrow_warn(S, w): i64 {
 #     `_vars_base` holds its BYTE size, so `EVLOAD(gvi + 1)` reads the NEXT VARIABLE. Every
 #     other global-aggregate consumer already goes through `EVADDR + byte offset`.
 #   * A GLOBAL OCCUPIES EXACTLY ITS BYTE SIZE, and since 6.6.13 the next one starts at ITS
-#     natural alignment (`_GV_ALIGN`, util.cyr: 1/2/4 for a 1/2/4-byte global, 8 otherwise), so
+#     natural alignment (`_GV_ALIGN`, util.cyr: 1/2/4 for a 1/2/4-byte global, 8 otherwise, 16 on x86 for one over 8), so
 #     an i32 after a 12-byte struct global packs at +12. A word-granular copy of `ceil(sz/8)`
 #     words would clobber 4 bytes of that neighbour — the same overrun v5.9.36 fixed for the
 #     literal's own field stores. The tail is copied at 4/2/1.

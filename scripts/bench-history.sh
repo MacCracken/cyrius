@@ -9,12 +9,11 @@ set -e
 #   ./scripts/bench-history.sh --tier1             # stdlib only (fast)
 #   ./scripts/bench-history.sh --tier2             # + data structures
 #   ./scripts/bench-history.sh --report            # BENCHMARKS.md from the CSV only (no run)
-#   BENCH_ITERS=1000 ./scripts/bench-history.sh   # override iteration count
 #
 # Tiers:
-#   1 — Core stdlib (string, alloc, vec)           ~5s
-#   2 — Data structures (hashmap, fmt, tagged)     ~10s
-#   3 — Compiler/toolchain (self-compile, tools)   ~30s
+#   1 — Core stdlib (string, alloc, vec)
+#   2 — Data structures (hashmap, fmt, tagged)
+#   3 — Compiler/toolchain (self-compile, tools)
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # 6.7.21 — every compile below runs FROM the root: cycc resolves `include "lib/…"` / `"src/…"` from

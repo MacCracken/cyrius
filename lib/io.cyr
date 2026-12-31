@@ -38,9 +38,8 @@ include "lib/args_agnos.cyr"
 # IoOther absorbs everything else (including positive-fd-but-EINTR
 # style transient failures). The kernel's raw errno can be retrieved
 # from `Err`'s payload only when IoOther fires; the common cases get
-# named variants. Per `Migration policy` in roadmap §v5.8.28-32: the
-# original int-returning `file_*` fns stay callable through v5.8.x
-# for back-compat; v6.0.0 closeout removes them.
+# named variants. The int-returning `file_*` fns are there beside the
+# `_r` ones.
 enum IoError {
     IoNotFound;
     IoAccessDenied;

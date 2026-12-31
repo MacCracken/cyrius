@@ -2730,7 +2730,7 @@ fn _tn_sign(ctx, msg, msg_len, sig_out, sig_max, scheme_out): i64 {
         sig_len = 64;
         store64(scheme_out, TLS_SIG_ED25519);
     } else {
-        return TLS_ERR_KEY_UNSUPPORTED;   # RSA signing awaits sigil
+        return TLS_ERR_KEY_UNSUPPORTED;   # RSA: sigil has the signers, nothing here calls them
     }
     if (sig_len <= 0) { return TLS_ERR_AUTHN; }
     return sig_len;

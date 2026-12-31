@@ -201,7 +201,7 @@ fn _help_quality(): i64 {
     _help_row("deny <source.cyr>", "enforce project policies");
     _help_row("audit", "project sweep: fmt/lint/docs/tests/bench");
     _help_row("audit --internal", "cyrius-internal full gate (scripts/check.sh)");
-    _help_row("audit --internal=platform-check", "+ cross-OS self-host on REAL hw (ecb/ach/cass/pi)");
+    _help_row("audit --internal=platform-check", "+ cross-OS self-host on REAL hw (ecb/ach/cass/pi/rv)");
     _help_row("api-surface [--update] [--scope=project] [--snapshot=<path>]",
       "diff the public API against its snapshot (--update rewrites it)");
     _help_row("header <source.cyr>", "print C prototypes for the file's public fns");

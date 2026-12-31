@@ -1,8 +1,7 @@
 # cyrius — project manifest.
 #
-# Rationale, fold history and per-release narrative belong in CHANGELOG.md and
-# docs/ecosystem.md, NOT here. Keep this file to the configuration and one line
-# of intent per key.
+# Rationale, fold history and per-release narrative belong in CHANGELOG.md, NOT
+# here. Keep this file to the configuration and one line of intent per key.
 
 [package]
 cyrius = "6.8.7"
