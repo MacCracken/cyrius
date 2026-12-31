@@ -5164,10 +5164,12 @@ refused by name BEFORE the dependency resolve (no clone, no `lib/`, no lock writ
 ### How `cyrius test` grades a test
 
 When a `.tcyr` calls `assert_summary(`, the LAST stdout line starting `N passed, M failed`
-must exist with N >= 1 and M == 0, on top of exit 0. So a test that dies before its summary with exit 0, runs its body
-twice (a defined `main` plus a
-top-level `main();` — the epilogue calls it again) or asserts nothing FAILS, by name. A test with a `main` returns
-`assert_summary()` from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`. A test
+must exist with N >= 1 and M == 0, on top of exit 0. So a test that dies before its summary with exit 0, or asserts nothing,
+FAILS, by name. A test with a `main` returns
+`assert_summary()` from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`. ⚠ A defined `main` and a
+top-level `main();` with no exit behind it run the body twice, for a program's end calls `main` itself. The second run's exit code
+is the test's, and the last summary counts both runs, so a failed assertion of either run fails the test; a body that holds both
+times passes, with twice the count. A test
 whose source does not call `assert_summary(` needs no summary: it is graded on its exit code and
 on any `N passed, M failed` line it prints. A summary line of another shape (a program's own `parity summary`) is not
 read. The test's stdout is captured and echoed back, and a run whose output could not be captured or echoed whole FAILS.
