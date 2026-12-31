@@ -102,6 +102,14 @@ fn _o_wait(tb, at): i64 {
 }
 # Fixup fx is for the bytes that come now.
 fn _o_fix(fx): i64 { return _o_wait(0 - 2, fx); }
+# 1 when what fixup fx names is reached from the code itself, [rip + d]: a global and a string (types 0 and 1), as the
+# emitters write a global's load and store (`_ev_rip`; the pass has no kernel's fn). A fn's address (3) is an imm64 but
+# in a position-independent program, for one that CYRIUS_DCE=1 took out is patched in that form (`_fx_patch_fn`).
+fn _o_isrip(fx): i64 {
+    if (_pie_mode != 0) { return 1; }
+    if ((load64(_fixup_base + fx * 16 + 8) >> 56) < 2) { return 1; }
+    return 0;
+}
 # Register r = the constant v.
 fn _o_movi(r, v): i64 {
     if (v == 0) { if (r > 7) { _o1(0x45); } _o1(0x31); _o1(0xC0 | ((r & 7) << 3) | (r & 7)); return 0; }
@@ -119,7 +127,7 @@ fn _o_get(r, k, v): i64 {
         return 0;
     }
     if (k == 2) { return _o_movi(r, v); }
-    if (k == 3 && _pie_mode == 0) { _o1(0x48 | (r >> 3)); _o1(0xB8 | (r & 7)); _o_fix(v); _o8(0); return 0; }
+    if (k == 3) { if (_o_isrip(v) == 0) { _o1(0x48 | (r >> 3)); _o1(0xB8 | (r & 7)); _o_fix(v); _o8(0); return 0; } }
     if (k == 3 || k == 4) {      # lea r, [rip + ..] or [rbp + v]
         _o1(0x48 | ((r >> 3) << 2));
         _o1(0x8D);
@@ -148,8 +156,10 @@ fn _o_g1i(d3, l, v): i64 {
 }
 
 # ---- memory ----
-# ModR/M, SIB and displacement of [base + ix << sc + dp] for `reg`; ix -1 is none.
+# ModR/M, SIB and displacement of [base + ix << sc + dp] for `reg`; ix -1 is none. Base 16 is rip: what fixup dp names.
+# ⛔ The displacement counts from its own end, so no constant may stand behind it in the instruction.
 fn _o_ea(reg, base, ix, sc, dp): i64 {
+    if (base == 16) { _o1(5 | ((reg & 7) << 3)); _o_fix(dp); return _o4(0); }
     var md = 0;
     if (dp != 0 || (base & 7) == 5) { md = 1; if (dp < 0 - 128 || dp > 127) { md = 2; } }
     if (ix >= 0) {
@@ -165,7 +175,7 @@ fn _o_ea(reg, base, ix, sc, dp): i64 {
 }
 # REX for such an operand; w 1 is 64 bits.
 fn _o_rex(w, reg, base, ix): i64 {
-    var r = 0x40 | (w << 3) | ((reg >> 3) << 2) | (base >> 3);
+    var r = 0x40 | (w << 3) | ((reg >> 3) << 2) | ((base >> 3) & 1);
     if (ix >= 0) { r = r | ((ix >> 3) << 1); }
     return r;
 }
@@ -175,12 +185,17 @@ fn _o_lea(t, a, ix, sc, dp): i64 {
     return _o_ea(t, a, ix, sc, dp);
 }
 # Node p's address in registers, in Z_EA_*, with `scr` to work in, and r11's work done by it where a second one is
-# needed. Base 5 is rbp: the frame.
+# needed. Base 5 is rbp: the frame; 16 a global by its name.
 fn _fe_ea(p, scr): i64 {
     var k = load64(p + N_AK);
     var b = 5;
     var i = 0 - 1;
-    if (k == 3) { _o_get(scr, 3, load64(p + N_AV)); b = scr; }
+    store64(_fzs + Z_EA_D, load64(p + N_DP));
+    if (k == 3) {
+        if (load64(p + N_IX) < 0 && load64(p + N_DP) == 0) { if (_o_isrip(load64(p + N_AV)) == 1) { b = 16; } }
+        if (b == 16) { store64(_fzs + Z_EA_D, load64(p + N_AV)); }
+        else { _o_get(scr, 3, load64(p + N_AV)); b = scr; }
+    }
     elif (k != 4) {
         b = _fl(load64(p + N_AV));
         if (b > 15) { _o_rm(0x8B, scr, b); b = scr; }
@@ -199,7 +214,6 @@ fn _fe_ea(p, scr): i64 {
     store64(_fzs + Z_EA_B, b);
     store64(_fzs + Z_EA_I, i);
     store64(_fzs + Z_EA_S, load64(p + N_SC));
-    store64(_fzs + Z_EA_D, load64(p + N_DP));
     return 0;
 }
 # REX (w 1: 64 bits), the opcode `op` in n bytes, and that address, for register `reg`.
@@ -235,15 +249,16 @@ fn _fe_st(p): i64 {
     var l = 0;
     var op = 0x89;
     _fe_ea(p, 11);
-    if (load64(p + N_BK) == 2) { op = 0xC7; }
-    else {
+    if (load64(p + N_BK) != 2) {
         l = _fl(bv);
         if (l > 15) { _o_rm(0x8B, 10, l); l = 10; }
     }
+    elif (_z(Z_EA_B) == 16) { _o_movi(10, bv); l = 10; }             # no constant behind a [rip + d]
+    else { op = 0xC7; }
     if (w == 2) { _o1(0x66); }                                       # it stands right before the REX
     if (w == 1) { op = op - 1; }
     _fe_eaop(w >> 3, l, op, 1);
-    if (load64(p + N_BK) != 2) { return 0; }
+    if (op < 0xC6) { return 0; }
     if (w == 1) { return _o1(bv & 0xFF); }
     if (w == 2) { return _o2(bv & 0xFFFF); }
     return _o4(bv & 0xFFFFFFFF);
