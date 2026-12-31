@@ -30,7 +30,6 @@
 #                  = the callee is `#naked`: the last one is in rax too
 #   FZ_XG, FZ_GX, FZ_XLD, FZ_XST   the xmm register; N_Y 4 = the last two move an f32, else 8 bytes
 #   FZ_SUB         (`_fz_div`) the power of two that this is the remainder by; N_Y is the dividend
-#   FZ_MOV         1 = this may be a wipe (`_fz_wipes`)
 #   FZ_MULH        1 = signed
 #   FZ_BLOB        the registers it reads and writes, a bit each; N_Y is its length; N_SC 1 = it names the frame
 # N_CP is the code position the node was read from, in the code as the emitters left it: FZ_BLOB copies its bytes from
@@ -107,8 +106,9 @@ enum FzState {
     Z_G_K = 0x1B8; Z_G_RG = 0x1C0; Z_G_RM = 0x1C8; Z_G_IX = 0x1D0; Z_G_SC = 0x1D8; Z_G_DP = 0x1E0; Z_G_FX = 0x1E8;
     # answers in two words: an operand (`_rk`, `_rv`), an address (`_fz_addr`)
     Z_RK = 0x1F0; Z_RV = 0x1F8; Z_AD_K = 0x200; Z_AD_V = 0x208; Z_AD_IX = 0x210; Z_AD_SC = 0x218; Z_AD_DP = 0x220;
-    # the registers: where the piece of A being walked ends (-1), how many wipes stay, callee-saved registers taken (a
-    # bit each), new places in the frame, the frame bytes above them
+    # the registers: where the piece of A being walked ends (-1), 1 = the fn wipes, 3 = and nobody reads one of its
+    # wiped slots behind the wipe, callee-saved registers taken (a bit each), new places in the frame, the frame bytes
+    # above them
     Z_SEGE = 0x228; Z_WK = 0x230; Z_USED = 0x238; Z_XS = 0x240; Z_XB = 0x248;
     # the writer: bytes written, how many there may be, 1 = the fn has no frame, the frame's size, bytes pushed for the
     # call being written, the argument that waits in r11 (a bit), the place whose ZF the last instruction left (-1), an
@@ -120,10 +120,10 @@ enum FzState {
     Z_REP = 0x2A8; Z_WHYP = 0x2B0; Z_RN = 0x2B8; Z_RB = 0x2C0; Z_LN = 0x2C8; Z_LB = 0x2D0; Z_NWHY = 0x2D8;
 }
 # Its small tables: what each register holds and the pushed values (a kind and a value each); a byte for each slot
-# that stays in memory, as the reading assumed and as it found; for each register the first interval, the first that
-# has not ended, and the end of the last temporary in it; a set of globals; for each slot 2 when it is wiped (1 while
-# they are looked for); the globals by weight; the report's reasons, 64 of a reason, its fns and their bytes. FZ_NREG: a
-# reader follows registers 0 .. FZ_NREG - 1 (x86-64: rax to r11).
+# that stays in memory, as the reading assumed and as it found; for each register the first interval, the first
+# that has not ended, and the end of the last temporary in it; a set of globals; for each slot what was first
+# stored into it and whether it is wiped (`_fz_firsts`); the globals by weight; the report's reasons, 64 of a
+# reason, its fns and their bytes. FZ_NREG: a reader follows registers 0 .. FZ_NREG - 1 (x86-64: rax to r11).
 enum FzSmall {
     FZ_NREG = 12; Z_REGS = 0x400; Z_MEMWAS = 0x500; Z_MEMNOW = 0x600; Z_IHEAD = 0x700; Z_ICUR = 0x780; Z_IEND = 0x800;
     Z_NOW = 0x880; Z_PUSHED = 0x900; Z_WIPES = 0x1100; Z_ORDER = 0x1900; Z_WHYS = 0x2980;
@@ -137,14 +137,15 @@ enum FzSmall {
 #              those it wants where it starts, those that are wanted where it ends
 #   Z_LANDS    4 bytes for each byte of the old code: 1 a jump lands here, b + 2 block b starts here
 #   Z_DEPTHS   the same: how many values are pushed there, + 1; FZ_NOFL when a way comes there with flags that do not
-#              say whether rax is 0, FZ_USEFL when a condition there took them to say it; 0x40000 when a jump back lands
+#              say whether rax is 0, FZ_USEFL when a condition there took them to say it; 0x40000 when a jump back
+#              lands; FZ_WIPE at a store that may be a wipe; from bit 20 on `_fz_behind`'s distance
 #   Z_NOTES    65,536 of a code position and a fact
 #   Z_CLL, Z_CLA, Z_CLC, Z_CLD   65,536 each: the nodes that spend every caller-saved register, rax, rcx, rdx
 #   Z_IVALS    65,536 intervals: from, to, the next one of the same register
 #   Z_JUMPS    131,072 of three words, what the new code waits for: where in it a jump's rel32 is, the block it goes to,
 #              or -1 and the position it goes to; or where the bytes of a fixup are, -2 and which one
 #   Z_OUT      4 MB, the new code
-enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; }
+enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; FZ_WIPE = 0x80000; }
 enum FzTable {
     Z_NODES = 0x3000; Z_VREGS = 0x603000; Z_BLOCKS = 0xA03000; Z_ARGS = 0xB03000; Z_LIVE = 0xC83000;
     Z_LANDS = 0xF03000; Z_DEPTHS = 0x1003000; Z_NOTES = 0x1103000; Z_CLL = 0x1203000; Z_CLA = 0x1283000;
@@ -343,6 +344,7 @@ fn _fz_wg(g, k, v): i64 {
         var d = load64(_zv(v) + V_DEF);
         if (d >= _z(Z_BF) && load64(_zv(g) + V_LAST) <= d && load64(_zv(g) + V_DEF) < d) {
             if (load64(_zn(d) + N_OP) != FZ_ENTRY && load64(_zn(d) + N_OP) != FZ_BLOB) {
+                if (g < _z(Z_NS) && (_wz_any & 1) != 0) { _fz_behind(load64(_zn(d) + N_CP)); }
                 store64(_zn(d) + N_DST, g);
                 store64(_zv(g) + V_DEF, d);
                 return _fz_repl(v, 1, g);
@@ -356,6 +358,15 @@ fn _fz_wg(g, k, v): i64 {
     }
     _fz_nd(FZ_MOV, g, k, v, 0, 0);
     if (tmp == 1) { _fz_repl(v, 1, g); }
+    return 0;
+}
+# The store that is read now is so far behind code position c (`_fz_stat`), 4,095 bytes at most: what stands
+# further off is found at no note, and counts as another life of the slot.
+fn _fz_behind(c): i64 {
+    var a = _fzs + Z_DEPTHS + (c - _z(Z_LO)) * 4;
+    c = _z(Z_P) - c;
+    if (c > 4095) { c = 4095; }
+    store32(a, (load32(a) & 0xFFFFF) | (c << 20));
     return 0;
 }
 # 1 when the operand (k, v) still has the value that node d read.
@@ -525,8 +536,6 @@ fn _fz_alu(op, ak, av, bk, bv): i64 {
     if (ak == 2 && bk == 2) { return _rset(2, _fz_cfold(op, av, bv)); }
     if (ak == 2 && _fz_comm(op) == 1) { ak = bk; bk = av; av = bv; bv = bk; bk = 2; }
     if (ak != 1) { _fz_mat(ak, av); ak = 1; av = _rv(); }
-    # `k ^ k` and `k - k` are 0, a constant: `k ^= k;` is a wipe like `k = 0;` (`_fz_wipes`)
-    if (bk == 1 && bv == av) { if (op == FZ_XOR || op == FZ_SUB) { return _rset(2, 0); } }
     if (bk == 2) {
         if (op == FZ_SUB && _fz_s32(0 - bv) == 1) { op = FZ_ADD; bv = 0 - bv; }
         if (op == FZ_MUL && _fz_pow2(bv) >= 0) { op = FZ_SHL; bv = _fz_pow2(bv); }
@@ -930,44 +939,160 @@ fn _fz_deadld(p): i64 {
     if (k == 3 && load64(p + N_DP) == 0) { return 1; }
     return 0;
 }
-# ⛔ A WIPE STAYS. `k = 0;` as the last use of a local is a store that nobody reads, and it is there so that a key does
-# not stay in dead stack. A wipe is a constant stored into a slot where a node before it stored something else, and
-# that nobody reads after it. Three things make it hold: the store stays, and it clears the register or the frame
-# place that held the word, for a value has one place in its whole interval; the fn returns with 0 in every new place
-# of its frame and in the registers that a call spends (`_fe_clear`); and `_fz_wcross`. Here N_X = 1 marks every
-# constant that is stored over something else; `_fz_back` sees which of them nobody reads. In a loop what is written
-# further down stands before it too: `loop { k = 0; if (done) { return r; } k = load64(p); .. }`.
-fn _fz_wipes(): i64 {
-    _wzero(_fzs + Z_WIPES, 2048);
-    var b = 0;
-    var was = 0;
-    while (b < _z(Z_NB)) {
-        var dp = load64(_zb(b) + B_DEPTH);
-        if (dp > 0 && was == 0) {
-            var e = b;
-            while (e < _z(Z_NB) && load64(_zb(e) + B_DEPTH) > 0) { _fz_stored(e, 0); e = e + 1; }
+# ⛔ A WIPE STAYS, AND A CALLEE NEVER SAVES WHAT IT CLEARS. `k = 0;` as the last thing that is done with a key is a
+# store that nobody reads, and it is there so that no word of the key is left in dead stack. What a wipe is,
+# parse/fn/wipe.cyr says: three kinds, and the plain build's register picker and this pass hold the same ones. In
+# nodes:
+#   1  a constant that is assigned to a slot (the parser's notes say so: FZ_WIPE at its store), where a way out of the
+#      fn neither reads the slot nor stores into it, or that nobody reads at all (then a declared constant counts too);
+#   2  such a constant, and no way behind it comes to an assignment of another value (`_wz_others` has those);
+#   3  whatever it stores, the slot's last reference in the text, when nobody reads it.
+# Only over something else than a constant (`_fz_held`): a flag has nothing to wipe. Three things make a wipe hold: the
+# store stays, and it clears the register or the frame place that held the word, for a value has one place in its whole
+# interval; the fn returns with 0 in the new places of its frame that hold a value without a name (`_fe_homes`); and
+# `_fz_wcross`. Where nobody reads the slot behind its wipe, it returns with 0 in the registers that a call spends, too
+# (`_fe_clear`): the guide promises nothing of those, and a counter that ends as a constant would pay for it.
+#
+# Where the store stands that slot-node p was read from. (A value that is made in its slot has the code position of what
+# made it: `_fz_wg` kept how far behind that the store is.)
+fn _fz_stat(p): i64 {
+    var c = load64(p + N_CP);
+    return c + (load32(_fzs + Z_DEPTHS + (c - _z(Z_LO)) * 4) >> 20);
+}
+# The parser's notes of constants that are assigned to a slot, each at its store's code position.
+fn _fz_wnotes(): i64 {
+    var i = _wz_n;
+    while (i > 0) {
+        i = i - 1;
+        var m = load64(_wz_nt + i * 8);
+        var c = (m >> 10) - 7;
+        if ((m & 3) == 3 && c >= _z(Z_LO) && c < _z(Z_HI)) {
+            if (_wz_there(m) == 1) {
+                c = _fzs + Z_DEPTHS + (c - _z(Z_LO)) * 4;
+                store32(c, load32(c) | FZ_WIPE);
+            }
         }
-        was = dp;
-        _fz_stored(b, 1);
-        b = b + 1;
     }
-    _wzero(_fzs + Z_WIPES, 2048);
     return 0;
 }
-# Each slot that block b stores something else than a constant into goes to Z_WIPES; with mark 1 each constant that goes
-# to such a slot is marked.
-fn _fz_stored(b, mark): i64 {
-    var p = _zn(load64(_zb(b) + B_FIRST));
-    var e = _zn(load64(_zb(b) + B_END));
-    while (p < e) {
+# 1 when slot-node p is such a constant's.
+fn _fz_noted(p): i64 {
+    if ((_wz_any & 1) == 0) { return 0; }
+    return (load32(_fzs + Z_DEPTHS + (_fz_stat(p) - _z(Z_LO)) * 4) >> 19) & 1;
+}
+# Z_WIPES, made when the first slot asks: for each slot the first node that stores into it, + 1, from bit 32 on, and in
+# bits 1 to 31 the first one that stores something else than a constant. Bit 0 says that it is wiped.
+fn _fz_firsts(): i64 {
+    _wzero(_fzs + Z_WIPES, 2048);
+    store64(_fzs + Z_WIPES + 2040, 1);
+    var i = 0;
+    while (i < _z(Z_N)) {
+        var p = _zn(i);
         var d = load64(p + N_DST);
+        i = i + 1;
         if (d >= 0 && d < _z(Z_NS) && load64(p + N_OP) != FZ_NOP) {
-            if (load64(p + N_OP) != FZ_MOV || load64(p + N_AK) != 2) { store64(_fzs + Z_WIPES + d * 8, 1); }
-            elif (mark == 1 && load64(_fzs + Z_WIPES + d * 8) != 0) { store64(p + N_X, 1); }
+            d = _fzs + Z_WIPES + d * 8;
+            if (load64(d) == 0) { store64(d, i << 32); }
+            if (load32(d) == 0) { if (load64(p + N_OP) != FZ_MOV || load64(p + N_AK) != 2) { store32(d, i * 2); } }
         }
-        p = p + 96;
     }
     return 0;
+}
+# 1 when something else than a constant was stored into slot d before node i of block b. In a loop what is written
+# further down stands before it too: `loop { k = 0; if (done) { return r; } k = load64(p); .. }`.
+fn _fz_held(d, i, b): i64 {
+    if (load64(_fzs + Z_WIPES + 2040) == 0) { _fz_firsts(); }
+    var f = load32(_fzs + Z_WIPES + d * 8) >> 1;
+    if (f == 0) { return 0; }
+    if (f <= i) { return 1; }
+    if (f == i + 1 || load64(_zb(b) + B_DEPTH) == 0) { return 0; }
+    while (b + 1 < _z(Z_NB) && load64(_zb(b + 1) + B_DEPTH) > 0) { b = b + 1; }
+    if (f <= load64(_zb(b) + B_END)) { return 1; }
+    return 0;
+}
+# What the nodes from x on do with slot d to the end of block b: 0 nothing, 1 the way ends at one of them, 2 it comes to
+# an assignment of another value. all 1: a read is no end.
+fn _fz_wayin(x, b, d, all): i64 {
+    while (x < load64(_zb(b) + B_END)) {
+        var p = _zn(x);
+        if (load64(p + N_OP) != FZ_NOP) {
+            if (all == 0) { if (_fz_reads(p, d) == 1) { return 1; } }
+            if (load64(p + N_DST) == d) {
+                if (all == 1) { return 1 + _wz_among(_fz_stat(p), _wz_tb + 8192); }
+                return 1;
+            }
+        }
+        x = x + 1;
+    }
+    return 0;
+}
+# 1 when node p reads vreg v.
+fn _fz_reads(p, v): i64 {
+    if (load64(p + N_AK) == 1 && load64(p + N_AV) == v) { return 1; }
+    if (load64(p + N_BK) == 1 && load64(p + N_BV) == v) { return 1; }
+    if (load64(p + N_IX) == v) { return 1; }
+    if (_fz_iscall(load64(p + N_OP)) == 0) { return 0; }
+    var n = load64(p + N_X);
+    var a = _fzs + Z_ARGS + load64(p + N_Y) * 96;
+    while (n > 0) {
+        if (load64(a) == 1 && load64(a + 8) == v) { return 1; }
+        a = a + 16;
+        n = n - 1;
+    }
+    return 0;
+}
+# Follows every way on from node i of block b, which stored a constant into slot d. all 0: 1 when one of them
+# leaves the fn, and nobody has read the slot nor stored into it. all 1: past the reads, 1 when none comes to one
+# of the places that `_wz_others` wrote down. B_NEW says which blocks were seen; the ones to go on from are kept
+# where the new code will be.
+fn _fz_ways(i, b, d, all): i64 {
+    var w = (d >> 6) * 8;
+    var m = 1 << (d & 63);
+    var n = 0;
+    var r = _fz_wayin(i + 1, b, d, all);
+    while (r < 2) {
+        if (r == 0) {
+            var s0 = load64(_zb(b) + B_S0);
+            var s1 = load64(_zb(b) + B_S1);
+            if (s0 < 0 && s1 < 0 && all == 0) { return 1; }
+            if (s0 >= 0) { n = _fz_wayto(s0, n, i * 2 + all); }
+            if (s1 >= 0) { n = _fz_wayto(s1, n, i * 2 + all); }
+        }
+        if (n == 0) { return all; }
+        n = n - 1;
+        b = load64(_fzs + Z_OUT + n * 8);
+        var q = _fzs + Z_LIVE + b * _z(Z_W) * 32 + w;      # what the block reads first, and what it stores into
+        var s = load64(q + _z(Z_W) * 8);
+        if (all == 0) { s = s | load64(q); }
+        r = 0;
+        if ((s & m) != 0) { r = 1; if (all == 1) { r = _fz_wayin(load64(_zb(b) + B_FIRST), b, d, 1); } }
+    }
+    return 0;
+}
+fn _fz_wayto(b, n, id): i64 {
+    if (load64(_zb(b) + B_NEW) == id) { return n; }
+    store64(_zb(b) + B_NEW, id);
+    store64(_fzs + Z_OUT + n * 8, b);
+    return n + 1;
+}
+# 1 when node i, p, of block b, which stores into slot d, is a wipe. read: somebody may read the slot behind it.
+# last: its last reference in the text.
+fn _fz_wipe(i, p, b, d, read, last): i64 {
+    var k = _fz_noted(p);
+    if (read == 1) { if (k == 0) { return 0; } }
+    elif (k == 0 && last == 0) { if (load64(p + N_OP) != FZ_MOV || load64(p + N_AK) != 2) { return 0; } }
+    if (_fz_held(d, i, b) == 0) { return 0; }
+    if (read == 1) {
+        if (_fz_ways(i, b, d, 0) == 0) {
+            _wz_stores(0);      # makes `_wz_tb`
+            var f = load64(_fzs + Z_WIPES + d * 8) >> 32;
+            _wz_others(d, _fz_stat(p) + 7, _fz_stat(_zn(f - 1)), _wz_tb + 8192);
+            if (_fz_ways(i, b, d, 1) == 0) { return 0; }
+        }
+    }
+    store64(_fzs + Z_WK, _z(Z_WK) | (3 - read * 2));
+    store64(_fzs + Z_WIPES + d * 8, load64(_fzs + Z_WIPES + d * 8) | 1);
+    return 1;
 }
 # Nobody reads what node i makes: it goes when that is all it does (1), else it makes nothing (0).
 fn _fz_unread(i, p): i64 {
@@ -975,8 +1100,8 @@ fn _fz_unread(i, p): i64 {
     store64(p + N_DST, 0 - 1);
     return 0;
 }
-# What node i, p, makes, seen from behind: 1 when the node goes. w as for `_fz_uset`.
-fn _fz_dst(i, p, w): i64 {
+# What node i, p, of block b makes, seen from behind: 1 when the node goes. w as for `_fz_uset`.
+fn _fz_dst(i, p, w, b): i64 {
     var d = load64(p + N_DST);
     if (d < 0) { return 0; }
     var q = _zv(d);
@@ -985,10 +1110,10 @@ fn _fz_dst(i, p, w): i64 {
         var a = _fzs + Z_NOW + (d >> 6) * 8;
         var m = 1 << (d & 63);
         if ((load64(a) & m) == 0) {
-            if (load64(p + N_OP) != FZ_MOV || load64(p + N_X) != 1) { return _fz_unread(i, p); }
-            store64(_fzs + Z_WK, _z(Z_WK) + 1);
-            store64(_fzs + Z_WIPES + d * 8, 2);
+            if (d >= _z(Z_NS)) { return _fz_unread(i, p); }
+            if (_fz_wipe(i, p, b, d, 0, load64(q + V_TO) < 0) == 0) { return _fz_unread(i, p); }
         }
+        elif (d < _z(Z_NS) && (_wz_any & 1) != 0) { _fz_wipe(i, p, b, d, 1, 0); }
         store64(a, load64(a) & (m ^ (0 - 1)));
         if (load64(q + V_TO) < t) { store64(q + V_TO, t); }
         if (d == _z(Z_A)) { _fz_iadd2(t); }
@@ -1048,7 +1173,8 @@ fn _fz_span(q, t, end): i64 {
 # From the last node to the first: what nobody reads goes, and each vreg gets its interval and its weight.
 fn _fz_back(): i64 {
     store64(_fzs + Z_WK, 0);
-    _fz_wipes();
+    store64(_fzs + Z_WIPES + 2040, 0);
+    if ((_wz_any & 1) != 0) { _fz_wnotes(); }
     var i = 0;
     while (i < _z(Z_NV)) {
         var v = _zv(i);
@@ -1076,7 +1202,7 @@ fn _fz_back(): i64 {
         while (i > f) {
             i = i - 1;
             var p = _zn(i);
-            if (load64(p + N_OP) != FZ_NOP) { if (_fz_dst(i, p, w) == 0) { _fz_srcs(i, p, w); } }
+            if (load64(p + N_OP) != FZ_NOP) { if (_fz_dst(i, p, w, b) == 0) { _fz_srcs(i, p, w); } }
         }
         _fz_span(_fzs + Z_NOW, f * 2, 0);
         if (_z(Z_SEGE) >= 0) { _fz_iadd2(f * 2); }
@@ -1124,7 +1250,7 @@ fn _fz_home(): i64 {
 fn _fz_wcross(g, s, e): i64 {
     if (_z(Z_WK) == 0) { return 0; }
     if (g < _z(Z_NS)) {
-        if (load64(_fzs + Z_WIPES + g * 8) != 2) { return 0; }
+        if ((load64(_fzs + Z_WIPES + g * 8) & 1) == 0) { return 0; }
         return _fz_clob(_fzs + Z_CLL, _z(Z_NCL), s, e);
     }
     if (_z(Z_NCL) > 0) { return 1; }
@@ -1178,7 +1304,12 @@ fn _fz_gloc(g): i64 {
         }
     }
     k = 0;
-    if (r < 0) { if (_fz_wcross(g, s, e) == 1) { k = _cur_fn_regalloc; } }
+    if (r < 0) {
+        if (_fz_wcross(g, s, e) == 1) {
+            k = _cur_fn_regalloc;
+            if (g < _z(Z_NS)) { _wz_say(g); }
+        }
+    }
     while (r < 0 && k < _cur_fn_regalloc) {
         if ((_z(Z_USED) & (1 << k)) != 0 || load64(p + V_WT) > 2) {
             if (_fz_listhit(_fz_csr(k), s, e) == 0) {

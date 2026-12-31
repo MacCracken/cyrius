@@ -202,6 +202,10 @@ fn _wz_put(hi, li, f, l, uns, be_t, be_s, be_n): i64 {
     }
     if (be_n >= 0) { if (_wz_calls(_codebuf_base, f, l) == 0) { return 0; } }
     store8(uns + li, 1);
+    return _wz_say(li);
+}
+# CYRIUS_REGALLOC_DUMP=1: slot `li` has none of those registers, for it is wiped. (The pass on whole fns says it too.)
+fn _wz_say(li): i64 {
     if (_ra_dump_enabled == 1) {
         _ew("wz:   lidx=", 11);
         PRNUM(li);

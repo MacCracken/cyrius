@@ -5,14 +5,14 @@
 # src/common/fn_nodes.cyr) drops such stores, keeps values in registers that callees save in frames of their own, gives
 # values new places in the frame, and has frames of another shape than the ones a burn was written for. Its first form
 # left a key word behind in five ways, and every test of the corpus was green: only programs that scan the dead stack see
-# it. programs/dev/wiped_keys.cyr writes them. What the pass does about it: `_fz_wipes`, `_fz_wcross` (fn_nodes.cyr),
+# it. programs/dev/wiped_keys.cyr writes them. What the pass does about it: `_fz_wipe`, `_fz_wcross` (fn_nodes.cyr),
 # `_fe_pad8`, `_fe_hole`, `_fe_clear` (src/backend/x86/fn_write.cyr).
 #
 # ROWS (each program is built twice, plain and with CYRIUS_FZ=1, and both give the same answers)
 #   T          the tool builds
 #   shapes     38 wipes and burns written by hand; `left` clears nothing, and the scan has to see it
 #   returns    460 fns that wipe, hold 2 KB, or both, and hand back every kind of result
-#   seeds      240 generated programs, 1,920 fns
+#   seeds      240 generated programs, 2,880 fns; the default build leaves no word there either
 #   new        40 more, their first seed is the clock's
 #   burns      a fn that is there to clear dead stack clears the words above its array too, where another fn's saved
 #              registers may have been: with an array, a struct, two arrays, one behind a generic, and memset, which are
@@ -25,12 +25,12 @@
 # mutant: burn_loses_a_result src/backend/x86/fn_write.cyr _fz_burnt "        elif (v == 0 - 1 || v == 0 - 2) { set = 0xEC2; }\n" => "" -> "burns results"
 # mutant: only_large_burns src/common/fn_nodes.cyr _fz_big "if (w > 127) {" => "if (w > 255) {" -> "burns b_struct"
 # mutant: registers_kept_at_the_return src/backend/x86/fn_write.cyr _fe_clear "    return _fe_zregs(set, 0);" => "    return 0;" -> "shapes"
-# mutant: registers_kept_at_a_tail_call src/backend/x86/fn_write.cyr _fe_node "_fe_homes(); _fe_zregs(0xFC6, x); }" => "_fe_homes(); }" -> "shapes"
+# mutant: registers_kept_at_a_tail_call src/backend/x86/fn_write.cyr _fe_node "        if (_fz_clears() == 1) { _fe_zregs(0xFC6, x); }\n" => "" -> "shapes"
 # mutant: registers_kept_at_the_last_call src/backend/x86/fn_write.cyr _fe_call "    if (_fz_clears() == 1) { _fe_zregs(0x104, load64(p + N_X)); }" => "" -> "shapes"
 # mutant: results_cleared_too src/backend/x86/fn_write.cyr _fe_clear "    if (_fz_handson(k, v) == 1) { set = 0xEC2; }\n" => "" -> "returns"
-# mutant: wipe_dropped src/common/fn_nodes.cyr _fz_dst "if (load64(p + N_OP) != FZ_MOV || load64(p + N_X) != 1) {" => "if (load64(p + N_OP) != FZ_BLOB) {" -> "shapes"
-# mutant: wipe_at_a_loop_s_top src/common/fn_nodes.cyr _fz_wipes "if (dp > 0 && was == 0) {" => "if (dp > 99 && was == 0) {" -> "shapes"
-# mutant: xor_with_itself src/common/fn_nodes.cyr _fz_alu "    if (bk == 1 && bv == av) { if (op == FZ_XOR || op == FZ_SUB) { return _rset(2, 0); } }\n" => "" -> "shapes"
+# mutant: wipe_dropped src/common/fn_nodes.cyr _fz_dst "if (_fz_wipe(i, p, b, d, 0, load64(q + V_TO) < 0) == 0) {" => "if (d >= 0) {" -> "shapes"
+# mutant: wipe_at_a_loop_s_top src/common/fn_nodes.cyr _fz_held "    if (f <= load64(_zb(b) + B_END)) { return 1; }\n" => "" -> "shapes"
+# mutant: registers_kept_by_a_wipe src/common/fn_nodes.cyr _fz_wipe "(3 - read * 2)" => "1" -> "shapes"
 # mutant: new_places_kept src/backend/x86/fn_write.cyr _fe_homes "if (_z(Z_BARE) == 1 || _z(Z_WK) == 0) { return 0; }" => "return 0;" -> "shapes"
 # mutant: wiped_local_saved_by_callees src/common/fn_nodes.cyr _fz_wcross "        return _fz_clob(_fzs + Z_CLL, _z(Z_NCL), s, e);" => "        return 0;" -> "shapes"
 # mutant: temporary_saved_by_callees src/common/fn_nodes.cyr _fz_wcross "    if (_z(Z_NCL) > 0) { return 1; }\n" => "" -> "shapes"
@@ -55,14 +55,15 @@ left() {
   CYRIUS_REPO="$ROOT" "$T/tool" --cc "$CC" --out "$T/w" --jobs 4 "$@" > "$T/o" 2>&1 || _rc=$?
   _l=$(tail -n 1 "$T/o")
   _n=$(echo "$_l" | sed -n 's/^RAN .*: fns \([0-9]*\) stack 0 registers 0 wrong 0; .*/\1/p')
+  case $_r:$_l in seeds:*"default: stack 0 "*|new:*"default: stack 0 "*|shapes:*|returns:*) ;; *) _n= ;; esac
   if [ "$_rc" -eq 0 ] && [ "${_n:-0}" -ge "$_f" ] && [ -n "$_n" ]; then ok "$_r: $_l"
   else bad "$_r: exit $_rc, $_l"; sed '$d' "$T/o" | sed -n 's/^/      /; 1,5p'; fi
 }
 left shapes 38 --shapes
 left returns 0 --returns
-left seeds 1920 1 240
+left seeds 2880 1 240
 s=$(($(date +%s) * 1000))
-left new 320 "$s" $((s + 39))
+left new 480 "$s" $((s + 39))
 
 # ── burns ────────────────────────────────────────────────────────────────────────────────────
 # Each is written again (no line names it as left alone), and its prologue writes 0 to the five words under rbp, where

@@ -12,10 +12,11 @@
 # word in the 24 KB below after.
 #   C <leg>        the control: a key fn that wipes nothing leaves a word, so the count can see one
 #   W <leg> <id>   ... and one that wipes leaves none: each spelling of a wipe and each place of it, on every target that runs here, and on
-#                  x86_64 with CYRIUS_DCE=1 and as a PIE too
-#   O <id>         ordinary code keeps its registers: the picker says (`wz:`, CYRIUS_REGALLOC_DUMP=1) that it barred no local
-#   B <id>         ... and that a wipe bars the wiped local alone
-#   N              of the locals of the compiler's own source no more than 2.5 % are barred (2.06 % on 2026-12-31)
+#                  x86_64 with CYRIUS_DCE=1 and as a PIE too. Legs in .f: the fns written again as nodes (CYRIUS_FZ=1, src/common/
+#                  fn_nodes.cyr `_fz_wipe`), which keep the same promise by the same three kinds
+#   O <id>[.f]     ordinary code keeps its registers: the picker, or the pass, says (`wz:`, CYRIUS_REGALLOC_DUMP=1) that it barred no local
+#   B <id>[.f]     ... and that a wipe bars the wiped local alone
+#   N[.f]          of the locals of the compiler's own source no more than 2.5 % are barred (2.06 % on 2026-12-31; the pass 2.09 %)
 #
 # mutant: constant_unnoted src/frontend/parse/fn/wipe.cyr _wz_note "    var k = _wz_konst(cp - 7);" => "    var k = 0;" -> "W x86 way_out"
 # mutant: field_unnoted src/frontend/parse/decl/field.cyr _fld_st_slot "    _wz_note(S, s, 1);" => "    " -> "W x86 way_field"
@@ -49,6 +50,16 @@
 # mutant: moved_code_forgotten src/backend/common/runtime.cyr _fx_shift "    if (_wz_top > p) { _wz_shift(p, d); }" => "" -> "O moved"
 # mutant: factor_unread src/backend/x86/decode.cyr _wz_ways " || load32(base + p + 4) == d32" => "" -> "O factor"
 # mutant: every_constant_wipes src/backend/x86/decode.cyr _wz_ways "    return 1 - rd;" => "    return k | (1 - rd);" -> "O counter"
+# mutant: node_ways_unread src/common/fn_nodes.cyr _fz_wipe "        if (_fz_ways(i, b, d, 0) == 0) {" => "        if (d >= 0) {" -> "W x86.f gathered"
+# mutant: node_read_behind src/common/fn_nodes.cyr _fz_wipe "            if (_fz_ways(i, b, d, 1) == 0) { return 0; }" => "            return 0;" -> "W x86.f asked"
+# mutant: node_first_store src/common/fn_nodes.cyr _fz_wipe "_fz_stat(_zn(f - 1))" => "f" -> "W x86.f round_struct"
+# mutant: node_next_round src/common/fn_nodes.cyr _fz_wayin "{ return 1 + _wz_among(_fz_stat(p), _wz_tb + 8192); }" => "{ return 2; }" -> "W x86.f round_asked"
+# mutant: node_last_store src/common/fn_nodes.cyr _fz_dst "load64(q + V_TO) < 0" => "0" -> "W x86.f copied"
+# mutant: node_store_lost src/common/fn_nodes.cyr _fz_behind "    store32(a, (load32(a) & 0xFFFFF) | (c << 20));\n" => "" -> "O counter.f"
+# mutant: node_flags_are_keys src/common/fn_nodes.cyr _fz_held "    if (f == 0) { return 0; }" => "    if (f == 0) { return 1; }" -> "O flag.f"
+# mutant: node_declared_is_a_wipe src/common/fn_nodes.cyr _fz_wnotes "(m & 3) == 3" => "(m & 1) == 1" -> "O declared.f"
+# mutant: node_reads_unseen src/common/fn_nodes.cyr _fz_wayin "if (_fz_reads(p, d) == 1) { return 1; }" => "" -> "O factor.f"
+# mutant: node_blocks_unread src/common/fn_nodes.cyr _fz_ways "        if (all == 0) { s = s | load64(q); }\n" => "" -> "O counter.f"
 #
 # Honours $CYCC, else build/cycc. Exit 0 or 1; 77 when a leg of a target cannot run here (named). CHANGELOG [6.8.8]
 set -u
@@ -66,7 +77,7 @@ trap '_wine_down "$T/wp"; rm -rf "$T"' EXIT
 ulimit -c 0 2> /dev/null || true
 unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_IR CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH \
     CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX CYRIUS_DIAG_UNBUFFERED \
-    CYRIUS_REGALLOC_DUMP CYRIUS_REGALLOC_PICKER_CAP CYRIUS_REGALLOC_AUTO_CAP CYRIUS_RELEASE
+    CYRIUS_REGALLOC_DUMP CYRIUS_REGALLOC_PICKER_CAP CYRIUS_REGALLOC_AUTO_CAP CYRIUS_RELEASE CYRIUS_FZ CYRIUS_FZ_OFF CYRIUS_FZ_CAP CYRIUS_FZ_FROM CYRIUS_FZ_ROOM
 cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 mkdir -p "$T/cc"
 skips=0
@@ -221,6 +232,9 @@ for d in $(drv_distinct target); do
 done
 leg main x86-dce CYRIUS_DCE=1
 leg main x86-pie CYRIUS_PIE=1
+leg main x86.f CYRIUS_FZ=1
+leg main x86-dce.f CYRIUS_FZ=1 CYRIUS_DCE=1
+leg main x86-pie.f CYRIUS_FZ=1 CYRIUS_PIE=1
 
 # ── O and B: what the picker bars ──
 picks() {   # <row> <locals barred> <what> <body> [<text before the fn>]
@@ -232,11 +246,18 @@ picks() {   # <row> <locals barred> <what> <body> [<text before the fn>]
     elif [ "$(grep -ac '^ra:   lidx=' "$T/err")" -lt 5 ]; then bad "$1: the picker names no locals: this row can see nothing"
     elif [ "$n" = "$2" ]; then ok "$1: $3: $n barred"
     else bad "$1: $3: $n barred, want $2"; fi
+    # the same of the pass on whole fns: what is said behind the fn's name (by the picker, where the pass leaves the fn alone)
+    CYRIUS_FZ=3 CYRIUS_REGALLOC_DUMP=1 timeout 60 "$CC" < "$T/o.cyr" 2> "$T/err" > /dev/null || :
+    n=$(LC_ALL=C awk '/^fz: fn /{ f = $NF == "f"; if (f) s = 1 } /^wz: /{ n += f } END { print s ? n + 0 : "no such fn" }' "$T/err")
+    if [ "$n" = "$2" ]; then ok "$1.f: $3: $n barred"
+    else bad "$1.f: $3: $n barred, want $2"; fi
 }
 picks "O counter" 0 "a counter set back between two loops" \
     "var r = 0; var i = 0; while (i < n) { r = r + sv(i); i = i + 1; } i = 0; while (i < n) { r = r + sv(i) + i; i = i + 1; } return r;"
 picks "O nested" 0 "... at the end of a round, and read at the top of the next" \
     "var r = 0; var i = 0; var j = 0; while (i < 9) { while (i < n) { r = r + sv(i); i = i + 1; } j = j + i; i = 0; if (j > 20) { i = 9; } } return r + i;"
+picks "O declared" 0 "one that each round declares, with a way out before its loop" \
+    "var r = 0; var j = n; j = 0; while (j < 9) { var i = 0; if (r > 900) { return r; } while (i < n) { r = r + sv(i); i = i + 1; } j = j + i; } return r;"
 picks "O stepped" 0 "... whose step is not the last thing of a round" \
     "var r = 0; var i = 0; while (i < n) { r = r + sv(i); i = i + 1; r = r ^ 3; } i = 0; while (i < n) { r = r + sv(i); i = i + 1; r = r ^ 5; } return r;"
 picks "O flag" 0 "a flag, which only ever held constants" \
@@ -244,7 +265,7 @@ picks "O flag" 0 "a flag, which only ever held constants" \
 picks "O interpreter" 0 "an accumulator that one case of a table sets to 0" \
     "var r = p & 7; var i = 0; while (i < n) { switch (sv(i) & 7) { case 0: { r = r + 1; } case 1: { r = r + n; } case 2: { r = r ^ i; } case 3: { r = r << 1; } case 4: { r = r & 255; } case 5: { r = r + 3; } case 6: { r = r - n; } default: { r = 0; } } i = i + 1; } return r;"
 picks "O factor" 0 "a constant that a multiplication reads" \
-    "var r = 0; var x = 0; var i = 0; while (i < n) { x = sv(i); r = r + x; x = 5; r = r * x; i = i + 1; } return r;"
+    "var r = 0; var x = 0; var i = 0; while (i < n) { x = sv(i); r = r + x; x = 5; r = r + sv(r); r = r * x; i = i + 1; } return r;"
 picks "O no_call" 0 "a wiped local that no call meets" \
     "var k = load64(p); var r = (k & 255) + ((k >> 8) & 255); r = r + (k & 7); k = 0; return r + sv(r);"
 picks "O no_call_table" 0 "... with a table while it lives" \
@@ -261,9 +282,14 @@ n=$(grep -ac '^wz: ' "$T/err" || :); a=$(grep -ac '^ra:   lidx=' "$T/err" || :)
 if [ "$a" -lt 8000 ]; then bad "N: the picker names $a locals of src/main.cyr: this row can see nothing"
 elif [ "$((n * 40))" -gt "$a" ]; then bad "N: $n of $a locals of the compiler's own source are barred, more than 2.5 %"
 else ok "N: $n of $a locals of the compiler's own source are barred"; fi
+CYRIUS_FZ=1 CYRIUS_REGALLOC_DUMP=1 "$CC" < src/main.cyr 2> "$T/err" > /dev/null || :
+n=$(grep -ac '^wz: ' "$T/err" || :)
+if [ "$n" = 0 ]; then bad "N.f: the pass bars no local of src/main.cyr: this row can see nothing"
+elif [ "$((n * 40))" -gt "$a" ]; then bad "N.f: the pass bars $n of $a locals of the compiler's own source, more than 2.5 %"
+else ok "N.f: the pass bars $n of $a locals of the compiler's own source"; fi
 
 echo
-floor=392   # 53 wipes and the control on 7 legs that run here, 2 that compile, 12 of the picker's
+floor=568   # 53 wipes and the control on 10 legs that run here, 2 that compile, 12 of the picker's and 12 of the pass's, 2 of the compiler
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi

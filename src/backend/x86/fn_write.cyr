@@ -647,20 +647,24 @@ fn _fz_handson(k, v): i64 {
     store64(h, 64);
     return 0;
 }
-# 0 into every new place of the frame, where the fn wipes.
+# 0 into the new places of the frame that hold a value without a name, where the fn wipes: it may be a copy of the
+# key that the pass made. (A slot's place is the slot's to wipe.)
 fn _fe_homes(): i64 {
     if (_z(Z_BARE) == 1 || _z(Z_WK) == 0) { return 0; }
-    var i = 1;
-    while (i <= _z(Z_XS)) { _fe_zero(0 - _z(Z_XB) - i * 8); i = i + 1; }
+    var i = _z(Z_NS);
+    while (i < _z(Z_NV)) {
+        if (_fl(i) > 1023) { _fe_zero(_fz_disp(_fl(i))); }
+        i = i + 1;
+    }
     return 0;
 }
-# ⛔ A fn that wipes, and one with a large array (`_fe_hole`), hands back 0 in the registers that the pass gives to
-# values and no caller reads: the emitters keep no local there, so before the pass no key word was. (1 when this is such
+# ⛔ A fn that wipes what nobody reads again, and one with a large array (`_fe_hole`), hands back 0 in the registers that
+# the pass gives to values and no caller reads: the emitters keep no local there, so before the pass no key word was. (1 when this is such
 # a fn.) rdx and r8 too, but not where the fn returns what a call gave it, (k, v): they may be the second and third
 # result of that call, which this fn hands on and nothing in it loads. So they are 0 before each call that takes no
 # argument in them. two: the fn has a second result of its own.
 fn _fz_clears(): i64 {
-    if (_z(Z_WK) != 0 || _z(Z_BIG) >= 0) { return 1; }
+    if ((_z(Z_WK) & 2) != 0 || _z(Z_BIG) >= 0) { return 1; }
     return 0;
 }
 # 0 in the registers `set`, a bit each, but for those of the first n arguments of a call.
@@ -675,8 +679,8 @@ fn _fe_zregs(set, n): i64 {
     return 0;
 }
 fn _fe_clear(k, v, two): i64 {
-    if (_fz_clears() == 0) { return 0; }
     _fe_homes();
+    if (_fz_clears() == 0) { return 0; }
     var set = 0xFC6;                                                 # rcx, rdx, rsi, rdi, r8 - r11
     if (two != 0) { set = 0xFC2; }
     if (_fz_handson(k, v) == 1) { set = 0xEC2; }
@@ -808,7 +812,8 @@ fn _fe_node(i): i64 {
     if (op == FZ_XST) { return _fe_xmem(p, 0x11); }
     if (op == FZ_TJMP) {
         _fe_args(p);
-        if (_fz_clears() == 1) { _fe_homes(); _fe_zregs(0xFC6, x); }
+        _fe_homes();
+        if (_fz_clears() == 1) { _fe_zregs(0xFC6, x); }
         _fe_epi();
         _o1(0xE9);
         _o_fix(load64(p + N_BV));
@@ -916,7 +921,7 @@ fn _fe_goto(b, tb): i64 {
         _fe_br(e - 1, tb + 1, 1);
         tb = load64(q + B_S1);
     } elif (tb != b + 1 && e == f + 1 && load64(_zn(f) + N_OP) == FZ_RET) {
-        if (_fz_nused() < 3 && _fz_clears() == 0) { return _fe_node(f); }
+        if (_fz_nused() < 3 && _z(Z_WK) == 0 && _z(Z_BIG) < 0) { return _fe_node(f); }
     }
     if (tb == b + 1) { return 0; }
     _o1(0xE9);

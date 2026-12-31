@@ -19,11 +19,16 @@
 #
 # A PROGRAM OF A SEED has eight fns. Each loads one to four random words, works with them in expressions, calls, loops and
 # early returns, and then sets each local that held one to 0 (w), or leaves them, and the caller fills 4 KB of dead stack
-# with 0, as sigil's burn does (b) or by a `secret var`, as lib/keccak.cyr's does (s). `t` paints the stack, makes the call, takes the registers that a call may change, and
-# counts the key's words in them and in the 24 KB below. Four more fns have several results.
+# with 0, as sigil's burn does (b) or by a `secret var`, as lib/keccak.cyr's does (s). `t` paints the stack, makes the call,
+# takes the registers that a call may change, and counts the key's words in them and in the 24 KB below. Four more fns have
+# several results.
+# Four more (m) wipe in the other places that the guide's *Wiping a key* names: at the end of each round of a loop, in the
+# cases of a `switch`, in a replayed `#inline` body, a field, before the local is loaded again, on one way out alone, by any
+# store that is the last mention of the local; and many of them read the local behind its wipe. Such a wipe promises that no
+# word of the key is left in memory, and nothing of the registers: they are not counted there.
 # Each program is built twice, as the default build and as the one that is judged, and has to give the same answers.
 #
-# Output: a line for each fn that leaves a word (`<program> <fn> <w|b|s> <words on the stack> <in registers>`), for each wrong
+# Output: a line for each fn that leaves a word (`<program> <fn> <w|b|s|m> <words on the stack> <in registers>`), for each wrong
 # answer and each program that does not build, then
 #   `RAN <what>: fns <n> stack <fns with a word there> registers <the same> wrong <programs>; default: stack <n> registers <n>`
 # Exit 1 when the judged build leaves a word or is wrong, 2 when nothing could be judged, else 0. x86_64 Linux: the
@@ -76,6 +81,10 @@ fn w_head(): i64 {
     ws("fn h2(a, b, c, d, e, f, k, l): i64 { var t = (a & 1) + (b & 2) + (c & 3) + (d & 1) + (e & 1) + (f & 1) + (k & 1) + (l & 1);");
     ws(" return h1(t, g); }\n");
     ws("fn h3(p): i64 { var s = 0; var i = 0; while (i < 4) { s = s + (load8(p + i) & 15); i = i + 1; } return h1(s, i); }\n");
+    # takes the five registers that a callee saves, in every build
+    ws("fn sv(n): i64 { var a = n & 3; var b = n & 5; var c = n & 9; var d = n & 17; var e = n & 33; var i = 0; while (i < 2) {");
+    ws(" a = a + h0(b) + i; b = b + h0(c) * a; c = c + h0(d) + b; d = d + h0(e) + c; e = e + h0(a) + d; i = i + 1; }");
+    ws(" return (a + b * c + d + e) & 255; }\n");
     ws("fn clear32(q): i64 { store64(q, 0); store64(q + 8, 0); store64(q + 16, 0); store64(q + 24, 0); return 0; }\n");
     return 0;
 }
@@ -105,7 +114,7 @@ fn w_tail(): i64 {
     ws("    while (i < 8) { var u = load64(q + i * 8); var l = 0; while (l < 4) { if (u == load64(&key + l * 8)) { nr = nr + 1; }");
     ws(" l = l + 1; } i = i + 1; }\n    return n;\n}\n");
     ws("fn say(name: cstring, len, fp, b): i64 { g = 0; var n = t(fp, b); syscall(1, 1, \"F \", 2); syscall(1, 1, name, len);");
-    ws(" syscall(1, 1, \" \", 1); syscall(1, 1, \"wbxs\" + b, 1); syscall(1, 1, \" \", 1); num(n, 32); num(nr, 10); num(ans, 10); num(g, 10); return 0; }\n");
+    ws(" syscall(1, 1, \" \", 1); syscall(1, 1, \"wbxsm\" + b, 1); syscall(1, 1, \" \", 1); num(n, 32); num(nr, 10); num(ans, 10); num(g, 10); return 0; }\n");
     return 0;
 }
 
@@ -223,6 +232,125 @@ fn w_fn(n, wiped): i64 {
     if (e == 2) { return ws("return h0(r);\n}\n"); }
     return ws("return 0;\n}\n");
 }
+# ── a fn that wipes in the middle, and reads what it wiped ──
+# Local k (its name) is wiped, in one of the ways that count; with `last` 1 it is not mentioned behind it, so any store will do.
+fn w_zap(k, last): i64 {
+    var h = w_r(12 + last * 4);
+    hc_sba(w_o, k);
+    if (h == 0) { ws(" ^= "); hc_sba(w_o, k); return ws("; "); }
+    if (h == 1) { ws(" = "); hc_sba(w_o, k); ws(" - "); hc_sba(w_o, k); return ws("; "); }
+    if (h == 2) { return ws(" &= 0; "); }
+    if (h == 3) { ws(" = "); hc_sba(w_o, k); return ws(" * 0; "); }
+    if (h == 4) { return ws(" = 0 - 1; "); }
+    if (h == 5) { return ws(" = 0x1234567890; "); }
+    if (h == 6) { return ws(" = ZC; "); }
+    if (h == 12) { ws(" = "); w_ov(); return ws("; "); }
+    if (h == 13) { ws(" = if ("); w_ov(); ws(" > 90) { 0 } else { "); w_ov(); return ws(" }; "); }
+    if (h == 14) { ws(" = sv("); w_ov(); return ws("); "); }
+    return ws(" = 0; ");
+}
+# ... and perhaps read: added to a local, asked, handed to a call.
+fn w_ask(k): i64 {
+    var h = w_r(8);
+    if (h > 3) { return 0; }
+    if (h == 0) { ws("if ("); hc_sba(w_o, k); ws(" == 0x77) { return "); w_ov(); return ws("; } "); }
+    w_ov();
+    ws(" = ");
+    if (h == 1) { ws("sv("); hc_sba(w_o, k); ws(" & 7) + "); w_ov(); return ws("; "); }
+    w_ov();
+    ws(" + ");
+    hc_sba(w_o, k);
+    return ws("; ");
+}
+# k is used on both sides of a call that takes all five registers
+fn w_held(k): i64 {
+    w_ov(); ws(" = "); w_ov(); ws(" + sv("); hc_sba(w_o, k); ws(" & 7); ");
+    w_ov(); ws(" = "); w_ov(); ws(" ^ (("); hc_sba(w_o, k); ws(" >> "); wn(w_r(40)); return ws(") & 0xFF); ");
+}
+# A statement with a key of its own, of the same name in every one, or with one of the fn's.
+fn w_round(d): i64 {
+    var c = w_r(11);
+    if (c == 10 && d > 0) { c = 0; }      # the round it stands in has a key as well
+    var t = hc_ccat("t", hc_itoa(w_ln));
+    w_ln += 1;
+    w_in(d);
+    if (c == 0) {
+        ws("{ var "); hc_sba(w_o, t); ws(" = "); w_load(); ws("; while ("); hc_sba(w_o, t); ws(" != 0) { ");
+        w_held(t); hc_sba(w_o, t);
+        return ws(" = 0; } }\n");
+    }
+    if (c == 1) {
+        ws("{ var "); hc_sba(w_o, t); ws(" = "); w_load(); ws("; do { ");
+        w_held(t); hc_sba(w_o, t); ws(" = 0; } while ("); hc_sba(w_o, t);
+        return ws(" != 0); }\n");
+    }
+    if (c < 4) {      # each round loads its own
+        var i = hc_ccat("i", hc_itoa(w_ln));
+        ws("for (var "); hc_sba(w_o, i); ws(" = 0; "); hc_sba(w_o, i); ws(" < "); wn(1 + w_r(4)); ws("; "); hc_sba(w_o, i); ws(" += 1) { var ");
+        hc_sba(w_o, t); ws(" = load64(p + ("); hc_sba(w_o, i); ws(" & 3) * 8); ");
+        w_held(t);
+        if (w_r(3) == 0) { ws("if ("); w_ov(); ws(" > "); wn(w_r(200)); ws(") { "); w_zap(t, 0); ws("break; } "); }
+        if (d < 2 && w_r(3) == 0) { ws("\n"); w_round(d + 1); w_in(d); }
+        w_zap(t, 0); w_ask(t);
+        return ws("}\n");
+    }
+    if (c == 4) {
+        ws("for "); hc_sba(w_o, t); ws(" in 0..3 { var "); hc_sba(w_o, t); ws("k = load64(p + "); hc_sba(w_o, t); ws(" * 8); ");
+        t = hc_catc(t, "k");
+        w_held(t); w_zap(t, 0); ws("if ("); hc_sba(w_o, t);
+        return ws(" == 1) { break; } }\n");
+    }
+    if (c == 5) {     # a struct that begins with its first field
+        ws("{ var "); hc_sba(w_o, t); ws(": P; "); hc_sba(w_o, t); ws(".a = "); w_load(); ws("; "); hc_sba(w_o, t); ws(".b = "); w_load();
+        ws("; "); hc_sba(w_o, t); ws(".c = "); w_ov(); ws("; ");
+        w_held(hc_catc(t, ".a")); w_held(hc_catc(t, ".b"));
+        w_zap(hc_catc(t, ".a"), 0); w_ask(hc_catc(t, ".a")); w_zap(hc_catc(t, ".b"), 0); w_ask(hc_catc(t, ".b"));
+        return ws("}\n");
+    }
+    if (c == 6) {
+        ws("{ var "); hc_sba(w_o, t); ws(" = "); w_load(); ws("; switch (sv("); hc_sba(w_o, t); ws(" & 7) & 7) {\n");
+        var n = 2 + 6 * w_r(2);
+        for i in 0..n { w_in(d + 1); ws("case "); wn(i); ws(": { "); w_held(t); w_zap(t, 0); w_ask(t); ws("}\n"); }
+        w_in(d); ws("default: { "); hc_sba(w_o, t);
+        return ws(" = 0; } } }\n");
+    }
+    var k = hc_ccat("k", hc_itoa(w_r(w_nk)));
+    if (c == 7) {     # wiped, and another key in the same local
+        w_zap(k, 0); w_ask(k); hc_sba(w_o, k); ws(" = "); w_load();
+        return ws(";\n");
+    }
+    if (c == 8) {     # a body of #inline fns takes the slots that another one gave back
+        w_ov(); ws(" = "); w_ov(); ws(" + "); ws("r1("); w_load(); ws(", "); w_ov(); ws(") + r3("); w_ov(); ws(") + r2(p + "); wn(8 * w_r(4));
+        return ws(");\n");
+    }
+    if (c == 9) { w_ov(); ws(" = r2(p + "); wn(8 * w_r(4)); ws(") + r3("); w_ov(); ws(") + r4("); hc_sba(w_o, k); return ws(");\n"); }
+    ws("if ("); w_ov(); ws(" > "); wn(w_r(300)); ws(") { ");      # on one way out alone, and the key is read on
+    for i in 0..w_nk { w_zap(hc_ccat("k", hc_itoa(i)), 0); }
+    ws("return "); w_ov();
+    return ws("; }\n");
+}
+fn w_mem(n): i64 {
+    w_nk = 1 + w_r(3);
+    w_no = 1 + w_r(5);
+    w_ln = 0;
+    w_arr = 0;
+    ws("fn g"); wn(n); ws("(p): i64 {\n");
+    for i in 0..w_nk { ws("    var k"); wn(i); ws(" = "); w_load(); ws(";\n"); }
+    for i in 0..w_no { ws("    var o"); wn(i); ws(" = "); wn(1 + w_r(98)); ws(";\n"); }
+    for i in 0..3 + w_r(7) { if (w_r(3) == 0) { w_stmt(0); } else { w_round(0); } }
+    ws("    ");
+    for i in 0..w_nk { w_held(hc_ccat("k", hc_itoa(i))); }
+    var at = w_r(w_nk);
+    for i in 0..w_nk {
+        var k = hc_ccat("k", hc_itoa((at + i) % w_nk));
+        var last = w_r(2);
+        w_zap(k, last);
+        if (last == 0) { w_ask(k); }
+    }
+    ws("\n    return o0");
+    for i in 1..w_no { ws(" + o"); wn(i); }
+    return ws(";\n}\n");
+}
 # Several results, handed on from a call or made here; the fn wipes, or holds an array of 1 KB or more, or both.
 fn w_pair(n): i64 {
     var big = w_r(2);
@@ -256,9 +384,15 @@ fn w_program(seed): i64 {
         w_fn(i, b == 0);
     }
     for i in 0..4 { w_pair(i); }
+    ws("struct P { a; b; c; }\nconst ZC = 0;\n#inline\nfn r1(k, r): i64 { r = r + (k & 7) + sv(r); r = r + ((k >> 9) & 255); k = 0; r = r + 1;");
+    ws(" if (k != 0) { r = 1; } return r; }\n#inline\nfn r2(q): i64 { var k = load64(q); var r = (k & 7) + sv(3); r = r + ((k >> 9) & 255);");
+    ws(" k = 0; r = r + 2; return r + k; }\n#inline\nfn r3(x): i64 { var a = x * 3; var b = sv(a); a = a + b; b = b + a * 2; return a + b; }\n");
+    ws("#inline\nfn r4(k): i64 { var r = k & 255; k = 0; return r; }\n");
+    for i in 0..4 { w_mem(i); }
     w_tail();
     ws("fn main(): i64 {\n");
     for i in 0..8 { ws("    say(\"f"); wn(i); ws("\", 2, &f"); wn(i); ws(", "); wn((modes >> (i * 2)) & 3); ws(");\n"); }
+    for i in 0..4 { ws("    say(\"g"); wn(i); ws("\", 2, &g"); wn(i); ws(", 4);\n"); }
     for i in 0..4 { ws("    var a"); wn(i); ws(", b"); wn(i); ws(" = q"); wn(i); ws("(&key); num(a"); wn(i); ws(", 32); num(b"); wn(i); ws(", 10);\n"); }
     return ws("    num(g, 10);\n    return 0;\n}\nsyscall(60, main());\n");
 }
@@ -460,7 +594,7 @@ fn j_one(id, base): i64 {
         var x = vec_get(a, i);
         var y = vec_get(b, i);
         if (hc_pre(x, "F ") == 0) { if (hc_eq(x, y) == 0) { bad = 1; } continue; }
-        # F <fn> <w|b|x|s> <on the stack> <in registers>
+        # F <fn> <w|b|x|s|m> <on the stack> <in registers>
         x = hc_split(x, 32);
         y = hc_split(y, 32);
         if (vec_len(x) != 5 || vec_len(y) != 5) { bad = 1; continue; }
@@ -471,6 +605,7 @@ fn j_one(id, base): i64 {
             if (s == 1 || hc_eqc(vec_get(x, 3), "0")) { bad = 1; }
             continue;
         }
+        if (hc_eqc(vec_get(y, 2), "m")) { r = 1; }
         j_c[1] = j_c[1] + 1 - s;
         j_c[2] = j_c[2] + 1 - r;
         j_c[4] = j_c[4] + 1 - hc_eqc(vec_get(x, 3), "0");
