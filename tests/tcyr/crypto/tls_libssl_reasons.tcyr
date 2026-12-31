@@ -203,6 +203,7 @@ fn _lw_rows(): i64 {
     _lw_row(0, TLS_ERR_VERSION, 0, "F3 one that does not know the SCSV and marks its random: refused");
     assert_eq(_lw_srv, TLS_AD_ILLEGAL_PARAMETER, "F3 with illegal_parameter");
     assert_eq(tls_set_fallback(0), 0 - 1, "F4 without a handle");
+    xunlink(_lw_cafile);
     return 0;
 }
 #endif

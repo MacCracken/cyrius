@@ -120,6 +120,10 @@ fails a TLS open when `tls_available()` is 0 and sends no early data when
   `tls_set_verify(handle, 0, 0)` in a hook turns both off, and the hook owns the consequence. On libssl a verify callback that accepts
   errors also accepts a wrong chain or name (OpenSSL reports both through it); the native backend
   runs no callback and fails closed. Override the defaults only for mTLS / pinning.
+- Whoever is on the path can break a TLS 1.3 connection before it is encrypted, with a forged alert or by cutting it. A
+  program that then tries again with TLS 1.2 on its own hands them the choice of the version. One that calls
+  `tls_set_fallback(handle)` in the hook of the second try does not: a server that has TLS 1.3 refuses it, or its signed
+  random gives the attack away (RFC 7507; RFC 8446 §4.1.3, which the native server keeps since 6.8.8).
 
 ## Design Principles
 
