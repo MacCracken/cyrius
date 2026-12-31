@@ -977,6 +977,9 @@ fn _fx_dce_fill(S, fnc, rmb): i64 {
 #       byte-scan reachability already confirming nothing CALLs this fn, no byte of the body can
 #       execute. EFNEPI always emits C9 C3, so (c) catches every normally-emitted fn even when (a)
 #       and (b) miss.
+#   (d) 6.8.8, in an output whose fns the pass on whole fns wrote (common/fn_nodes.cyr): the last instruction of the
+#       body leaves, a `ret` or a jump. Such a fn ends in `pop rbx; ret` or a tail call's `jmp`, and `leave` only
+#       where it has room in its frame; some of the dead ones stayed in the image for it.
 # 6.7.14: a live fn inside the range (an inline generic instance) keeps the whole body, like one the
 # decoder cannot size (runtime.cyr _dce_holds_live).
 fn _fx_dead_safe(dfoff, dfend): i64 {
@@ -996,8 +999,27 @@ fn _fx_dead_safe(dfoff, dfend): i64 {
             if (load8(_codebuf_base + dfend - 1) == 0xC3) { safe = 1; }
         }
     }
+    if (safe == 0 && _z(Z_RN) > 0) { safe = _fx_leaves(dfoff, dfend); }
     if (safe == 1) { safe = 1 - _dce_holds_live(dfoff, dfend); }
     return safe;
+}
+# 1 when the code [p, end) can be read and its last instruction, but for NOPs, is a `ret`, a jump that is always taken, or
+# the `ud2` that stands where a fn is called that is defined nowhere (`_fx_patch_fn`).
+fn _fx_leaves(p, end): i64 {
+    var o = 0;
+    while (p < end) {
+        var n = DECODE_LEN(_codebuf_base, p);
+        if (n <= 0) { return 0; }
+        var b = load8(_codebuf_base + p);
+        if (b == 0x0F) { b = load16(_codebuf_base + p); }
+        if (b != 0x90) { o = b; }
+        p = p + n;
+    }
+    if (p != end) { return 0; }
+    if (o == 0xC3) { return 1; }
+    if (o == 0xE9) { return 1; }
+    if (o == 0x0B0F) { return 1; }
+    return 0;
 }
 
 # CYRIUS_DCE=1's elimination (v6.5.72): the swept bodies are removed (wp_compact, compact.cyr) and the pad past the moved

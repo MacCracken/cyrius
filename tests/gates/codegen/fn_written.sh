@@ -26,6 +26,7 @@
 #               words in the frame and with arguments on the stack; a fn that reads nothing by rbp has none, and one
 #               that needs a frame has no room in it for slots that are gone.
 #   E           a fn that is declared again: the jump over its first five bytes stands, whatever waited there.
+#   D <source>  with CYRIUS_DCE=1 the same fns go as in the default build: a fn that ends without `leave; ret` too.
 #   T <test>    a test of the corpus, in the three modes.
 #   R           a fn that does not fit is left alone (reason 50) with its jumps and its fixups: a compiler with some
 #               hundreds of those writes the default one's bytes.
@@ -54,6 +55,8 @@
 # mutant: shorter_than_a_jump src/backend/x86/fn_write.cyr _fz_emit "    while (_z(Z_O) < 5) { _o1(0x90); }\n" => "" -> "E "
 # mutant: a_fixup_over_the_jump src/backend/x86/emit.cyr EFNREDIRECT "{ S64(f, 0 - 1); }" => "{ }" -> "E "
 # mutant: a_call_over_the_jump src/backend/x86/emit.cyr EFNREDIRECT "{ S64(_wpjs_base + i * 8, 0 - 1); }" => "{ }" -> "E "
+# mutant: dead_calls_of_nothing_stay src/backend/x86/fixup.cyr _fx_leaves "    if (o == 0x0B0F) { return 1; }\n" => "" -> "D tests/tcyr/crossos/cli_host_pie_refusal"
+# mutant: dead_fns_stay src/backend/x86/fixup.cyr _fx_dead_safe "    if (safe == 0 && _z(Z_RN) > 0) { safe = _fx_leaves(dfoff, dfend); }\n" => "" -> "D "
 # mutant: absolute_globals src/backend/x86/fn_write.cyr _fe_ea "{ b = 16; }" => "{ b = 5; }" -> "C size"
 # CHANGELOG [6.8.8]
 set -u
@@ -420,6 +423,16 @@ for m in $MODES; do
   [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
 done
 if [ -z "$_g" ]; then ok "E a fn that is declared again: every call reaches the last one"; else bad "E a fn that is declared again:$_g not with 0"; fi
+
+# ── D: dead fns ───────────────────────────────────────────────────────────────────────────────
+# With CYRIUS_DCE=1 the image holds the same fns as the default build's, by their names. A fn without a frame ends in
+# `pop rbx; ret`, `ret` or a jump, where the sweep looked for `leave; ret`.
+names() { CYRIUS_DCE=1 CYRIUS_SYMS="$T/d.syms" env "$2" "$CC" < "$1" > /dev/null 2>&1; awk '{ print $2 }' "$T/d.syms" | sort; }
+for s in src/main.cyr programs/cyrfmt.cyr cbt/cyrius.cyr tests/tcyr/crossos/cli_host_pie_refusal.tcyr; do      # (the last one: a dead fn calls one that is nowhere)
+  names "$s" A=0 > "$T/d0"; names "$s" CYRIUS_FZ=1 > "$T/d1"
+  if [ "$(wc -l < "$T/d0")" -gt 15 ] && cmp -s "$T/d0" "$T/d1"; then ok "D $s: $(wc -l < "$T/d0") fns stay, the default build's"
+  else bad "D $s: not the default build's $(wc -l < "$T/d0") fns; more: $(comm -13 "$T/d0" "$T/d1" | head -5 | tr '\n' ' ') fewer: $(comm -23 "$T/d0" "$T/d1" | head -5 | tr '\n' ' ')"; fi
+done
 
 # ── T: tests of the corpus ───────────────────────────────────────────────────────────────────
 cat > "$T/t1.sh" <<'SH'
