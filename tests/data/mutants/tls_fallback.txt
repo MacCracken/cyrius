@@ -1,7 +1,7 @@
 # tls_fallback.txt — 6.8.8: what the peer said when it ended a TLS connection (tls_native_get_peer_alert), and a second
 # try with TLS 1.2 that is announced (tls_native_set_fallback).
 # One mutant for each place that keeps the alert's number (alert_*). TLS_ERR_ALERT is right without it, so the row that
-# asks for the number is what catches it.
+# asks for the number is what catches it. The server's part of the second try is server_*.
 # ⚠ An anchor names the module's text as it stands at 6.8.8. A change to the fn that moves the text re-derives the
 # anchor in the same change: the driver reads a stale anchor as RED.
 # Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
@@ -17,3 +17,7 @@ alert_its_level lib/tls_native_ctx.cyr _tn_keep_alert "load8(al + 1) & 0xFF" => 
 alert_queued_plain lib/tls_native_conn.cyr _tn_hs_queued_alert "            _tn_keep_alert(ctx, inbuf + TLS_RECORD_HEADER_LEN, rl - TLS_RECORD_HEADER_LEN);\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "  with the alert's number, 0 for none"
 alert_queued_sealed lib/tls_native_conn.cyr _tn_hs_queued_alert "        _tn_keep_alert(ctx, plain, n);\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "  with the alert's number, 0 for none"
 alert_queued_warning lib/tls_native_conn.cyr _tn_queued_app "                _tn_keep_alert(ctx, plain, 2);                 # one of the two warnings, or `n` were TLS_ERR_ALERT\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "  with the alert's number, 0 for none"
+server_mark_missing lib/tls_native_hs12.cyr _tn_12_server_hs "    if (load64(ctx + TLS_CTX_OFF_LOWERED) == 1) { memcpy(srand + 24, \"DOWNGRD\\x01\", 8); }\n" => "" -> crossos/tls_native_fallback.tcyr "S1 its random ends in DOWNGRD and a 1"
+server_mark_without_tls13 lib/tls_native_conn.cyr _tn_accept_hs "        if (load64(ctx + TLS_CTX_OFF_MAX_VER) == TLS_VERSION_1_3) { store64(ctx + TLS_CTX_OFF_LOWERED, 1); }\n" => "        store64(ctx + TLS_CTX_OFF_LOWERED, 1);\n" -> crossos/tls_native_fallback.tcyr "S2 and has nothing to say"
+server_fallback_taken lib/tls_native_hs12.cyr _tn_12_parse_client_hello "        if (_tn_suites_have(cs, cs_len, _TN_FALLBACK_SCSV) == 1) {\n" => "        if (_tn_suites_have(cs, 2, _TN_FALLBACK_SCSV) == 1) {\n" -> crossos/tls_native_fallback.tcyr "S5 with inappropriate_fallback"
+server_fallback_always lib/tls_native_hs12.cyr _tn_12_parse_client_hello "    if (load64(ctx + TLS_CTX_OFF_LOWERED) == 1) {\n" => "    if (1 == 1) {\n" -> crossos/tls_native_fallback.tcyr "S6 one set to TLS 1.2 takes it: it has nothing better"

@@ -1,0 +1,187 @@
+# tls_native_fallback.tcyr — 6.8.8: a TLS 1.2 connection below what a side can do is told apart from one that is not.
+#
+# A client that offers TLS 1.3 alone and is refused may try again with TLS 1.2. Whoever can break its first connection
+# could so force the older version on two sides that both have the newer one. Two marks prevent it, and both are the
+# server's part:
+#   - RFC 8446 §4.1.3: a server that has TLS 1.3 and answers with TLS 1.2 ends its random in "DOWNGRD\x01", under its
+#     signature. ⛔ Ours did not.
+#   - RFC 7507 §3: a hello that lists TLS_FALLBACK_SCSV (0x5600) is a second try; a server that could do better answers
+#     inappropriate_fallback (86). ⛔ Ours took it for a suite it does not know, and answered with TLS 1.2.
+#
+# GROUPS
+#   S   the server's answer to one ClientHello: marked or not, refused or not
+# Everything runs in this process over a transport in memory with a fixed source of random bytes, so it is the same on
+# every host. OpenSSL as the other side: tests/gates/platform/tls_fallback_openssl.sh.
+# MUTANTS: tests/data/mutants/tls_fallback.txt.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/tls.cyr"
+
+# How a server is set up: both versions, one of them, or both through tls_native_accept_12, the door for TLS 1.2 alone.
+enum FbServer { _FB_BOTH = 0; _FB_12 = 1; _FB_13 = 2; _FB_DOOR12 = 3; }
+
+alloc_init();
+
+# DER, self-signed P-256, CN = SAN DNS = localhost (tls_native_socket_transport's), and its key.
+var _fb_cert = hex_decode(
+  "3082019230820139a003020102021437416048df98b49fd5b278db00ebd0e1f87b6d40300a06082a8648ce3d04030230" +
+  "143112301006035504030c096c6f63616c686f7374301e170d3236303130313030303030305a170d3336303130313030" +
+  "303030305a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d03" +
+  "0107034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8b3941fa80176641ad78da12b801a12494d49312b" +
+  "f5b0ac312f3d50bca2282126fddd03652013bf8b49c5a3693067301d0603551d0e041604143bdd6c2d487f854851f408" +
+  "356e66880375bd6743301f0603551d230418301680143bdd6c2d487f854851f408356e66880375bd6743300f0603551d" +
+  "130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce3d040302034700" +
+  "30440220365bd112f9b8faec50c9b4a2cf7ec487cc424901870b8156b349dba15e1cde8102200c1ec7f6eefec5bc9976" +
+  "f55a70608b07d669c78183fa08e9a863370d17e39df3",
+  812);
+var _fb_key = hex_decode(
+  "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420666340f5e33734c31438ae0a" +
+  "bd2370b72da193b44565625051bbc79a344535dda144034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8" +
+  "b3941fa80176641ad78da12b801a12494d49312bf5b0ac312f3d50bca2282126fddd03652013bf8b49c5",
+  276);
+
+# --- the transport: what a side reads, and what it wrote ---
+
+const _FB_ROOM = 16384;
+var _fb_in = 0;
+var _fb_inn = 0;
+var _fb_at = 0;
+var _fb_out = 0;
+var _fb_outn = 0;
+var _fb_seed = 0;
+
+fn _fb_now(): i64 { return 1893456000; }               # 2030-01-01
+fn _fb_rand(b, n, flags): i64 {
+    var i = 0;
+    while (i < n) {
+        _fb_seed = (_fb_seed * 1103515245 + 12345) & 0x7FFFFFFF;
+        store8(b + i, (_fb_seed >> 16) & 0xFF);
+        i = i + 1;
+    }
+    return n;
+}
+fn _fb_read(h, b, n): i64 {
+    var left = _fb_inn - _fb_at;
+    if (n > left) { n = left; }
+    if (n > 0) { memcpy(b, _fb_in + _fb_at, n); _fb_at = _fb_at + n; }
+    return n;
+}
+fn _fb_write(h, b, n): i64 {
+    if (_fb_outn + n > _FB_ROOM) { return 0 - 1; }
+    memcpy(_fb_out + _fb_outn, b, n);
+    _fb_outn = _fb_outn + n;
+    return n;
+}
+
+# --- the server's side alone ---
+
+var _fb_srv = 0;
+
+fn _fb_server(kind): i64 {
+    _fb_srv = tls_native_new_server(_fb_cert, 406, _fb_key, 138);
+    if (tls_native_server_load_creds(_fb_srv) != TLS_OK) { return 0 - 99; }
+    if (kind == _FB_12) { tls_native_set_version_range(_fb_srv, TLS_VERSION_1_2, TLS_VERSION_1_2); }
+    if (kind == _FB_13) { tls_native_set_version_range(_fb_srv, TLS_VERSION_1_3, TLS_VERSION_1_3); }
+    if (kind == _FB_DOOR12) { return tls_native_accept_12(_fb_srv, 0); }
+    return tls_native_accept(_fb_srv, 0);
+}
+
+# A ClientHello of the library's in _fb_ch, `v12` 1 for TLS 1.2; with `scsv` 1 one suite more, 0x5600, put in by hand at
+# the end of its list. Its record is what the server reads next.
+var _fb_ch = 0;
+fn _fb_hello(v12, scsv): i64 {
+    var c = tls_native_new_client("localhost", 9);
+    var m = _fb_ch + 5;
+    var n = 0;
+    _fb_seed = 7;
+    if (v12 == 1) { n = tls_native_12_build_client_hello(c, m, 2048); }
+    else { n = tls_native_client_build_hello(c, m, 2048); }
+    if (scsv == 1) {
+        var at = 4 + 2 + 32 + 1;                       # the length of cipher_suites: the session id is empty
+        var end = at + 2 + _tn_be16_r(m + at);
+        var i = n - 1;
+        while (i >= end) { store8(m + i + 2, load8(m + i)); i = i - 1; }
+        _tn_be16_w(m + end, 0x5600);
+        _tn_be16_w(m + at, _tn_be16_r(m + at) + 2);
+        n = n + 2;
+        _tn_be24_w(m + 1, n - 4);
+    }
+    tls_native_record_write_header(_fb_ch, TLS_CT_HANDSHAKE, 0x0303, n);
+    return n + 5;
+}
+
+# A server of `kind` reads that hello and then the end of the stream: what tls_native_accept answers. Its first record is
+# at _fb_out.
+fn _fb_ask(kind, v12, scsv): i64 {
+    _fb_inn = _fb_hello(v12, scsv);
+    _fb_in = _fb_ch;
+    _fb_at = 0;
+    _fb_outn = 0;
+    _fb_seed = 11;
+    return _fb_server(kind);
+}
+# The fatal alert it answered with, or 0 for another record.
+fn _fb_alert(): i64 {
+    if ((load8(_fb_out) & 0xFF) != TLS_CT_ALERT || _tn_be16_r(_fb_out + 3) != 2) { return 0; }
+    if (load8(_fb_out + 5) != TLS_ALERT_FATAL) { return 0; }
+    return load8(_fb_out + 6) & 0xFF;
+}
+# The last 8 bytes of its ServerHello's random as one number, or 0 for no ServerHello.
+fn _fb_tail(): i64 {
+    if ((load8(_fb_out) & 0xFF) != TLS_CT_HANDSHAKE || load8(_fb_out + 5) != TLS_HS_SERVER_HELLO) { return 0; }
+    return load64(_fb_out + 5 + 4 + 2 + 24);
+}
+const _FB_MARK_12 = 0x014452474E574F44;                # "DOWNGRD\x01" as load64 reads it
+
+_fb_out = alloc(_FB_ROOM);
+_fb_ch = alloc(4096);
+tls_native_set_transport(&_fb_read, &_fb_write, &_fb_now);
+tls_native_set_entropy(&_fb_rand);
+
+# ================================================================
+test_group("S: a server that has TLS 1.3 says so when it answers with TLS 1.2");
+# ================================================================
+# Each server ends with TLS_ERR_IO: it took the hello, wrote its flight, and the client is gone.
+assert_eq(_fb_ask(_FB_BOTH, 1, 0), TLS_ERR_IO, "S1 a server of both versions takes a TLS 1.2 hello");
+assert_eq(_fb_tail(), _FB_MARK_12, "S1 its random ends in DOWNGRD and a 1");
+var _s_first = load64(_fb_out + 5 + 4 + 2);
+var _s_third = load64(_fb_out + 5 + 4 + 2 + 16);
+assert_eq(memeq(load64(_fb_srv + TLS_CTX_OFF_SERVER_RANDOM), _fb_out + 11, 32), 1, "S1 what it signs is what it sent");
+assert_eq(_fb_ask(_FB_12, 1, 0), TLS_ERR_IO, "S2 one set to TLS 1.2 takes it");
+assert_neq(_fb_tail(), _FB_MARK_12, "S2 and has nothing to say");
+assert_eq(load64(_fb_out + 11), _s_first, "S2 the same random bytes went into S1's first 8");
+assert_eq(load64(_fb_out + 11 + 16), _s_third, "S2 and into its third 8: only the last 8 are the mark");
+assert_eq(_fb_ask(_FB_DOOR12, 1, 0), TLS_ERR_IO, "S3 tls_native_accept_12 takes it");
+assert_neq(_fb_tail(), _FB_MARK_12, "S3 it is for a server without TLS 1.3, and marks nothing");
+assert_eq(_fb_ask(_FB_BOTH, 0, 0), TLS_ERR_IO, "S4 a TLS 1.3 hello gets TLS 1.3");
+assert_neq(_fb_tail(), 0, "S4 a ServerHello");
+assert_neq(_fb_tail(), _FB_MARK_12, "S4 with no mark");
+
+# ================================================================
+test_group("S: an announced second try with TLS 1.2 is refused by a server that has TLS 1.3");
+# ================================================================
+assert_eq(_fb_ask(_FB_BOTH, 1, 1), TLS_ERR_VERSION, "S5 a server of both versions refuses it");
+assert_eq(_fb_alert(), TLS_AD_INAPPROPRIATE_FALLBACK, "S5 with inappropriate_fallback");
+assert_eq(_fb_outn, 7, "S5 and says nothing else");
+assert_eq(_fb_ask(_FB_12, 1, 1), TLS_ERR_IO, "S6 one set to TLS 1.2 takes it: it has nothing better");
+assert_neq(_fb_tail(), 0, "S6 a ServerHello");
+assert_eq(_fb_ask(_FB_DOOR12, 1, 1), TLS_ERR_IO, "S7 so does tls_native_accept_12");
+assert_neq(_fb_tail(), 0, "S7 a ServerHello");
+_fb_ask(_FB_13, 1, 1);
+assert_eq(_fb_alert(), TLS_AD_PROTOCOL_VERSION, "S8 one set to TLS 1.3 has no TLS 1.2 at all: protocol_version");
+assert_eq(_fb_ask(_FB_BOTH, 0, 1), TLS_ERR_IO, "S9 0x5600 in a hello that offers TLS 1.3 means nothing");
+assert_neq(_fb_tail(), 0, "S9 a ServerHello");
+# A hello that is malformed is told that, whatever it announces.
+_fb_inn = _fb_hello(1, 1) + 1;
+store8(_fb_ch + _fb_inn - 1, 0);
+_tn_be16_w(_fb_ch + 3, _fb_inn - 5);
+_tn_be24_w(_fb_ch + 6, _fb_inn - 9);
+_fb_in = _fb_ch;
+_fb_at = 0;
+_fb_outn = 0;
+assert_eq(_fb_server(_FB_BOTH), TLS_ERR_BAD_HANDSHAKE, "S10 a byte behind the extensions comes first");
+assert_eq(_fb_alert(), TLS_AD_DECODE_ERROR, "S10 decode_error");
+
+var r = assert_summary();

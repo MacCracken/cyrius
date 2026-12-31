@@ -1469,6 +1469,7 @@ fn _tn_12_parse_client_hello(ctx, body, blen): i64 {
     if (pos + cs_len > blen) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     # cipher_suites holds 2-byte values: half a one was left unread. CHANGELOG [6.8.3]
     if ((cs_len & 1) != 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    var cs = body + pos;
     var chosen = 0;
     var j = 0;
     while (j + 2 <= cs_len) {
@@ -1516,6 +1517,13 @@ fn _tn_12_parse_client_hello(ctx, body, blen): i64 {
         if (xw == 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
         has_ext = 1;
     }
+    # A second try with TLS 1.2 (RFC 7507 §3) at a server that has TLS 1.3: the first one was broken on the way, or the
+    # client gave up too soon. It is told, and gets no TLS 1.2 connection. CHANGELOG [6.8.8]
+    if (load64(ctx + TLS_CTX_OFF_LOWERED) == 1) {
+        if (_tn_suites_have(cs, cs_len, _TN_FALLBACK_SCSV) == 1) {
+            return _tn_hs_fail(ctx, TLS_AD_INAPPROPRIATE_FALLBACK, TLS_ERR_VERSION);
+        }
+    }
     if (_tn_12_cm_has_null(cmp, cm_len) != 1) {
         return _tn_hs_fail(ctx, TLS_AD_ILLEGAL_PARAMETER, TLS_ERR_HANDSHAKE_FAILED);
     }
@@ -1550,6 +1558,20 @@ fn _tn_12_parse_client_hello(ctx, body, blen): i64 {
     store64(ctx + TLS_CTX_OFF_GROUP, group);
     store64(ctx + TLS_CTX_OFF_CIPHER, tls_native_12_cipher_aead_identity(chosen));
     return chosen;
+}
+
+# TLS_FALLBACK_SCSV (RFC 7507): no cipher suite, but a client's word in the list of them that it has tried a higher
+# version before. No server can choose it.
+const _TN_FALLBACK_SCSV = 0x5600;
+
+# 1 if a ClientHello's cipher_suites (`cs`, `n` bytes, an even number) lists `w`, else 0.
+fn _tn_suites_have(cs, n, w): i64 {
+    var i = 0;
+    while (i < n) {
+        if (_tn_be16_r(cs + i) == w) { return 1; }
+        i = i + 2;
+    }
+    return 0;
 }
 
 # 1 if a TLS 1.2 ClientHello's compression_methods (`cm`, `n` bytes, n >= 1) lists the null method
@@ -1878,6 +1900,10 @@ fn _tn_12_server_hs(ctx, sock_fd, ch_msg, ch_len): i64 {
     if (_tn_rand_bytes(srand, _TLS_RANDOM_LEN) != _TLS_RANDOM_LEN) {
         return _tn_ctx_fail(ctx, TLS_ERR_INTERNAL);
     }
+    # RFC 8446 §4.1.3: a server that has TLS 1.3 and answers with TLS 1.2 MUST end its random so (_tn_random_lowered).
+    # ⛔ 6.8.8 — WHY. It did not, so a client whose TLS 1.3 was taken out of its first try on the way could not find out.
+    # CHANGELOG [6.8.8]
+    if (load64(ctx + TLS_CTX_OFF_LOWERED) == 1) { memcpy(srand + 24, "DOWNGRD\x01", 8); }
     store64(ctx + TLS_CTX_OFF_SERVER_RANDOM, srand);
     var er = _tn_ephemeral_keygen(ctx, group);
     if (er != TLS_OK) { return _tn_ctx_fail(ctx, er); }

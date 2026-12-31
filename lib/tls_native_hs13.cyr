@@ -572,7 +572,7 @@ fn tls_native_client_parse_server_hello(ctx, sh, sh_len): i64 {
         }
         return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_HANDSHAKE_FAILED);
     }
-    if (_tn_ct_eq(rnd + 24, "DOWNGRD", 7) == 1) {
+    if (_tn_random_lowered(rnd) == 1) {
         return _tn_hs_refuse(ctx, TLS_AD_ILLEGAL_PARAMETER, TLS_ERR_VERSION);   # §4.1.3
     }
     pos = pos + 32;
@@ -2392,6 +2392,13 @@ fn _tn_hrr_random(out): i64 {
     store8(out + 24, 0x07); store8(out + 25, 0x9E); store8(out + 26, 0x09); store8(out + 27, 0xE2);
     store8(out + 28, 0xC8); store8(out + 29, 0xA8); store8(out + 30, 0x33); store8(out + 31, 0x9C);
     return 32;
+}
+
+# 1 if a ServerHello's random (32 bytes at `rnd`) ends in RFC 8446 §4.1.3's marker, else 0: the server has TLS 1.3 and
+# answers with less, "DOWNGRD" and a 1 for TLS 1.2, a 0 for what is older. The server's signature covers the random, so
+# nobody on the way can take the marker out.
+fn _tn_random_lowered(rnd): i64 {
+    return _tn_ct_eq(rnd + 24, "DOWNGRD", 7);
 }
 
 # Serialize the ServerHello (or HelloRetryRequest if is_hrr) as a full handshake message (4-byte

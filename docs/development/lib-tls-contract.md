@@ -187,9 +187,12 @@ table.
 | unexpected_message | A message out of order; a byte after a message behind which the keys change (6.8.3); data or a ChangeCipherSpec between the records of one hello (6.8.3) |
 | handshake_failure | Nothing in common: no suite, no group |
 | protocol_version | A TLS 1.2 hello, a client's or a server's, to a ctx set to TLS 1.3 alone |
+| inappropriate_fallback | A TLS 1.2 hello that lists TLS_FALLBACK_SCSV (RFC 7507), to a server that has TLS 1.3 too (6.8.8) |
 
 - **Which version a client asks for** is what its supported_versions says: with 0x0304 in it TLS 1.3, without it, or
   without the extension, TLS 1.2.
+- **A server that has TLS 1.3 and answers with TLS 1.2** ends its random in the mark of RFC 8446 §4.1.3, `DOWNGRD` and a
+  1, under its signature (6.8.8). One set to TLS 1.2, and `tls_native_accept_12`, do not.
 - **A TLS 1.2 server's suites** are ECDHE_ECDSA with AES-256-GCM-SHA384 and with ChaCha20-Poly1305: its key is ECDSA or
   Ed25519. A client that offers neither is told handshake_failure.
 - **A hello may come in any number of records** (6.8.3), and so may a TLS 1.3 client's last flight. A peer that stops in
