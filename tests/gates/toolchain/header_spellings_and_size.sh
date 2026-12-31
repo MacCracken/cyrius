@@ -118,6 +118,7 @@
 # 6.7.22 (D-a14) — H15, EVERY FN OF A LINE: the walk asked each line for the one declaration it opens
 # with, so `two` in `fn z(a) { .. } fn two(a) { .. }` and `dial` in `object; fn dial(a) { .. }` had no
 # prototype. The shapes are in declarations_read_by_every_tool.sh; here, the filed files and a C caller.
+# mutant: comparison_is_a_pair cbt/quality.cyr _hdr_body_pair " && load8(b + _hdr_ws_nl(b, _hdr_paren_end(b, r, close) + 1, close)) == 59" => "" -> "exactly those 10 refusals"
 # mutant: opens_line cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || _src_opens_line(w.buf, s) == 0) {" -> "H15 the filed a.cyr"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -622,6 +623,7 @@ fn pubw(x) { return _h(x); }
 fn tagonly(x) { return Ok; }
 fn plain(x) { return x + 1; }
 fn callplain(x) { return plain(x); }
+fn eqz(x): i64 { return parse(x) == 0; }
 fn ml(x)
 {
     if (x == 1) { return 0; }
@@ -644,8 +646,8 @@ check "  ... a private fn of this file (_h)" 1 "$(refused pubw _h)"
 check "  ... a return whose call is on the next line" 1 "$(refused ml Some)"
 check "exactly those 10 refusals" 10 "$(grep -c '^error: ' e12b || true)"
 check "no prototype for a refused fn" 0 "$(grep -cE '^cyr_val2? (mk|w|w2|ai|sv|early|late|gw|pubw|ml)\(' o12b || true)"
-check "a word: nullary None() / Vb(), a closure's own return, a boxing enum, a bare tag, a plain call" 7 \
-    "$(grep -cxE 'cyr_val (nn\(void\)|sn\(void\)|cl\(cyr_val x\)|bx\(cyr_val x\)|tagonly\(cyr_val x\)|plain\(cyr_val x\)|callplain\(cyr_val x\));' o12b || true)"
+check "a word: nullary None() / Vb(), a closure's own return, a boxing enum, a bare tag, a plain call, a comparison of a pair's tag (6.8.8)" 8 \
+    "$(grep -cxE 'cyr_val (eqz\(cyr_val x\)|nn\(void\)|sn\(void\)|cl\(cyr_val x\)|bx\(cyr_val x\)|tagonly\(cyr_val x\)|plain\(cyr_val x\)|callplain\(cyr_val x\));' o12b || true)"
 # The compiler is the oracle: a single bind of every pair fn is refused ("bind both"), and of
 # every word fn is not — and the header's own verdict (refused or cyr_val2 = the pair, cyr_val = a
 # word; the expected one for gen and _h, which get no prototype) is cycc's.
@@ -657,7 +659,7 @@ hverdict() {
 }
 bad=""
 for fa in parse:1:5 opt:1:5 tg:1:5 mk:1:5 w:1:5 w2:1:5 ai:1:5 sv:1:5 early:1:5 late:1:5 gw:1:5 gen:1:5 _h:1:5 pubw:1:5 ml:1:5 \
-          nn:0: sn:0: cl:0:5 bx:0:5 tagonly:0:5 plain:0:5 callplain:0:5; do
+          nn:0: sn:0: cl:0:5 bx:0:5 tagonly:0:5 plain:0:5 callplain:0:5 eqz:0:5; do
     fnm=${fa%%:*}; rest=${fa#*:}; want=${rest%%:*}; arg=${rest#*:}
     { cat pr.cyr; echo "var z = $fnm($arg);"; echo 'syscall(60, 0);'; } > pr1.cyr
     prc=0; (cd "$ROOT" && "$CC" < "$D/pr1.cyr" > /dev/null 2> "$D/pr1.err") || prc=$?
