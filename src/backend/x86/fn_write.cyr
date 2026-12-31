@@ -599,17 +599,17 @@ fn _fz_lastcall(i): i64 {
     }
     return 1;
 }
-# 1 when what node i makes may be such a call's first result; dp: how many moves to follow.
+# 1 when what node i makes may be such a call's first result; dp: how many moves to follow. (A local's value is none: a
+# fn that takes a result into a local first loads its second one too, where it has one.)
 fn _fz_ndcall(i, dp): i64 {
     var p = _zn(i);
     var op = load64(p + N_OP);
     if (op != FZ_MOV && op != FZ_AMOV) { return _fz_lastcall(i); }
-    if (load64(p + N_AK) != 1) { return 0; }
-    var v = load64(p + N_AV);
-    if (v < _z(Z_NG) || dp == 0) { return 1; }
-    v = load64(_zv(v) + V_DEF);
-    if (v < 0) { return 1; }
-    return _fz_ndcall(v, dp - 1);
+    if (load64(p + N_AK) != 1 || load64(p + N_AV) < _z(Z_NG)) { return 0; }
+    if (dp == 0) { return 1; }
+    var d = load64(_zv(load64(p + N_AV)) + V_DEF);
+    if (d < 0) { return 1; }
+    return _fz_ndcall(d, dp - 1);
 }
 # 1 when (k, v), which the fn returns, may be. The last global that was asked for is kept with its answer: most fns
 # return A.

@@ -525,6 +525,8 @@ fn _fz_alu(op, ak, av, bk, bv): i64 {
     if (ak == 2 && bk == 2) { return _rset(2, _fz_cfold(op, av, bv)); }
     if (ak == 2 && _fz_comm(op) == 1) { ak = bk; bk = av; av = bv; bv = bk; bk = 2; }
     if (ak != 1) { _fz_mat(ak, av); ak = 1; av = _rv(); }
+    # `k ^ k` and `k - k` are 0, a constant: `k ^= k;` is a wipe like `k = 0;` (`_fz_wipes`)
+    if (bk == 1 && bv == av) { if (op == FZ_XOR || op == FZ_SUB) { return _rset(2, 0); } }
     if (bk == 2) {
         if (op == FZ_SUB && _fz_s32(0 - bv) == 1) { op = FZ_ADD; bv = 0 - bv; }
         if (op == FZ_MUL && _fz_pow2(bv) >= 0) { op = FZ_SHL; bv = _fz_pow2(bv); }
@@ -917,20 +919,38 @@ fn _fz_deadld(p): i64 {
 # that nobody reads after it. Three things make it hold: the store stays, and it clears the register or the frame
 # place that held the word, for a value has one place in its whole interval; the fn returns with 0 in every new place
 # of its frame and in the registers that a call spends (`_fe_clear`); and `_fz_wcross`. Here N_X = 1 marks every
-# constant that is stored over something else; `_fz_back` sees which of them nobody reads.
+# constant that is stored over something else; `_fz_back` sees which of them nobody reads. In a loop what is written
+# further down stands before it too: `loop { k = 0; if (done) { return r; } k = load64(p); .. }`.
 fn _fz_wipes(): i64 {
     _wzero(_fzs + Z_WIPES, 2048);
-    var e = _zn(_z(Z_N));
-    var p = _fzs + Z_NODES;
+    var b = 0;
+    var was = 0;
+    while (b < _z(Z_NB)) {
+        var dp = load64(_zb(b) + B_DEPTH);
+        if (dp > 0 && was == 0) {
+            var e = b;
+            while (e < _z(Z_NB) && load64(_zb(e) + B_DEPTH) > 0) { _fz_stored(e, 0); e = e + 1; }
+        }
+        was = dp;
+        _fz_stored(b, 1);
+        b = b + 1;
+    }
+    _wzero(_fzs + Z_WIPES, 2048);
+    return 0;
+}
+# Each slot that block b stores something else than a constant into goes to Z_WIPES; with mark 1 each constant that goes
+# to such a slot is marked.
+fn _fz_stored(b, mark): i64 {
+    var p = _zn(load64(_zb(b) + B_FIRST));
+    var e = _zn(load64(_zb(b) + B_END));
     while (p < e) {
         var d = load64(p + N_DST);
         if (d >= 0 && d < _z(Z_NS) && load64(p + N_OP) != FZ_NOP) {
             if (load64(p + N_OP) != FZ_MOV || load64(p + N_AK) != 2) { store64(_fzs + Z_WIPES + d * 8, 1); }
-            elif (load64(_fzs + Z_WIPES + d * 8) != 0) { store64(p + N_X, 1); }
+            elif (mark == 1 && load64(_fzs + Z_WIPES + d * 8) != 0) { store64(p + N_X, 1); }
         }
         p = p + 96;
     }
-    _wzero(_fzs + Z_WIPES, 2048);
     return 0;
 }
 # Nobody reads what node i makes: it goes when that is all it does (1), else it makes nothing (0).
