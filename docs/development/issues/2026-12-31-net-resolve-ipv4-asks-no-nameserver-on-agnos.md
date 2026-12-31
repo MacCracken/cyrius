@@ -1,7 +1,7 @@
 # `net_resolve_ipv4` asks no nameserver on AGNOS: no name but `localhost` and those in /etc/hosts resolves there
 
 **Status:** 🟡 **OPEN**
-**Placement:** 6.8.9 (the user, 2026-12-31, places voyager's finds with the sandhi work there). Read against 6.8.7's source the same day: the claims hold.
+**Placement:** 6.8.8 (the user, 2026-12-31: "Yes, in 6.8.8", so that sandhi 1.15.0, which pins it, can use it). Read against 6.8.7's source the same day: the claims hold.
 **Discovered:** 2026-12-31, by voyager (a web browser in Cyrius), whose requests through sandhi all failed on AGNOS.
 **Severity:** High for programs on AGNOS that name a host, none elsewhere.
 **Affects:** 6.7.24 and 6.8.7. Read in the code of both (`udp_socket`, `lib/net.cyr:736` in 6.8.7); what was run on AGNOS is
