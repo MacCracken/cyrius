@@ -453,7 +453,8 @@ fn _fz_blob(p): i64 {
     return DECODE_LEN(_codebuf_base, p);
 }
 # A fixed run of instructions that is one operation: f64 to i64 with its range rule (EF2I), a float comparison as 0 or
-# 1 (`_fx_cmp`), a callee's tag bit (ECLTAG, ECLENV). It leaves its result in rax and spends rcx. Its length, else 0.
+# 1 (`_fx_cmp`), a callee's code address from its value (ECLNORM). It leaves its result in rax; Z_BL_R says which of
+# rax, rcx and rdx it reads, and Z_BL_W which it spends. Its length, else 0.
 fn _fz_macro(p): i64 {
     var b = _codebuf_base + p;
     # cvttsd2si rax, xmm0; xorpd xmm1, xmm1; ..
@@ -463,11 +464,14 @@ fn _fz_macro(p): i64 {
         if (load8(b + 34) != 0x48 || load8(b + 35) != 0x29 || load8(b + 36) != 0xC8) { return 0; }
         return 37;
     }
-    if (load32(b) == 0xF1BA0F48) {      # btr rcx, 63; .. rax = the bit was set ? [rcx] : rax
-        if (load32(b + 4) != 0xE389493F || load32(b + 8) != 0xCB430F49) { return 0; }
-        if (load32(b + 12) != 0x48098B48 || (load32(b + 16) & 0xFFFFFF) != 0xC1420F) { return 0; }
-        store64(_fzs + Z_BL_R, 3);
-        return 19;
+    # mov r10, rax; btr r10, 63; mov r11, rsp; cmovnc r10, r11; mov r10, [r10]; cmovc rax, r10. It stands behind the
+    # call's arguments, and rcx may be one of them: what it spends is r10 and r11, which the writer gives to no value.
+    if (load64(b) == 0x3FF2BA0F49C28949) {
+        if (load64(b + 8) != 0x4DD3430F4DE38949 || load32(b + 16) != 0x0F49128B) { return 0; }
+        if (load16(b + 20) != 0xC242) { return 0; }
+        store64(_fzs + Z_BL_R, 1);
+        store64(_fzs + Z_BL_W, 1);
+        return 22;
     }
     # ucomisd or ucomiss xmm, xmm; mov eax, 0; setCC al; [and / or al with the parity;] movzx
     var q = 0;
@@ -513,13 +517,15 @@ fn _fz_blobrun(p): i64 {
         if (load8(b + 3) == 0x6E || load8(b + 3) == 0x7E) { return _fz_movq(load8(b + 3), (load8(b + 4) >> 3) & 7); }
     }
     store64(_fzs + Z_BL_R, 0);
-    store64(_fzs + Z_BL_W, 1);
+    store64(_fzs + Z_BL_W, 3);
     store64(_fzs + Z_BL_M, 0);
     var n = _fz_macro(p);
     var whole = n;
     if (n == 0) { n = _fz_blob(p); }
     var r = _z(Z_BL_R);
-    if (n == 0 || (r & 4) != 0 || (_z(Z_BL_W) & 6) != 0) { return 0; }
+    var w = _z(Z_BL_W);
+    if (n == 0 || (r & 4) != 0 || (w & 4) != 0) { return 0; }
+    if (whole == 0 && (w & 2) != 0) { return 0; }
     var ak = 0;
     var av = 0;
     var bk = 0;
@@ -527,14 +533,13 @@ fn _fz_blobrun(p): i64 {
     if ((r & 1) != 0) { ak = _sk(0); av = _sv(0); if (ak == 0) { return _fz_bail(20); } }
     if ((r & 2) != 0) { bk = _sk(1); bv = _sv(1); if (bk == 0) { return _fz_bail(21); } }
     var dst = 0 - 1;
-    if (_z(Z_BL_W) == 1) { dst = _fz_tmp(); }
+    if ((w & 1) != 0) { dst = _fz_tmp(); }
     var q = _zn(_fz_nd(FZ_BLOB, dst, ak, av, bk, bv));
     store64(q + N_Y, n);
-    store64(q + N_X, r | _z(Z_BL_W));
+    store64(q + N_X, r | w);
     if (_z(Z_BL_M) == 2) { store64(q + N_SC, 1); }
-    if (whole != 0) {      # a run spends rcx and the flags
-        store64(q + N_X, 3);
-        _ss(1, 0, 0);
+    if (whole != 0) {      # a run spends the flags too
+        if ((w & 2) != 0) { _ss(1, 0, 0); } else { _ss(10, 0, 0); _ss(11, 0, 0); }
         store64(_fzs + Z_FK, 0);
     }
     if (dst >= 0) { _ss(0, 1, dst); store64(_zv(dst) + V_HINT, 0); }
@@ -852,6 +857,10 @@ fn _fz_onem(p, o, e, rex, W): i64 {
     }
     if (o == 0x89 || o == 0x88) {                                    # mov r/m, r
         if (o == 0x88) { W = 1; if (g > 3 && rex == 0) { return 0; } }
+        if (_z(Z_G_K) == 1 && _z(Z_G_RM) == 10) {                    # to r10: a system call's argument, or a callee
+            var run = _fz_blobrun(p);
+            if (run > 0 || _z(Z_WHY) != 0) { return p + run; }
+        }
         if (_z(Z_G_K) == 1 && W != 8) { return 0; }
         if (_fz_known(g) == 0) { return e; }
         # A call's second word is half of a struct whose first word is read by its address: both stay in memory.
@@ -910,10 +919,6 @@ fn _fz_one0f(p, q, rex, W, pre): i64 {
     if (c == 0x05) { return _fz_sysc(p); }
     if (c == 0x1F) { return DECODE_LEN(_codebuf_base, p); }          # a long nop
     var n = 0;
-    if (c == 0xBA && load32(_codebuf_base + p) == 0xF1BA0F48) {      # a callee's tag bit, or `btr rcx, 63` alone
-        n = _fz_blobrun(p);
-        if (n > 0 || _z(Z_WHY) != 0) { return n; }
-    }
     var ext = 0;
     if (c == 0xB6 || c == 0xB7 || c == 0xBE || c == 0xBF) { ext = 1 + (c & 1); }
     if (ext == 0 && (c & 0xF0) != 0x90) {

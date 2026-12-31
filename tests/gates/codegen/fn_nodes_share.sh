@@ -27,6 +27,7 @@
 # mutant: macos_errors_unknown src/backend/x86/fn_read.cyr _fz_sysc "0xD8F7480373" => "0xD8F7480374" -> "C macos"
 # mutant: number_at_run_time_is_a_call src/backend/x86/fn_read.cyr _fz_onereg "if (_fz_i32(q) == 0 - 5) { return _fz_bail(85); }" => "" -> "W m_number"
 # mutant: a_shape_unlearned src/backend/x86/fn_read.cyr _fz_onem "    if (o == 0x69 || o == 0x6B) {" => "    if (o == 0x69) {" -> "L "
+# mutant: callee_run_unknown src/backend/x86/fn_read.cyr _fz_macro "0x4DD3430F4DE38949" => "0x4DD3430F4DE38948" -> "C linux"
 # mutant: count_of_one_reason src/common/fn_nodes.cyr _fz_count "    store64(p + 8, load64(p + 8) + 1);" => "    store64(p + 8, 1);" -> "T "
 # CHANGELOG [6.8.8]
 set -u
@@ -109,8 +110,9 @@ library() {      # <target> <fns, thousandths> <bytes, thousandths>
   elif [ -s "$T/odd" ]; then bad "L $1: fns left alone for something new"; cat "$T/odd"
   else ok "L $1: $r of $n fns read ($f of 1000), $rb of $nb bytes ($b of 1000)"; fi
 }
-library linux 965 929
-library macos 964 928
+library linux 965 928
+library macos 964 926
+library agnos 965 927
 
 # ── P: the shapes of tests ───────────────────────────────────────────────────────────────────
 for t in crossos/operand_shapes crossos/argument_shapes crossos/generated_programs crossos/inline_struct_values \
