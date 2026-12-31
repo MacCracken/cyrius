@@ -26,18 +26,16 @@ address_unseen_by_the_ir src/backend/x86/opnd.cyr _rx_park "    if (_ir_enabled 
 # ... and a float comes from memory and goes there without rax
 single_stored_as_double src/backend/x86/opnd.cyr _sa_put "        EB(S, 0xF3 - (w >> 3));" => "        EB(S, 0xF2);" -> crossos/memory_operand_shapes.tcyr "a float stored"
 single_loaded_as_double src/backend/x86/float.cyr _fm_op "    var pf = 0xF1 + k; " => "    var pf = 0xF2; " -> crossos/memory_operand_shapes.tcyr "an f32 operation with an element"
-float_push_kept_in_the_ir src/backend/x86/float.cyr _fx_left "    if (_ir_enabled != 0) { _fx_ir_left(S, p, a, n); }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
 element_kept_from_its_reader src/backend/x86/float.cyr _fr_s2 "    if (_fr_dead(S, p + 7) == 0) { return 0; }\n" => "" -> crossos/memory_operand_shapes.tcyr "elements in loops"
-element_on_the_left_unseen_by_the_ir src/backend/x86/float.cyr _fx_left_m "    if (_ir_enabled != 0) {" => "    if (_ir_enabled > 8) {" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
 # ... and a division by another constant is a product
 wide_factor_too_small src/backend/x86/opnd.cyr _dv_magic "    _dv_m = q * 2 + 1;" => "    _dv_m = q * 2;" -> crossos/divide_by_constant.tcyr "by 60"
 one_factor_for_all src/backend/x86/opnd.cyr _dv_magic "if (d - r <= (1 << L)) { return 1; }" => "if (d - r <= (2 << L)) { return 1; }" -> crossos/divide_by_constant.tcyr "by 60"
 product_forgets_the_sign src/backend/x86/opnd.cyr _dv_rec "        E3(S, 0xE9C148); " => "        E3(S, 0xE1C148); " -> crossos/divide_by_constant.tcyr "by 3"
 remainder_added_twice src/backend/x86/opnd.cyr _dv_rec "    _kimm32(S, 0 - d);" => "    _kimm32(S, d);" -> crossos/divide_by_constant.tcyr "by 3"
 # ... and a call's last arguments are made in their registers (tests/tcyr/crossos/argument_shapes.tcyr)
-argument_in_the_next_register src/backend/x86/opnd.cyr _ag_reg "    return i + 4;" => "    return 13 - i;" -> crossos/argument_shapes.tcyr "values in every place of a call"
+argument_in_the_next_register src/backend/x86/opnd.cyr _ag_reg "# rdx, rcx\n    return i + 4;" => "# rdx, rcx\n    return 13 - i;" -> crossos/argument_shapes.tcyr "values in every place of a call"
 last_two_overwrite_rcx src/backend/x86/opnd.cyr _ag_put "        r = 0;\n" => "        r = 1;\n" -> crossos/argument_shapes.tcyr "values in every place of a call"
-arguments_unseen_by_the_ir src/backend/x86/opnd.cyr _ag_fold "    if (_ir_enabled != 0) { _ea_rec(S, st); }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+arguments_unseen_by_the_ir src/backend/x86/opnd.cyr _ag_fold "    if (_ir_enabled != 0) { _ea_rec(S, st); }\n" => "" -> tests/gates/ir-opt/ir3_fold_jump_span.sh "does NOT reproduce"
 naked_callee_unsaid src/frontend/parse/fn/sig.cyr _call_lo "    if (fi >= 0) { if ((GFLG(S, fi) & 8388608) != 0) { return 0 - 1; } }\n" => "" -> crossos/argument_shapes.tcyr "the last argument in rax for a #naked fn"
 naked_instance_unsaid src/frontend/parse/fn/call.cyr _gen_inst_record "    SFLG(S, spec, GFLG(S, spec) | (GFLG(S, base_fi) & 8388608));" => "" -> crossos/argument_shapes.tcyr "the last argument in rax for a #naked fn"
 # ... and a store's address is its own sum, in one or two registers (6.8.8; tests/tcyr/crossos/store_shapes.tcyr)

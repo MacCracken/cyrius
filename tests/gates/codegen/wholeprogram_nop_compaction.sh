@@ -80,8 +80,14 @@ cmp -s "$T/ir3out" "$T/stage1" || {
 
 # ── axis 3 — SIZE CONTROL: the harvest must actually shrink the binary ───────────────────
 # Anti-vacuous companion to axis 1: a pass that "reclaims" bytes without shrinking `.text`
-# has not moved anything, and axes 1-2 would both still pass.
-SD=$(stat -c%s "$T/stage1"); SI=$(stat -c%s "$T/ir3")
+# has not moved anything, and axes 1-2 would both still pass. 6.8.8: on a program with dead loads of its own, 6,000 bytes of
+# them. The compiler has a few dozen left, and a file's size goes up and down by whole pages.
+{ echo 'fn h(x): i64 {'; echo '    var b = x;'; k=0
+  while [ $k -lt 400 ]; do echo '    b = x; b = 3;'; k=$((k + 1)); done; echo '    return b;'; echo '}'; echo 'syscall(60, h(2) - 3);'; } > "$T/dl.cyr"
+"$T/stage1" < "$T/dl.cyr" > "$T/dl_d" 2>/dev/null || true
+CYRIUS_IR=3 "$T/stage1" < "$T/dl.cyr" > "$T/dl_i" 2>/dev/null || true
+SD=$(stat -c%s "$T/dl_d"); SI=$(stat -c%s "$T/dl_i")
+[ "$SI" -gt 0 ] || { echo "FAIL wholeprogram_nop_compaction axis3: the probe does not compile"; exit 1; }
 [ "$SI" -lt "$SD" ] || {
   echo "FAIL wholeprogram_nop_compaction axis3: IR=3 build is $SI B against the default $SD B."
   echo "  $BYTES bytes were reported reclaimed but the binary did not shrink."

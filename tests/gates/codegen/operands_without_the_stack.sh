@@ -92,7 +92,7 @@
 # mutant: result_forgotten_when_parked src/backend/x86/opnd.cyr _rx_park "    if (x == c) { x = GCP(S); }" => "    if (x < 0) { x = GCP(S); }" -> "L fadd"
 # mutant: local_stored_through_rax src/backend/x86/float.cyr _fr_rw_load "    if (load8(b + o) == 0x89) {" => "    if (load8(b + o) == 0x189) {" -> "L floop"
 # mutant: local_loaded_through_rax src/backend/x86/float.cyr _fr_s2 "    if (load8(b) == 0x48) { o = 1; }\n" => "    return 0;\n" -> "L floop"
-# mutant: constant_end_in_a_slot src/backend/x86/opnd.cyr EKONST_BACK "    if (_kmv_st != st || _kmv_at(GCP(S)) == 0) { return 0 - 1; }" => "    return 0 - 1;" -> "B range"
+# mutant: constant_end_in_a_slot src/backend/x86/opnd.cyr EKONST_BACK "    if (_kmv_st != st || _kmv_at(GCP(S)) == 0 || _kmv_v < 0) { return 0 - 1; }" => "    return 0 - 1;" -> "B range"
 # mutant: global_address_first src/backend/x86/emit.cyr _ev_rip "    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }\n" => "" -> "G gread"
 # mutant: far_global_cut src/backend/x86/fixup.cyr _fx_rel32 "{ _fx_too_far(); }" => "{ }" -> "F "
 # mutant: draft_judged src/backend/x86/fixup.cyr FIXUP "    _fx_draft = dce;\n" => "" -> "F "
@@ -277,6 +277,8 @@ for f in at16:1 at_i:2 at_i4:2 elem8:1 elem2:1 elem1:1 elem_k:1 elem_0:1 elem_p:
     m=$(grep -cE '^48 8b (85|8d|40|49|00|09) ' "$T/b" || :)
     if [ "$n" = 0 ] && [ "$m" -ge "$w" ]; then ok "A $f"; else bad "A $f: $n sums, shifts and copies of the address (want 0), $m loads"; fi
 done
+body elem_k > "$T/b"; n=$(grep -cE '^(b8|b9|ba) 03 ' "$T/b" || :)
+if [ "$n" = 0 ]; then ok "A elem_k: 3 is in the address"; else bad "A elem_k: 3 is loaded $n times (want 0)"; fi
 body at_mid1 > "$T/b"; n=$(grep -cE ' 90 01 00' "$T/b" || :); s=$(grep -cE '^48 0f b6 80 90 01 00' "$T/b" || :)
 if [ "$n" = 1 ] && [ "$s" = 1 ]; then ok "A at_mid1"; else bad "A at_mid1: 400 stands in $n instructions, $s of them the load (want 1 1)"; fi
 # W: what the values themselves need (`w`): v - i, v - g
