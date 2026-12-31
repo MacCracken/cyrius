@@ -38,6 +38,7 @@ set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC=$PWD/$CC ;; esac   # axis 3b builds in a directory of its own
 [ -x "$CC" ] || { echo "FAIL: wrapper_resolves_sibling_cycc: no compiler at $CC"; exit 1; }
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: wrapper_resolves_sibling_cycc: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: wrapper_resolves_sibling_cycc: $1"; exit 1; }

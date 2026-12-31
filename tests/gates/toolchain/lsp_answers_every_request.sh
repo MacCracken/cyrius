@@ -54,7 +54,7 @@ msg() { printf 'Content-Length: %d\r\n\r\n%s' "$(printf '%s' "$1" | wc -c)" "$1"
 
 # row <id> <what> <the answers wanted, joined by a space> <a pattern: which answers it looks at>
 row() {
-    got=$(grep -E "$4" "$W/out" | tr '\n' ' ' | sed 's/ $//')
+    got=$({ grep -E "$4" "$W/out" || true; } | tr '\n' ' ' | sed 's/ $//')
     if [ "$got" = "$3" ]; then echo "  ok $1: $2"; else echo "FAIL: $1: $2"; echo "      got  $got"; echo "      want $3"; FAIL=1; fi
 }
 no() { printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found: %s"}}' "$1" "$2"; }

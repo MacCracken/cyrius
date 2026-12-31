@@ -117,11 +117,11 @@ EOF
 cp tests/tcyr/crossos/generic_short_type_list.tcyr "$D/s1.cyr"
 for s in s0 s1; do
     rc=0; "$CC" < "$D/$s.cyr" > "$D/$s.bin" 2> "$D/$s.err" || rc=$?
-    x="refused: $(grep -m1 '^error' "$D/$s.err")"
+    x="refused: $(grep -m1 '^error' "$D/$s.err" || true)"
     if [ "$rc" -eq 0 ]; then chmod +x "$D/$s.bin"; x=0; "$D/$s.bin" > "$D/$s.out" 2>&1 || x=$?; fi
     if [ "$s" = s0 ]; then if [ "$x" = 34 ]; then ok "S0 the filed calls: 9 + 9 + 8 + 8"; else bad "S0 the filed calls: $x, want 34"; fi
     elif [ "$x" = 0 ]; then ok "S1 $(grep ' passed' "$D/$s.out")"
-    else bad "S1 $x: $(grep 'FAIL' "$D/$s.out" 2> /dev/null | tr '\n' ' ')"; fi
+    else bad "S1 $x: $({ grep 'FAIL' "$D/$s.out" 2> /dev/null || true; } | tr '\n' ' ')"; fi
 done
 
 # ── R: the filed repros, verbatim ────────────────────────────────────────────────────────────────────────────
