@@ -59,6 +59,9 @@
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
 #
+# mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s <= 0 || _pa_d != 1) { return 0; }" => "    if (s <= 0) { return 0; }" -> "OBd (x86"
+# mutant: returned_pointer_is_a_header src/frontend/parse/types/ptr_ann.cyr _ppd_mret "    if (_ppd_h == 1 && GIDEP(S) == 0)" => "    if (GIDEP(S) == 0)" -> "K21 (x86"
+# mutant: value_at_t_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_eann "    s = _tp_resolve(S, TOKVAL(S, ann));" => "    s = 0;" -> "DMu (x86"
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
 # mutant: receiver_moves_the_end src/frontend/parse/decl/vector.cyr _vop_call "+ 1 == pe) { r = a; }" => "+ 1 == _ie_pe) { r = a; }" -> "C4 (x86"
 # mutant: parentheses_end_the_store src/frontend/parse/decl/vector.cyr _vsl_slot "    while (TOKTYP(S, b - 1) == 10 && TOKTYP(S, e + ti0 - b) == 11) { b = b - 1; }" => "" -> "C4s (x86"
@@ -105,6 +108,8 @@
 # mutant: operand_is_no_argument src/frontend/parse/fn/call_agg.cyr _op_rhs "    _op_mv_arg(S, fi, rb);" => "" -> "OP (x86"
 # mutant: tuple_operand_is_a_word src/frontend/parse/fn/call_args.cyr _op_mv_arg "    if (_tup_is(S, ps) == 1) { return _op_mv_tup(S, fi, ps, rb); }" => "    if (_tup_is(S, ps) == 1) { return 0; }" -> "OPt (x86"
 # mutant: constant_operand_is_a_tuple src/frontend/parse/fn/call_args.cyr _op_mv_tup "    if (lk == 0) { return 0; }" => "    return 0;" -> "OPk (x86"
+# mutant: method_of_two_is_a_word src/frontend/parse/fn/call_args.cyr _op_mv_tup "    if (_tup_arg_mrc(S, fi, 1, a, e) == 1) { return 1; }\n" => "" -> "OPw (x86"
+# mutant: sum_is_a_call src/frontend/parse/fn/call_args.cyr _op_mv_tup "    if (o >= 0) { if (_call_close(S, o) + 1 == e) {" => "    if (o >= 0) { if (1) {" -> "K19 (x86"
 # mutant: named_constant_is_no_address src/frontend/parse/fn/call_args.cyr _op_mv_tup "        while (a < e) { if (TOKTYP(S, a) == 2) { lk = 0; } a = a + 1; }" => "" -> "K19 (x86"
 # mutant: dereferenced_operand_is_a_word src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (fi >= 0) { _sarg_dx(S, fi, 1, rb); }" => "" -> "OPd (x86"
 # mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
@@ -540,6 +545,8 @@ syscall(60, 3);'
 with OB "o = if (c) { &gz } else { &gz };" "$(OCP '&gz' o)" 'fn m(): i64 { var o = P { 1, 2 }; o = if (o.a) { @@&gz } else { &gz }; return o.b; }
 syscall(60, m());'
 with OBp "a field, w.s = if (c) { &g } else { pz };" "$(FCP pz)" 'fn m(): i64 { var w: W; var pz: *Z = &gz; w.s = if (g.a) { &g } else { @@pz }; return w.s.b; }
+syscall(60, m());'
+with OBd "branches of another depth, a **P and &p of a *P" "$(OCP pp o)" 'fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var pp: **P = &p; o = if (o.a) { @@pp } else { &p }; return o.b; }
 syscall(60, m());'
 with OBs "a field, a Str: w.s = &names; and { &u } else { ps }" "$(FCP '&names')" 'include "lib/string.cyr"
 include "lib/str.cyr"
@@ -1091,19 +1098,20 @@ fn k<T>(t: T): i64 { var h: Str = @@"ab"; return str_len(h); }
 fn u<T>(t: T): i64 { var w: W; w.st = @@"ab"; return w.n; }
 fn m(): i64 { var x = G<Str> { @@"ab", 1 }; x.v = @@"ab"; return k(1) + x.n; }
 syscall(60, m());'
-with K21 "control: an argument is the Str, in parentheses and at a T too; a *Str, an untyped name and memory take the address" 73 'const KS = "abcdef";
+with K21 "control: an argument is the Str, in parentheses and at a T too; a *Str, returned too, an untyped name and memory take the address" 76 'const KS = "abcdef";
 trait Tk { fn tk(self, s: Str): i64; }
 impl Tk for P { fn tk(self, s: Str): i64 { return str_len(s); } }
 fn f(n, s: Str): i64 { return str_len(s) + n; }
 fn tl(n): i64 { if (n) { return f(0, ("abcde")); } return f(0, (KS)); }
 fn gn<T>(x: T): T { return x; }
 fn gp<T>(n, x: *T, y: T): i64 { return x.len + str_len(y); }
+fn ps(): (*Str, i64) { return ("abc", 1); }
 fn m(): i64 {
     var o = P { 1, 2 }; var d: dyn Tk = &o; var s: Str = str_from("abc"); var p: *Str = "abc"; var a = "abc";
     var n = f(1, ("ab")) + f(n: 1, s: (("ab"))) + f(1, ("abc" + 1)) + f(1, (KS)) + f(1, ("ab") + 1);
     n += o.tk(("abcd")) + d.tk(("abcd")) + callptr(&f, 1, ("ab")) + fncall2(&f, 1, ("ab"));
     n += tl(1) + tl(0) + str_len(gn<Str>("abcdefg")) + str_len(gn<Str>((KS))) + gp<Str>(1, "ab", ("abc"));
-    s = str_from(("ab")); n += str_len(s) + strlen(a) + (p == a); s = str_from(KS); return n + str_len(s);
+    s = str_from(("ab")); n += str_len(s) + strlen(a) + (p == a); s = str_from(KS); var q, one = ps(); n += strlen(q); return n + str_len(s);
 }
 alloc_init();
 syscall(60, m());'
@@ -1153,6 +1161,10 @@ fn m(): i64 { var a = 0; var h: P = &g; a, @@h = e(); return a; }
 syscall(60, m());'
 with DMh "a Str among the values" "cannot assign 'h: P' from value 1 of 'd', a handle of 'Str' - a pointer to a different struct type" "$DMF"'
 fn m(): i64 { var a = 0; var h: P = &g; @@h, a = d(); return a; }
+syscall(60, m());'
+with DMu "... a generic's (T, i64) at T = Str" "cannot assign 'h: P' from value 1 of 'd1<Str>', a handle of 'Str' - a pointer to a different struct type" "$DMF"'
+fn d1<T>(x: T): (T, i64) { return (x, 1); }
+fn m(): i64 { var a = 0; var h: P = &g; @@h, a = d1<Str>(mks()); return a; }
 syscall(60, m());'
 with DMp "... into a *P" "cannot assign 'p: *P' from value 1 of 'd', a handle of 'Str' - a pointer to a different struct type" "$DMF"'
 fn m(): i64 { var a = 0; var p: *P = &g; @@p, a = d(); return a; }
@@ -1279,6 +1291,9 @@ syscall(60, m());'
 with OPt "a tuple operand" "a multi-value call 'two' is not a tuple argument - bind it first: \`var t: (i64, i64) = two(..);\`, then pass \`t\`" "$OPF"'
 fn m(): i64 { var o = P { 1, 2 }; var q = Q { 1 }; return P_mul(o, @@two()) + o * @@two() + q * @@callptr(&two); }
 syscall(60, m());'
+with OPw "... a method, in parentheses too" "a multi-value call 'P_tw' is not a tuple argument - bind it first: \`var t: (i64, i64) = ...;\`, then pass \`t\`" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; return P_mul(o, @@o.tw()) + o * @@g.tw() + o * (@@g.tw()); }
+syscall(60, m());'
 with OPk "a constant for a tuple" "cannot pass an integer to tuple parameter 'y' (i64, i64) of 'P_mul' - it takes a tuple" "$OPF"'
 fn m(): i64 { var o = P { 1, 2 }; return P_mul(o, @@5) + o * @@5 + o * @@(0 - 5); }
 syscall(60, m());'
@@ -1304,12 +1319,12 @@ syscall(60, m());'
 with K19 "control: a struct, its pointer and its dereference, a call of one value, a tuple's address, a const's name for one" 48 "$OPF"'
 const AT = 0x1000;
 fn mk(): P { var r = P { 3, 4 }; return r; }
-fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var q = Q { 5 }; var pq: *Q = &q; var t = (3, 4); var r = o + mk() + *p + p + &g; var s = q + *pq + pq + &q; if (r.a < 0) { return P_mul(o, AT) + o * AT + o * (AT + 8); } return r.a * 2 + r.b + s.a + o * &t + (q - mks()) - 10 + two() * 1; }
+fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var q = Q { 5 }; var pq: *Q = &q; var t = (3, 4); var r = o + mk() + *p + p + &g; var s = q + *pq + pq + &q; if (r.a < 0) { return P_mul(o, AT) + o * AT + o * (AT + 8) + o * (two() + &t); } return r.a * 2 + r.b + s.a + o * &t + (q - mks()) - 10 + two() * 1; }
 alloc_init();
 syscall(60, m());'
 
 echo
-floor=1911   # 273 programs on 7 targets
+floor=1932   # 276 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

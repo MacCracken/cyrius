@@ -624,6 +624,11 @@ fn d(u: Str): (Str, i64) { return (u, 1); }
 fn m(): i64 { var u = str_new("abcdefgh", 8); var x, i = a(u); var j, y = b(u); var z, k = c(); var w, l = d(u); return str_len(x) * 4 + str_len(y) + str_len(z) + str_len(w) + i + j + k + l - 2; }
 alloc_init();
 syscall(60, m());'
+val ME+c "a generic's (T, i64) at T = Str: *x, and a global" 'fn r<T>(x: *T): (T, i64) { return (*x, 1); }
+fn q<T>(x: *T): (i64, T) { return (1, gt); }
+fn m(): i64 { var u: Str = str_new("abcdefgh", 8); var x, i = r<Str>(u); var j, y = q<Str>(u); var z, k = r(&gt); return str_len(x) * 5 + str_len(y) + str_len(z) + i + j + k + 1; }
+alloc_init();
+syscall(60, m());'
 
 # ── EL ── the first element of an array of structs, `*(&az)`
 el() {   # <id> <what> <the program below the structs>: 56
@@ -872,7 +877,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=754   # 107 programs on 7 targets, 5 compiles in seconds
+floor=761   # 108 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
