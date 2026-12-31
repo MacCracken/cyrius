@@ -9,14 +9,15 @@
 #   1  W assigns a constant (`k = 0;`, 1, -1, a const's name, `k ^= k`, `k &= 0`), and on some way out of the fn nobody reads the local
 #      behind W (an early return, a `break`, the last round of a loop), or on no way at all;
 #   2  W assigns a constant, and on no way behind it the local is assigned another value, whoever reads it: `k = 0; if (k != 0) ..`,
-#      `while (k != 0) { ..; k = 0; }`. The next round of a loop that declares the local begins another life of the slot, and ends the way;
+#      `while (k != 0) { ..; k = 0; }`. The next round of a loop that declares the local, or a struct's first store, begins another life of
+#      the slot, and ends the way;
 #   3  W is the local's last reference in the text, whatever it stores, and on no way does anybody read it (`k = z;`, a zero struct
 #      copied over one with a key in it).
 # An ordinary `i = 0;` is read again on every way and followed by an `i += 1;`: i keeps its register. A local that never held anything
 # but constants (a flag) has nothing to wipe. What is not seen: a constant that is read on every way AND followed by another value, for it
 # is what `i = 0;` is.
 #
-# WHAT IT COSTS. 338 of the 16,416 locals of the compiler's own source are barred. Its self compile takes 0.3 % more instructions, all of
+# WHAT IT COSTS. 339 of the 16,416 locals of the compiler's own source are barred. Its self compile takes 0.3 % more instructions, all of
 # them this reading, and 0.4 % more loads. The rule without the ways, every local that is ever assigned a constant, bars 962: 8 % more
 # loads, for each counter that is set back between two loops leaves its register.
 #
@@ -35,9 +36,9 @@ var _wz_nt = 0;    # a word each, in a block that doubles
 var _wz_nc = 0;
 var _wz_n = 0;
 var _wz_top = 0;   # where the last one stands or stood, never less: `_fx_shift` asks it, 120,000 times in a self compile
-var _wz_any = 0;   # 1 = one of them assigns a constant; 3 = and a replay gave slots back behind it
-# What the picker's scan and the readers work in, 8 KB: 256 places to go on from, 256 pairs of what was walked (`_wz_ways`), and for each
-# slot how many of its stores are no noted constant's, + 2^32 for each of these that is an assignment.
+var _wz_any = 0;   # 1 = one of them assigns a constant; 2 more = one says that a replay gave slots back
+# What the picker's scan and the readers work in, 10 KB: 256 places to go on from, 256 pairs of what was walked (`_wz_ways`), for each slot
+# how many of its stores are no noted constant's, + 2^32 for each of these that is an assignment, and `_wz_others`' places.
 var _wz_tb = 0;
 fn _wz_drop(): i64 {
     _wz_n = 0;
@@ -61,21 +62,21 @@ fn _wz_note(S, li, asg): i64 {
     if (_cur_fn_regalloc <= 0 || li < 0 || li >= 256) { return 0; }
     var cp = GCP(S);
     var k = _wz_konst(cp - 7);
-    if (k == 0) { if (asg == 0 || (_loop_depth | _wz_any) == 0) { return 0; } }   # outside a loop no way leads back from a later constant
+    if (k == 0) { if (asg == 0 || (_loop_depth | (_wz_any & 1)) == 0) { return 0; } }   # outside a loop no way leads back from a later constant
     _wz_top = cp;
     _wz_any = _wz_any | (asg & k);
     return _wz_add(((cp * 256 + li) * 2 + asg) * 2 + k);
 }
 fn _wz_back(S, lo): i64 {
-    if (_wz_any == 0 || lo > 255) { return 0; }
-    _wz_any = 3;
+    if (_BACKEND_X86_CODE != 1 || lo > 255) { return 0; }
+    _wz_any = _wz_any | 2;
     return _wz_add((GCP(S) * 256 + lo) * 4);
 }
 # The scan's table (`_ra_scan_refs`), for a fn that assigns a constant to a local, else 0: 256 words, how many stores a slot has.
 # Emptied for `n` slots.
 fn _wz_stores(n): i64 {
-    if (_wz_tb == 0) { _wz_tb = alloc(8192); }
-    if (_wz_any == 0) { return 0; }
+    if (_wz_tb == 0) { _wz_tb = alloc(10240); }
+    if ((_wz_any & 1) == 0) { return 0; }
     while (n > 0) {
         n = n - 1;
         store64(_wz_tb + 6144 + n * 8, 0);
@@ -106,7 +107,10 @@ fn _wz_bar(hi, pslots, flc, st, cnt, fst, lst, uns, be_t, be_s, be_n): i64 {
                     if (load64(st + li * 8) >= 0x100000000) {   # else its declaration alone gave it another value
                         m = _wz_end(hi, load64(lst + li * 8), be_t, be_s, be_n);
                         r = _wz_ways(_codebuf_base, m, w >> 10, _wz_disp(li), _wz_tb, 1);
-                        if (r == 0) { r = _wz_ways(_codebuf_base, m, w >> 10, _wz_disp(li), _wz_tb, 2); }
+                        if (r == 0) {
+                            _wz_others(li, w >> 10, load64(fst + li * 8), _wz_tb + 8192);
+                            r = _wz_ways(_codebuf_base, m, w >> 10, _wz_disp(li), _wz_tb, 2);
+                        }
                     }
                     if (r == 1) { _wz_put(hi, li, load64(fst + li * 8), load64(lst + li * 8), uns, be_t, be_s, be_n); }
                 }
@@ -135,6 +139,42 @@ fn _wz_end(hi, l, be_t, be_s, be_n): i64 {
     l = _ra_loop_extend(be_t, be_s, be_n, l, l, hi) + 8;
     if (l > hi) { return hi; }
     return l;
+}
+# Writes at `t` how many stores assign another value to the local in slot `li` whose wipe ends at `at`, and where: those that were noted, but
+# the first of each local that had the slot (a struct begins with one: `var s: P = *q;`, `var s: P; s.k = v;`), which is `f` or comes after a
+# replay that gave the slot back, and but one with such an end between the two. Past 255 the rest begin a life.
+fn _wz_others(li, at, f, t): i64 {
+    var i = 0;
+    var c = 0;
+    var new = 0;
+    while (i < _wz_n && c < 255) {
+        var m = load64(_wz_nt + i * 8);
+        var s = (m >> 2) & 255;
+        if ((m & 3) == 0) { if (s <= li) { new = 1; } }
+        elif (s == li) {
+            if (new == 0 && (m & 3) == 2 && (m >> 10) - 7 != f) {
+                if ((_wz_any & 2) == 0 || _wz_given(li, (m >> 10) - 7, at) == 0) {
+                    c = c + 1;
+                    store64(t + c * 8, (m >> 10) - 7);
+                }
+            }
+            new = 0;
+        }
+        i = i + 1;
+    }
+    store64(t, c);
+    return 0;
+}
+# 1 = a replay that had slot `li` ends between the store at `p` and the wipe that ends at `at`.
+fn _wz_given(li, p, at): i64 {
+    if (p < at) { var x = at - 7; at = p + 7; p = x; }   # from the end of the first, `at`, to the start of the second
+    var i = _wz_n;
+    while (i > 0) {
+        i = i - 1;
+        var m = load64(_wz_nt + i * 8);
+        if ((m & 3) == 0 && (m >> 10) >= at && (m >> 10) <= p && ((m >> 2) & 255) <= li) { return 1; }
+    }
+    return 0;
 }
 # Slot `li`'s displacement, as the 32 bits of an instruction (`_ra_scan_refs` has the formula).
 fn _wz_disp(li): i64 { return (0 - (li + 1 + _cur_fn_regalloc) * 8 - _cur_fn_ret_stash) & 0xFFFFFFFF; }

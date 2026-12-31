@@ -19,10 +19,12 @@
 #
 # mutant: constant_unnoted src/frontend/parse/fn/wipe.cyr _wz_note "    var k = _wz_konst(cp - 7);" => "    var k = 0;" -> "W x86 way_out"
 # mutant: field_unnoted src/frontend/parse/decl/field.cyr _fld_st_slot "    _wz_note(S, s, 1);" => "    " -> "W x86 way_field"
-# mutant: ways_unread src/frontend/parse/fn/wipe.cyr _wz_bar "_wz_tb, 1);" => "_wz_tb, 2);" -> "W x86 gathered"
-# mutant: read_behind src/frontend/parse/fn/wipe.cyr _wz_bar "if (r == 0) { r = _wz_ways(" => "if (r == 5) { r = _wz_ways(" -> "W x86 round_asked"
-# mutant: next_round_is_another_value src/backend/x86/decode.cyr _wz_other "    if (li < 0) { return 0; }" => "    if (li < 0) { return 1; }" -> "W x86 round_asked"
-# mutant: another_value_unnoted src/frontend/parse/fn/wipe.cyr _wz_note "(_loop_depth | _wz_any) == 0" => "1 == 1" -> "O counter"
+# mutant: ways_unread src/frontend/parse/fn/wipe.cyr _wz_bar "r = _wz_ways(_codebuf_base, m, w >> 10, _wz_disp(li), _wz_tb, 1);" => "r = 0;" -> "W x86 gathered"
+# mutant: read_behind src/frontend/parse/fn/wipe.cyr _wz_bar "                        if (r == 0) {\n" => "                        if (r == 5) {\n" -> "W x86 round_asked"
+# mutant: next_round_is_another_value src/backend/x86/decode.cyr _wz_ways "if (_wz_among(p, tb + 8192) == 1) { return 0; }" => "return 0;" -> "W x86 round_asked"
+# mutant: first_store_is_another_value src/frontend/parse/fn/wipe.cyr _wz_others " && (m >> 10) - 7 != f) {" => ") {" -> "W x86 round_struct"
+# mutant: given_slot_keeps_its_local src/frontend/parse/fn/wipe.cyr _wz_others "{ if (s <= li) { new = 1; } }" => "{ }" -> "W x86 inlined_round"
+# mutant: another_value_unnoted src/frontend/parse/fn/wipe.cyr _wz_note "(_loop_depth | (_wz_any & 1)) == 0" => "1 == 1" -> "O counter"
 # mutant: ways_end_at_the_last src/frontend/parse/fn/wipe.cyr _wz_end "    l = _ra_loop_extend(be_t, be_s, be_n, l, l, hi) + 8;" => "    l = l + 8;" -> "O stepped"
 # mutant: dead_store_unread src/frontend/parse/fn/wipe.cyr _wz_bar "if (own != 0 && load8(" => "if (own == 0 - 5 && load8(" -> "W x86 copied"
 # mutant: xor_is_a_word src/backend/x86/emit.cyr _wz_konst "    if (o != 0x853348 && o != 0x852B48) { return 0; } " => "    return 0; " -> "W x86 way_xor"
@@ -143,6 +145,7 @@ key loop "at the end of each round" "var i = 0; var r = 0; while (i < 4) { var k
 key gathered "... of a local that the next round reads" "var i = 0; var r = 0; var k = 0; while (i < 4) { k = k ^ load64(p + i * 8); r = r + (k & 255) + sv(r); r = r + (k & 3); k = 0; i = i + 1; } return r;"
 key round "in the last round alone, the call before the key" "var i = 0; var r = 0; while (i < 3) { r = r + sv(r); var k = load64(p + i * 8); r = r + (k & 255); if (i == 2) { k = 0; } i = i + 1; } return r;"
 key round_asked "at the end of each round, and read behind it" "var i = 0; var r = 0; while (i < 4) { var k = load64(p + i * 8); r = r + (k & 255) + sv(r); k = k ^ r; r = r + (k & 7); k = 0; r = r + k; i = i + 1; } return r;"
+key round_struct "... of a struct that each round fills, or copies" "var i = 0; var r = 0; var q: *P = p; while (i < 4) { var s: P; s.a = load64(p + i * 8); s.b = i; s.c = 1; r = r + (s.a & 255) + sv(r); r = r + (s.a & 7); s.a = 0; r = r + s.a; var t: P = *q; r = r + (t.b & 255) + sv(r); r = r + (t.b & 7) + (t.a & 1); t.a = 0; t.b = 0; t.c = 0; r = r + t.b; i = i + 1; } return r;"
 key until "a loop that ends when the key is 0" "var k = load64(p); var r = 0; while (k != 0) { r = r + (k & 255) + sv(r); r = r + (k & 7); k = 0; } return r;"
 key break_read "before a return in a loop, and read by it" "var r = 0; var i = 0; var k = load64(p); while (i < 9) { r = r + (k & 255) + sv(r); r = r + (k & 7); i = i + 1; if (r > 9) { k = 0; return r + k; } } return r;"
 key break "before a break" "var r = 0; var i = 0; var k = load64(p); while (i < 9) { r = r + (k & 255) + sv(r); r = r + (k & 7); if (r > 9) { k = 0; break; } i = i + 1; } return r + i;"
@@ -152,6 +155,7 @@ key fields "two fields of a struct" "var s: P; s.a = load64(p); s.b = load64(p +
 key inlined "in a replayed #inline body" "var k = load64(p); var r = inl(k, 4); r = r + (k & 7); k = 0; return r;"
 key inlined_read "... whose wipe is read, in a loop, with other bodies in its slots" "var r = 0; for (var i = 0; i < 3; i += 1) { r = r + inr(load64(p + i * 8), r); r = r + ino(r); } var q = r * 3; return q + sv(q);"
 key inlined_struct "... and a struct that begins with an assignment in them" "var r = 1; r = 2 + inr(load64(p), r); if (r > 900) { var w: P; w.a = r + 1; w.b = r + 2; w.c = r + 3; r = sv(w.a) + w.b * w.c; } return r;"
+key inlined_round "... and such a struct in a loop" "var r = 1; for (var i = 0; i < 3; i += 1) { if (i > 5) { r = r + ino(r); } var w: P; w.c = load64(p); w.b = load64(p + 8); w.a = r; r = r + (w.c & 63) + sv(w.a); r = r + (w.c & 7) + (w.b & 7); w.c = 0; w.b = 0; r = r + w.c + w.b; } return r;"
 key generic "in a generic's instance" "var x: i32 = 5; return kg<i32>(p, x);" "fn kg<T>(p, x: T): i64 { $B k = 0; return r + sizeof(T); }"
 key method "in a method" "var m = M { 4 }; return m.kw(p);" "impl M { fn kw(self, p): i64 { $B k = 0; return r; } }"
 key closure "in a closure" "var c = |q| { var k = load64(q); var r = (k & 255) + sv(3); r = r + (k & 7); k = 0; return r; }; return fncall1(c, p);"
@@ -259,7 +263,7 @@ elif [ "$((n * 40))" -gt "$a" ]; then bad "N: $n of $a locals of the compiler's 
 else ok "N: $n of $a locals of the compiler's own source are barred"; fi
 
 echo
-floor=378   # 51 wipes and the control on 7 legs that run here, 2 that compile, 12 of the picker's
+floor=392   # 53 wipes and the control on 7 legs that run here, 2 that compile, 12 of the picker's
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
