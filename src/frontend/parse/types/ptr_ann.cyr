@@ -325,11 +325,41 @@ fn _ppd_ret(S, st): i64 {
 # gives its first value that type. 1 = refused. CHANGELOG [6.8.6]
 fn _ppd_mret(S, k, t): i64 {
     if (_syntax_only == 1) { return 0; }
+    var ds = _ppd_esid(S, k);
+    if (ds <= 0) { return 0; }
+    var d = _ppd_d;
+    if (GIDEP(S) == 0) { if (_ppd_say(S, 2 + 2 * _ppd_h, t, GTI(S), ds, d, k + 1) == 1) { return 1; } }
+    if (d == 1 && ds == _STR_SID(S)) { return _istr_eret(S, t); }
+    return 0;
+}
+# ⛔ 6.8.8 — AN INLINE `Str` RETURNED AS ONE OF SEVERAL VALUES IS ITS HEADER'S ADDRESS where the fn declares `Str` or `*Str` there, as `return gt;`
+# has it (6.7.13's D7): `return (gt, 1);` from a fn declared `(Str, i64)` handed back the data word, and `str_len` of it read the string's
+# bytes; a frame's `t` is refused, and `*u` of a `Str` is u. A struct of 8 B or less went back as its word into a `*S` or a `Str`: refused
+# as a wider one is (`_mret_sval`). CHANGELOG [6.8.8]
+fn _istr_eret(S, t): i64 {
+    var r = _istr_at(S, t, GTI(S));
+    if (r == 1 && GIDEP(S) == 0) {
+        return _istr_esc(S, "cannot return the inline Str ",
+          " from a fn returning Str - its header lives in this frame and would dangle (return a handle: str_new(data, len))");
+    }
+    _istr_ra(S, r);
+    return 0;
+}
+# The struct that element `k` of the fn's declared values points at, `*S` or `Str` (`_ppd_eann`); else 0. In an `#inline` replay the
+# replayed fn's, whose own definition has said what is refused.
+fn _ppd_esid(S, k): i64 {
+    if (GIDEP(S) != 0) { return _ppd_cel(S, _inl_rfi, k); }
     var c = _vsc_rt_at(S);
     if (c < 0) { return 0; }
-    var ds = _ppd_eann(S, _ppd_el(S, c + 1, k));
-    if (ds <= 0) { return 0; }
-    return _ppd_say(S, 2 + 2 * _ppd_h, t, GTI(S), ds, _ppd_d, k + 1);
+    return _ppd_eann(S, _ppd_el(S, c + 1, k));
+}
+# 1 = the value at the cursor for that element, declared `Str`, is `*u` of a `Str`: parsed as u (`_psv_vdx`).
+fn _istr_erdx(S, k): i64 {
+    if (_psv_lead(S) == 0 || _syntax_only == 1) { return 0; }
+    var ds = _ppd_esid(S, k);
+    if (ds <= 0 || ds != _STR_SID(S) || _ppd_d != 1) { return 0; }
+    var ti = GTI(S);
+    return _istr_vdx(S, ti, _arg_next(S, ti));
 }
 # ... an element's annotation at token `ann` (0: none): `_ppd_ann`'s, or (6.8.8) `Str`, by its name or as a generic's T: a handle, `_ppd_h` 1
 # and `_ppd_d` 1.

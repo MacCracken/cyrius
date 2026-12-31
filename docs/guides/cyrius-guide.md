@@ -2903,8 +2903,10 @@ A body that reaches its closing `}` returns 0 for every value, on every target:
 **Each element of `return (a, b[, c]);` is one word**, in every multi-value fn, declared or not. A struct value
 over 8 bytes is refused there (*'mv' returns struct 'Pt' (16 bytes) as a multi-value element - return its
 pointer, or its fields as elements*), and so is a vector (its pointer, or its lanes). A struct of 8 bytes or
-less is one word and is returned whole. A handle's name is its pointer: with `var q: Pt = alloc(16);`,
-`return (q, 5);` hands back the address.
+less is one word and is returned whole; where the fn declares a `*S` or a `Str` it is refused as a wider one (6.8.8).
+A handle's name is its pointer: with `var q: Pt = alloc(16);`, `return (q, 5);` hands back the address. Where the fn
+declares a `Str` or a `*Str`, an inline `Str` global gives its header's address, `*u` of a `Str` u gives u, and a frame's
+inline `Str` is refused, as in `return t;` (6.8.8; its data word went back before).
 
 **A fn declared one type may still return several values**: `fn g2(): i64 { return (1, 2); }`. The declared type
 then types every value (a `: f64` fn's are each an f64), and a `: bool` fn's first value is checked as its bool.

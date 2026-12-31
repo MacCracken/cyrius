@@ -83,6 +83,7 @@
 # mutant: nested_str_leaf_takes_any_pointer src/frontend/parse/decl/struct_lit.cyr _spi_expr "    if (_spi_first_str(S, ft) == 1) { _istr_vptr(S, st, GTI(S), GETFNAME(S, _spi_first_si, _spi_first_fi)); }" => "" -> "SFa (x86"
 # mutant: inline_str_is_not_judged src/frontend/parse/assign.cyr _asg_dplain "    if (sid == _STR_SID(S)) { return 1; }" => "" -> "SFi (x86"
 # mutant: str_among_the_values_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_eann "    _ppd_h = 1;\n    _ppd_d = 1;\n    return s;" => "    return 0;" -> "SFm (x86"
+# mutant: small_struct_among_values_is_an_address src/frontend/parse/expr/stamp.cyr _mret_sval "if (_ppd_esid(S, k) <= 0) { return 0; }" => "return 0;" -> "SFx (x86"
 # mutant: destructure_binds_any_handle src/frontend/parse/types/ptr_ann.cyr _ppd_masg "                ds = _hl_hdl(S, t, t + 1);" => "                ds = 0;" -> "DM (x86"
 # mutant: handle_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_pbad "    if (u <= 0) { return 0; }" => "    if (u <= 0 || _ppd_h == 1) { return 0; }" -> "SWa (x86"
 # mutant: dereferenced_str_is_a_word src/frontend/parse/decl/struct_copy.cyr _istr_dxa "                if (_agg_dx_err(S, _agc_t, 0 - ps, noff) == 1) { _asg_tup_refd = 1; return 0; }\n" => "" -> "SWd (x86"
@@ -950,6 +951,13 @@ syscall(60, a() == 0);'
 with SFm "one of the several values of a fn: (Str, i64)" "cannot return '&g', a '*P', as value 1 of 'f', a 'Str' - a pointer to a different struct type" 'fn f(): (Str, i64) { return (@@&g, 1); }
 fn m(): i64 { var a, b = f(); return b; }
 syscall(60, m());'
+with SFw "... a frame's inline Str, whose header dies with it" "cannot return the inline Str 't' from a fn returning Str - its header lives in this frame and would dangle (return a handle: str_new(data, len))" 'fn f(): (Str, i64) { var t = Str { "ab", 2 }; return (@@t, 1); }
+fn d(): (i64, *Str) { var t = Str { "ab", 2 }; return (1, @@t); }
+fn m(): i64 { var a, b = f(); return b; }
+syscall(60, m());'
+with SFx "... a struct of 8 bytes, for a Str and for a pointer" "'f' returns struct 'Q' (8 bytes) as a multi-value element - return its pointer, or its fields as elements" 'fn f(): (Str, *Q) { var q = Q { 1 }; return (@@q, 0); }
+fn m(): i64 { var a, b = f(); return b; }
+syscall(60, m());'
 with SFz "in the declaration zone" "$(SFE '&g')" 'var x = W { @@&g, 1 };
 var y: N = N { 1, @@&g, 2, 3 };
 syscall(60, x.n + y.k);'
@@ -1151,7 +1159,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=1610   # 230 programs on 7 targets
+floor=1624   # 232 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
