@@ -45,6 +45,8 @@
 #   C            the compiler's own code: no push round one load, and at most 1 push in 40 instructions.
 #   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr, argument_shapes.tcyr, memory_operand_shapes.tcyr and store_shapes.tcyr: default,
 #                CYRIUS_DCE=1, CYRIUS_IR=3, both.
+#   I            the push of a float on the left is out of CYRIUS_IR=3's record too when a constant past 32 bits, which its fold
+#                shortens, stands in the index on the right (exit 132 with the push left in).
 #   E            CYRIUS_IR=3 keeps the landing in front of code that is taken back: a program that reads `a[3]` right behind
 #                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
 #                twenty times slower, with every value right.)
@@ -386,6 +388,20 @@ run default CYRIUS_DCE=0
 run CYRIUS_DCE=1 CYRIUS_DCE=1
 run CYRIUS_IR=3 CYRIUS_IR=3
 run "CYRIUS_IR=3 CYRIUS_DCE=1" CYRIUS_IR=3 CYRIUS_DCE=1
+cat > "$T/fi.cyr" <<'EOF'
+fn bd(v: f64): i64 { var t: f64 = v; return load64(&t); }
+var D: f64[16];
+var g: i64 = 15;
+fn f(): i64 { var x: f64 = f64_from(g); return bd((x * x) / D[(0xFFFFFFFF & 0x7FFFFFFF) % 16]) >> 52; }
+for i in 0..16 { D[i] = 2.0; }
+syscall(60, f() - 1000);
+EOF
+rc=0; CYRIUS_IR=3 "$CC" < "$T/fi.cyr" > "$T/fi" 2> "$T/fi.err" || rc=$?
+if [ $rc -ne 0 ] || [ ! -s "$T/fi" ]; then bad "I a float on the left: does not compile"
+else
+    chmod +x "$T/fi"; "$T/fi" > /dev/null 2>&1 || rc=$?
+    if [ $rc = 29 ]; then ok "I a float on the left"; else bad "I a float on the left: exit $rc (want 29)"; fi
+fi
 edges() {   # <index>: the blocks and edges of 20 fns that read an element right behind a landing
     { echo 'var a: i64[8];'; k=0
       while [ $k -lt 20 ]; do k=$((k + 1)); echo "fn e$k(c, i): i64 { if (c) { a[1] = i; } return a[$1] + $k; }"; done
