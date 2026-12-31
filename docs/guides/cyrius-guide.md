@@ -5533,9 +5533,10 @@ error: cyrius.lock not re-locked: [package].cyrius moved from 6.6.6 to 6.6.7, an
     rm <file> && cyrius deps   drops them from lib/ and the lock
 ```
 
-So after a pin bump a full-vendored project runs `cyrius lib sync --full` first. `cyrius deps
---locked` names the same files and ways, and the bare `cyrius deps --lock` and a scoped `cyrius lib sync` (the declared
-`[deps] stdlib` subset) refuse at such a bump too, each with a message of its own.
+So after a pin bump a full-vendored project runs `cyrius lib sync --full` first, and one whose `lib/` holds the declared closure
+runs `cyrius deps` and nothing else. A scoped `cyrius lib sync` writes the modules that `[deps] stdlib` lists and not what they
+include, so it refuses at a bump that changes one of those, and `cyrius update` with it. `cyrius deps
+--locked` names the same files and ways, and the bare `cyrius deps --lock` refuses at such a bump too, each with a message of its own.
 
 ### `--locked`: the CI check (6.7.6)
 

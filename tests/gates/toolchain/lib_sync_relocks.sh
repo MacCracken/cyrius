@@ -90,6 +90,7 @@
 # mutant: no_lock_locks cbt/commands/lib_sync.cyr cmd_lib_sync "if (_dry_run == 1 || _no_lock == 1 || had_lock == 0)" => "if (_dry_run == 1 || had_lock == 0)" -> "axis 7: lib sync --no-lock rewrote cyrius.lock"
 # mutant: dry_run_locks cbt/commands/lib_sync.cyr cmd_lib_sync "if (_dry_run == 1 || _no_lock == 1 || had_lock == 0)" => "if (_no_lock == 1 || had_lock == 0)" -> "axis 7: lib sync --dry-run rewrote cyrius.lock"
 # mutant: first_lock cbt/commands/lib_sync.cyr cmd_lib_sync "if (_dry_run == 1 || _no_lock == 1 || had_lock == 0)" => "if (_dry_run == 1 || _no_lock == 1)" -> "axis 8: lib sync created a cyrius.lock"
+# mutant: only_the_whole_snapshot cbt/commands/lib_sync.cyr _libsync_pin_move_refused "cyrius deps                re-vendors the declared closure at " => "at " -> "axis 2: the scoped lib sync after the pin move"
 # mutant: no_lock_held cbt/commands/lib_sync.cyr _libsync_pin_move_refused "if (declared == 0 || _no_lock == 1) { return 0; }" => "if (declared == 0) { return 0; }" -> "axis 7: a scoped lib sync --no-lock at the moved pin"
 # CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -193,6 +194,7 @@ rc=0; _cy deps --lock > "$W/a2k.out" 2>&1 || rc=$?
 rc=0; _cy lib sync > "$W/a2y.out" 2>&1 || rc=$?
 { [ "$rc" -eq 1 ] && grep -q '^error: lib sync: nothing was copied: \[package\].cyrius moved from 6.6.6 to 6.6.7, and lib/ holds 1 file outside the declared \[deps\].stdlib subset that the 6.6.7 snapshot ships with other bytes:$' "$W/a2y.out" \
   && [ "$(grep '^  lib/' "$W/a2y.out" | tr -d ' \n')" = "lib/chrono.cyr" ] \
+  && grep -q '^    cyrius deps                re-vendors the declared closure at 6.6.7 and re-locks (a project that vendors that closure alone)$' "$W/a2y.out" \
   && grep -q '^    cyrius lib sync --full     moves them to 6.6.7 and re-locks' "$W/a2y.out" \
   && ! grep -q '^synced from' "$W/a2y.out" \
   && cmp -s "$W/a2.lock" "$P/cyrius.lock" && [ "$(_libsum)" = "$lib0" ]; } \
