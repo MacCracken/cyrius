@@ -354,6 +354,7 @@ fn FIXUP(S): i64 {
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
     if (_fae_mode_refused(S) == 1) { syscall(SYS_EXIT, 1); }
     if (_k_base_refused(S) == 1) { syscall(SYS_EXIT, 1); }
+    _fz_report();   # 6.8.8: CYRIUS_FZ=2, which fns were read as nodes
     _msx_stubs_drained();   # 6.7.12: a `call .` placeholder left unpatched would recurse for ever
     _pew_stubs_drained();   # 6.7.14: the PE errno stub sites, the same `call .` placeholder
     var cp = _fx_code_pad(S);
@@ -2538,7 +2539,9 @@ fn _x86_regalloc_knobs(): i64 {
 # over its bytes. 0: the fn has the code that the emitters wrote, and those passes run; 1: the fn is written again
 # behind its old prologue, whose frame needs `_fz_more` more bytes; 2: with its own prologue too. After 1 and 2 the
 # passes over the bytes do not run. What this is, and its three files: src/common/fn_nodes.cyr.
-#   CYRIUS_FZ=1       reads every fn and leaves it as it was; 3 prints the nodes too
+#   CYRIUS_FZ=1       reads every fn and leaves it as it was
+#   CYRIUS_FZ=2       ... and says which fns it could not read and why, with the counts at the end (`_fz_report`)
+#   CYRIUS_FZ=3       ... and prints the nodes of the others
 #   CYRIUS_FZ_OFF=N   without a part of it (FzOff), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named),
 #                     CYRIUS_FZ_FROM=N not the first N: to find the fn, and the part, that a wrong program comes from
 enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; FZO_FRAME = 16; }
@@ -2548,17 +2551,29 @@ fn _fz_knobs(): i64 {
     e = load8(e);
     if (e == 0 || e == 48) { return 0; }
     store64(_fzs + Z_ON, 1);
+    if (e == 50 || e == 51) { store64(_fzs + Z_REP, 1); }
     if (e == 51) { store64(_fzs + Z_DUMP, 1); }
     store64(_fzs + Z_OFF, _env_decimal("CYRIUS_FZ_OFF", 0));
     store64(_fzs + Z_CAP, _env_decimal("CYRIUS_FZ_CAP", 0 - 1));
     store64(_fzs + Z_FROM, _env_decimal("CYRIUS_FZ_FROM", 0));
     return 0;
 }
+# 1 when the fns of this output are read: not for Windows, `kernel;`, `object;`, `shared;`, nor beside CYRIUS_IR.
+fn _fz_here(S): i64 {
+    if (_TARGET_PE == 1 || L64(S + 0x18FCA0) != 0 || _ir_enabled != 0) { return 0; }
+    return 1;
+}
 # The reason why a fn like this one is not read at all, 0 for none. n: the bytes of its code.
+# ⛔ A fn with a `secret var` is left alone by its name (reason 84, whatever its code is): the wipe knows the variable's
+# slot, not the registers and the new places of the frame that the pass would keep copies in.
 fn _fz_unlike(S, n): i64 {
-    if (_cur_fn_regalloc <= 0 || _cur_fn_naked != 0 || _cur_fn_asm != 0 || _cur_fn_has_closure != 0) { return 60; }
-    if (_cur_fn_ret_stash > 0) { return 61; }
+    if (_cur_fn_asm != 0) { return 81; }
+    if (_cur_fn_naked != 0) { return 82; }
     if (_coro_was != 0) { return 62; }
+    if (_cur_fn_has_closure != 0) { return 83; }
+    if (_cur_fn_has_defer != 0) { return 84; }
+    if (_cur_fn_regalloc <= 0) { return 60; }
+    if (_cur_fn_ret_stash > 0) { return 61; }
     if (L64(S + 0x1AC800) != 0) { return 63; }
     if (n > 262000) { return 64; }
     if (_z(Z_LOST) != 0) { return 68; }
@@ -2616,16 +2631,14 @@ fn _fz_settle(S): i64 {
 # fn_start, behind them. Its vregs get registers, and it is written again when the switch goes that far (Z_ON 2, which
 # no value of it gives yet). The answer is `_fz_hook`'s.
 fn _fz_run(S, save_cp, fn_start): i64 {
-    store64(_fzs + Z_WHY, 0);
-    # Windows, kernel; object; shared;
-    if (_TARGET_PE == 1 || L64(S + 0x18FCA0) != 0 || _ir_enabled != 0) { return 0; }
     store64(_fzs + Z_S, S);
     store64(_fzs + Z_LO, fn_start);
+    store64(_fzs + Z_P, fn_start);
     store64(_fzs + Z_HI, GCP(S));
     store64(_fzs + Z_FXN, GFCNT(S));
     store64(_fzs + Z_FX0, L64(S + 0x1A6010));
-    store64(_fzs + Z_WHY, _fz_unlike(S, GCP(S) - fn_start));
-    if (_z(Z_WHY) != 0) { return 0; }
+    var why = _fz_unlike(S, GCP(S) - fn_start);
+    if (why != 0) { return _fz_bail(why); }
     var n = _ra_slots(S);
     if (n > 240) { n = 240; }
     store64(_fzs + Z_NS, n);
@@ -2665,16 +2678,21 @@ fn _fz_hook(S, fi, save_cp, fn_start): i64 {
     store64(_fzs + Z_SEEN, n);
     var last = _z(Z_CAP);
     if (last < 0) { last = n; }
-    if (n > _z(Z_FROM) && n <= last) {
+    if (n > _z(Z_FROM) && n <= last && _fz_here(S) == 1) {
+        var name = S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8));
         if (n == _z(Z_CAP) || _z(Z_DUMP) == 1) {
-            _ew("fz: fn ", 7);
-            PRNUM(n);
-            _ew(" is ", 4);
-            PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+            _ew("fz: fn ", 7); PRNUM(n); _ew(" is ", 4); PRSTR(name); _ew("\n", 1);
+        }
+        var size = GCP(S) - fn_start;
+        store64(_fzs + Z_WHY, 0);
+        r = _fz_run(S, save_cp, fn_start);
+        _fz_count(size);
+        if (_z(Z_WHY) != 0 && _z(Z_REP) == 1) {
+            _ew("fz: left alone: ", 16); PRSTR(name);
+            _ew(" at ", 4); PRNUM(_z(Z_WHYP) - fn_start); _ew(" of ", 4); PRNUM(size); _ew(" bytes: ", 8);
+            _fz_prwhy(_z(Z_WHY));
             _ew("\n", 1);
         }
-        r = _fz_run(S, save_cp, fn_start);
-        if (_z(Z_WHY) != 0 && _z(Z_DUMP) == 1) { _ew("fz: left alone, reason ", 23); PRNUM(_z(Z_WHY)); _ew("\n", 1); }
     }
     _fz_cut(fn_start);
     return r;

@@ -112,15 +112,18 @@ enum FzState {
     # the place whose ZF the last instruction left (-1), an address in registers
     Z_O = 0x250; Z_AT = 0x258; Z_OWN = 0x260; Z_FSZ = 0x268; Z_PX = 0x270; Z_MVX = 0x278; Z_LASTZ = 0x280;
     Z_EA_B = 0x288; Z_EA_I = 0x290; Z_EA_S = 0x298; Z_EA_D = 0x2A0;
+    # the report: 1 = it is wanted, the code position where this fn was given up; all fns looked at and the bytes of
+    # their code, those left alone and theirs, how many reasons there were
+    Z_REP = 0x2A8; Z_WHYP = 0x2B0; Z_RN = 0x2B8; Z_RB = 0x2C0; Z_LN = 0x2C8; Z_LB = 0x2D0; Z_NWHY = 0x2D8;
 }
 # Its small tables: what each register holds and the pushed values (a kind and a value each); a byte for each slot
 # that stays in memory, as the reading assumed and as it found; for each register the first interval, the first that
 # has not ended, and the end of the last temporary in it; a set of globals; for each slot 2 when it is wiped (1 while
-# they are looked for); the globals by weight. FZ_NREG: a reader follows registers 0 .. FZ_NREG - 1 (x86-64: rax to
-# r11).
+# they are looked for); the globals by weight; the report's reasons, 64 of a reason, its fns and their bytes. FZ_NREG: a
+# reader follows registers 0 .. FZ_NREG - 1 (x86-64: rax to r11).
 enum FzSmall {
     FZ_NREG = 12; Z_REGS = 0x400; Z_MEMWAS = 0x500; Z_MEMNOW = 0x600; Z_IHEAD = 0x700; Z_ICUR = 0x780; Z_IEND = 0x800;
-    Z_NOW = 0x880; Z_PUSHED = 0x900; Z_WIPES = 0x1100; Z_ORDER = 0x1900;
+    Z_NOW = 0x880; Z_PUSHED = 0x900; Z_WIPES = 0x1100; Z_ORDER = 0x1900; Z_WHYS = 0x2980;
 }
 # Its large ones, from 0x3000 on. A fn that needs more than a table holds is left alone.
 #   Z_NODES    65,536 of 96 bytes
@@ -158,31 +161,62 @@ fn _rk(): i64 { return load64(_fzs + Z_RK); }
 fn _rv(): i64 { return load64(_fzs + Z_RV); }
 fn _rset(k, v): i64 { store64(_fzs + Z_RK, k); store64(_fzs + Z_RV, v); return 0; }
 
-# WHY A FN IS LEFT ALONE. The first reason counts.
-#    1  2  9 18 43   more nodes, vregs, blocks, arguments, intervals than their tables hold
-#    3  4  5  6 73   a value that is not known is moved, kept, stored, worked with, written
-#    7  8   a frame access that is not at the start of a slot (a read, a write)
-#   10 15   more than 16 values pushed where a block ends, more than 120 at all
-#   11 12   a jump out of the fn, or to a place that has another number of values pushed (33: the code runs into one)
-#   13 77   a condition on flags that are not known, or that only say whether the result is 0
-#   14 16 17   a pop of nothing; an argument that is not known; a register set for a call that takes fewer arguments
-#   19 20 21   float code that reads a register whose value is not known
-#   30      1,024 jumps or more
-#   34 35 37 38 39 40 41   code whose length is not known; a call without a note; a tail jump without a fixup;
-#           restores without the fn's end behind them; code that runs off the end; a jump into the middle of a block;
-#           a last block that goes on
-#   42 79   rax, a pushed value or an argument register is read before it is written
-#   50      the writer's tables are full
-#   60 61 62 63   no register picker, `#naked`, `asm` or a closure; a hidden return pointer; a coroutine; the jump
-#           table of a `switch`
-#   64 65 66 67 68   over 262,000 bytes; a replay past slot 240; fixups out of order; four readings did not agree on
-#           which slots stay in memory; notes were lost, for their table was full
-#   70 71 72   a register that is not followed is written, or read; one is read that holds nothing known
-#   74 75 76 78   part of a register is written; an operation of group 1 that is not known; a dividend that is not
-#           sign-extended; a remainder whose operands changed before it was read
-#   80      a third result, in r8
-#   1000 + its first three bytes (the first one highest): an instruction that is not known
-fn _fz_bail(w): i64 { if (_z(Z_WHY) == 0) { store64(_fzs + Z_WHY, w); } return 0; }
+# WHY A FN IS LEFT ALONE, in words. The first reason counts (`_fz_bail`). 1000 and more: an instruction that is not
+# known, 1000 + its first three bytes, the first one highest.
+fn _fz_whytext(w): i64 {
+    # the fn as it is written (`_fz_unlike`)
+    if (w == 60) { return "no register picker"; }
+    if (w == 61) { return "a hidden return pointer"; }
+    if (w == 62) { return "a coroutine"; }
+    if (w == 63) { return "the jump table of a `switch`"; }
+    if (w == 81) { return "inline asm"; }
+    if (w == 82) { return "#naked"; }
+    if (w == 83) { return "a closure in it"; }
+    if (w == 84) { return "a `defer` or a `secret var`"; }
+    if (w == 80) { return "a third result, in r8"; }
+    if (w == 85) { return "a system call of macOS whose number is worked out when it runs"; }
+    # what it is too large for
+    if (w == 1 || w == 2 || w == 9 || w == 18 || w == 43) { return "more nodes, values, blocks or calls than a table holds"; }
+    if (w == 10) { return "more than 16 values pushed where a block ends"; }
+    if (w == 15) { return "more than 120 values pushed"; }
+    if (w == 30) { return "1,024 jumps or more"; }
+    if (w == 50) { return "more new code than its table holds"; }
+    if (w == 64) { return "more than 262,000 bytes"; }
+    if (w == 65) { return "a replay past slot 240"; }
+    if (w == 68) { return "more notes than their table holds"; }
+    # a value that the reader does not have
+    if (w == 3 || w == 4 || w == 5 || w == 6 || w == 73) { return "a value that is not known is used"; }
+    if (w == 16) { return "an argument that is not known"; }
+    if (w == 19 || w == 20 || w == 21) { return "float code reads a register whose value is not known"; }
+    if (w == 42 || w == 79) { return "a value is read where it may not have been written"; }
+    if (w == 72) { return "a register is read that holds nothing known"; }
+    if (w == 13) { return "a condition on flags that are not known"; }
+    if (w == 77) { return "a condition on flags that only say whether the result is 0"; }
+    # code of a shape that no emitter was seen to write
+    if (w == 7 || w == 8) { return "a frame access that is not at the start of a slot"; }
+    if (w == 11) { return "a jump out of the fn"; }
+    if (w == 12 || w == 33) { return "ways to one place with different numbers of values pushed"; }
+    if (w == 14) { return "a pop of nothing"; }
+    if (w == 17) { return "a register set for a call that takes fewer arguments"; }
+    if (w == 34) { return "code whose length is not known"; }
+    if (w == 35) { return "a call or a system call without a note"; }
+    if (w == 37) { return "a tail jump without a fixup"; }
+    if (w == 38) { return "restores without the fn's end behind them"; }
+    if (w == 39 || w == 41) { return "code that runs off the fn's end"; }
+    if (w == 40) { return "a jump into the middle of a block"; }
+    if (w == 66) { return "fixups out of order"; }
+    if (w == 67) { return "four readings did not agree on the slots that stay in memory"; }
+    if (w == 70 || w == 71) { return "a register that is not followed"; }
+    if (w == 74) { return "a part of a register is written"; }
+    if (w == 75) { return "an operation of group 1 that is not known"; }
+    if (w == 76) { return "a dividend that is not sign-extended"; }
+    if (w == 78) { return "a remainder whose operands changed before it was read"; }
+    return "an instruction that is not known";
+}
+fn _fz_bail(w): i64 {
+    if (_z(Z_WHY) == 0) { store64(_fzs + Z_WHY, w); store64(_fzs + Z_WHYP, _z(Z_P)); }
+    return 0;
+}
 
 # ---- nodes and vregs ----
 # Vreg v as new.
@@ -1186,6 +1220,70 @@ fn _fz_alloc(): i64 {
         i = i + 1;
     }
     return 1;
+}
+
+# ---- the report (CYRIUS_FZ=2) ----
+# Reason w: its number and its words, or the bytes that the reader does not know.
+fn _fz_prwhy(w): i64 {
+    if (w < 1000) { _ew("reason ", 7); PRNUM(w); _ew(", ", 2); return PRSTR(_fz_whytext(w)); }
+    w = w - 1000;
+    _ew("code", 4);
+    var h: i64[1];
+    var i = 16;
+    while (i >= 0) {
+        var c = (w >> i) & 255;
+        store8(&h, 32);
+        store8(&h + 1, _ew_hexd(c >> 4));
+        store8(&h + 2, _ew_hexd(c & 15));
+        _ew(&h, 3);
+        i = i - 8;
+    }
+    return 0;
+}
+# The fn with n bytes of code was looked at; Z_WHY says whether it was read. (Reasons past the 64th are counted with
+# the last one.)
+fn _fz_count(n): i64 {
+    store64(_fzs + Z_RN, _z(Z_RN) + 1);
+    store64(_fzs + Z_RB, _z(Z_RB) + n);
+    var w = _z(Z_WHY);
+    if (w == 0) { return 0; }
+    store64(_fzs + Z_LN, _z(Z_LN) + 1);
+    store64(_fzs + Z_LB, _z(Z_LB) + n);
+    var i = 0;
+    while (i < _z(Z_NWHY) && load64(_fzs + Z_WHYS + i * 24) != w) { i = i + 1; }
+    if (i > 63) { i = 63; }
+    var p = _fzs + Z_WHYS + i * 24;
+    if (i == _z(Z_NWHY)) {
+        store64(p, w);
+        store64(p + 8, 0);
+        store64(p + 16, 0);
+        store64(_fzs + Z_NWHY, i + 1);
+    }
+    store64(p + 8, load64(p + 8) + 1);
+    store64(p + 16, load64(p + 16) + n);
+    return 0;
+}
+# At the end: how much was read, then each reason with its fns and their bytes, the one with the most fns first.
+fn _fz_report(): i64 {
+    if (_z(Z_REP) == 0) { return 0; }
+    if (_z(Z_RN) == 0) { _ew("fz: no fn of this output is read\n", 33); return 0; }
+    _ew("fz: ", 4); PRNUM(_z(Z_RN) - _z(Z_LN)); _ew(" of ", 4); PRNUM(_z(Z_RN));
+    _ew(" fns read, ", 11); PRNUM(_z(Z_RB) - _z(Z_LB)); _ew(" of ", 4); PRNUM(_z(Z_RB)); _ew(" bytes\n", 7);
+    var n = _z(Z_NWHY);
+    while (n > 0) {
+        n = n - 1;
+        var b = _fzs + Z_WHYS;
+        var p = b + 24;
+        while (p < _fzs + Z_WHYS + _z(Z_NWHY) * 24) {
+            if (load64(p + 8) > load64(b + 8)) { b = p; }
+            p = p + 24;
+        }
+        _ew("fz: ", 4); PRNUM(load64(b + 8)); _ew(" left alone, ", 13); PRNUM(load64(b + 16)); _ew(" bytes: ", 8);
+        _fz_prwhy(load64(b));
+        _ew("\n", 1);
+        store64(b + 8, 0);
+    }
+    return 0;
 }
 
 # ---- the nodes on stderr (CYRIUS_FZ=3) ----

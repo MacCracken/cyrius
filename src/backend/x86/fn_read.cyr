@@ -564,8 +564,9 @@ fn _wr(r, k, v): i64 {
 # 1 when register r is followed and holds something known.
 fn _fz_known(r): i64 {
     if (_fz_rok(r) == 0) { return _fz_bail(71); }
-    if (_sk(r) == 0) { return _fz_bail(72); }
-    return 1;
+    if (_sk(r) != 0) { return 1; }
+    if (r == 8) { return _fz_bail(80); }      # nothing but a call takes what r8 holds
+    return _fz_bail(72);
 }
 # The memory operand's address as a value, in `_rk`, `_rv`.
 fn _fz_gaddr(): i64 {
