@@ -209,6 +209,7 @@ fn _fz_whytext(w): i64 {
     if (w == 38) { return "restores without the fn's end behind them"; }
     if (w == 39 || w == 41) { return "code that runs off the fn's end"; }
     if (w == 40) { return "a jump into the middle of a block"; }
+    if (w == 87) { return "a jump that the emitter did not write down"; }
     if (w == 66) { return "fixups out of order"; }
     if (w == 67) { return "four readings did not agree on the slots that stay in memory"; }
     if (w == 70 || w == 71) { return "a register that is not followed"; }
@@ -649,10 +650,14 @@ fn _fz_close(s0, tcp): i64 {
     return 0;
 }
 # A way to code position tcp, with as many values pushed as now. said: 1 when the flags say whether rax is 0.
+# ⛔ Every jump has to be in the registry that `_fz_lift0` marks the landings from. One that is not (a vector loop's) would
+# land in code that is read as if nobody came there.
 fn _fz_to(tcp, said): i64 {
     if (tcp < _z(Z_LO) || tcp >= _z(Z_HI)) { return _fz_bail(11); }
     var a = _fzs + Z_DEPTHS + (tcp - _z(Z_LO)) * 4;
     var w = load32(a);
+    if (load32(_fz_mark(tcp)) == 0) { return _fz_bail(87); }
+    if (tcp < _z(Z_P)) { if ((w & 0x40000) == 0) { return _fz_bail(87); } }
     if ((w & 0xFFFF) == 0) { w = w | (_z(Z_SD) + 1); }
     if ((w & 0xFFFF) != _z(Z_SD) + 1) { _fz_bail(12); }
     if (said == 0) {

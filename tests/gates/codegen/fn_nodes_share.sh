@@ -13,7 +13,8 @@
 #   L <target>  the standard library, all of it in one program: the share of the fns and of their bytes, in thousandths; and
 #               no other reasons than the ones that are known, so that no integer code is left alone for its shape.
 #   P <test>    the same of the shapes of some tests.
-#   W <fn>      each reason that a small program can have, by its name: asm, #naked, a closure, defer, secret var, ..
+#   W <fn>      each reason that a small program can have, by its name: asm, #naked, a closure, defer, secret var, .. And a
+#               vector loop, whose jumps are in no registry: read, it would be code that nobody comes back to.
 #   F <fn>      `(a && b) || c`: the value of `a && b` is tested where its two ways meet, by the flags that both left. And
 #               what stands behind an `if` with a `return` in both arms makes no node, though a jump lands there.
 #   S <target>  a system call has the registers that were set for it, the number's among them, and no others.
@@ -28,6 +29,7 @@
 # mutant: flags_asked_too_late src/backend/x86/fn_read.cyr _fz_jmp "    _fz_to(t, _fz_said());\n    _fz_bend();\n" => "    _fz_bend();\n    _fz_to(t, _fz_said());\n" -> "F r_nested"
 # mutant: a_register_too_many src/backend/x86/emit.cyr ESCPOPS "_fz_cnote(S, 2048 + n);" => "_fz_cnote(S, 2049 + n);" -> "S "
 # mutant: macos_errors_unknown src/backend/x86/fn_read.cyr _fz_sysc "0xD8F7480373" => "0xD8F7480374" -> "C macos"
+# mutant: jumps_not_in_the_registry src/common/fn_nodes.cyr _fz_to "    if (load32(_fz_mark(tcp)) == 0) { return _fz_bail(87); }\n" => "" -> "W f64v2_add_ptr"
 # mutant: number_at_run_time_is_a_call src/backend/x86/fn_read.cyr _fz_onereg "if (_fz_i32(q) == 0 - 5) { return _fz_bail(85); }" => "" -> "W m_number"
 # mutant: a_shape_unlearned src/backend/x86/fn_read.cyr _fz_onem "    if (o == 0x69 || o == 0x6B) {" => "    if (o == 0x69) {" -> "L "
 # mutant: callee_run_unknown src/backend/x86/fn_read.cyr _fz_macro "0x4DD3430F4DE38949" => "0x4DD3430F4DE38948" -> "C linux"
@@ -73,10 +75,10 @@ who() {
 # The reasons that a fn of a library or a test may have, and the code: vector code, and a float operation, compare or
 # conversion with memory of its own, which the reader takes in the frame and at a plain register only (`83 e2`: a vector
 # shift's count). A plain load or store of a float is read wherever it is. 71: x87 code, which works on the stack; 75: the
-# carry of a u128.
+# carry of a u128; 87: the vector code over memory, whose emitters write loops of their own.
 known() {
   case $1 in
-    15|61|62|63|65|71|75|80|81|82|83|84|85) return 0 ;;
+    15|61|62|63|65|71|75|80|81|82|83|84|85|87) return 0 ;;
     0f.1*|0f.2e.*|66.0f.*|66.4*.0f|f[23].0f.5*|c[45].*|83.e2.*) return 0 ;;
     78.0[89].*|48.f7.f1) [ "$2" = macos ] && return 0 ;;      # what fork, pipe and nanosleep have behind their system call
   esac
@@ -182,6 +184,8 @@ for w in "w_asm 81, inline asm" "w_naked 82, #naked" "w_closure 83, a closure in
   g=$(why w "${w%% *}")
   if [ "$g" = "reason ${w#* }" ]; then ok "W ${w%% *}: $g"; else bad "W ${w%% *}: '$g', not 'reason ${w#* }'"; fi
 done
+g=$(why l_linux f64v2_add_ptr)
+if [ "$g" = "reason 87, a jump that the emitter did not write down" ]; then ok "W f64v2_add_ptr: $g"; else bad "W f64v2_add_ptr: '$g', not reason 87"; fi
 g=$(sed -n 's/^fz: left alone: [^ ]*w_await[^ ]* at .* bytes: \(.*\)/\1/p' "$T/w.r")
 if [ "$g" = "reason 62, a coroutine" ]; then ok "W w_await: $g"; else bad "W w_await: '$g', not a coroutine"; fi
 report wm "$T/w.cyr" CYRIUS_ASYNC=1 CYRIUS_MACHO=1 || bad "W: the program does not build for macOS: $(grep -v '^fz' "$T/wm.e" | sed -n 1p)"
