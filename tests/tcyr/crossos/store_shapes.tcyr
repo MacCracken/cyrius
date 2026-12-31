@@ -288,11 +288,10 @@ fn beside(p: *i64, z, i, v): i64 {
 }
 
 var vs: i64[7] = { 0, 1, 0 - 1, 77, 0x7FFFFFFFFFFFFFFF, 0x8000000000000001, 0x123456789ABC };
-var E: i64[9];
+var E: i64[8];
 fn hit(k): i64 { return w8(&E + o(k) * o(8), r8(&E + o(k) * o(8)) + o(1)); }   # no store of a kind that is tested
 fn all(v): i64 {
-    for k in 0..9 { w8(&E + o(k) * o(8), 0); }
-    for k in 0..7 { w8(&ta + o(k) * o(8), &A + k * 100 + 100); w8(&tb + o(k) * o(8), &B + k * 100 + 100); }
+    for k in 0..8 { w8(&E + o(k) * o(8), 0); }
     var pa: *P = &A; var ia: *i64 = &A; var ba: *u8 = &A; var ca: *i32 = &A; var fa: *f64 = &A; var sa: *f32 = &A;
     var x: f64 = f64_from(v) * 0.5; var y: f32 = f64_from(v & 1023) * 0.25;
     for i in 1..5 { for j in 0..5 {
@@ -302,7 +301,6 @@ fn all(v): i64 {
             fill(); plain(&A, i, j, v); plain_o(&B, i, j, v); if (same() >= 0) { hit(3); }
             if (homes(i, j, v) != homes_o(i, j, v)) { hit(4); }
             fill(); floats(pa, fa, sa, i, x, y); floats_o(&B, i, x, y); if (same() >= 0) { hit(5); }
-            fill(); wide(&A, &ta, i, j, v); wide_o(&B, &tb, i, j, v); if (same() >= 0) { hit(8); }
             fill(); var w = v & 7;
             if (beside(ia, &A, i, v) != ((i + w * 100 + w * 1000) * 3 + (v - i)) * 9 + (v + 1) * 5 + 5) { hit(6); }
             if (load64(&A + 16) != 0 || load8(&A + 200 + i) != (v & 255) || load64(&A + 40 + i * 8) != (v + 1) * 2) { hit(7); }
@@ -315,9 +313,19 @@ fn all(v): i64 {
     assert_eq(r8(&E + 5 * 8), 0, "a float is stored");
     assert_eq(r8(&E + 6 * 8), 0, "what stands beside a store");
     assert_eq(r8(&E + 7 * 8), 0, "what it stored");
-    assert_eq(r8(&E + 8 * 8), 0, "a base in memory, a far constant");
+    return 0;
+}
+# Behind the others: a wrong address here is 4 GB away and ends the program.
+fn all_wide(v): i64 {
+    for k in 0..7 { w8(&ta + o(k) * o(8), &A + k * 100 + 100); w8(&tb + o(k) * o(8), &B + k * 100 + 100); }
+    var bad = 0;
+    for i in 1..5 { for j in 0..5 {
+            fill(); wide(&A, &ta, i, j, v); wide_o(&B, &tb, i, j, v); if (same() >= 0) { bad += 1; }
+        } }
+    assert_eq(bad, 0, "a base in memory, a far constant");
     return 0;
 }
 for vi in 0..7 { all(vs[vi]); }
+for vi in 0..7 { all_wide(vs[vi]); }
 var r = assert_summary();
 syscall(60, r);
