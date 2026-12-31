@@ -164,17 +164,13 @@ fn _PARSE_DEFER(S): i64 {
     EPATCH(S, djmp);
     return 0;
 }
-# 1 = the statement call `noff(..)` (the cursor on its `(`) returns a `: stack` pair, so a `?` after it takes the pair
-# lowering (`_stmt_qmark`): FINDFN's entry's flag — or, through `fncallN(&f, ..)`, the known f's (6.7.17, the user's
-# D26 of 2026-10-22: `fncall1(&f, 4)?;` read fncall1's own flag, took the boxed `?` and dereferenced the tag; a callee
-# held in a variable stays a word). CHANGELOG [6.7.17]
-fn _stmt_call_pair(S, noff): i64 {
-    _ensure_pair_flags(S);
-    if (_icall_open_at(S, GTI(S) - 1) >= 0) { return _callee_returns_pair_at(S, GTI(S) - 1); }
-    var fi = FINDFN(S, noff);
-    if (fi < 0) { return 0; }
-    if ((GFLG(S, fi) & 256) != 0) { return 1; }
-    return 0;
+# How a `?` after the statement call `f(..)`, `g<..>(..)` or `fncallN(&f, ..)` takes its value apart (`_q_how`; the cursor past the callee's
+# name), 0 when none follows. 6.7.17 (the user's D26 of 2026-10-22): the known f's — `fncall1(&f, 4)?;` read fncall1's own flag, took the
+# boxed `?` and dereferenced the tag; a callee held in a variable stays a word. 6.8.8: and a generic's at the instance that the call
+# reaches, as the expression asks. CHANGELOG [6.8.8]
+fn _stmt_call_pair(S): i64 {
+    if (_mu_qmark(S) == 0) { return 0; }
+    return _q_how(S, GTI(S) - 1);
 }
 # v5.6.3: #must_use — warn when the fn `noff` names is marked #must_use and is called as a
 # bare expression statement (result dropped). Called BEFORE the call is parsed, so the line
@@ -218,7 +214,7 @@ fn _mu_qmark(S): i64 {
 # payload-load on Ok. The unwrapped value lands in rax
 # and is dropped by the bare-statement convention.
 # 6.6.12: one copy for both statement forms, `f(..)?;` and `g<T>(..)?;`, out of
-# _PARSE_STMT_IMPL. `pair` = the callee is pair-returning, read by name
+# _PARSE_STMT_IMPL. `pair` = what the callee returns (`_q_how`), read by name
 # BEFORE the call was parsed. Cursor on the token after the call; no-op unless it is `?`.
 fn _stmt_qmark(S, pair): i64 {
     if (PEEKT(S) == 28) { return _stmt_call_sub(S); }   # 6.7.8 (C2-4b): `f(..)[i] = v;` (parse/expr/subscript.cyr)
@@ -228,43 +224,9 @@ fn _stmt_qmark(S, pair): i64 {
         if (GINFN(S) == 0) {
             ERR_MSG(S, "?: '?' propagation operator only valid inside a fn body", 55);
         }
-        # ⛔ v6.6.0 — THE VALUE-FORM PATH, AND WHY IT IS HERE TWICE. This block is a
-        # SECOND, PARALLEL COPY of the `?` desugar: PARSE_STMT dispatches IDENT+LPAREN
-        # straight to PARSE_FNCALL and never reaches `_PARSE_TERM_IMPL`, so v5.8.31 had
-        # to repeat the lowering. When v6.6.0 taught `?` the pair form it was fixed in
-        # the OTHER copy only, and this one kept dereferencing the operand — reading the
-        # TAG (0 or 1) as a pointer. `look(n)?;` as a bare statement compiled clean and
-        # SIGSEGV'd while `var x = look(n)?;` was correct. Same parallel-copy class as
-        # the global-init REPLAY that had to take the v6.3.44 struct fix separately.
-        # ⭐ The Err path re-emits BOTH halves, exactly as the expression copy does:
-        # propagating out of the enclosing fn means RETURNING a pair, so restoring only
-        # rax would hand the caller a correct tag with a stale payload.
-        if (pair == 1) {
+        if (pair != 0) {
             _async_q_pair(S, GTI(S) - 1);   # 6.8.4: not from an `async fn`
-            var qstag = _HTEMP(S);
-            var qsval = _HTEMP(S);
-            _HTSTORE(S, qstag);           # tag (rax as returned)
-            EMOVRA_RDX(S);                # rax = rdx = payload
-            _HTSTORE(S, qsval);
-            _HTLOAD(S, qstag);
-            EPUSHR(S);
-            EMOVI(S, 0);
-            EMOVCA(S);                    # rcx = 0 (Ok)
-            EPOPR(S);                     # rax = tag
-            ECMPR(S);
-            var qspj = EJCC(S, 0x84);     # JE -> Ok, skip the propagate
-            _HTLOAD(S, qsval);
-            EMOVRDXRAX(S);                # rdx = payload
-            _HTLOAD(S, qstag);            # rax = tag
-            var qsprp = EJMP0(S);
-            vec_push(rp_vec, qsprp);
-            EPATCH(S, qspj);
-            _HTLOAD(S, qsval);            # Ok path: rax = payload (dropped by the
-            # bare-statement convention)
-            # Not inside an inline replay: its Err jump lands at the replay's end (the call's value), not
-            # the caller's epilogue — `_cur_fn_ix` is the caller there. CHANGELOG [6.7.13] (Since 6.7.20 no
-            # replayed body holds a `?`: `_inl_decide` keeps it a call. CHANGELOG [6.7.20])
-            if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
+            _q_split(S, pair);   # the payload is dropped by the bare-statement convention
         } else {
             var qsidx = _HTEMP(S);
             _HTSTORE(S, qsidx);
@@ -310,9 +272,7 @@ fn _stmt_explicit_generic(S, noff): i64 {
     if (LOOKAHEAD_IS_TYPE_ARG_CALL(S) != 1) { return 0; }
     if (_stmt_call_field(S) == 1) { return 1; }
     _must_use_warn(S, noff);
-    _ensure_pair_flags(S);
-    var pair = 0;
-    if ((GFLG(S, fi) & 256) != 0) { pair = 1; }
+    var pair = _stmt_call_pair(S);
     _explicit_generic_call(S, noff, fi);
     _cfo = 0;
     _stmt_qmark(S, pair);
@@ -606,7 +566,7 @@ fn _masg_ebool(S, fi, k): i64 {
 # `p.bump().mu();` discards `mu`'s result; `p.mu().x;` used it).
 fn _stmt_method_call(S, noff): i64 {
     if (_stmt_enum_qual(S, noff) == 1) { return 0; }   # 6.7.16: `E.m(..);`, E an enum
-    var pair = _callee_returns_pair_at(S, GTI(S) - 1);
+    var pair = _q_how(S, GTI(S) - 1);
     _mcall_last = 0 - 1;
     var sv = _cpf_st;
     var st = GTI(S) - 1;
@@ -1228,7 +1188,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
             # the call, so the `?` desugar below can take the value-form path. Read from the fn
             # table by name rather than peeking the cursor: by the time `?` is seen the cursor is
             # already past the call.
-            var _qs_pair = _stmt_call_pair(S, noff);   # 6.7.17 (D26): `fncall1(&f, 4)?;` too
+            var _qs_pair = _stmt_call_pair(S);   # 6.7.17 (D26): `fncall1(&f, 4)?;` too
             # ⛔ 6.6.5 — `fncallN(cb, …);` AS A STATEMENT WAS NOT THE SAME LANGUAGE AS IN AN
             # EXPRESSION. v6.5.17 lowered `fncallN` to the closure-aware indirect call in
             # PARSE_FACTOR (parse/expr/factor.cyr), but this dispatch sends IDENT+`(` straight to

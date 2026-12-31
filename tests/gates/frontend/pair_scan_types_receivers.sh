@@ -18,7 +18,7 @@
 #   W  a generic that mixes a pair and one value at its binding is warned about once, by its own name
 # On every target: tests/tcyr/crossos/pair_question_forward.tcyr.
 #
-# mutant: gen_by_template src/frontend/parse/pair_scan.cyr _tok_fn_pair "return _tok_gen_pair(S, a, t, fi);" => "return 0;" -> "G explicit"
+# mutant: gen_by_template src/frontend/parse/pair_scan.cyr _tok_fn_flags "return fl | _tok_gen_pair(S, a, t, fi);" => "return fl;" -> "G explicit"
 # mutant: param_unbound src/frontend/parse/pair_scan.cyr _tok_type_sid "var r = _gpb_sid(TOKVAL(S, k));" => "var r = 0;" -> "G explicit"
 # mutant: targ_unbound src/frontend/parse/pair_scan.cyr _tok_gen_tp_sid "r = _gpb_sid(TOKVAL(S, k));" => "r = 0;" -> "G through a second generic"
 # mutant: recursion_unseen src/frontend/parse/pair_scan.cyr _tok_gen_pair "vec_set(_gpb_v, b + 3, 2);" => "" -> "G a recursive one"

@@ -6383,9 +6383,8 @@ t, v = chain(100, 0, 5);         # Err(1), from the first ?
 - **On a boxed enum** the `Err` path returns the box. `*rp?` loads the box that `rp` points at.
 - ⚠ **Not on an `Option` or an `Either`.** Tag 0 is `None` there, so `?` goes on with a `None`, whose payload nobody set, and
   returns a `Some`. Test it: `if (is_none(t)) { return None(); }`.
-- ⚠ **Not on a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does. Its result is one
-  word, the tag, which `?` takes for the address of a box: the program crashes. With one `return Some(v);` in the fn it is a
-  pair, and `?` reads it as one.
+- **On a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does, `?` tests the tag, which
+  is all that such a fn gives; one that goes on goes on with 0 (6.8.8). `var t = none();` binds that tag.
 - **`expr?;` is a statement**, and drops the payload. Its operand ends in a call: `f(x)?;`, `s.m(x)?;`, `mk().chk(x)?;`. One
   that ends in a field is refused, as a field read is no statement: `s.a?;` (*expected '=', got '?'*), `mk().a?;` (*expected
   ';', got '?'*). As a value it may be a field: `var y = s.a?;`.

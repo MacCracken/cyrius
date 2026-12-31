@@ -14,8 +14,9 @@
 # fn flag 512 and treats `return <nullary>()` / `return <nullary>;` as whole variants.
 #
 # Anti-vacuous rows: the dropped-tag shapes still warn — a forwarded payload (`return rv;`
-# after destructuring an Err), a raw `return 0;`, a wrapper fn and a local all hide the
-# variant from the check. Ok/Err on every path stays silent. The fixture probe also RUNS
+# after destructuring an Err), a raw `return 0;`, a wrapper fn that gives a value and a local all hide the
+# variant from the check. Ok/Err on every path stays silent. (6.8.8: so does a wrapper whose every return is a variant
+# without a field, `none_wrapper`: its one word is the tag, and nothing is lost.) The fixture probe also RUNS
 # (is_some=1 payload=40 / is_some=0), so "no warning" is not bought with wrong code.
 #
 # 6.6.16 (C4) rows: a pair forwarded through the explicit generic `g<T>(..)` or the method
@@ -103,7 +104,9 @@ fx okerr        'fn f(x) { if (x > 0) { return Ok(x); } return Err(1); }'
 fx dropped      'fn g(x) { if (x > 0) { return Ok(x); } return Err(1); }
 fn f(x) { var rt, rv = g(x); if (is_err_result(rt) == 1) { return rv; } return Ok(rv); }'
 fx raw_zero     'fn f(x) { if (x > 0) { return Some(x); } return 0; }'
-fx wrapper      'fn nw() { return None(); }
+fx wrapper      'fn nw(x) { return x; }
+fn f(x) { if (x > 0) { return Some(x); } return nw(x); }'
+fx none_wrapper 'fn nw() { return None(); }
 fn f(x) { if (x > 0) { return Some(x); } return nw(); }'
 fx local        'fn f(x) { if (x > 0) { return Some(x); } var n = None(); return n; }'
 # 6.6.16 (C4): the explicit generic `g<T>(..)` and the method `p.m(..)` are resolved like `f(..)`
@@ -323,6 +326,7 @@ for c in x86 aarch64; do
   warns "$c" dropped 1
   warns "$c" raw_zero 1
   warns "$c" wrapper 1
+  warns "$c" none_wrapper 0
   warns "$c" local 1
   warns "$c" gen_pair 0
   warns "$c" m_pair 0

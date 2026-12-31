@@ -28,6 +28,43 @@ fn PARSE_TERM(S): i64 {
 # land). The acceptance gate "outside Result-returning fn is type
 # error" is enforced in this slot at the coarser "outside any fn
 # body" granularity — strict ret-type tracking is a future slot.
+# v6.6.0 — `?` ON A VALUE-FORM (`: stack`) ENUM, its call just parsed: the pair is (rax = tag, rdx = payload). ⛔ v6.5.67 made this a hard
+# error because `?` dereferenced its operand and so read the TAG as a pointer — compiling clean and then SIGSEGV'ing.
+# ⭐ THE ERR PATH MUST RE-EMIT **BOTH** HALVES: propagating a Result out of the enclosing fn means returning a PAIR, so rdx has to be
+# reloaded on the way out. Restoring only rax hands the caller a correct tag with a stale payload, which is the v6.5.67
+# silent-payload-loss class one level up.
+# 6.8.8: one copy for the term and the statement `expr?;` (v6.6.0 taught one of the two, and `look(n)?;` SIGSEGV'd). `how` 2 (`_q_how`) = a
+# call that gives the tag alone: its payload is 0, and nothing is read through the tag. CHANGELOG [6.8.8]
+fn _q_split(S, how): i64 {
+    var qtag = _HTEMP(S);
+    var qval = _HTEMP(S);
+    _HTSTORE(S, qtag);                # tag  (rax as returned)
+    if (how == 2) { EMOVI(S, 0); }
+    else { EMOVRA_RDX(S); }           # rax = rdx = payload
+    _HTSTORE(S, qval);
+    # if (tag != Ok) -> return (tag, payload)
+    _HTLOAD(S, qtag);
+    EPUSHR(S);
+    EMOVI(S, 0);
+    EMOVCA(S);                        # rcx = 0 (Ok)
+    EPOPR(S);                         # rax = tag
+    ECMPR(S);
+    var qjok = EJCC(S, 0x84);         # JE -> Ok, skip the propagate
+    _HTLOAD(S, qval);
+    EMOVRDXRAX(S);                    # rdx = payload
+    _HTLOAD(S, qtag);                 # rax = tag
+    var qrp2 = EJMP0(S);
+    vec_push(rp_vec, qrp2);
+    EPATCH(S, qjok);
+    _HTLOAD(S, qval);                 # Ok path: rax = payload
+    _cfo = 0;
+    # The enclosing fn now returns a pair on its Err path, so mark it pair-returning — exactly as an explicit `return
+    # SomeCtor(x)` does (`_ret_mark`). Not inside an inline replay: there the Err jump lands at the replay's end (the call's
+    # value) and `_cur_fn_ix` is the caller. CHANGELOG [6.7.13] (Since 6.7.20 no replayed body holds a `?`: `_inl_decide` keeps
+    # it a call. CHANGELOG [6.7.20])
+    if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
+    return 0;
+}
 # The operand's first token is `tb` (a `: stack` pair's test reads its call there). 6.7.20: every factor that can
 # be an operand takes it — a term's first, the right operand of `* / % << >> >>> *| *?` (`_fac_q`) and the operand of
 # unary `-` / `~` / `!` — as the guide's "highest precedence" says: `3 * f()?` was "expected ';', got '?'", and
@@ -40,50 +77,15 @@ fn _term_q(S, tb): i64 {
     if (GINFN(S) == 0) {
         ERR_MSG(S, "?: '?' propagation operator only valid inside a fn body", 55);
     }
-    # v6.6.0 — `?` ON A VALUE-FORM (`: stack`) ENUM. The pair is (rax = tag, rdx = payload).
-    # ⛔ v6.5.67 made this a hard error because `?` dereferenced its operand and so read the
-    # TAG as a pointer — compiling clean and then SIGSEGV'ing. Refusing was the right stopgap;
-    # the fix is to lower it properly, because `Result` is the value form now.
-    #
-    # ⭐ THE ERR PATH MUST RE-EMIT **BOTH** HALVES. The one-line framing this arc carried for
-    # a year — "teach `?` to accept a pair" — omitted that, and it is the whole difficulty:
-    # propagating a Result out of the enclosing fn means returning a PAIR, so rdx has to be
-    # reloaded on the way out. Restoring only rax hands the caller a correct tag with a stale
-    # payload, which is the v6.5.67 silent-payload-loss class one level up.
     # v6.5.67 / v6.6.0 — does the operand's call (at `tb`, its first token) return a `: stack` pair? Asked
     # here, where a `?` follows, not before every factor: the lookahead chain ran for every term and only
     # this arm read it. The question is the one asked before the factor, with the same answer: a generic
     # instance it asks for is the one the factor's call just made (FINDFN's dedup), flagged by its own
     # body. A method's instance first made here now follows its receiver's code. CHANGELOG [6.7.20]
-    if (_callee_returns_pair_at(S, tb) == 1) {
+    var how = _q_how(S, tb);
+    if (how != 0) {
         _async_q_pair(S, GTI(S) - 1);   # 6.8.4: not from an `async fn`
-        var qtag = _HTEMP(S);
-        var qval = _HTEMP(S);
-        _HTSTORE(S, qtag);                # tag  (rax as returned)
-        EMOVRA_RDX(S);                    # rax = rdx = payload
-        _HTSTORE(S, qval);
-        # if (tag != Ok) -> return (tag, payload)
-        _HTLOAD(S, qtag);
-        EPUSHR(S);
-        EMOVI(S, 0);
-        EMOVCA(S);                        # rcx = 0 (Ok)
-        EPOPR(S);                         # rax = tag
-        ECMPR(S);
-        var qjok = EJCC(S, 0x84);         # JE -> Ok, skip the propagate
-        _HTLOAD(S, qval);
-        EMOVRDXRAX(S);                    # rdx = payload
-        _HTLOAD(S, qtag);                 # rax = tag
-        var qrp2 = EJMP0(S);
-        vec_push(rp_vec, qrp2);
-        EPATCH(S, qjok);
-        _HTLOAD(S, qval);                 # Ok path: rax = payload
-        _cfo = 0;
-        # The enclosing fn now returns a pair on its Err path, so mark it pair-returning —
-        # exactly as an explicit `return SomeCtor(x)` does (parse/fn.cyr's PARSE_RETURN). Not inside
-        # an inline replay: there the Err jump lands at the replay's end (the call's value) and
-        # `_cur_fn_ix` is the caller. CHANGELOG [6.7.13] (Since 6.7.20 no replayed body holds a `?`:
-        # `_inl_decide` keeps it a call. CHANGELOG [6.7.20])
-        if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
+        _q_split(S, how);
         _qpair_done = 1;
     }
     if (_qpair_done == 0) {

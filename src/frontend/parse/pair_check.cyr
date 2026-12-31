@@ -76,7 +76,7 @@ fn _ret_is_variant(S, a, t): i64 {
         if ((fl & 256) != 0) { return 0; }
         if ((fl & 512) != 0) { return 0; }
     }
-    if (nt == 5) { if ((fl & 512) != 0) { return 0; } }
+    if (_ret_bare(S, a, t) >= 0) { return 0; }
     return 1;
 }
 # ⛔ 6.7.17 (met reviewing D26) — `return f(x)?;` RETURNS THE UNWRAPPED VALUE, ONE WORD: 1 = the return value starting
@@ -153,10 +153,14 @@ fn _riv_icall(S, a, t): i64 {
 # pair-returning (flag 256)? The test PARSE_RETURN and the term's `?` apply while parsing
 # (`_pair_callee_at`), read here with FINAL flags.
 fn _tok_call_is_pair(S, a, t): i64 {
+    if ((_tok_call_flags(S, a, t) & 256) == 0) { return 0; }
+    return 1;
+}
+fn _tok_call_flags(S, a, t): i64 {
     if (t < 0) { return 0; }
     var rf = _tok_ret_callee(S, a, t);
     if (rf < 0) { return 0; }
-    return _tok_fn_pair(S, a, t, rf);   # 6.7.23: a generic's at the binding this call makes
+    return _tok_fn_flags(S, a, t, rf);   # 6.7.23: a generic's at the binding this call makes
 }
 
 # The `<` opening the type-argument list whose closing `>` / `>>` / `>>>` is token e, or -1.
@@ -184,9 +188,17 @@ fn _tok_wrap_open(ct): i64 {
 # 256)? Walks back to the `(` that matches the `)` before it, then to the call's first token.
 # 6.6.16: a method or explicit generic call was never a pair here, as it was not to the term's `?`;
 # both now are, so both are here. CHANGELOG [6.6.16]
+# 6.8.8: nor was a call that gives a tag alone (flag 512), whose `?` hands that tag on: the fn around it returns a variant too.
 fn _tok_q_is_pair(S, a, q): i64 {
-    if (q < 1) { return 0; }
-    if (TOKTYP(S, q - 1) != 11) { return 0; }
+    var c = _tok_q_call(S, q);
+    if (c < 0) { return 0; }
+    if (_tok_call_flags(S, a, c) == 0) { return 0; }
+    return 1;
+}
+# The first token of the call that the `?` at token q follows, or -1.
+fn _tok_q_call(S, q): i64 {
+    if (q < 1) { return 0 - 1; }
+    if (TOKTYP(S, q - 1) != 11) { return 0 - 1; }
     var d = 0;
     var p = q - 1;
     while (p > 0) {
@@ -197,16 +209,14 @@ fn _tok_q_is_pair(S, a, q): i64 {
             if (d == 0) {
                 var c = p - 1;
                 var ct = TOKTYP(S, c);
-                if (_tok_wrap_open(ct) == 1) { return _tok_call_is_pair(S, a, p); }   # 6.7.13: `(f(..))?`
+                if (_tok_wrap_open(ct) == 1) { return p; }   # 6.7.13: `(f(..))?`
                 if (ct == 20 || ct == 39 || ct == 152) { c = _tok_targs_open(S, c) - 1; }
-                c = _tok_chain_back(S, c);   # 6.7.16: a method chain's head (`w.p.m(..)?`, `f(..).m(..)?`)
-                var r = _tok_call_is_pair(S, a, c);
-                return r;
+                return _tok_chain_back(S, c);   # 6.7.16: a method chain's head (`w.p.m(..)?`, `f(..).m(..)?`)
             }
         }
         p = p - 1;
     }
-    return 0;
+    return 0 - 1;
 }
 # ⛔ 6.7.16 — the head of the method chain whose step's name is token c, back over `. name`, `. name(..)` and
 # `. name<..>(..)` steps: the name, the call (its name, or `fncallN` / `callptr`) or the parenthesised head before
@@ -338,7 +348,7 @@ fn _warn_mixed_gens(S): i64 {
     if (_gpb_v == 0) { return 0; }
     var b = 0;
     while (b < vec_len(_gpb_v)) {   # a judgement may add entries
-        if (vec_get(_gpb_v, b + 3) == 1) { if (_gpb_first(b) == 1) { _gpb_judge(S, vec_get(_gpb_v, b), vec_get(_gpb_v, b + 1), vec_get(_gpb_v, b + 2), 1); } }
+        if ((vec_get(_gpb_v, b + 3) & 256) != 0) { if (_gpb_first(b) == 1) { _gpb_judge(S, vec_get(_gpb_v, b), vec_get(_gpb_v, b + 1), vec_get(_gpb_v, b + 2), 1); } }
         b = b + 6;
     }
     return 0;
@@ -702,13 +712,38 @@ fn _recv_sid(S, noff): i64 {
     return _gv_ptr_sid(S, _findvar_core(S, noff));
 }
 fn _callee_returns_pair_at(S, ti): i64 {
+    if ((_callee_flags_at(S, ti) & 256) == 0) { return 0; }
+    return 1;
+}
+# What the call at token ti returns, by its fn's flags: 256 a `: stack` pair, 512 the tag alone of a variant without a field, 0 one
+# word or no call that the compiler knows.
+fn _callee_flags_at(S, ti): i64 {
     ti = _pair_unwrap(S, ti);
     if (ti < 0) { return 0; }
     var _cra = _pair_call_fn(S, ti);   # 6.7.17 (D26): `callptr(&f, ..)` / `fncallN(&f, ..)` too
     if (_cra < 0) { return 0; }
     _ensure_pair_flags(S);
-    if ((GFLG(S, _cra) & 256) == 0) { return 0; }
-    return 1;
+    return GFLG(S, _cra) & 768;
+}
+# How `?` takes the value of the call at token ti apart: 1 two registers, 2 the tag alone, 0 the address of a box.
+fn _q_how(S, ti): i64 {
+    var fl = _callee_flags_at(S, ti);
+    if ((fl & 256) != 0) { return 1; }
+    if ((fl & 512) != 0) { return 2; }
+    return 0;
+}
+# `return` hands on what its call gives (the cursor on the value): the flags of the fn being parsed. The pass over the tokens has done
+# it for a fn that the source defines; a generic's instance and a closure are marked here, while their body is parsed.
+fn _ret_mark(S): i64 {
+    if (_cur_fn_ix < 0 || GIDEP(S) != 0) { return 0; }
+    var ti = GTI(S);
+    var b = 512;
+    if (_ret_bare(S, 0 - 1, ti) < 0) {
+        b = _callee_flags_at(S, ti);
+        if (b == 0) { return 0; }
+        if (_ret_more(S, ti) == 1) { return 0; }
+    }
+    return SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | b);
 }
 # v6.6.0 — does a `?` immediately follow the call whose `(` is at token index `ti`? Scans the
 # balanced parens and looks at the token after the closing one.
@@ -961,15 +996,4 @@ fn _refuse_single_pair_bind(S): i64 {
     if (_callee_returns_pair_at(S, vi) == 0) { return 0; }
     if (_call_is_propagated(S, vi) == 1) { return 0; }
     return _pair_refuse_in_sync(S);
-}
-
-fn _callee_returns_pair(S): i64 {
-    var _crp = _callee_returns_pair_at(S, GTI(S));
-    if (_crp == 0) { return 0; }
-    # ⚠ NO propagation check here either — `_callee_returns_pair_at` answers `_PARSE_TERM_IMPL`'s `?`,
-    # telling it whether it holds a pair. Both helpers answer "does this callee return a pair",
-    # nothing more; whether a `?` then CONSUMES that pair is the binding site's question, and it
-    # is asked there (parse/decl.cyr). Putting it in either helper silently routes `?` into the
-    # boxed lowering, which dereferences the tag as a pointer.
-    return 1;
 }

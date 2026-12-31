@@ -391,7 +391,8 @@ fn _dyn_slot_pair(S, fi, fp): i64 {
         var t = TOKTYP(S, j);
         if (t == 13) {
             _ensure_pair_flags(S);
-            return _pair_body_scan(S, fp, j);
+            if ((_pair_body_scan(S, fp, j) & 256) == 0) { return 0; }
+            return 1;
         }
         if (t == 5) { return 0; }
         j = j + 1;
