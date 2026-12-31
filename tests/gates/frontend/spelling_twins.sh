@@ -1019,13 +1019,15 @@ P
     row "${x%%|*}" 4 "return ${x#*|}.rg(3); below its caller" < "$T/af"
 done
 
-# ── N ── the compiler's own work: $CC alone, for the readers are the front end's
+# ── N ── the compiler's own work: $CC alone, for the readers are the front end's. The enum is there for the pass over the tokens, which reads
+# no call since 6.8.8 in a program without a `: stack` constructor.
 NMAX=300000000
 nest() {   # <file> <how many> <one call, @ its argument> <the innermost argument> <the line, @ the calls>
     e=$4
     i=0
     while [ "$i" -lt "$2" ]; do e=$(printf '%s' "$3" | sed "s|@|$e|"); i=$((i + 1)); done
     cat > "$1" <<P
+enum En: stack { Ye(v); No(e); }
 struct S { a: i64; b: i64; }
 struct Pr<T, U> { a: T; b: U; }
 impl S { fn h<T>(self, p: *T): *T { return p; } fn q<T, U>(self, p: *Pr<T, U>): *Pr<T, U> { return p; } }
