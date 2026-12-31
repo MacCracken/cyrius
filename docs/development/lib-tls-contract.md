@@ -181,7 +181,7 @@ table.
 | Alert | For |
 |---|---|
 | decode_error | A length that does not fit, bytes after the last field or the last extension, an odd list of suites, an empty list where one entry must stand, an ALPN list that does not add up, a certificate list that does not frame (6.8.1), a session id over 32 bytes, a cookie or an extended master secret of the wrong shape |
-| illegal_parameter | An extension type named twice, a compression list without the null method (TLS 1.3: any other than it alone), a key for a group that was not listed or two for one, a point that is not on the curve, a parameter the other side did not offer, a ServerHello whose random says that the version was lowered |
+| illegal_parameter | An extension type named twice, a compression list without the null method (TLS 1.3: any other than it alone), a key for a group that was not listed or two for one, a point that is not on the curve, a parameter the other side did not offer, a ServerHello whose random says that the version was lowered (a TLS 1.2 client: on an announced second try only, 6.8.8) |
 | unsupported_extension | An extension that nobody asked for, in a ServerHello, a HelloRetryRequest or a certificate entry (6.8.1) |
 | missing_extension | A TLS 1.3 hello with groups and no keys, or keys and no groups; a ServerHello without a key |
 | unexpected_message | A message out of order; a byte after a message behind which the keys change (6.8.3); data or a ChangeCipherSpec between the records of one hello (6.8.3) |

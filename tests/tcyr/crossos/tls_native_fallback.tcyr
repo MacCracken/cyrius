@@ -1,15 +1,17 @@
 # tls_native_fallback.tcyr — 6.8.8: a TLS 1.2 connection below what a side can do is told apart from one that is not.
 #
 # A client that offers TLS 1.3 alone and is refused may try again with TLS 1.2. Whoever can break its first connection
-# could so force the older version on two sides that both have the newer one. Two marks prevent it, and both are the
-# server's part:
+# could so force the older version on two sides that both have the newer one. Two marks prevent it:
 #   - RFC 8446 §4.1.3: a server that has TLS 1.3 and answers with TLS 1.2 ends its random in "DOWNGRD\x01", under its
-#     signature. ⛔ Ours did not.
+#     signature. ⛔ Ours did not. A client on a second try refuses that random.
 #   - RFC 7507 §3: a hello that lists TLS_FALLBACK_SCSV (0x5600) is a second try; a server that could do better answers
 #     inappropriate_fallback (86). ⛔ Ours took it for a suite it does not know, and answered with TLS 1.2.
+# A client says that it is on its second try with tls_native_set_fallback. Without that call nothing changes for it.
 #
 # GROUPS
 #   S   the server's answer to one ClientHello: marked or not, refused or not
+#   C   the client: whom the call is for, the bytes of its hello
+#   T   whole handshakes, client and server, and somebody between them
 # Everything runs in this process over a transport in memory with a fixed source of random bytes, so it is the same on
 # every host. OpenSSL as the other side: tests/gates/platform/tls_fallback_openssl.sh.
 # MUTANTS: tests/data/mutants/tls_fallback.txt.
@@ -79,6 +81,17 @@ fn _fb_write(h, b, n): i64 {
 
 var _fb_srv = 0;
 
+# What the server puts at the end of its random, 0 for what it would: a server that knows the mark and not the SCSV.
+var _fb_mark = 0;
+fn _fb_marking(b, n, flags): i64 {
+    _fb_rand(b, n, flags);
+    if (n == 32 && _fb_mark != 0) {                    # the first 32 a TLS 1.2 server asks for are its random
+        memcpy(b + 24, _fb_mark, 8);
+        _fb_mark = 0;
+    }
+    return n;
+}
+
 fn _fb_server(kind): i64 {
     _fb_srv = tls_native_new_server(_fb_cert, 406, _fb_key, 138);
     if (tls_native_server_load_creds(_fb_srv) != TLS_OK) { return 0 - 99; }
@@ -112,8 +125,8 @@ fn _fb_hello(v12, scsv): i64 {
     return n + 5;
 }
 
-# A server of `kind` reads that hello and then the end of the stream: what tls_native_accept answers. Its first record is
-# at _fb_out.
+# A server of `kind` reads that hello and then the end of the stream: what tls_native_accept answers. Its first record
+# is at _fb_out.
 fn _fb_ask(kind, v12, scsv): i64 {
     _fb_inn = _fb_hello(v12, scsv);
     _fb_in = _fb_ch;
@@ -183,5 +196,151 @@ _fb_at = 0;
 _fb_outn = 0;
 assert_eq(_fb_server(_FB_BOTH), TLS_ERR_BAD_HANDSHAKE, "S10 a byte behind the extensions comes first");
 assert_eq(_fb_alert(), TLS_AD_DECODE_ERROR, "S10 decode_error");
+
+# ================================================================
+test_group("C: the call is for a client that is set to TLS 1.2");
+# ================================================================
+assert_eq(tls_native_set_fallback(0), TLS_ERR_INVALID_PARAM, "C1 no ctx");
+var _c = tls_native_new_client("localhost", 9);
+assert_eq(tls_native_set_fallback(_c), TLS_ERR_INVALID_PARAM, "C2 a client that offers TLS 1.3");
+assert_eq(load64(_c + TLS_CTX_OFF_LOWERED), 0, "C2 and it is not changed");
+tls_native_set_version_range(_c, TLS_VERSION_1_2, TLS_VERSION_1_2);
+assert_eq(tls_native_set_fallback(_c), TLS_OK, "C3 one that is set to TLS 1.2");
+var _s = tls_native_new_server(_fb_cert, 406, _fb_key, 138);
+tls_native_set_version_range(_s, TLS_VERSION_1_2, TLS_VERSION_1_2);
+assert_eq(tls_native_set_fallback(_s), TLS_ERR_INVALID_PARAM, "C4 a server");
+
+# The hello with the call is the one without it, and 0x5600 behind the suites it offers.
+var _h1 = alloc(2048);
+var _h2 = alloc(2048);
+_fb_seed = 7;
+var _n1 = tls_native_12_build_client_hello(tls_native_new_client("localhost", 9), _h1, 2048);
+_fb_seed = 7;
+var _n2 = tls_native_12_build_client_hello(_c, _h2, 2048);
+assert_eq(_n2, _n1 + 2, "C5 two bytes longer");
+assert_eq(_tn_be24_r(_h2 + 1), _n2 - 4, "C5 as it says");
+assert_eq(_tn_be16_r(_h1 + 39), 12, "C5 six suites without the call");
+assert_eq(_tn_be16_r(_h2 + 39), 14, "C5 seven with it");
+assert_eq(_tn_be16_r(_h2 + 41 + 12), 0x5600, "C5 the seventh is TLS_FALLBACK_SCSV");
+assert_eq(memeq(_h1 + 4, _h2 + 4, 35), 1, "C5 version, random and session id are the same");
+assert_eq(memeq(_h1 + 41, _h2 + 41, 12), 1, "C5 so are the six suites");
+assert_eq(memeq(_h1 + 53, _h2 + 55, _n1 - 53), 1, "C5 and all that follows");
+assert_eq(tls_native_12_build_client_hello(_c, _h2, _n2 - 1), TLS_ERR_BUFFER_FULL, "C6 a buffer one byte too small");
+# TLS 1.3's hello never lists it.
+tls_native_set_version_range(_c, TLS_VERSION_1_3, TLS_VERSION_1_3);
+_n2 = tls_native_client_build_hello(_c, _h2, 2048);
+assert_eq(_tn_be16_r(_h2 + 39), 6, "C7 set to TLS 1.3 after the call, it offers TLS 1.3's three suites");
+
+# --- whole handshakes ---
+
+# Each side writes into a log of its own and reads the other's. A side that has read all there is starts again from the
+# beginning, with the same random bytes, once the other has written more: so both run in one process.
+var _t_log: i64[2];
+var _t_logn: i64[2];
+var _t_rc: i64[2];                                     # how each ended: TLS_OK or a TLS_ERR_*
+var _t_ctx: i64[2];
+var _t_cut = 0;                                        # somebody between them (_t_between)
+_t_log[0] = alloc(_FB_ROOM);
+_t_log[1] = alloc(_FB_ROOM);
+
+# What he does to the client's first hello: 1 takes the SCSV out, another suite nobody knows in its place. To the
+# server's: 2 takes the mark out of its random as well.
+fn _t_between(side): i64 {
+    var m = _t_log[side] + 5;
+    if (side == 0 && _t_cut >= 1 && _tn_be16_r(m + 41 + 12) == 0x5600) { _tn_be16_w(m + 41 + 12, 0x5A5A); }
+    if (side == 1 && _t_cut == 2) { store64(m + 4 + 2 + 24, 0x1122334455667788); }
+    return 0;
+}
+
+fn _t_side(side, ver, again, kind, mark): i64 {
+    _fb_in = _t_log[1 - side];
+    _fb_inn = _t_logn[1 - side];
+    _fb_at = 0;
+    _fb_out = _t_log[side];
+    _fb_outn = 0;
+    _fb_seed = 100 + side;
+    if (side == 0) {
+        var c = tls_native_new_client("localhost", 9);
+        _t_ctx[0] = c;
+        tls_native_set_ca_bundle(c, _fb_cert, 406, 1);
+        tls_native_set_version_range(c, ver, ver);
+        if (again == 1) { tls_native_set_fallback(c); }
+        _t_rc[0] = tls_native_connect(c, 0);
+    } else {
+        _fb_mark = mark;
+        if (mark != 0) { tls_native_set_entropy(&_fb_marking); }
+        _t_rc[1] = _fb_server(kind);
+        _t_ctx[1] = _fb_srv;
+        tls_native_set_entropy(&_fb_rand);
+    }
+    _t_logn[side] = _fb_outn;
+    _t_between(side);
+    return _t_rc[side];
+}
+
+# A client that offers `ver`, on its second try with `again` 1, and a server of `kind`, which ends its random in `mark`.
+# What the client's handshake answers; _t_rc has both sides'.
+fn _t_talk(ver, again, kind, mark): i64 {
+    _t_logn[0] = 0;
+    _t_logn[1] = 0;
+    var i = 0;
+    while (i < 4) {
+        _t_side(0, ver, again, kind, mark);
+        if (_t_rc[0] != TLS_OK && _t_rc[0] != TLS_ERR_IO) { return _t_rc[0]; }
+        if (i > 0 && _t_rc[0] == TLS_OK && _t_rc[1] == TLS_OK) { return TLS_OK; }
+        _t_side(1, ver, again, kind, mark);
+        i = i + 1;
+    }
+    return _t_rc[0];
+}
+# The alert that the last record of `side` is, in the clear, or 0.
+fn _t_alert(side): i64 {
+    var p = _t_log[side] + _t_logn[side] - 7;
+    if (_t_logn[side] < 7 || (load8(p) & 0xFF) != TLS_CT_ALERT || _tn_be16_r(p + 3) != 2) { return 0; }
+    return load8(p + 6) & 0xFF;
+}
+
+# ================================================================
+test_group("T: a second try ends well at a server without TLS 1.3");
+# ================================================================
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_12, 0), TLS_OK, "T1 announced: the handshake finishes");
+assert_eq(_t_rc[1], TLS_OK, "T1 on the server too");
+assert_eq(tls_native_get_version(_t_ctx[0]), TLS_VERSION_1_2, "T1 TLS 1.2");
+assert_eq(tls_native_get_last_error(_t_ctx[0]), 0, "T1 no error");
+assert_eq(tls_native_get_peer_alert(_t_ctx[0]), 0, "T1 no alert");
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_DOOR12, 0), TLS_OK, "T2 the same at tls_native_accept_12");
+
+# ================================================================
+test_group("T: and fails at one that has it");
+# ================================================================
+assert_eq(_t_talk(TLS_VERSION_1_3, 0, _FB_BOTH, 0), TLS_OK, "T3 the first try, TLS 1.3, would have done");
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_BOTH, 0), TLS_ERR_ALERT, "T4 the second one is refused");
+assert_eq(tls_native_get_peer_alert(_t_ctx[0]), TLS_AD_INAPPROPRIATE_FALLBACK, "T4 with inappropriate_fallback");
+assert_eq(_t_talk(TLS_VERSION_1_2, 0, _FB_BOTH, 0), TLS_OK, "T5 a client that asks for TLS 1.2 first is served");
+assert_eq(load64(load64(_t_ctx[0] + TLS_CTX_OFF_SERVER_RANDOM) + 24), _FB_MARK_12, "T5 and accepts the mark");
+
+# A server that marks its random and does not know the SCSV.
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_12, "DOWNGRD\x01"), TLS_ERR_VERSION,
+  "T6 the mark, on a second try: refused");
+assert_eq(_t_alert(0), TLS_AD_ILLEGAL_PARAMETER, "T6 with illegal_parameter");
+assert_eq(tls_native_get_last_error(_t_ctx[0]), TLS_ERR_VERSION, "T6 and that is why the ctx failed");
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_12, "DOWNGRD\x00"), TLS_ERR_VERSION,
+  "T7 the mark for a version before TLS 1.2");
+assert_eq(_t_alert(0), TLS_AD_ILLEGAL_PARAMETER, "T7 with illegal_parameter");
+assert_eq(_t_talk(TLS_VERSION_1_2, 0, _FB_12, "DOWNGRD\x01"), TLS_OK, "T8 without the call neither is anything");
+assert_eq(_t_talk(TLS_VERSION_1_2, 0, _FB_12, "DOWNGRD\x00"), TLS_OK, "T8 nor the older one");
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_12, "DOWNGRE\x01"), TLS_OK, "T9 a random that nearly ends so is a random");
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_12, "\x01DOWNGRD"), TLS_OK, "T9 so is one with the mark a byte too late");
+
+# ================================================================
+test_group("T: whoever stands between them cannot take the marks out");
+# ================================================================
+_t_cut = 1;
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_BOTH, 0), TLS_ERR_VERSION,
+  "T10 the SCSV taken out: the random still says it");
+_t_cut = 2;
+assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_BOTH, 0), TLS_ERR_AUTHN,
+  "T11 the random changed too: its signature is wrong");
+_t_cut = 0;
 
 var r = assert_summary();
