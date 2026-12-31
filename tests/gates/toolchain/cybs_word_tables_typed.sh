@@ -59,7 +59,6 @@ bad() { echo "  FAIL: cybs_word_tables_typed $1"; fail=$((fail + 1)); }
 cat > "$D/list" <<'LIST'
 _cyrius_lib 2048
 _eb 3
-_env_scratch 256
 entry_off 4
 _pe_imp_dll 256
 _pe_pending_imp_dll 256
