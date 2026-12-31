@@ -30,7 +30,7 @@
 # mutant: x86_old_mark src/backend/x86/emit.cyr ECLTAG "if (_cl_flip(S) == 1) { mark = 0xF8; }" => "" -> "upper: x86_64"
 # mutant: x86_bit_cleared src/backend/x86/emit.cyr ECLENV "E3(S, 0xF8D148);" => "E3(S, 0xE8D148);" -> "upper: x86_64"
 # mutant: x86_bit_63_alone src/backend/x86/emit.cyr ECLNORM "if (_cl_flip(S) == 1) { return _ecl_norm_flip(S); }" => "" -> "fns: x86_64"
-# mutant: x86_environment_cut src/backend/x86/emit.cyr _ecl_norm_flip "E3(S, 0xF9D148);" => "E3(S, 0xE9D148);" -> "fns: x86_64"
+# mutant: x86_environment_cut src/backend/x86/emit.cyr _ecl_norm_flip "E3(S, 0xFAD149);" => "E3(S, 0xEAD149);" -> "fns: x86_64"
 # mutant: x86_kernel_global_by_distance src/backend/x86/emit.cyr _ev_rip "    return 0;\n" => "    return 1;\n" -> "copied: x86_64"
 # mutant: a64_old_mark src/backend/aarch64/emit.cyr ECLTAG "EW(S, 0xD2410000);" => "EW(S, 0xB2410000);" -> "upper: aarch64"
 # mutant: a64_bit_cleared src/backend/aarch64/emit.cyr ECLENV "EW(S, 0x9340F800);" => "EW(S, 0x9240F800);" -> "upper: aarch64"
@@ -386,7 +386,7 @@ bytes() {
     if [ -z "$miss" ]; then ok "program: $r the closure's bit is set, and asked for alone"; else bad "program: $r$miss"; fi
 }
 HEAD='#'
-X_SET="480fbae83f 480fbaf03f 480fbaf13f"; X_FLIP="480fbaf83f 48d1e048d1f8 48d1e148d1f9"
+X_SET="480fbae83f 480fbaf[0-7]3f 490fbaf23f"; X_FLIP="480fbaf83f 48d1e048d1f8 49d1e249d1fa"
 bytes "x86_64 ELF:" "$CC" "$X_SET" "$X_FLIP"
 bytes "x86_64 --pie:" "$CC" "$X_SET" "$X_FLIP" CYRIUS_PIE=1
 bytes "x86_64 PE:" "$CC" "$X_SET" "$X_FLIP" CYRIUS_TARGET_WIN=1

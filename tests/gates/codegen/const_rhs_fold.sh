@@ -17,21 +17,25 @@
 #   (1) the crossos row (const_rhs_fold, every operator against 0 / 1 / 127 / 128 / 255 / 2^31 - 1 and the shapes
 #       round it) and the compiler's own build hold no `push; mov eax, K | xor eax, eax; mov rcx, rax; pop rax`
 #       and no `mov ecx, K | xor ecx, ecx` followed by `add / sub / and / or / xor / cmp rax, rcx`, `shl / shr /
-#       sar rax, cl` or `imul rcx`; the row holds at least 200 `OP rax, imm` / `test rax, rax` (the fold ran).
+#       sar rax, cl` or `imul rcx` (`imul rax, rcx` since 6.8.8); the row holds at least 200 `OP rax, imm` / `test rax, rax` (the fold ran).
 #   (2) the crossos row, default, CYRIUS_DCE=1 and CYRIUS_IR=3: every assertion passes.
 #   (3) CYRIUS_IR=1 is analysis only: its build of src/ is the default build's bytes (the four IR nodes become one
 #       IR_LOAD_IMM_X1 with the bytes).
-#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shape (`mov eax, a; OP rax,
-#       b`): `70000 * 3` (`imul rax, rax, 3`) and `70000 & 3`, neither of them the parser's, fold and compute
-#       (`0 - 1`, `xor eax, eax; sub rax, 1`, is shorter than its movabs and stays; it computes). And it never
+#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shape (`movabs rax, a; OP rax,
+#       b`): `0x123456789 * 3` (`imul rax, rax, 3`) and `0x123456789 & 3`, neither of them the parser's nor (6.8.8) the
+#       emitters', whose constants have 32 bits, fold and compute. And it never
 #       folds an op whose flags a jcc reads (`if (70000 - 69992)`: the condition skips its `test rax, rax` after
 #       an add / sub / and / or / xor, and a folded `mov eax, imm` writes no flags): the immediate form (sub /
 #       and), the shuttle forms (constants past imm32: `push; movabs; mov rcx, rax; pop rax` and the commutative
 #       `push; movabs; pop rcx`), an `&&` link, an `||` alternative and a `while` condition all branch right;
 #       `70000 * 3` (imul writes no ZF the condition trusts: it tests) still folds.
-#   (5) a field or slot offset (EADDIMM_X1) is `add rcx, imm8` up to 127 and `imm32` from 128: the row holds no
-#       `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at byte 128 as `48 81 c1 80 00 00 00`
-#       (an imm8 0x80 would be -128).
+#   (5) a field or slot offset is one byte up to 127 and four from 128, in `add rcx, imm` (EADDIMM_X1) and, since 6.8.8, in
+#       the store's own address: the row holds no `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at
+#       byte 128 is stored through `[rcx + 0x80]` with four bytes (`48 89 81 80 00 00 00`; a byte 0x80 would be -128).
+#   (7) 6.8.8: two constants of 32 bits are one (x86/opnd.cyr `_kk`): `0 - 5`, `70000 * 3`, `-10 / 3`, `-10 % 3`, `~7`, a shift,
+#       names; the fns hold one move to rax each and no operator. A constant right side below 0 is the operator's own, as
+#       a byte: `x == -1`, `x & ~7`, `x + -5`. `x * C` by a name of a power of two is a shift, `x / 1`, `x * 1` nothing. A division of constants
+#       by 0 is no constant: it stops the program.
 #   (6) a struct literal's slots are zeroed from one base stepped 8 a word (`mov [rcx], rax; add rcx, 8; mov
 #       [rcx], rax`), not a `lea` and an offset per word: the row holds that chain.
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
@@ -77,7 +81,7 @@ shapes() {
         for (i = 0; i < n; i++) {
             if (i + 3 < n && ins[i] == "50" && (ins[i+1] ~ /^b8 / || ins[i+1] == "31 c0") && ins[i+2] == "48 89 c1" && ins[i+3] == "58") sh++;
             if (i + 1 < n && (ins[i] ~ /^b9 / || ins[i] == "31 c9") && (ins[i+1] ~ /^48 (01|29|21|09|31|39) c8$/ \
-                || ins[i+1] ~ /^48 d3 (e0|e8|f8)$/ || ins[i+1] == "48 f7 e9")) mo++;
+                || ins[i+1] ~ /^48 d3 (e0|e8|f8)$/ || ins[i+1] == "48 f7 e9" || ins[i+1] == "48 0f af c1")) mo++;
             if (ins[i] ~ /^48 83 (c0|c8|e0|e8|f0|f8) / || ins[i] ~ /^48 (05|0d|25|2d|35|3d) / || ins[i] == "48 85 c0") oi++;
         }
         print sh, mo, oi
@@ -120,8 +124,8 @@ fi
 # ── row 4: CYRIUS_IR=3's constant fold over the new shapes ─────────────────────────────────────
 cat > "$T/fold.cyr" <<'PROBE'
 fn neg1(): i64 { return 0 - 1; }
-fn mul3(): i64 { return 70000 * 3; }
-fn and3(): i64 { return 70000 & 3; }
+fn mul3(): i64 { return 0x123456789 * 3; }
+fn and3(): i64 { return 0x123456789 & 3; }
 fn g1(x): i64 { var z = x - x; if (70000 - 69992) { return 1 + z; } return 0; }
 fn g2(x): i64 { var z = x - x; if (70000 & 24) { return 1 + z; } return 0; }
 fn g3(x): i64 { var z = x - x; if (70000 * 3) { return 1 + z; } return 0; }
@@ -132,8 +136,8 @@ fn g7(x): i64 { var z = x - x; if (70000 - 69992 || x == 9) { return 1 + z; } re
 fn g8(x): i64 { var z = x - x; var n = 0; while (70000 - 69992) { n = n + 1; if (n == 3) { return 1 + z; } } return 0; }
 var ok = 0;
 if (neg1() == 0 - 1) { ok = ok + 1; }
-if (mul3() == 210000) { ok = ok + 2; }
-if (and3() == 0) { ok = ok + 4; }
+if (mul3() == 0x369D0369B) { ok = ok + 2; }
+if (and3() == 1) { ok = ok + 4; }
 var br = g1(5) + g2(5) * 2 + g3(5) * 4 + g4(5) * 8 + g5(5) * 16 + g6(5) * 32 + g7(5) * 64 + g8(5) * 128;
 if (ok != 7) { syscall(60, 248 + ok); }
 syscall(60, 255 - br);
@@ -153,11 +157,12 @@ if [ -s "$T/$row" ]; then
             for (j = 1; j <= k; j++) { if (t[j] ~ /^[0-9a-f][0-9a-f]$/) { s = s (s == "" ? "" : " ") t[j] } else { break } }
             if (s ~ /^48 81 c1 [0-7][0-9a-f] 00 00 00$/) small++;
             if (s ~ /^48 83 c1 /) short++;
-            if (s == "48 81 c1 80 00 00 00") at128++;
+            if (s ~ /^48 (81 c1|89 8[0-7]|c7 8[0-7]) 80 00 00 00/) at128++;
+            if (s ~ /^48 (89 4[0-7]|c7 4[0-7]) 80/) small++;
         }
         END { print small + 0, short + 0, at128 + 0 }')
-    if [ "$1" = 0 ] && [ "$2" -ge 1 ] && [ "$3" -ge 1 ]; then ok "(5) $row: no add rcx, imm32 under 128, $2 add rcx, imm8, the byte-128 field an imm32"
-    else bad "(5) $row: $1 add rcx, imm32 under 128 (want 0), $2 add rcx, imm8 (want >= 1), $3 add rcx, 0x80 as imm32 (want >= 1)"; fi
+    if [ "$1" = 0 ] && [ "$2" -ge 1 ] && [ "$3" -ge 1 ]; then ok "(5) $row: no add rcx, imm32 under 128, $2 add rcx, imm8, the byte-128 field at four bytes"
+    else bad "(5) $row: $1 add rcx, imm32 under 128 or offsets 0x80 in a byte (want 0), $2 add rcx, imm8 (want >= 1), $3 offsets 0x80 in four bytes (want >= 1)"; fi
     set -- $("$OD" -d "$T/$row" 2> /dev/null | awk '
         /^ *[0-9a-f]+:/ {
             sub(/^ *[0-9a-f]+:[ \t]*/, ""); k = split($0, t, /[ \t]+/); s = "";
@@ -168,6 +173,61 @@ if [ -s "$T/$row" ]; then
     if [ "$1" -ge 19 ]; then ok "(6) $row: struct-literal slots zeroed along one stepped base ($1 store / add 8 / store)"
     else bad "(6) $row: $1 store / add rcx, 8 / store (want >= 19: the 20-word literal's zeroing)"; fi
 fi
+
+# ── row 7: two constants are one, and a negative one is an operand ─────────────────────────────
+cat > "$T/two.cyr" <<'PROBE'
+const A = 70000;
+const C64 = 64;
+enum E { X = 8; }
+fn t1(): i64 { return 0 - 5; }
+fn t2(): i64 { return 70000 * 3 - A / 7 + (-10 / 3) * (-10 % 3); }
+fn t3(): i64 { return ~7 ^ (A << 10) >> 3 | (0 - 9) >>> 1; }
+fn t4(): i64 { return (0x7FFFFFFF * 0x7FFFFFFF) & 0x7FFFFFFF; }
+fn n1(x): i64 { if (x == -1) { return 1; } return 2; }
+fn n2(x): i64 { return x & ~7; }
+fn n3(x): i64 { return x + -5; }
+fn n4(x): i64 { return x * -3; }
+fn m1(x): i64 { return x * C64; }
+fn m2(x): i64 { return x / 1; }
+fn m3(x): i64 { return x * 1; }
+fn m4(x): i64 { return x * E.X; }
+fn last(): i64 { return 0; }
+fn o(v): i64 { return v; }
+var ok = 0;
+if (t1() == o(0) - o(5)) { ok += 1; }
+if (t2() == o(210000) - o(10000) + (o(0) - o(3)) * (o(0) - o(1))) { ok += 2; }
+if (t3() == ((o(0) - o(8)) ^ (o(70000) << o(10)) >> o(3) | (o(0) - o(9)) >>> o(1))) { ok += 4; }
+if (t4() == 1) { ok += 8; }
+if (n1(o(0) - 1) == 1 && n1(o(0xFFFFFFFF)) == 2 && n2(o(0) - 1) == o(0) - 8 && n3(o(3)) == o(0) - o(2)) { ok += 16; }
+if (n4(o(7)) == o(0) - o(21) && m1(o(3)) == 192 && m2(o(9)) == 9 && m3(o(9)) == 9 && m4(o(0) - o(2)) == o(0) - o(16)) { ok += 32; }
+if ((o(9) % 1) + o(9) * 0 == 0) { ok += 64; }
+syscall(60, 127 - ok);
+PROBE
+if build two "$T/two.cyr" CYRIUS_SYMS="$T/two.syms"; then
+    rc=$(runrc two)
+    if [ "$rc" = 0 ]; then ok "(7) the values"; else bad "(7) the values: exit $rc, the sum of those that are wrong: 1 t1, 2 t2, 4 t3, 8 t4, 16 n1 n2 n3, 32 n4 m1 to m4, 64"; fi
+    "$OD" -d "$T/two" 2> /dev/null | grep -E '^ *[0-9a-f]+:' > "$T/two.dis"
+    for f in t1:0 t2:0 t3:0 t4:0 n1:0 n2:0 n3:0 n4:0 m1:1 m2:0 m3:0 m4:1; do
+        w=${f#*:}; f=${f%:*}
+        set -- $(awk -v f="$f" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$T/two.syms") 0 0
+        awk -v lo="$1" -v hi="$2" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+            { a = $1; sub(/:$/, "", a); a = pad(a) } a >= pad(lo) && a < pad(hi) { sub(/^ *[0-9a-f]+:[ \t]*/, ""); print }' "$T/two.dis" > "$T/b"
+        n=$(wc -l < "$T/b"); c=$(grep -cE '^(b8|48 b8|48 c7 c0) ' "$T/b" || true)
+        s=$(grep -cE '^48 (0f af|f7|99|c1) ' "$T/b" || true); m=$(grep -cE '^48 (6[9b]|2[9bd]|0[1359bd]|3[13]|8[13] [cef]) ' "$T/b" || true)
+        case $f in
+            t*) if [ "$n" -gt 4 ] && [ "$c" = 1 ] && [ "$s$m" = 00 ]; then ok "(7) $f: one constant"
+                else bad "(7) $f: $c constants, $((s + m)) operators in $n instructions (want 1 0)"; fi ;;
+            *) x=$(grep -cE '^(b9|48 b9|48 c7 c1) ' "$T/b" || true)
+                if [ "$n" -gt 4 ] && [ "$x" = 0 ] && [ "$s" = "$w" ]; then ok "(7) $f"
+                else bad "(7) $f: $x constants in rcx (want 0), $s shifts, divisions and multiplies by a register (want $w)"; fi ;;
+        esac
+    done
+fi
+# a division by 0 stops the program, a constant one too: it is never worked out
+for x in '5 / 0' '5 % 0' '(0 - 70000) / (3 - 3)' 'Z % Z'; do
+    printf 'const Z = 0;\nfn f(): i64 { return %s; }\nsyscall(60, f() & 1);\n' "$x" > "$T/dz.cyr"
+    if build dz "$T/dz.cyr"; then rc=$(runrc dz 2> /dev/null); if [ "$rc" = 136 ]; then ok "(7) $x stops"; else bad "(7) $x: exit $rc, want 136 (SIGFPE)"; fi; fi
+done
 
 if [ "$fails" = 0 ]; then echo "PASS: const_rhs_fold — a constant right operand reaches rcx without a push / pop, and is the op's immediate"; exit 0; fi
 echo "FAIL: const_rhs_fold — $fails check(s) failed"

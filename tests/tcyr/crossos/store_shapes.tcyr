@@ -1,0 +1,331 @@
+# store_shapes.tcyr — 6.8.8: a store through an address that is a sum, and what else a sum's constant may stand in.
+#
+# WHY. x86_64 makes the address of `p.f = v`, `a[i + 1] = v` and `store64(p + 16 + i * 8, v)` in one or two registers of its
+# own, takes every constant in it for the store's displacement, and a constant v for its operand; the value waits in rax or
+# in an xmm register, or needs a second register itself (src/backend/x86/opnd.cyr `_rx_chain`, `_sa_*`, `_ea_cut`). A
+# register that two of them use, a constant counted twice or not scaled with its index: each is a store to another place.
+#
+# HOW. Each group of stores stands twice, once as people write it and once with the address and the value worked out behind calls,
+# whose value no emitter knows. Both write into areas that were filled alike, and every byte of the two must agree.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+
+struct P { a: i64; b: i32; c: u16; d: i8; e: f64; f: f32; s: i64; n: *P; far: i64[40]; last: i64; }
+struct Q { x: i64; y: i64; z: i64; }
+struct G { a: i64; b: i32; c: u16; last: i64; }
+const N = 1200;
+const C8 = 8;
+var A: u8[1200];
+var B: u8[1200];
+var ga: i64[16];
+var gp = G { 1, 2, 3, 4 };
+var gq = Q { 1, 2, 3 };
+var gz = 0;
+var ta: i64[8];   # addresses in A, and the same ones in B
+var tb: i64[8];
+fn o(v): i64 { return v; }
+fn od(v: f64): f64 { return v; }
+fn w8(p, v): i64 { store64(p, v); return 0; }
+fn w4(p, v): i64 { store32(p, v); return 0; }
+fn w2(p, v): i64 { store16(p, v); return 0; }
+fn w1(p, v): i64 { store8(p, v); return 0; }
+fn fill(): i64 { for i in 0..N { A[i] = i * 7 & 255; B[i] = i * 7 & 255; } return 0; }
+fn same(): i64 {
+    for i in 0..N { if (load8(&A + i) != load8(&B + i)) { return i; } }
+    return 0 - 1;
+}
+
+# A field through a pointer: of each width, near and far, of what a call, a sum, a load, a constant or a float gives.
+fn field(p: *P, i, v): i64 {
+    p.a = v;
+    p.b = v + 1;
+    p.c = v * 3;
+    p.d = v;
+    p.s = i - (v - p.a * 2);
+    p.far[2] = v ^ i;
+    p.far[i] = v - i;
+    p.last = o(v) + i;
+    p.e = 1.5;
+    var x: f64 = p.e;
+    p.e = x * 2.5;
+    p.f = 0.75;
+    return 0;
+}
+fn field_o(p, i, v): i64 {
+    w8(o(p), o(v));
+    w4(o(p) + offsetof(P, b), o(v) + o(1));
+    w2(o(p) + offsetof(P, c), o(v) * o(3));
+    w1(o(p) + offsetof(P, d), o(v));
+    w8(o(p) + offsetof(P, s), o(i) - o(o(v) - o(o(v) * o(2))));
+    w8(o(p) + offsetof(P, far) + 16, o(v) ^ o(i));
+    w8(o(p) + offsetof(P, far) + o(i) * o(8), o(v) - o(i));
+    w8(o(p) + offsetof(P, last), o(v) + o(i));
+    w8(o(p) + offsetof(P, e), f64_mul(od(1.5), od(2.5)));
+    w4(o(p) + offsetof(P, f), o(0x3F400000));
+    return 0;
+}
+fn constants(p: *P, q: *i64, z, i): i64 {
+    p.a = 0; p.b = 0 - 7; p.c = 65535; p.d = 0 - 128; p.s = 0x7FFFFFFF; p.last = 0x123456789A;
+    q[i] = 0; q[i + 1] = 5; q[3] = 0x80000000; q[i + 2] = 0 - 1; q[0] = 0 - 0x80000000;
+    store8(z + 100 + i, 300); store16(z + 104, 70000); store32(z + i * 4 + 112, 0 - 2);
+    return 0;
+}
+fn constants_o(p, q, i): i64 {
+    w8(o(p), o(0)); w4(o(p) + offsetof(P, b), o(0) - o(7)); w2(o(p) + offsetof(P, c), o(65535)); w1(o(p) + offsetof(P, d), o(0) - o(128));
+    w8(o(p) + offsetof(P, s), o(0x7FFFFFFF)); w8(o(p) + offsetof(P, last), o(0x123456789A));
+    w8(o(q) + o(i) * o(8), o(0)); w8(o(q) + o(i) * o(8) + 8, o(5)); w8(o(q) + 24, o(0x80000000)); w8(o(q) + o(i) * o(8) + 16, o(0) - o(1));
+    w8(o(q), o(0) - o(0x80000000)); w1(o(q) + 100 + o(i), o(300)); w2(o(q) + 104, o(70000)); w4(o(q) + o(i) * o(4) + 112, o(0) - o(2));
+    return 0;
+}
+
+# An element: the index a name, a sum, a difference, a product, an element itself; the value one of those; each width.
+fn element(a: *i64, b: *u8, c: *i32, i, j, v): i64 {
+    a[i] = v;
+    a[i + 1] = a[i] + 1;
+    a[i - 1] = a[i + 1] - a[i];
+    a[i + j * 2] = v - a[j];
+    a[i * 3 + 2 + j] = j - (v - i);
+    b[i + 200] = v;
+    b[200 + i + 1] = b[i + 200] + b[i + 198 + 1];
+    c[i + 70] = v;
+    c[j + 71 + i] = c[i + 70] - (i - c[70 - i]);
+    a[b[j + 300] & 7] = a[i] ^ a[c[i + 90] & 3];
+    a[20] = v; a[21] += v; a[i + 22] -= a[21]; a[i + 23] ^= a[j] - (a[i] - v); a[24] *= 3;
+    b[i + 260] += 200; c[i + 80] = 0; c[i + 80] -= v;
+    a[25] = v - c[i + 100]; a[26] = c[i + 101] * 3 + b[i + 300];
+    return 0;
+}
+fn r8(p): i64 { return load64(p); }
+fn r1(p): i64 { return load8(p); }
+fn r4(p): i64 { var x: i32 = load32(p); return x; }
+fn element_o(a, b, c, i, j, v): i64 {
+    w8(o(a) + o(i) * o(8), o(v));
+    w8(o(a) + o(o(i) + o(1)) * o(8), r8(o(a) + o(i) * o(8)) + o(1));
+    w8(o(a) + o(o(i) - o(1)) * o(8), r8(o(a) + o(o(i) + o(1)) * o(8)) - r8(o(a) + o(i) * o(8)));
+    w8(o(a) + o(o(i) + o(j) * o(2)) * o(8), o(v) - r8(o(a) + o(j) * o(8)));
+    w8(o(a) + o(o(i) * o(3) + o(2) + o(j)) * o(8), o(j) - o(o(v) - o(i)));
+    w1(o(b) + o(i) + o(200), o(v));
+    w1(o(b) + o(i) + o(201), r1(o(b) + o(i) + o(200)) + r1(o(b) + o(i) + o(199)));
+    w4(o(c) + o(o(i) + o(70)) * o(4), o(v));
+    w4(o(c) + o(o(i) + o(71) + o(j)) * o(4), r4(o(c) + o(o(i) + o(70)) * o(4)) - o(o(i) - r4(o(c) + o(o(70) - o(i)) * o(4))));
+    var k = r1(o(b) + o(j) + o(300)) & o(7);
+    var m = r4(o(c) + o(o(i) + o(90)) * o(4)) & o(3);
+    w8(o(a) + o(k) * o(8), r8(o(a) + o(i) * o(8)) ^ r8(o(a) + o(m) * o(8)));
+    w8(o(a) + o(160), o(v));
+    w8(o(a) + o(168), r8(o(a) + o(168)) + o(v));
+    w8(o(a) + o(o(i) + o(22)) * o(8), r8(o(a) + o(o(i) + o(22)) * o(8)) - r8(o(a) + o(168)));
+    var x = r8(o(a) + o(j) * o(8)) - o(r8(o(a) + o(i) * o(8)) - o(v));
+    w8(o(a) + o(o(i) + o(23)) * o(8), r8(o(a) + o(o(i) + o(23)) * o(8)) ^ o(x));
+    w8(o(a) + o(192), r8(o(a) + o(192)) * o(3));
+    w1(o(b) + o(i) + o(260), r1(o(b) + o(i) + o(260)) + o(200));
+    w4(o(c) + o(o(i) + o(80)) * o(4), o(0) - o(v));
+    w8(o(a) + o(200), o(v) - r4(o(c) + o(o(i) + o(100)) * o(4)));
+    w8(o(a) + o(208), r4(o(c) + o(o(i) + o(101)) * o(4)) * o(3) + r1(o(b) + o(i) + o(300)));
+    return 0;
+}
+
+# `store64` and its three, through sums of every order.
+fn plain(p, i, j, v): i64 {
+    store64(p + 16, v);
+    store64(p + i * 8 + 32, v + 1);
+    store64(p + 64 + i * 8, v - i);
+    store64(i * 8 + p + 96, v - (i - j));
+    store64(p + (i + 16) * 8, load64(p + (i + 15) * 8) - load64(p + 8 + j * 8));
+    store64(p + 200 + i + j, v);
+    store64(p + 300 - i * 8 - 8, v);
+    store32(p + (i * 4 + 320) - 4, v);
+    store16(p + 340 + (i - j) * 2, v ^ (i + j));
+    store8(p + 360 + load8(p + i) % 8, v);
+    store64(p + 380 + (j + 2) * 4 + i * 2, p - (p - v));
+    store64(p + 1000000 - 999560 + i, v);
+    store64(p + 460 + (i ^ j) * 8 + 8, (i - j) * (v - (j - i)));
+    store64(o(p) + 500, v);
+    store64(p + 510, o(v));
+    store64(o(p) + 520 + i * 8, o(v) + 1);
+    store64(p + ((load16(p + 2) + 0x800000000) & 1) * 2 + 560, 0);
+    store64(if (i > j) { p + 580 } else { p + 590 }, v);
+    store64(p + 600, if (i > j) { v } else { i });
+    gz = p;                                   # rax holds p when the address begins
+    store64(p + 612, v);
+    gz = v;
+    p = p + 0;
+    store64(p + 620, v);
+    return 0;
+}
+fn plain_o(p, i, j, v): i64 {
+    w8(o(p) + o(16), o(v));
+    w8(o(p) + o(i) * o(8) + o(32), o(v) + o(1));
+    w8(o(p) + o(64) + o(i) * o(8), o(v) - o(i));
+    w8(o(i) * o(8) + o(p) + o(96), o(v) - o(o(i) - o(j)));
+    w8(o(p) + o(o(i) + o(16)) * o(8), r8(o(p) + o(o(i) + o(15)) * o(8)) - r8(o(p) + o(8) + o(j) * o(8)));
+    w8(o(p) + o(200) + o(i) + o(j), o(v));
+    w8(o(p) + o(292) - o(i) * o(8), o(v));
+    w4(o(p) + o(316) + o(i) * o(4), o(v));
+    w2(o(p) + o(340) + o(o(i) - o(j)) * o(2), o(v) ^ o(o(i) + o(j)));
+    w1(o(p) + o(360) + r1(o(p) + o(i)) % o(8), o(v));
+    w8(o(p) + o(388) + o(j) * o(4) + o(i) * o(2), o(v));
+    w8(o(p) + o(440) + o(i), o(v));
+    w8(o(p) + o(468) + o(o(i) ^ o(j)) * o(8), o(o(i) - o(j)) * o(o(v) - o(o(j) - o(i))));
+    w8(o(p) + o(500), o(v));
+    w8(o(p) + o(510), o(v));
+    w8(o(p) + o(520) + o(i) * o(8), o(v) + o(1));
+    w8(o(p) + o(560) + o(o(load16(p + 2)) & o(1)) * o(2), o(0));
+    if (i > j) { w8(o(p) + o(580), o(v)); w8(o(p) + o(600), o(v)); }
+    else { w8(o(p) + o(590), o(v)); w8(o(p) + o(600), o(i)); }
+    w8(o(p) + o(612), o(v)); w8(o(p) + o(620), o(v));
+    return 0;
+}
+
+# A base that is itself read from memory through a sum, behind a shifted index; a value that needs a second register too; and
+# constants whose sum does not fit in 32 bits, though the address is near: each stays where it was.
+fn wide(p, q, i, j, v): i64 {
+    store64(i * 8 + load64(q + j * 8), v);
+    store32((i + 1) * 4 + load64(q + j * 8) + 60, v - i);
+    store64(p + (i - 3) * 8 + 740, load64(q + (j + 1) * 8) - load64(q + j * 8));
+    store8(p + (i + 780), load8(p + j + i));
+    store16(p + (i - 1) * 8 + 1000, load16(p + j * 8 + 8));
+    var lo = o(p) - 0x7FFFFFFF - 0x7FFFFFFF;
+    var hi = o(p) + 0x7FFFFFFF + 0x7FFFFFFF;
+    store32(lo + 0x7FFFFFFF + i * 4 + 0x7FFFFFFF + 800, v);
+    store16(hi - 0x7FFFFFFF + (i + 415) * 2 - 0x7FFFFFFF, v);
+    store8(lo + (i + 0x7FFFFFFF) * 2 + 850, load8(hi - 0x7FFFFFFF - 0x7FFFFFFF + i));
+    store64(o(p) + 0x80000000 + 870 - 0x80000000, load64(lo + 0x7FFFFFFF + i + 0x7FFFFFFF));
+    store64(p + (j + 2) * 8 + 880, v);
+    store64(p + i * C8 + 940, v + 1);
+    store64(p + 990, v - ~(((i & 5000) | 3000) ^ 70000));
+    return 0;
+}
+fn wide_o(p, q, i, j, v): i64 {
+    w8(r8(o(q) + o(j) * o(8)) + o(i) * o(8), o(v));
+    w4(r8(o(q) + o(j) * o(8)) + o(i) * o(4) + o(64), o(v) - o(i));
+    w8(o(p) + o(716) + o(i) * o(8), r8(o(q) + o(o(j) + o(1)) * o(8)) - r8(o(q) + o(j) * o(8)));
+    w1(o(p) + o(780) + o(i), r1(o(p) + o(o(j) + o(i))));
+    w2(o(p) + o(992) + o(i) * o(8), r1(o(p) + o(j) * o(8) + o(8)) + r1(o(p) + o(j) * o(8) + o(9)) * o(256));
+    w4(o(p) + o(800) + o(i) * o(4), o(v));
+    w2(o(p) + o(830) + o(i) * o(2), o(v));
+    w1(o(p) + o(850) + o(i) * o(2), r1(o(p) + o(i)));
+    w8(o(p) + o(870), r8(o(p) + o(i)));
+    w8(o(p) + o(896) + o(j) * o(8), o(v));
+    w8(o(p) + o(940) + o(i) * o(8), o(v) + o(1));
+    w8(o(p) + o(990), o(v) + o(1) + o(o(o(o(i) & o(5000)) | o(3000)) ^ o(70000)));
+    return 0;
+}
+
+# In the frame and in globals, and a struct in an array, whose element is no power of two.
+fn homes(i, j, v): i64 {
+    var t: i64[16];
+    var r: Q = Q { 1, 2, 3 };
+    var ms: i64[18];
+    var w: *Q = &ms;
+    for k in 0..16 { t[k] = k; ga[k] = k; }
+    for k in 0..6 { var m: *Q = w + k; m.x = k; m.y = k + 1; m.z = k + 2; }
+    t[i] = v; t[i + 1] = t[i] - j; t[15 - i] = t[j] ^ v; t[14] = 0;
+    ga[i] = v; ga[i + 1] = ga[i] - j; ga[15 - i] = ga[j] ^ v; ga[14] = 0;
+    r.x = v; r.y = r.x - (i - j); r.z = 9;
+    gq.x = v; gq.y = gq.x - (i - j); gq.z = 9; gp.b = v; gp.c = v; gp.a = v; gp.last = i;
+    var m1: *Q = w + i; var m2: *Q = w + i + 1; var m3: *Q = w + j;
+    m1.y = v; m2.z = m1.y - j; m3.x = 0;
+    var h = r.x ^ r.y * 3 ^ r.z * 5 ^ gq.x * 7 ^ gq.y * 11 ^ gq.z * 13 ^ gp.b * 17 ^ gp.c * 19 ^ gp.a * 23 ^ gp.last;
+    for k in 0..16 { h = h * 31 + t[k] * 2 + ga[k]; }
+    for k in 0..6 { var m: *Q = w + k; h = h * 31 + m.x * 4 + m.y * 2 + m.z; }
+    return h;
+}
+fn homes_o(i, j, v): i64 {
+    var t = alloc(128); var m = alloc(144);
+    for k in 0..16 { w8(t + o(k) * o(8), k); }
+    for k in 0..6 { w8(m + o(k) * o(24), k); w8(m + o(k) * o(24) + o(8), k + 1); w8(m + o(k) * o(24) + o(16), k + 2); }
+    w8(t + o(i) * o(8), v); w8(t + o(o(i) + o(1)) * o(8), o(v) - o(j));
+    w8(t + o(o(15) - o(i)) * o(8), r8(t + o(j) * o(8)) ^ o(v)); w8(t + o(112), 0);
+    w8(m + o(i) * o(24) + o(8), v); w8(m + o(o(i) + o(1)) * o(24) + o(16), o(v) - o(j)); w8(m + o(j) * o(24), 0);
+    var y = o(v) - o(o(i) - o(j)); var b: i32 = o(v); var c: u16 = o(v);
+    var h = o(v) ^ o(y) * o(3) ^ o(45) ^ o(v) * o(7) ^ o(y) * o(11) ^ o(117) ^ o(b) * o(17) ^ o(c) * o(19) ^ o(v) * o(23) ^ o(i);
+    for k in 0..16 { h = h * 31 + r8(t + k * 8) * 2 + r8(t + k * 8); }
+    for k in 0..6 { h = h * 31 + r8(m + k * 24) * 4 + r8(m + k * 24 + 8) * 2 + r8(m + k * 24 + 16); }
+    return h;
+}
+
+# Floats: what an operation makes goes to a field, an element and a sum's end, an f64 and an f32, with the address made after it.
+fn floats(p: *P, q: *f64, u: *f32, i, x: f64, y: f32): i64 {
+    p.e = x * 2.0 + x; p.f = y * y; q[i + 20] = x / 3.0; q[i + 21] += x; u[i + 60] = y - 1.0; u[i + 61] -= y * 2.0;
+    q[i + 24] = x; u[i + 70] = y; q[26] = q[i + 20] * q[i + 21]; p.e += x; p.f *= y;
+    var p2: *P = p + 2; var z: f64 = x + 1.0;
+    p2.e = x; p2.f = y; p2.n = p; p2.n = 0; p2.last = i; p2.far[i] = i; p2.a = z;
+    return 0;
+}
+fn f4(v: f32): i64 { return load32(&v); }
+fn rf(p): f32 { return load32(p); }
+fn os(v: f32): f32 { return v; }
+fn floats_o(p, i, x: f64, y: f32): i64 {
+    var e: f64 = od(od(x) * od(2.0)) + od(x);
+    var f: f32 = os(y) * os(y);
+    w8(o(p) + o(160) + o(i) * o(8), od(x) / od(3.0));
+    w8(o(p) + o(168) + o(i) * o(8), f64_add(r8(o(p) + o(168) + o(i) * o(8)), od(x)));
+    w4(o(p) + o(240) + o(i) * o(4), f4(os(y) - os(1.0)));
+    var g: f32 = load32(o(p) + o(244) + o(i) * o(4));
+    w4(o(p) + o(244) + o(i) * o(4), f4(os(g) - os(os(y) * os(2.0))));
+    w8(o(p) + o(192) + o(i) * o(8), od(x));
+    w4(o(p) + o(280) + o(i) * o(4), f4(os(y)));
+    w8(o(p) + o(208), f64_mul(r8(o(p) + o(160) + o(i) * o(8)), r8(o(p) + o(168) + o(i) * o(8))));
+    w8(o(p) + offsetof(P, e), od(e) + od(x));
+    w4(o(p) + offsetof(P, f), f4(os(f) * os(y)));
+    var p2 = o(p) + 2 * sizeof(P);
+    w8(o(p2) + offsetof(P, e), od(x)); w4(o(p2) + offsetof(P, f), f4(os(y))); w8(o(p2) + offsetof(P, n), 0); w8(o(p2) + offsetof(P, last), i);
+    w8(o(p2) + offsetof(P, far) + o(i) * o(8), i); w8(o(p2), od(x) + od(1.0));
+    return 0;
+}
+
+# What stands beside a store and must not feel it: arguments that wait, a value used again, a store's own value.
+fn sum4(a, b, c, d): i64 { return a + b * 10 + c * 100 + d * 1000; }
+fn beside(p: *i64, z, i, v): i64 {
+    var r = sum4(i, store64(p + 1 + i, v), p[i + 1] & 7, v & 7);
+    r = r * 3 + (v - (i - store8(z + 200 + i, v)));
+    var k = v + 1;
+    p[i + 3] = k; r = r * 3 + k;
+    p[i + 4] = k * 2; p[i + 5] = p[i + 4]; r = r * 3 + p[i + 5];
+    if (store64(p + 2, 0) == 0) { r += 5; }
+    return r;
+}
+
+var vs: i64[7] = { 0, 1, 0 - 1, 77, 0x7FFFFFFFFFFFFFFF, 0x8000000000000001, 0x123456789ABC };
+var E: i64[8];
+fn hit(k): i64 { return w8(&E + o(k) * o(8), r8(&E + o(k) * o(8)) + o(1)); }   # no store of a kind that is tested
+fn all(v): i64 {
+    for k in 0..8 { w8(&E + o(k) * o(8), 0); }
+    var pa: *P = &A; var ia: *i64 = &A; var ba: *u8 = &A; var ca: *i32 = &A; var fa: *f64 = &A; var sa: *f32 = &A;
+    var x: f64 = f64_from(v) * 0.5; var y: f32 = f64_from(v & 1023) * 0.25;
+    for i in 1..5 { for j in 0..5 {
+            fill(); field(pa, i, v); field_o(&B, i, v); if (same() >= 0) { hit(0); }
+            fill(); constants(pa, ia + 80, &A + 640, i); constants_o(&B, &B + 640, i); if (same() >= 0) { hit(1); }
+            fill(); element(ia, ba, ca, i, j, v); element_o(&B, &B, &B, i, j, v); if (same() >= 0) { hit(2); }
+            fill(); plain(&A, i, j, v); plain_o(&B, i, j, v); if (same() >= 0) { hit(3); }
+            if (homes(i, j, v) != homes_o(i, j, v)) { hit(4); }
+            fill(); floats(pa, fa, sa, i, x, y); floats_o(&B, i, x, y); if (same() >= 0) { hit(5); }
+            fill(); var w = v & 7;
+            if (beside(ia, &A, i, v) != ((i + w * 100 + w * 1000) * 3 + (v - i)) * 9 + (v + 1) * 5 + 5) { hit(6); }
+            if (load64(&A + 16) != 0 || load8(&A + 200 + i) != (v & 255) || load64(&A + 40 + i * 8) != (v + 1) * 2) { hit(7); }
+        } }
+    assert_eq(r8(&E + 0 * 8), 0, "a field through a pointer");
+    assert_eq(r8(&E + 1 * 8), 0, "a constant is stored");
+    assert_eq(r8(&E + 2 * 8), 0, "an element, its index a sum");
+    assert_eq(r8(&E + 3 * 8), 0, "store64 and its three through a sum");
+    assert_eq(r8(&E + 4 * 8), 0, "the frame, globals, structs in an array");
+    assert_eq(r8(&E + 5 * 8), 0, "a float is stored");
+    assert_eq(r8(&E + 6 * 8), 0, "what stands beside a store");
+    assert_eq(r8(&E + 7 * 8), 0, "what it stored");
+    return 0;
+}
+# Behind the others: a wrong address here is 4 GB away and ends the program.
+fn all_wide(v): i64 {
+    for k in 0..7 { w8(&ta + o(k) * o(8), &A + k * 100 + 100); w8(&tb + o(k) * o(8), &B + k * 100 + 100); }
+    var bad = 0;
+    for i in 1..5 { for j in 0..5 {
+            fill(); wide(&A, &ta, i, j, v); wide_o(&B, &tb, i, j, v); if (same() >= 0) { bad += 1; }
+        } }
+    assert_eq(bad, 0, "a base in memory, a far constant");
+    return 0;
+}
+for vi in 0..7 { all(vs[vi]); }
+for vi in 0..7 { all_wide(vs[vi]); }
+var r = assert_summary();
+syscall(60, r);

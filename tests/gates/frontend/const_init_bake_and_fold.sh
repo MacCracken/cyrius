@@ -219,14 +219,14 @@ entry_code() {
   esac
 }
 # S7 — `var Z = 0;` (folded zero, baked over the zero BSS) has no startup code either: the code after the x86_64
-# entry `jmp` (e9 00 00 00 00, no fn) and the landing is the program's own `mov eax, 60` (b8 3c 00 00 00); through 6.7.13 it was
-# the store (31 c0 48 b9 ..). The literal form cannot be compared byte for byte: a static global is not the
+# entry `jmp` (e9 00 00 00 00, no fn) and the landing is the program's own `mov eax, 39` (b8 27 00 00 00) of a getpid that stands
+# first there (6.8.8: before the exit's number its argument is loaded now); through 6.7.13 it was the store (31 c0 48 b9 ..). The literal form cannot be compared byte for byte: a static global is not the
 # "last var" the replayed entry is (_gv_slvar).
 rows=$((rows + 1))
-printf 'var Z = 0;\nsyscall(60, Z + 5);\n' > "$W/S7.cyr"
+printf 'var Z = 0;\nsyscall(39);\nsyscall(60, Z + 5);\n' > "$W/S7.cyr"
 if "$CC" < "$W/S7.cyr" > "$W/S7" 2> "$W/S7.err"; then
   e=$(entry_code "$W/S7")
-  [ "$e" = e900000000b83c000000 ] || bad "S7: \`var Z = 0;\` entry code is $e, want e900000000b83c000000 (no startup store)"
+  [ "$e" = e900000000b827000000 ] || bad "S7: \`var Z = 0;\` entry code is $e, want e900000000b827000000 (no startup store)"
   chmod +x "$W/S7"; x=0; "$W/S7" > /dev/null 2>&1 || x=$?
   [ "$x" -eq 5 ] || bad "S7: exit $x, expected 5"
 else bad "S7: compile failed: $(grep -m1 '^error' "$W/S7.err")"; fi
@@ -280,10 +280,11 @@ same S16 2 'kernel;\nstruct P { a; b; }\nvar p = P { 1, 2 };\nsyscall(60, load64
 # struct of narrow fields, S21 f64 / f32 fields, S23 a generic struct's literal, S24 a wrap.
 entry() {
   rows=$((rows + 1))
-  printf '%b' "$3" > "$W/$1.cyr"
+  printf '%b' "$3" | sed 's/^syscall(60/syscall(39);\
+syscall(60/' > "$W/$1.cyr"
   if "$CC" < "$W/$1.cyr" > "$W/$1" 2> "$W/$1.err"; then
     e=$(entry_code "$W/$1")
-    [ "$e" = e900000000b83c000000 ] || bad "$1: entry code is $e, want e900000000b83c000000 (no startup store)"
+    [ "$e" = e900000000b827000000 ] || bad "$1: entry code is $e, want e900000000b827000000 (no startup store)"
     chmod +x "$W/$1"; x=0; timeout 10 "$W/$1" > /dev/null 2>&1 || x=$?
     [ "$x" -eq "$2" ] || bad "$1: exit $x, expected $2"
   else bad "$1: compile failed: $(grep -m1 '^error' "$W/$1.err")"; fi
@@ -511,12 +512,12 @@ rc=0; "$CC" < "$W/v5.cyr" > "$W/v5" 2> "$W/v5.err" || rc=$?
 # V6-V8 — 6.7.15: a baked literal whose stores are dropped still gives every diagnostic its walk gives: an integer into
 # an f64 field warns (and no store is left), a bool field's non-bool value and another file's private const are refused.
 rows=$((rows + 1))
-printf 'struct F { d: f64; n; }\nvar f = F { 3, 7 };\nsyscall(60, load64(&f) + f.n);\n' > "$W/v6.cyr"
+printf 'struct F { d: f64; n; }\nvar f = F { 3, 7 };\nsyscall(39);\nsyscall(60, load64(&f) + f.n);\n' > "$W/v6.cyr"
 rc=0; "$CC" < "$W/v6.cyr" > "$W/v6" 2> "$W/v6.err" || rc=$?
 if [ "$rc" -eq 0 ]; then
   grep -q '^warning:<source>:2:14: an integer stored into an f64/f32 slot keeps its integer bits' "$W/v6.err" || bad "V6: no integer-into-f64-field warning at 2:14: $(grep -m1 -E '^(error|warning)' "$W/v6.err")"
   e=$(entry_code "$W/v6")
-  [ "$e" = e900000000b83c000000 ] || bad "V6: entry code is $e, want e900000000b83c000000 (no startup store)"
+  [ "$e" = e900000000b827000000 ] || bad "V6: entry code is $e, want e900000000b827000000 (no startup store)"
   chmod +x "$W/v6"; x=0; "$W/v6" > /dev/null 2>&1 || x=$?
   [ "$x" -eq 10 ] || bad "V6: exit $x, expected 10"
 else bad "V6: compile failed: $(grep -m1 '^error' "$W/v6.err")"; fi

@@ -65,8 +65,8 @@
 #   (7) the crossos rows and the loops on aarch64 (qemu), cx (cxvm) and PE (wine).
 #   (8) (6.8.0, B3) a struct parameter read in place: x86 and aarch64 instruction ceilings for an argument that is a
 #       local, a local's field, a field through a `*T` parameter and through a global pointer, and a global, each read
-#       once a word (no lea on x86), and the copy kept where the body reads a global or a pointer's struct twice a word
-#       (in place it cost more); a null `*T`'s field passed to a body that reads it only on a path not taken faults, as
+#       once a word (no lea on x86), and the copy kept where the body reads a global twice a word, or on aarch64 a pointer's
+#       struct (in place it cost more; on x86 up to four reads a word through a pointer cost less in place, 6.8.8); a null `*T`'s field passed to a body that reads it only on a path not taken faults, as
 #       the copy did, and one read first faults too.
 #   (9) (6.8.0, B4) operators and methods replayed: x86 instruction ceilings with no call and no lea for an operator on
 #       local operands (a struct and a word result, a pair) and through pointers, one lea (the receiver's address, which
@@ -120,7 +120,8 @@
 # mutant: shadow_ok src/frontend/parse/fn/inline.cyr _ilsp_var "    if (STREQ(S, TOKVAL(S, i + 1), _inl_pw(rec, k, 0)) == 1) { return 0 - 1; }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
 # mutant: closure_ok src/frontend/parse/fn/inline.cyr _ilsp_tk "    if (un == 1) { if (t == 35) { return 0 - 1; } }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
 # mutant: late_null src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_addr(S, q) == 1) { if (_ilsp_early == 0) { return 0; } }" => "" -> "(8) a null"
-# mutant: per_word_off src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_slot(S, q) == 0) { if (n > AGG_NSLOTS(S, _inl_pw(rec, k, 2))) { return 0; } }" => "" -> "(8) aarch64 pglob"
+# mutant: per_word_off src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_slot(S, q) == 0) { if (n > AGG_NSLOTS(S, _inl_pw(rec, k, 2)) * _ilsp_per(S, q)) { return 0; } }" => "" -> "(8) aarch64 pglob"
+# mutant: pointer_read_once src/frontend/parse/fn/inline.cyr _ilsp_per "return 1 + 3 * _ilsp_addr(S, q);" => "return 1;" -> "(8) pmany"
 # mutant: offset_lost src/frontend/parse/decl/field.cyr _field_load_on "    var off = FIELDOFF(S, si, fi) + xo;" => "    var off = FIELDOFF(S, si, fi);" -> "(5) default inline_struct_values"
 # mutant: redirect_lost src/frontend/parse/decl/field.cyr PARSE_FIELD_LOAD "    if (_ilsp_cur != 0) { idx = _ilsp_base(S, idx); }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
 # Operators and methods (B4): the operator not replayed (3); either operand's copy kept (3); the left one read in place
@@ -686,7 +687,7 @@ pptr 14
 pgptr 13
 pglob1 13
 pglob 26
-pmany 31
+pmany 24
 WANT
     chmod +x "$T/ips"
     rc=0; timeout 20 "$T/ips" || rc=$?

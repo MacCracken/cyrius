@@ -154,12 +154,17 @@ fn first(p: *i64, i): i64 { return *(p + i); }
 fn const_i64(): i64 { return gi[(2147483647 & 1)]; }
 fn const_f64(): f64 { return gf[(2147483647 & 1)]; }
 fn const_ptr(p: *i64): i64 { return *(p + (2147483647 & 3)); }
+fn const_wide(): i64 { return gi[(0x17FFFFFFF & 1)]; }     # 6.8.8: past 32 bits, for x86_64 folds the others itself
 fn const_sum(p: *i64): i64 { return *(p + (2 + 3)); }
 fn const_i16(): i64 { return gh[(12 >> 1)]; }
 var gw: i64[4];
 fn const_store(v): i64 {   # a load on x86_64 takes the shift into its address (x86/opnd.cyr), a store does not
     gw[(2147483647 & 3)] = v;
     return gw[3] * 10 + gw[0] + gw[1];
+}
+fn const_step(p: *i64): i64 {
+    var q: *i64 = p + (0x17FFFFFFF & 3);
+    return *q;
 }
 fn write_read(i): i64 {
     var a: i32[8];
@@ -188,6 +193,7 @@ fn main(): i64 {
     test_group("through the subscript");
     assert_eq(first(&gi, 6), 16, "*(p + i)");
     assert_eq(const_i64(), 11, "a constant index into i64");
+    assert_eq(const_wide() + const_step(&gi), 24, "a constant index past 32 bits");
     assert_eq(const_f64(), 1.5, "a constant index into f64");
     assert_eq(const_ptr(&gi), 13, "a constant step of a pointer");
     assert_eq(const_sum(&gi), 15, "a constant sum as the step");

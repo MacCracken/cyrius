@@ -8,6 +8,8 @@
 #
 # ROWS. What is held is that no multiply is left, not that a shift stands there: a backend may take the scale into the
 # address of the load.
+# 6.8.8: x86_64 works a constant index out itself, and a wider one goes to its register with its shift, so no index is left
+# whose shift the constant fold of CYRIUS_IR=3 could take: the rows stay, the mutant that took its record away is gone.
 #   S <label>        six steps, by 2, 4, 8, 8, 16 and 32 bytes: as many multiplies as the program without them.
 #   S <label> by 24  the same six by 24 bytes: six more, so the count sees a multiply.
 #   R <mode>         tests/tcyr/crossos/pointer_step_scaled.tcyr on x86_64: default, CYRIUS_DCE=1, CYRIUS_IR=3, both. The
@@ -16,7 +18,6 @@
 # mutant: always_multiplies src/frontend/parse/expr/term.cyr EPTR_SCALE "if ((st & (st - 1)) == 0) {" => "if (st == 1) {" -> "S x86"
 # mutant: every_size_shifts src/frontend/parse/expr/term.cyr EPTR_SCALE "if ((st & (st - 1)) == 0) {" => "if (st > 1) {" -> "R default"
 # mutant: one_too_far src/frontend/parse/expr/term.cyr EPTR_SCALE "ESHLIMM(S, n);" => "ESHLIMM(S, n + 1);" -> "R default"
-# mutant: shift_unrecorded src/backend/x86/emit.cyr ESHLIMM "    _IR_REC(S, IR_SHL, 1, 0, n);\n" => "" -> "R CYRIUS_IR=3"
 # CHANGELOG [6.8.7]
 set -u
 ulimit -c 0

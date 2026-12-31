@@ -5,7 +5,7 @@
 
 # Dead store elimination: scan codebuf for consecutive stores to the same
 # [rbp-N] offset, NOP out the first store when redundant.
-# Pattern: store [rbp-N] (7) + load_imm (2/5/10) + store [rbp-N] (7) → NOP first store.
+# Pattern: store [rbp-N] (7) + load_imm (2/5/7/10) + store [rbp-N] (7) → NOP first store.
 fn DSE_PASS(S, fn_start): i64 {
     var dse_cp = GCP(S);
     var dse_i = fn_start;
@@ -20,6 +20,7 @@ fn DSE_PASS(S, fn_start): i64 {
                     elif (load8(_codebuf_base + dse_j) == 0xB8) { dse_skip = 5; }
                     elif (load8(_codebuf_base + dse_j) == 0x48) {
                         if (load8(_codebuf_base + dse_j + 1) == 0xB8) { dse_skip = 10; }
+                        elif ((load32(_codebuf_base + dse_j) & 0xFFFFFF) == 0xC0C748) { dse_skip = 7; }   # mov rax, imm32
                     }
                     if (dse_skip > 0) {
                         var dse_next = dse_j + dse_skip;
@@ -1125,7 +1126,9 @@ fn _fr_vty(S, li): i64 {
 }
 fn _fr_fty(S, li): i64 {
     var t = GLTYPE(S, li);
-    if (t == F64_TYID || t == F32_TYID) { return 1; }
+    # A `*f64` has its element's type here, and is an address: a general register's (6.8.8, when x86_64 began to load a
+    # pointer by a whole move of its own, `mov rcx, [slot]`).
+    if (t == F64_TYID || t == F32_TYID) { return 1 - GLPTRP(S, li); }
     if (_agg_fw != 0 && li >= 0 && li < 256) { if (load8(_agg_fw + li) != 0) { return 1; } }   # 6.8.0
     return 0;
 }

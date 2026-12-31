@@ -1101,6 +1101,14 @@ fn _stmt_asm(S): i64 {
     return 0;
 }
 
+# The value of a statement that is a call (a `store8(p, v);`, an `#inline` fn whose body stands here) is nobody's: a
+# constant that is all of its last code is not made (EZERO_BACK). It is made at top level, where a program without a
+# global ends with what is in rax, and in a fn that holds an `asm` block, before the block as well as behind it: `k();
+# asm { .. }` finds k's value in rax, inlined or called, and the fn hands back what is there at its end (`_fo_def`).
+fn _stmt_drop(S): i64 {
+    if (GINFN(S) == 1 && _cur_fn_asm == 0) { EZERO_BACK(S); }
+    return 0;
+}
 fn _PARSE_STMT_IMPL(S): i64 {
     var typ = PEEKT(S);
     if (typ == 123) { _stmt_unsafe(S); return 0; }
@@ -1142,10 +1150,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
     # 6.7.14: their `;` through `_expect_step` — an unclosed `syscall(60, 0;` then a `for` stepped the `for`.
     if (typ == 24) { PCMPE(S); _expect_step(S, 5); return 0; }
     if (_lb_stmt(S, typ) == 1) { return 0; }   # 6.7.23: a lane of a vector the body builds and returns
-    if (typ == 26) { PCMPE(S); _expect_step(S, 5); return 0; }
-    if (typ == 45) { PCMPE(S); _expect_step(S, 5); return 0; }
-    if (typ == 46) { PCMPE(S); _expect_step(S, 5); return 0; }
-    if (typ == 47) { PCMPE(S); _expect_step(S, 5); return 0; }
+    if (typ == 26 || typ == 45 || typ == 46 || typ == 47) { PCMPE(S); _stmt_drop(S); _expect_step(S, 5); return 0; }
     # f64/SIMD builtins as statements: this band's effect members, f64v_add .. f64v_fmadd (89-96, `dst`) and ret2
     if (typ >= 62) { if (typ <= 105) { PCMPE(S); _expect_step(S, 5); return 0; } }
     # v5.10.17: f64v_scale/axpy as statements (out-of-range from
@@ -1217,6 +1222,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
                 PARSE_FNCALL(S, noff);
             }
             _stmt_qmark(S, _qs_pair);   # postfix `?` on the call: see _stmt_qmark
+            _stmt_drop(S);
             _expect_step(S, 5);         # 6.7.14: a miss never steps the next statement's keyword
             return 0;
         }

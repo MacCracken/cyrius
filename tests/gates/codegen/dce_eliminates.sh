@@ -320,7 +320,9 @@ loser8 "x86 CYRIUS_WX=0" "$T/stage1" x86 CYRIUS_WX=0
 loser8 "x86 CYRIUS_IR=3" "$T/stage1" x86 CYRIUS_IR=3
 if command -v qemu-aarch64 > /dev/null 2>&1; then loser8 aarch64 "$T/cc_a64" a64
 else echo "  SKIP dce_eliminates axis8 aarch64 leg: qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
-CYRIUS_IR=3 CYRIUS_DCE=1 "$T/stage1" < "$R/tests/tcyr/crossos/fn_redefinition_last_wins.tcyr" > "$T/rd8" 2> "$T/rd8.err" || {
+# a dead load in front: the seam leaned on what the emitters no longer leave (6.8.8)
+{ echo 'fn seam8(x): i64 { var b = x; b = 3; return b; }'; echo 'var seam8v = seam8(1);'; cat "$R/tests/tcyr/crossos/fn_redefinition_last_wins.tcyr"; } > "$T/rd8.cyr"
+CYRIUS_IR=3 CYRIUS_DCE=1 "$T/stage1" < "$T/rd8.cyr" > "$T/rd8" 2> "$T/rd8.err" || {
   echo "FAIL dce_eliminates axis8b: fn_redefinition_last_wins.tcyr did not compile under CYRIUS_IR=3 CYRIUS_DCE=1: $(grep -m1 error "$T/rd8.err")"; exit 1; }
 grep -q 'wp-compact: ' "$T/rd8.err" || { echo "FAIL dce_eliminates axis8b: the IR=3 seam compacted nothing, so the row proves nothing"; exit 1; }
 chmod +x "$T/rd8"; got=0; "$T/rd8" > "$T/rd8.out" 2>&1 || got=$?

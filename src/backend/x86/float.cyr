@@ -454,7 +454,7 @@ fn _fx_insn(S, i): i64 {
     if (o == 0x63 || o == 0x69 || o == 0x6B || o == 0x8D) { return _fx_rm(S, p + 1, rex, 1); }   # movsxd imul lea
     if (o == 0x84 || o == 0x85) { return _fx_rm(S, p + 1, rex, 1); }   # test
     if (o >= 0x88 && o <= 0x8B) { return _fx_rm(S, p + 1, rex, 1); }   # mov
-    if (o == 0x81 || o == 0x83 || o == 0xC1 || o == 0xD1 || o == 0xD3 || o == 0xF7) { return _fx_rm(S, p + 1, rex, 0); }
+    if (o == 0x81 || o == 0x83 || o == 0xC1 || o == 0xC7 || o == 0xD1 || o == 0xD3 || o == 0xF7) { return _fx_rm(S, p + 1, rex, 0); }
     return 0;
 }
 # The 0F map, `p` at the byte after it: setcc, cmovcc, movzx / movsx, imul, the bit group; and the scalar float
@@ -1917,6 +1917,7 @@ fn _fx_wrax(at): i64 {
     }
     if (o == 0x48) {
         if (o1 == 0xB8) { return 1; }                                     # movabs rax, imm64
+        if (o1 == 0xC7 && m == 0xC0) { return 1; }                        # mov rax, imm32 with its sign
         if (o1 == 0x8B || o1 == 0x8D) { if (m == 0x85) { return 1; } }    # mov / lea rax, [rbp+disp32]
     }
     if (o1 == 0x89 && o != 0x49) { if ((m & 0xC7) == 0xC0) { if (m != 0xC0 || o == 0x4C) { return 1; } } }   # mov rax, r
@@ -2103,11 +2104,11 @@ fn _fr_gpr_0f(o2): i64 {
 #   L2  `mov rax, [s]; movq xmmN, rax` (rax dead after it: kind 1 or 2)        -> `movaps xmmN, xmmK`
 #   L3  `mov rax, [s]; mov [d], rax` (d has a register too, rax dead after)     -> `movaps xmmD, xmmK`
 #   S1  `movq rax, xmm0; mov [s], rax` (rax dead after)                         -> `movaps xmmK, xmm0`
-#   L4  `mov rax, [s]; mov [rcx], rax` (rax dead after; 6.8.7)                  -> `movsd [rcx], xmmK`
+#   L4  `mov rax, [s]; mov [m], rax` (rax dead after, m no frame slot; 6.8.7)   -> `movsd [m], xmmK`
 #   S2  `mov rax, [m]; mov [s], rax` (rax dead after, m no frame slot; 6.8.7)   -> `movsd xmmK, [m]`; an f32's the
 #       same
 # "rax dead after" is the float emitters' record for L1 / L2 (`_frk_kind`), and for L3, L4, S1 and S2 an instruction
-# right after the store that writes rax from nothing it held (`_fx_wrax`). None is taken across a landing: a jump to
+# right after the store that writes rax from nothing it held (`_fr_dead`). None is taken across a landing: a jump to
 # the move or
 # the operation after the load, or to the store after the `movq`, would arrive without the rewritten value. What the
 # new instruction leaves of the old range is one NOP run, recorded for the compactor while its table has room.
@@ -2211,26 +2212,27 @@ fn _fr_rw_load(S, p, k, hi): i64 {
         if (d < 0 || d >= 256 || q + 7 >= hi) { return 0; }
         var kd = _frs_get(4, d);
         if (kd < 0) { return 0; }
-        if (_fx_wrax(q + 7) == 0) { return 0; }
+        if (_fr_dead(S, q + 7) == 0) { return 0; }
         vec_push(_frs_rw, q);
         _fr_fill(S, p + _fr_movaps(p, kd, k), q + 7);
         return q + 7;
     }
-    var sl = 0;
-    if (load8(b) == 0x48) { sl = 3; } elif (load8(b) == 0x89) { sl = 2; }
-    if (sl > 0) { if (load8(b + sl - 2) == 0x89 && load8(b + sl - 1) == 1) {   # L4: mov [rcx], rax / eax
-            if (q + sl >= hi) { return 0; }
-            if (_fx_wrax(q + sl) == 0) { return 0; }
+    var o = 0;
+    if (load8(b) == 0x48) { o = 1; }
+    if (load8(b + o) == 0x89) { if (_fr_memop(load8(b + o + 1)) == 1) {   # L4: mov [m], rax / eax
+            var n = DECODE_LEN(_codebuf_base, q);
+            if (q + n >= hi) { return 0; }
+            if (_fr_dead(S, q + n) == 0) { return 0; }
             vec_push(_frs_rw, q);
-            _fr_fill(S, p + _fr_movs(p, 4 - sl, 0x11, k, 1), q + sl);
-            return q + sl;
+            _fr_fill(S, _fr_movm(p, q, n, o, 0x11, k), q + n);
+            return q + n;
         } }
     var kind = _frk_kind(q);
     if (kind == 0) { return 0; }
     var ml = _fr_movin(q);
     if (ml == 0) { return 0; }
     var x = (load8(b + ml - 1) >> 3) & 7;
-    var o = q + ml;
+    o = q + ml;
     if (kind == 2 && x == 1 && o + 5 <= hi) {                               # L1
         if (IS_JUMP_TARGET(S, o) == 0) {
             var ol = _fr_op_x1(o);
@@ -2336,7 +2338,7 @@ fn _fr_s1(S, pv, p, k, hi): i64 {
     if (load32(b) != 0x7E0F4866 || load8(b + 4) != 0xC0) { return 0; }   # movq rax, xmm0
     if (p + 7 + 3 > hi) { return 0; }
     if (IS_JUMP_TARGET(S, p) == 1) { return 0; }
-    if (_fx_wrax(p + 7) == 0) { return 0; }
+    if (_fr_dead(S, p + 7) == 0) { return 0; }
     _fr_fill(S, pv + _fr_movaps(pv, k, 0), p + 7);
     return 1;
 }
@@ -2346,23 +2348,58 @@ fn _fr_s2(S, pv, p, k, hi): i64 {
     var b = _codebuf_base + pv;
     var o = 0;
     if (load8(b) == 0x48) { o = 1; }
-    var m = load8(b + o + 1);
-    if (load8(b + o) != 0x8B || (m & 0x38) != 0 || (m >> 6) == 3) { return 0; }
-    if (m == 0x85 || m == 0x05) { return 0; }
+    if (load8(b + o) != 0x8B || _fr_memop(load8(b + o + 1)) == 0) { return 0; }
     if (p + 7 + 3 > hi) { return 0; }
     if (IS_JUMP_TARGET(S, p) == 1) { return 0; }
-    if (_fx_wrax(p + 7) == 0) { return 0; }
+    if (_fr_dead(S, p + 7) == 0) { return 0; }
     vec_push(_frs_rw, pv);
-    var a: i64[2];                                                     # the address: ModR/M, SIB, displacement
-    var n = p - pv - o - 1;
-    var i = 0;
-    while (i < n) { store8(&a + i, load8(b + o + 1 + i)); i = i + 1; }
-    var w = _fr_movs(pv, 2 - o, 0x10, k, 0);
-    i = 1;
-    while (i < n) { store8(b + w + i - 1, load8(&a + i)); i = i + 1; }
-    store8(b + w - 1, load8(b + w - 1) | m);
-    _fr_fill(S, pv + w + n - 1, p + 7);
+    _fr_fill(S, _fr_movm(pv, pv, p - pv, o, 0x10, k), p + 7);
     return 1;
+}
+# 1 when the ModR/M byte `m` has rax in its reg field and memory that is no frame slot and no global.
+fn _fr_memop(m): i64 {
+    if ((m & 0x38) != 0 || (m >> 6) == 3 || m == 0x85 || m == 0x05) { return 0; }
+    return 1;
+}
+# 1 when nothing reads the rax that the code at `at` begins with: it writes rax first, maybe behind what makes the
+# address of the next store in rcx and rdx (6.8.8). The general class has rewritten its slots by now: `mov rcx, r12` and
+# the four bytes of its filler.
+fn _fr_dead(S, at): i64 {
+    var k = 0;
+    while (k < 12) {
+        if (_fx_wrax(at) == 1) { return 1; }
+        var b = _codebuf_base + at;
+        var n = _rx_ins(S, at);
+        if (n > 0) {
+            if ((_rx_rd & 1) == 1) { return 0; }
+            if ((_rx_wr & 1) == 1) { return 1; }
+        }
+        elif (load32(b) == 0x00401F0F) { n = 4; }
+        else {
+            var m = load8(b + 2);
+            if ((load8(b) & 0xFE) != 0x48 || load8(b + 1) != 0x8B || m < 0xC8 || m > 0xD7) { return 0; }   # mov rcx / rdx, r
+            if (load8(b) == 0x48 && (m & 7) == 0) { return 0; }
+            n = 3;
+        }
+        at = at + n;
+        k = k + 1;
+    }
+    return 0;
+}
+# Write at `p` the movsd or movss between xmm<k> and the memory of the `n` bytes long `mov` at `q` (`o` 1: with REX.W, 8
+# bytes; `op` 10 the load, 11 the store); where it ends. `p` may be `q`.
+fn _fr_movm(p, q, n, o, op, k): i64 {
+    var a: i64[2];                                                     # the address: ModR/M, SIB, displacement
+    q = _codebuf_base + q + o + 1;
+    n = n - o - 1;
+    var i = 0;
+    while (i < n) { store8(&a + i, load8(q + i)); i = i + 1; }
+    var w = _fr_movs(p, 2 - o, op, k, 0) - 1;
+    q = _codebuf_base + p + w;
+    store8(q, load8(q) | load8(&a));
+    i = 1;
+    while (i < n) { store8(q + i, load8(&a + i)); i = i + 1; }
+    return p + w + n;
 }
 # Write movsd (`k2` 1) or movss (2) between xmm<x> and [`rm`] at `p`, `op` 10 the load, 11 the store; its length to the
 # ModR/M byte's end.

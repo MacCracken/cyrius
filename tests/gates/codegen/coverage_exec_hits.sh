@@ -470,9 +470,10 @@ else bad "H6 the large-static figure: '$w0' plain, '$w1' under the mode (want wi
 # H7 — the hit is emitted under the mode only (an absolute anchor S10's three mode-off spellings
 # cannot give): x86's `mov rax, [rax]; add rax, 1`, the 1 in four bytes as no other `+ 1` is written,
 # appears once per counted body (a, b, never, main) under the mode and never with it off. Where the
-# count's address waits meanwhile is not asked (the stack through 6.8.6, r11 since).
-HIT=' 48 8b 00 48 05 01 00 00 00'
-hits() { od -An -v -tx1 "$1" | tr -d '\n' | tr -s ' ' | grep -o "$HIT" | wc -l | tr -d ' '; }
+# count's address waits meanwhile is not asked (the stack through 6.8.6, r11 since), nor whether the fn's
+# number is the load's own displacement (`[rax + 8 * fi]`, since 6.8.8).
+HIT=' 48 8b (00|40 ..|80 .. .. .. ..) 48 05 01 00 00 00'
+hits() { od -An -v -tx1 "$1" | tr -d '\n' | tr -s ' ' | grep -oE "$HIT" | wc -l | tr -d ' '; }
 rc=0; (cd "$T" && env CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$D" "$CC" < h1.cyr > h7.on 2> /dev/null) || rc=$?
 rc0=0; (cd "$T" && env -u CYRIUS_COVERAGE "$CC" < h1.cyr > h7.off 2> /dev/null) || rc0=$?
 if [ "$rc" = 0 ] && [ "$rc0" = 0 ] && [ "$(hits "$T/h7.on")" = 4 ] && [ "$(hits "$T/h7.off")" = 0 ]; then
@@ -806,10 +807,11 @@ done
 # ── E10: an exit inside a #naked fn compiles, and no call is emitted there (a #naked fn has no
 # frame to call from); the control — the same exit in an ordinary fn — has the dump's one call
 # between its last argument and its `syscall` ──────────────────────────────────────────────────
-# ncalls <binary> <imm>: the `call`s between `mov $<imm>,%eax` and the next `syscall`
+# ncalls <binary> <imm>: the `call`s between `mov $<imm>,%eax` (or, since 6.8.8, its argument's own register) and the
+# next `syscall`
 # (awk reads to EOF rather than `exit` at the answer: an early exit SIGPIPEs objdump, and under
 # `bash -eo pipefail` the 141 ended the gate.)
-ncalls() { objdump -d "$1" | awk -v im="\$$2,%eax" 'd { next } index($0, "mov    " im) { f = 1; c = 0; next } f && /\tcall/ { c++ } f && /\tsyscall/ { print c; d = 1 }'; }
+ncalls() { objdump -d "$1" | awk -v im="\$$2,%e" 'd { next } index($0, "mov    " im) { f = 1; c = 0; next } f && /\tcall/ { c++ } f && /\tsyscall/ { print c; d = 1 }'; }
 if command -v objdump > /dev/null 2>&1; then
     printf '#naked\nfn nk() { syscall(60, 77); }\nfn okx(): i64 { syscall(60, 78); return 0; }\nvar sel = 0;\nif (sel == 1) { nk(); }\nokx();\n' > "$T/e10.cyr"
     printf '%s\n- <source>:2 nk\n1 <source>:3 okx\n' "$HDR" > "$T/e10.want"
@@ -829,7 +831,7 @@ rc0=0; (cd "$T" && env CYRIUS_TARGET_AGNOS=1 "$CC" < ag.cyr > ag.off 2> /dev/nul
 if command -v objdump > /dev/null 2>&1; then
     agm=""
     for im in 0x7 0x501 0x3a 0x6; do
-        a1=$(objdump -d "$T/ag.bin" | grep -cE "mov +\\\$$im,%eax" || true); a0=$(objdump -d "$T/ag.off" | grep -cE "mov +\\\$$im,%eax" || true)
+        a1=$(objdump -d "$T/ag.bin" | grep -cE "mov +\\\$$im,%e(ax|di|si|dx)" || true); a0=$(objdump -d "$T/ag.off" | grep -cE "mov +\\\$$im,%e(ax|di|si|dx)" || true)
         [ "$a1" -gt "$a0" ] || agm="$agm $im($a1 on, $a0 off)"
     done
     if [ "$rc" = 0 ] && [ "$rc0" = 0 ] && [ -z "$agm" ]; then ok "AG1 agnos: the dump's #7 / 0x501 / #58 / #6 immediates are in the instrumented image only"
@@ -840,7 +842,7 @@ if command -v objdump > /dev/null 2>&1; then
 fi
 
 # ── DW: Darwin's O_WRONLY | O_CREAT | O_APPEND is 0x209 (Linux's 1089 = 0x441 would be O_WRONLY |
-# O_NONBLOCK | ... there): x86 Mach-O `mov eax, 0x209` (b8 09 02 00 00), arm64 Mach-O `movz x0,
+# O_NONBLOCK | ... there): x86 Mach-O `mov esi, 0x209` (be 09 02 00 00; eax through 6.8.7), arm64 Mach-O `movz x0,
 # #0x209` (20 41 80 d2) — and the Linux immediate in neither. Compile-verified here; the run is the
 # ach / ecb leg (P5B-7). ─────────────────────────────────────────────────────────────────────────
 hexs() { od -An -v -tx1 "$1" | tr -d '\n' | tr -s ' ' | { grep -o "$2" || true; } | wc -l | tr -d ' '; }   # 0 matches is an answer
@@ -851,7 +853,7 @@ dw() {   # <writer> <compiler> <darwin bytes> <linux bytes> [env...]
     if [ "$rc" = 0 ] && [ "$nd" -ge 1 ] && [ "$nl" = 0 ]; then ok "DW $w: the dump opens with Darwin's 0x209 ($nd), never Linux's 0x441"
     else bad "DW $w: rc $rc; Darwin 0x209 x$nd (want >= 1), Linux 0x441 x$nl (want 0)"; fi
 }
-dw "x86 Mach-O (CYRIUS_MACHO=1)" "$CC" ' b8 09 02 00 00' ' b8 41 04 00 00' CYRIUS_MACHO=1
+dw "x86 Mach-O (CYRIUS_MACHO=1)" "$CC" ' b[89a-f] 09 02 00 00' ' b[89a-f] 41 04 00 00' CYRIUS_MACHO=1
 if [ -x "$T/cc_a64" ]; then dw "arm64 Mach-O (CYRIUS_MACHO_ARM=1)" "$T/cc_a64" ' 20 41 80 d2' ' 20 88 80 d2' CYRIUS_MACHO_ARM=1
 else bad "DW arm64 Mach-O: src/main_aarch64.cyr did not build"; fi
 

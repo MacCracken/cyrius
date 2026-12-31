@@ -1,0 +1,125 @@
+# constant_operands.tcyr — 6.8.8: a constant below 0, a power of two by any name and a pair of constants, in every operator.
+#
+# WHY. x86_64 gives an operator a constant of 32 bits with its sign as its own operand (`cmp rax, -1`), multiplies by a power of
+# two with a shift whatever the constant was written as, leaves `x * 1` and `x / 1` out, and works out an operator between
+# two constants itself (src/backend/x86/emit.cyr `_kfold_*`, opnd.cyr `_kk`). The edges are where an immediate changes its
+# length (-128, 2^31) and where a 32-bit one would lose its sign.
+#
+# HOW. A macro writes each constant into each form, against the same operation on `o(K)`, whose value no emitter knows. The x
+# are 0, the constants themselves and their neighbours, and both ends of an i64.
+include "lib/assert.cyr"
+
+const C8 = 8;
+const CN = 0 - 64;
+enum E { A = 3; B = 1024; }
+fn o(v): i64 { return v; }
+#define A(K) k = o(K); if (x + K != x + k || x - K != x - k || K - x != k - x || K + x != k + x) { bad |= 1; }
+#define L(K) if ((x & K) != (x & k) || (x | K) != (x | k) || (x ^ K) != (x ^ k) || (K ^ x) != (k ^ x)) { bad |= 2; }
+#define M(K) if (x * K != x * k || K * x != k * x || (x + 1) * K != (x + 1) * k) { bad |= 4; }
+#define C(K) if ((x == K) != (x == k) || (x != K) != (x != k) || (x < K) != (x < k) || (x > K) != (x > k)) { bad |= 8; }
+#define D(K) if ((x <= K) != (x <= k) || (x >= K) != (x >= k) || (K == x) != (k == x) || (K < x) != (k < x)) { bad |= 16; }
+#define I(K) n = 0; if (x == K) { n = 1; } if (x < K && x != K) { n += 2; } if (n != (x == k) + (x < k) * 2) { bad |= 32; }
+#define S(K) y = x; y += K; y ^= K; y -= K; z = x; z = z + k; z = z ^ k; z = z - k; if (y != z) { bad |= 64; }
+#define T(K) t[1] = K; t[2] = t[1] + K; g = K; if (t[1] != k || t[2] != k + k || g != k || f(K, x, K) != f(k, x, k)) { bad |= 128; }
+#define V(K) if (k != 0) { if (k != 0 - 1) { if (x / K != x / k || x % K != x % k) { bad |= 256; } } }
+var g = 0;
+fn f(a, b, c): i64 { return a * 3 + b * 5 + c * 7; }
+fn edge(k, i): i64 {
+    if (i < 3) { return k + i - 1; }
+    if (i < 6) { return 4 - i; }
+    if (i == 6) { return 0x7FFFFFFFFFFFFFFF; }
+    if (i == 7) { return 0x8000000000000000; }
+    if (i == 8) { return 0x123456789ABCDEF0; }
+    if (i == 9) { return 0xFFFFFFFF; }
+    return 0 - k;
+}
+fn group0(): i64 {
+    var x = 0; var y = 0; var z = 0; var k = 0; var n = 0; var bad = 0;
+    var t: i64[3];
+    for i in 0..11 { x = edge(o((0 - 1)), i); A((0 - 1)) L((0 - 1)) M((0 - 1)) C((0 - 1)) D((0 - 1)) I((0 - 1)) S((0 - 1)) T((0 - 1)) }
+    for i in 0..11 { x = edge(o(-2), i); A(-2) L(-2) M(-2) C(-2) D(-2) I(-2) S(-2) T(-2) V(-2) }
+    for i in 0..11 { x = edge(o((0 - 127)), i); A((0 - 127)) L((0 - 127)) M((0 - 127)) C((0 - 127)) D((0 - 127)) I((0 - 127)) S((0 - 127)) T((0 - 127)) V((0 - 127)) }
+    for i in 0..11 { x = edge(o(-128), i); A(-128) L(-128) M(-128) C(-128) D(-128) I(-128) S(-128) T(-128) V(-128) }
+    for i in 0..11 { x = edge(o(-129), i); A(-129) L(-129) M(-129) C(-129) D(-129) I(-129) S(-129) T(-129) V(-129) }
+    return bad;
+}
+fn group1(): i64 {
+    var x = 0; var y = 0; var z = 0; var k = 0; var n = 0; var bad = 0;
+    var t: i64[3];
+    for i in 0..11 { x = edge(o(-255), i); A(-255) L(-255) M(-255) C(-255) D(-255) I(-255) S(-255) T(-255) V(-255) }
+    for i in 0..11 { x = edge(o((0 - 0x7FFFFFFF)), i); A((0 - 0x7FFFFFFF)) L((0 - 0x7FFFFFFF)) M((0 - 0x7FFFFFFF)) C((0 - 0x7FFFFFFF)) D((0 - 0x7FFFFFFF)) I((0 - 0x7FFFFFFF)) S((0 - 0x7FFFFFFF)) T((0 - 0x7FFFFFFF)) V((0 - 0x7FFFFFFF)) }
+    for i in 0..11 { x = edge(o((0 - 0x80000000)), i); A((0 - 0x80000000)) L((0 - 0x80000000)) M((0 - 0x80000000)) C((0 - 0x80000000)) D((0 - 0x80000000)) I((0 - 0x80000000)) S((0 - 0x80000000)) T((0 - 0x80000000)) V((0 - 0x80000000)) }
+    for i in 0..11 { x = edge(o((0 - 0x80000001)), i); A((0 - 0x80000001)) L((0 - 0x80000001)) M((0 - 0x80000001)) C((0 - 0x80000001)) D((0 - 0x80000001)) I((0 - 0x80000001)) S((0 - 0x80000001)) T((0 - 0x80000001)) V((0 - 0x80000001)) }
+    for i in 0..11 { x = edge(o(~7), i); A(~7) L(~7) M(~7) C(~7) D(~7) I(~7) S(~7) T(~7) V(~7) }
+    return bad;
+}
+fn group2(): i64 {
+    var x = 0; var y = 0; var z = 0; var k = 0; var n = 0; var bad = 0;
+    var t: i64[3];
+    for i in 0..11 { x = edge(o(~0), i); A(~0) L(~0) M(~0) C(~0) D(~0) I(~0) S(~0) T(~0) }
+    for i in 0..11 { x = edge(o(0), i); A(0) L(0) M(0) C(0) D(0) I(0) S(0) T(0) }
+    for i in 0..11 { x = edge(o(1), i); A(1) L(1) M(1) C(1) D(1) I(1) S(1) T(1) V(1) }
+    for i in 0..11 { x = edge(o(C8), i); A(C8) L(C8) M(C8) C(C8) D(C8) I(C8) S(C8) T(C8) V(C8) }
+    for i in 0..11 { x = edge(o(CN), i); A(CN) L(CN) M(CN) C(CN) D(CN) I(CN) S(CN) T(CN) V(CN) }
+    return bad;
+}
+fn group3(): i64 {
+    var x = 0; var y = 0; var z = 0; var k = 0; var n = 0; var bad = 0;
+    var t: i64[3];
+    for i in 0..11 { x = edge(o(E.B), i); A(E.B) L(E.B) M(E.B) C(E.B) D(E.B) I(E.B) S(E.B) T(E.B) V(E.B) }
+    for i in 0..11 { x = edge(o(0x7FFFFFFF), i); A(0x7FFFFFFF) L(0x7FFFFFFF) M(0x7FFFFFFF) C(0x7FFFFFFF) D(0x7FFFFFFF) I(0x7FFFFFFF) S(0x7FFFFFFF) T(0x7FFFFFFF) V(0x7FFFFFFF) }
+    for i in 0..11 { x = edge(o(0x80000000), i); A(0x80000000) L(0x80000000) M(0x80000000) C(0x80000000) D(0x80000000) I(0x80000000) S(0x80000000) T(0x80000000) V(0x80000000) }
+    for i in 0..11 { x = edge(o((70000 * 3)), i); A((70000 * 3)) L((70000 * 3)) M((70000 * 3)) C((70000 * 3)) D((70000 * 3)) I((70000 * 3)) S((70000 * 3)) T((70000 * 3)) V((70000 * 3)) }
+    for i in 0..11 { x = edge(o((5 - 70000)), i); A((5 - 70000)) L((5 - 70000)) M((5 - 70000)) C((5 - 70000)) D((5 - 70000)) I((5 - 70000)) S((5 - 70000)) T((5 - 70000)) V((5 - 70000)) }
+    return bad;
+}
+# `x / -1` stops at the smallest i64, and `x / 0` always: only for the others.
+fn unit(x): i64 {
+    if (x / 1 != x || x % 1 != 0 || x * 1 != x || x * 0 != 0 || x / -1 != 0 - x || x % -1 != 0) { return 1; }
+    var y = x; y /= 1; y *= 1; if (y != x) { return 2; }
+    y %= 1; if (y != 0) { return 3; }
+    if ((x % 1) + 7 != 7 || (x * 0 == 0) != 1) { return 4; }
+    return 0;
+}
+var seen = 0;
+fn see(v): i64 { seen = seen + 1; return v; }
+
+# Pairs of constants: each operator, each sign, results past 32 bits, and one that is the next one's operand.
+#define P(A, B) p(A + B, A - B, A * B, A & B, A | B, A ^ B, o(A), o(B));
+#define Q(A, B) q(A / B, A % B, A < B, A == B, (A + B) * (A - B), -A + ~B, o(A), o(B));
+#define H(A, N) h(A << N, A >> N, A >>> N, o(A), o(N));
+var wrong = 0;
+fn p(s, d, m, a, r, x, u, v): i64 {
+    if (s != u + v || d != u - v || m != u * v || a != (u & v) || r != (u | v) || x != (u ^ v)) { wrong += 1; }
+    return 0;
+}
+fn q(d, m, l, e, w, z, u, v): i64 {
+    if (d != u / v || m != u % v || l != (u < v) || e != (u == v)) { wrong += 1; }
+    if (w != (u + v) * (u - v) || z != (0 - u) + (0 - v - 1)) { wrong += 1; }
+    return 0;
+}
+fn h(l, r, a, u, n): i64 { if (l != u << n || r != u >> n || a != u >>> n) { wrong += 1; } return 0; }
+fn pairs(): i64 {
+    P(0, 5) P(70000, 3) P(-10, 3) P(-10, -3) P(0x7FFFFFFF, 0x7FFFFFFF) P(-0x80000000, -1) P(-0x7FFFFFFF, 0x7FFFFFFF) P(C8, E.B)
+    P(CN, C8) P(70000, 0) P(0, 0) P(0x123456789, 3) P(3, 0x123456789) P(-70000, 0x80000000)
+    Q(0, 5) Q(70000, 3) Q(-10, 3) Q(-10, -3) Q(10, -3) Q(0x7FFFFFFF, -1) Q(-0x80000000, -1) Q(C8, CN) Q(0x123456789, 70000) Q(7, 7)
+    H(1, 40) H(-1, 3) H(-70000, 60) H(70000, 0) H(-0x80000000, 31) H(C8, 3) H(1, 63) H(-9, 1)
+    return wrong;
+}
+# At top level and in a global's first value.
+var first = 0 - 70000 * 3;
+var second = first * 1 + -5;
+first = first & ~15;
+
+assert_eq(group0(), 0, "small ones below 0");
+assert_eq(group1(), 0, "past a byte, past 32 bits");
+assert_eq(group2(), 0, "inverted, 0, 1 and names");
+assert_eq(group3(), 0, "at the end of 32 bits, and worked out");
+for x in 0 - 3..4 { assert_eq(unit(o(x)) + unit(o(x) * 0x100000001), 0, "by 1, 0 and -1"); }
+assert_eq(see(5) * 0 + see(6) % 1, 0, "a value that does not count");
+assert_eq(seen, 2, "its call does");
+assert_eq(pairs(), 0, "pairs of constants");
+assert_eq(first, o(0) - 210000, "a global, 16 divides it");
+assert_eq(second, o(0) - 210005, "a global's first value");
+var r = assert_summary();
+syscall(60, r);
