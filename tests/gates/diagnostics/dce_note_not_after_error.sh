@@ -26,7 +26,9 @@
 #   B  (6.8.1) the bytes the note counts without the flag are the bytes that go with it: a dead #naked fn whose only
 #      `ret` is the one before it (a dead body's own, gone once that body was filled: 22 bytes promised, 18 eliminated),
 #      and a dead generic instance inside the dead fn it was emitted in (counted twice without the flag: 628 promised,
-#      390 eliminated). CHANGELOG [6.8.1]
+#      390 eliminated); and (6.8.8) `order`: a dead instance of an #inline generic, made inside a live fn, with a dead fn
+#      behind it. The sweep finds the dead bodies in the order of the fn table, where an instance comes last.
+#      CHANGELOG [6.8.1] [6.8.8]
 # MUTATION (6.7.20, built and run): the `_had_error` test in _dce_dead_note taken out -> E RED on every row;
 # the one in _fx_dce taken out -> the x86 ELF CYRIUS_DCE=1 E row RED ("bytes of dead code eliminated"; one test since 6.8.6).
 # MUTATION (6.7.21): the gate run from a copy of the parent commit's src/ (the verdict after the note) -> U RED on
@@ -41,6 +43,7 @@
 # mutant: words_filled_as_judged src/backend/common/dce_words.cyr _dce_word_sweep "_bm_set(sw, fi);" => "_bm_set(sw, fi); if (fill == 1) { _dce_word_fill(S, fnc, sw, nop); }" -> "riscv64-ELF B naked:"
 # mutant: nested_counted_twice src/backend/common/runtime.cyr _dce_swept_build "_dce_cover_merge(b, n)" => "n" -> "x86-ELF B nested:"
 # mutant: runs_not_merged src/backend/x86/compact.cyr _wp_sort_prefix "if (ccp <= pcp + plen) {" => "if (ccp == pcp + plen) {" -> "x86-ELF B nested:"
+# mutant: runs_unsorted src/backend/x86/compact.cyr _wp_sort_prefix "    while (w < n) {" => "    while (w < 0) {" -> "x86-ELF B order:"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -65,6 +68,7 @@ printf 'fn d(): i64 { return 1; }\nfn dead(): i64 { return 2; }\nfn m(): i64 { r
 printf 'fn dead(): i64 { return 2; }\nfn m(): i64 { return nope(); }\nvar r = m();\n' > "$T/und.cyr"
 printf 'fn dead(): i64 { return 1; }\n#naked\nfn nk() { asm { 0x90; 0x90; 0x90; 0x90; } }\nfn m(): i64 { return 42; }\nvar r = m();\n' > "$T/naked.cyr"
 printf 'fn sv<T>(x: T) { var y: T = 25; return y; }\nfn svh<T>(x: T) { return sv<T>(x); }\nfn dead() { return svh<i8>(1); }\nfn m(): i64 { return 42; }\nvar r = m();\n' > "$T/nested.cyr"
+printf 'fn dead(x) { return x * 3; }\n#inline\nfn pl<T>(x: T): T { return x + 3; }\nfn m(): i64 { var b: i8 = 39; return pl<i8>(b); }\nfn dead2(x) { return x * 5; }\nvar r = m();\n' > "$T/order.cyr"
 
 printf 'fn dead(): i64 { return 2; }\ntrait T { fn d(self): i64 { return 1 +; } }\nvar r = 7;\n' > "$T/unread.cyr"
 printf 'kernel;\nvar t = 0;\nfn dead(): i64 { return t; }\nt = 5;\n' > "$T/k32.cyr"
@@ -130,7 +134,7 @@ for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO
       refused "$1 DCE=$dce K" '^error: CYRIUS_KERNEL_BASE=0x140300000 is no load address'
     fi
   done
-  for fx in "naked 2" "nested 5"; do
+  for fx in "naked 2" "nested 5" "order 4"; do
     n=${fx#* }; fx=${fx% *}
     comp "$2" "$3" 0 "$fx"; b0=$(sed -n "s/^note: $n unreachable fns (\([0-9]*\) bytes — set.*/\1/p" "$T/e")
     comp "$2" "$3" 1 "$fx"; b1=$(sed -n "s/^note: \([0-9]*\) bytes of dead code eliminated ($n unreachable fns;.*/\1/p" "$T/e")
@@ -150,5 +154,5 @@ done
 if [ "$drivers" -lt 7 ]; then _bad "D: $drivers drivers call FIXUP (floor 7)"; else pass=$((pass + 1)); fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL dce_note_not_after_error: $fail of $((fail + pass)) rows"; exit 1; fi
-[ "$pass" -eq 87 ] || { echo "FAIL dce_note_not_after_error: $pass rows ran, want 87"; exit 1; }
+[ "$pass" -eq 93 ] || { echo "FAIL dce_note_not_after_error: $pass rows ran, want 93"; exit 1; }
 echo "PASS dce_note_not_after_error: $pass rows — a failed compile prints its error and no dead-code note, a build refused after its layout too: a reachable undefined call, a syntax error in a body nothing compiles, a failed write, an ELF32 kernel past 4 GiB (x86 ELF, PE, x86 Mach-O, aarch64 ELF, arm64 Mach-O, riscv64 ELF; CYRIUS_DCE unset and 1); the twins and --allow-undef note their dead fn, and its bytes are the ones CYRIUS_DCE=1 takes"

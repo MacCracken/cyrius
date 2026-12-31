@@ -114,8 +114,9 @@ fn _wp_shift(S, p): i64 {
     }
     if (lo == 0) { return 0; }
     var idx = lo - 1;
-    # ⛔ Of the run p stands in, the part below p. Two runs that abut are one (`_wp_sort_prefix`), and a jump may aim
-    # between them: counted whole, the run sent it below what follows it, into an instruction. CHANGELOG [6.8.6]
+    # Of the run p stands in, the part below p. Every run is a dead body since 6.8.8, and nothing that stays aims into one
+    # (`_wp_dead_xfer`), so no program shows this line. The runs that the passes of 6.x left in live code did: a jump
+    # aimed between two of them, and counted whole they sent it into an instruction. CHANGELOG [6.8.6]
     var l = L64(_wpnr_base + idx * 24 + 8);
     var o = p - L64(_wpnr_base + idx * 24);
     if (o < l) { l = o; }
@@ -335,22 +336,11 @@ fn wp_compact(S): i64 {
         }
     }
     SCP(S, wp);
-    # The registries describe the NEW layout from here on: the audit of the surviving bodies walks by the
-    # tables' new places (x86/fixup.cyr _fx_dce_after).
+    # The switch tables' registry describes the NEW layout from here on: the audit of the surviving bodies walks by the
+    # tables' new places (x86/fixup.cyr _fx_dce_after). Nothing reads the jumps' again.
     # A record whose bytes were removed is dropped: it has no image, and its shifted position is the
     # start of whatever follows the run — the audit's walk of that fn meets a table there that is not
     # its own and refuses the program. CHANGELOG [6.8.1]
-    var rj = 0;
-    var jk = 0;
-    while (rj < _wpjs_n) {
-        var rc = L64(_wpjs_base + rj * 8);
-        if (_wp_removed_at(S, rc) == 0) {
-            S64(_wpjs_base + jk * 8, rc - _wp_shift(S, rc));
-            jk = jk + 1;
-        }
-        rj = rj + 1;
-    }
-    _wpjs_n = jk;
     var rs = 0;
     var sk = 0;
     while (rs < _wpsw_n) {
