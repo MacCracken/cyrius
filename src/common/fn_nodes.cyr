@@ -135,14 +135,14 @@ enum FzSmall {
 #              those it wants where it starts, those that are wanted where it ends
 #   Z_LANDS    4 bytes for each byte of the old code: 1 a jump lands here, b + 2 block b starts here
 #   Z_DEPTHS   the same: how many values are pushed there, + 1; FZ_NOFL when a way comes there with flags that do not
-#              say whether rax is 0, FZ_USEFL when a condition there took them to say it, FZ_BACK when a jump back lands
+#              say whether rax is 0, FZ_USEFL when a condition there took them to say it; 0x40000 when a jump back lands
 #   Z_NOTES    65,536 of a code position and a fact
 #   Z_CLL, Z_CLA, Z_CLC, Z_CLD   65,536 each: the nodes that spend every caller-saved register, rax, rcx, rdx
 #   Z_IVALS    65,536 intervals: from, to, the next one of the same register
 #   Z_JUMPS    131,072 of three words: where in the new code its rel32 is, the block it goes to, or -1 and the
 #              position it goes to
 #   Z_OUT      4 MB, the new code
-enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; FZ_BACK = 0x40000; }
+enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; }
 enum FzTable {
     Z_NODES = 0x3000; Z_VREGS = 0x603000; Z_BLOCKS = 0xA03000; Z_ARGS = 0xB03000; Z_LIVE = 0xC83000;
     Z_LANDS = 0xF03000; Z_DEPTHS = 0x1003000; Z_NOTES = 0x1103000; Z_CLL = 0x1203000; Z_CLA = 0x1283000;
@@ -1345,7 +1345,7 @@ fn _fz_dump(): i64 {
                     _ew(" of", 3);
                     while (n > 0) { _fz_popnd(load64(a), load64(a + 8)); a = a + 16; n = n - 1; }
                 }
-                elif ((o == FZ_XLD || o == FZ_XST) && load64(p + N_Y) == 4) { _ew(" f32", 4); }
+                elif (o == FZ_XLD || o == FZ_XST) { if (load64(p + N_Y) == 4) { _ew(" f32", 4); } }
                 _ew("\n", 1);
             }
             i = i + 1;

@@ -1189,7 +1189,7 @@ fn _fz_lift0(S): i64 {
             var tg = src + 4 + _fz_i32(src);
             if (tg >= _z(Z_LO) && tg < _z(Z_HI)) {
                 store32(_fz_mark(tg), 1);
-                if (tg < src) { store32(_fzs + Z_DEPTHS + (tg - _z(Z_LO)) * 4, FZ_BACK); }
+                if (tg < src) { store32(_fzs + Z_DEPTHS + (tg - _z(Z_LO)) * 4, 0x40000); }
             }
         }
         i = i + 1;
