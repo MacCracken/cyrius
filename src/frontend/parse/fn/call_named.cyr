@@ -784,11 +784,14 @@ fn _pd_eval(S, fi, row, en): i64 {
 }
 # D2: a name in the default (`eq` .. `end`) naming a parameter or a type parameter of its own fn —
 # refused before the evaluator could read a global of the same name. Not a field (`.x`), not a
-# call (`x(`). 1 = refused.
+# call (`x(`), and (6.8.8) not the label of a named argument (`k(x: 3)`) nor the field that `offsetof(T, x)` names: with a
+# parameter b, `q = offsetof(S, b)` was refused as naming it. 1 = refused. CHANGELOG [6.8.8]
 fn _pd_param_ref(S, fi, row, eq, end): i64 {
     var i = eq + 1;
+    var fld = 0;
     while (i < end) {
-        if (TOKTYP(S, i) == 2) { if (TOKTYP(S, i - 1) != 41) { if (TOKTYP(S, i + 1) != 10) {
+        if (TOKTYP(S, i) == 2 && _ofs_word_at(S, i) == 1) { fld = _pd_ofs_fld(S, i + 2, end); }
+        if (TOKTYP(S, i) == 2 && i != fld && TOKTYP(S, i + 1) != 49) { if (TOKTYP(S, i - 1) != 41) { if (TOKTYP(S, i + 1) != 10) {
                     var w = _pd_names_param(S, fi, row, TOKVAL(S, i));
                     if (w != 0) {
                         if (_pd_eo(S, i) == 1) {
@@ -803,6 +806,17 @@ fn _pd_param_ref(S, fi, row, eq, end): i64 {
                     }
                 } } }
         i = i + 1;
+    }
+    return 0;
+}
+# The first token of the field path of the `offsetof(` whose type starts at token q: past the `,` outside any `<..>`.
+fn _pd_ofs_fld(S, q, end): i64 {
+    var d = 0;
+    while (q < end) {
+        var t = TOKTYP(S, q);
+        if (t == 31 && d == 0) { return q + 1; }
+        d = _pl_tdepth(t, d);
+        q = q + 1;
     }
     return 0;
 }

@@ -220,6 +220,9 @@
 #                                                          (the tcyr refused at f32nan's default; the aarch64 / cx
 #                                                          legs build their compilers from the tree); R6e R6f R6h green
 #
+# mutant: field_is_a_parameter src/frontend/parse/fn/call_named.cyr _pd_param_ref " && i != fld" => "" -> "R2c"
+# mutant: label_is_a_parameter src/frontend/parse/fn/call_named.cyr _pd_param_ref " && TOKTYP(S, i + 1) != 49" => "" -> "R2e"
+# mutant: list_ends_the_type src/frontend/parse/fn/call_named.cyr _pd_ofs_fld "        d = _pl_tdepth(t, d);\n" => "" -> "R2d"
 # mutant: method_list_unread src/frontend/parse/fn/call_named.cyr _targs_copen "    if (TOKTYP(S, q - 1) != 41) { return _tup_gopen(S, q); }" => "    return _tup_gopen(S, q);" -> "GC9"
 # mutant: field_is_a_list src/frontend/parse/fn/call_named.cyr _targs_copen "        if (_mtargs_at(S, t, q) == 0) { return 0 - 1; }\n" => "" -> "GC16"
 # mutant: local_const_is_no_variable src/frontend/parse/fn/call_named.cyr _targs_var "            if (_lc_find(S, n) >= 0) { return 1; }\n" => "" -> "GC18"
@@ -270,6 +273,15 @@ NOTC="a default must be a compile-time constant"
 refused r01 "parameter 'c' of 'f' needs a default: it follows one that has a default (defaults are trailing)" "R1: a default that is not trailing" "fn f(a, b = 1, c): i64 { return a + b + c; }$E" "1:16"
 refused r02 "$NOTC: 'a' is a parameter of 'g'" "R2: a default naming a parameter of its own fn (even with a global of that name)" "var a = 4;\nfn g(a, b = a * 2): i64 { return a + b; }$E" "2:13"
 refused r02t "$NOTC: 'T' is a type parameter of 'g'" "R2b: a default naming a type parameter" "fn g<T>(v: T, b = sizeof(T)): i64 { return b; }$E" "1:26"
+# 6.8.8: a field that `offsetof` names and the label of a named argument are no parameter's name; what stands beside them is
+OF='struct S { a: i64; b: i64; }\nstruct N { x: i64; s: S; }\nstruct Box<T, U> { v: T; w: U; }\nconst fn k(b, c = 2): i64 { return b * 10 + c; }\n'
+exits r02a 28 "R2c: offsetof(S, b) beside a parameter b (the filed program)" "${OF}fn f(b: i64, q = offsetof(S, b)): i64 { return b * 10 + q; }\nsyscall(60, f(2));\n"
+exits r02b 146 "R2d: a path, an instance, two of them, a method's" "${OF}fn f(s, b, q = offsetof(N, s.b)): i64 { return b * 10 + q + s; }\nfn g(v, w, q = offsetof(Box<i64, i64>, w) * offsetof(N, s)): i64 { return w + q + v; }\nimpl S { fn m(self, b, q = offsetof(S, b)): i64 { return b * 10 + q; } }\nvar o = S { 1, 2 };\nsyscall(60, f(1, 2) + g(3, 4) + o.m(3));\n"
+exits r02c 103 "R2e: the label of a named argument, k(b: 3), k(3, c: 1)" "${OF}fn f(b, q = k(b: 3)): i64 { return b * 10 + q; }\nfn g(c, q = k(3, c: 1)): i64 { return c * 10 + q; }\nsyscall(60, f(2) + g(2));\n"
+refused r02d "$NOTC: 'b' is a parameter of 'f'" "R2f: ... and the parameter beside them, at its own token" "${OF}fn f(b, q = offsetof(S, b) + b): i64 { return q; }$E" "5:30"
+refused r02e "$NOTC: 'b' is a parameter of 'f'" "R2g: a named argument's value" "${OF}fn f(b, q = k(b: b)): i64 { return q; }$E" "5:18"
+refused r02f "$NOTC: 'b' is a parameter of 'f'" "R2h: the program's own offsetof is a call" "const fn offsetof(a, b): i64 { return a + b; }\nfn f(b, q = offsetof(3, b)): i64 { return q; }$E" "2:25"
+refused r02g "$NOTC: 'T' is a type parameter of 'f'" "R2i: offsetof of a type parameter" "${OF}fn f<T>(b: T, q = offsetof(Box<T, i64>, b)): i64 { return q; }$E" "5:32"
 refused r03 "'gv' is a variable - a const context takes only constants" "R3: a default that is not constant (the evaluator's own words)" "var gv = 3;\nfn f(a, b = gv): i64 { return a + b; }$E" "2:13"
 refused r03b "'h' is not a \`const fn\`" "R3b: a default calling a fn that is not a const fn" "fn h(): i64 { return 1; }\nfn f(a, b = h()): i64 { return a + b; }$E" "2:13"
 refused r04 "a parameter default cannot hold a block or an if-expression - declare a const and name it" "R4: an if-expression default" "fn f(a, b = if (a > 1) { 2 } else { 3 }): i64 { return a + b; }$E" "1:13"

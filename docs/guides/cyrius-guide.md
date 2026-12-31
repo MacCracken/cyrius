@@ -754,7 +754,8 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
   one.
 - **It is evaluated once, at its definition**, in the top-level scope of the file that defines the fn. A caller's locals
   never reach it; a const or an enum declared further down is fine, and so is a `private` one of the defining file. A
-  default that names a parameter or a type parameter of its own fn (`fn g(a, b = a * 2)`) is refused.
+  default that names a parameter or a type parameter of its own fn (`fn g(a, b = a * 2)`) is refused. A field that
+  `offsetof(S, a)` names and the label of a named argument, `k(a: 3)`, are no parameter's name (6.8.8).
 - **The parameter's type decides what its default may be:**
 
   | Parameter | Its default may be |
