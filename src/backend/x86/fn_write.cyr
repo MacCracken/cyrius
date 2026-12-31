@@ -91,19 +91,17 @@ fn _o_rm(op, reg, l): i64 {
 }
 # OP reg, place l.
 fn _o_rl(op, reg, l): i64 { if (l < 16) { _o_rr(op, reg, l); } else { _o_rm(op, reg, l); } return 0; }
-# Fixup fx is for the bytes that come now. A second one that wants it (a loop's test is written twice) gets a record
-# of its own. A record that nobody takes keeps the position -1, which the patch walk skips.
-fn _o_fix(fx): i64 {
-    var a = _fixup_base + fx * 16;
-    if (load64(a) < 0) { store64(a, _z(Z_AT) + _z(Z_O)); return 0; }
-    var ft = load64(a + 8);
-    var n = GFCNT(_z(Z_S));
-    a = _fixup_base + n * 16;      # after GFCNT, which may move the table
-    store64(a, _z(Z_AT) + _z(Z_O));
-    store64(a + 8, ft);
-    SFCNT(_z(Z_S), n + 1);
+# What comes now waits for `_fz_place`: tb and at as Z_JUMPS has them.
+fn _o_wait(tb, at): i64 {
+    var j = _fzs + Z_JUMPS + _z(Z_NJ) * 24;
+    store64(j, _z(Z_O));
+    store64(j + 8, tb);
+    store64(j + 16, at);
+    store64(_fzs + Z_NJ, _z(Z_NJ) + 1);
     return 0;
 }
+# Fixup fx is for the bytes that come now.
+fn _o_fix(fx): i64 { return _o_wait(0 - 2, fx); }
 # Register r = the constant v.
 fn _o_movi(r, v): i64 {
     if (v == 0) { if (r > 7) { _o1(0x45); } _o1(0x31); _o1(0xC0 | ((r & 7) << 3) | (r & 7)); return 0; }
@@ -523,12 +521,6 @@ fn _fe_hole(n): i64 {
     }
     return 0;
 }
-# mov between callee-saved register k and save slot j; op 0x89 to the slot, 0x8B from it.
-fn _fe_csmov(op, k, j): i64 {
-    _o1(0x48 | ((_fz_csr(k) >> 3) << 2));
-    _o1(op);
-    return _o_bp(_fz_csr(k), 0 - (j + 1) * 8);
-}
 # The prologue.
 fn _fe_pro(): i64 {
     _o1(0x55); _o1(0x48); _o2(0xE589);                               # push rbp; mov rbp, rsp
@@ -543,7 +535,7 @@ fn _fe_pro(): i64 {
         k = k + 1;
     }
     # no local in memory: only the alignment is missing
-    if (_z(Z_OWN) == 2) {
+    if (_z(Z_BARE) == 1) {
         if ((n & 1) != 0) { _fe_pad8(); }
         return 0;
     }
@@ -554,29 +546,25 @@ fn _fe_pro(): i64 {
 fn _fe_epi(): i64 {
     var k = 5;
     var n = _fz_nused();
-    if (_z(Z_OWN) == 2 && (n & 1) != 0) { _o4(0x08C48348); }         # add rsp, 8
+    var bare = _z(Z_BARE);
+    if (bare == 1 && (n & 1) != 0) { _o4(0x08C48348); }              # add rsp, 8
     while (k > 0) {
         k = k - 1;
         if ((_z(Z_USED) & (1 << k)) != 0) {
+            var r = _fz_csr(k);
             n = n - 1;
-            if (_z(Z_OWN) != 2) { _fe_csmov(0x8B, k, n); }
-            else {
+            if (bare == 0) {                                         # mov r, [its save slot]
+                _o1(0x48 | ((r >> 3) << 2));
+                _o1(0x8B);
+                _o_bp(r, 0 - (n + 1) * 8);
+            } else {
                 if (k > 0) { _o1(0x41); }
-                _o1(0x58 | (_fz_csr(k) & 7));                        # pop
+                _o1(0x58 | (r & 7));                                 # pop
             }
         }
     }
-    if (_z(Z_OWN) == 2) { return _o1(0x5D); }                        # pop rbp
+    if (bare == 1) { return _o1(0x5D); }                             # pop rbp
     return _o1(0xC9);                                                # leave
-}
-# The restores alone, where the old prologue stands.
-fn _fe_rest(): i64 {
-    var k = 5;
-    while (k > 0) {
-        k = k - 1;
-        if ((_z(Z_USED) & (1 << k)) != 0) { _fe_csmov(0x8B, k, k); }
-    }
-    return 0;
 }
 
 # ---- a return, and what it leaves behind ----
@@ -608,7 +596,7 @@ fn _fz_handson(k, v): i64 {
 }
 # 0 into every new place of the frame.
 fn _fe_homes(): i64 {
-    if (_z(Z_OWN) == 2) { return 0; }
+    if (_z(Z_BARE) == 1) { return 0; }
     var i = 1;
     while (i <= _z(Z_XS)) { _fe_zero(0 - _z(Z_XB) - i * 8); i = i + 1; }
     return 0;
@@ -641,19 +629,14 @@ fn _fe_ret(p): i64 {
     if (two != 0) { _o_get(2, two, load64(p + N_BV)); }
     if (held == 1) { _o_rr(0x89, 11, 0); } elif (k != 0) { _o_get(0, k, v); }
     _fe_clear(k, v, two);
-    if (_z(Z_OWN) != 0) { _fe_epi(); return _o1(0xC3); }
-    _fe_rest();
-    return _o2(0xC3C9);
+    _fe_epi();
+    return _o1(0xC3);
 }
 
 # ---- jumps, and the other nodes ----
 # Four bytes that `_fz_place` fills in: the way to block tb, or (tb -1) to code position at.
 fn _fe_rel(tb, at): i64 {
-    var j = _fzs + Z_JUMPS + _z(Z_NJ) * 24;
-    store64(j, _z(Z_O));
-    store64(j + 8, tb);
-    store64(j + 16, at);
-    store64(_fzs + Z_NJ, _z(Z_NJ) + 1);
+    _o_wait(tb, at);
     return _o4(0);
 }
 fn _fe_mov(d, k, v): i64 {
@@ -713,7 +696,7 @@ fn _fe_node(i): i64 {
     if (op == FZ_TJMP) {
         _fe_args(p);
         if (_z(Z_WK) != 0) { _fe_homes(); }
-        if (_z(Z_OWN) != 0) { _fe_epi(); } else { _fe_rest(); _o4(0x5DEC8948); }      # mov rsp, rbp; pop rbp
+        _fe_epi();
         _o1(0xE9);
         _o_fix(load64(p + N_BV));
         return _o4(0);
@@ -773,9 +756,15 @@ fn _fe_br(i, tb, inv): i64 {
     _o1(cc ^ inv);
     return _fe_rel(tb, 0);
 }
+# 1 when one node more fits for sure, whatever it is: the longest are a return, which clears every new place of the frame
+# (`_fe_homes`), and a call with 120 arguments.
+fn _fe_room(): i64 {
+    if (_z(Z_O) + _z(Z_XS) * 11 + 4096 <= _z(Z_ROOM) && _z(Z_NJ) < 130000) { return 1; }
+    return _fz_bail(50);
+}
 # The nodes [i, e). One that writes no code leaves the flags as they are.
 fn _fe_run(i, e): i64 {
-    while (i < e) {
+    while (i < e && _fe_room() == 1) {
         var o0 = _z(Z_O);
         var z = _z(Z_LASTZ);
         store64(_fzs + Z_LASTZ, 0 - 1);
@@ -818,28 +807,19 @@ fn _fe_goto(b, tb): i64 {
     _o1(0xE9);
     return _fe_rel(tb, 0);
 }
-# The fn's nodes into Z_OUT; 0 when it does not fit. The first byte belongs at `at`: the prologue's start when Z_OWN
-# is not 0, else right behind the old one and its `sub rsp`.
-fn _fz_emit(at): i64 {
+# The fn's nodes into Z_OUT; 0 with a reason when they do not fit. ⛔ Nothing else is written here: a fn that does not fit
+# keeps its code and its fixups.
+fn _fz_emit(): i64 {
     store64(_fzs + Z_O, 0);
     store64(_fzs + Z_NJ, 0);
-    store64(_fzs + Z_AT, at);
-    var i = _z(Z_FX0);
-    while (i < _z(Z_FXN)) { store64(_fixup_base + i * 16, 0 - 1); i = i + 1; }
-    i = 0;
-    if (_z(Z_OWN) != 0) { _fe_pro(); i = 5; }
-    while (i < 5) {
-        if ((_z(Z_USED) & (1 << i)) != 0) { _fe_csmov(0x89, i, i); }
-        i = i + 1;
-    }
+    _fe_pro();
     var b = 0;
-    while (b < _z(Z_NB)) {
+    while (b < _z(Z_NB) && _z(Z_WHY) == 0) {
         var q = _zb(b);
         var f = load64(q + B_FIRST);
         var e = load64(q + B_END);
         store64(q + B_NEW, _z(Z_O));
         store64(_fzs + Z_LASTZ, 0 - 1);
-        if (_z(Z_O) > 3800000 || _z(Z_NJ) > 130000) { _fz_bail(50); return 0; }
         var op = FZ_NOP;
         if (e > f) { op = load64(_zn(e - 1) + N_OP); }
         if (op == FZ_JMP) { _fe_run(f, e - 1); _fe_goto(b, load64(q + B_S1)); }
@@ -847,25 +827,45 @@ fn _fz_emit(at): i64 {
         else { _fe_run(f, e); }
         b = b + 1;
     }
+    if (_z(Z_WHY) != 0) { return 0; }
     return 1;
 }
-# The new code over the old one, its jumps patched, and the registries that later passes read: the fn's jumps and
-# known calls, no jump targets, no NOP runs.
-fn _fz_place(S): i64 {
-    var at = _z(Z_AT);
+# Code position c is what fixup fx is for. A second one that wants it (a loop's test is written twice) gets a record of
+# its own. A record that nobody takes keeps the position -1, which the patch walk skips.
+fn _fz_plfix(S, c, fx): i64 {
+    var a = _fixup_base + fx * 16;
+    if (load64(a) < 0) { store64(a, c); return 0; }
+    var ft = load64(a + 8);
+    var n = GFCNT(S);
+    a = _fixup_base + n * 16;      # after GFCNT, which may move the table
+    store64(a, c);
+    store64(a + 8, ft);
+    SFCNT(S, n + 1);
+    return 0;
+}
+# The new code over the old one from `at` on, where the prologue starts, its jumps and fixups patched, and the
+# registries that later passes read: the fn's jumps and known calls, no jump targets, no NOP runs.
+fn _fz_place(S, at): i64 {
     var end = at + _z(Z_O);
     while (_codebuf_cap != 0 && end + 64 >= _codebuf_cap - 64) { _codebuf_grow(S); }
     S64(S + 0x1A0000, 0);
     _wpjs_n = _wp_fn_js0;
-    var i = 0;
+    var i = _z(Z_FX0);
+    while (i < _z(Z_FXN)) { store64(_fixup_base + i * 16, 0 - 1); i = i + 1; }
+    var n = 0;
+    i = 0;
     while (i < _z(Z_NJ)) {
         var j = _fzs + Z_JUMPS + i * 24;
         var c = at + load64(j);
+        var b = load64(j + 8);
         var t = load64(j + 16);
-        if (load64(j + 8) >= 0) { t = at + load64(_zb(load64(j + 8)) + B_NEW); }
-        store32(_fzs + Z_OUT + load64(j), t - c - 4);
-        if (i < 1024) { S64(S + 0x1A0008 + i * 8, c); S64(S + 0x1A0000, i + 1); }
-        _wpjs_add(S, c);
+        if (b == 0 - 2) { _fz_plfix(S, c, t); }
+        else {
+            if (b >= 0) { t = at + load64(_zb(b) + B_NEW); }
+            store32(_fzs + Z_OUT + load64(j), t - c - 4);
+            if (n < 1024) { S64(S + 0x1A0008 + n * 8, c); n = n + 1; S64(S + 0x1A0000, n); }
+            _wpjs_add(S, c);
+        }
         i = i + 1;
     }
     _wcopy(_codebuf_base + at, _fzs + Z_OUT, _z(Z_O));

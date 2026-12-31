@@ -82,7 +82,7 @@ enum FzState {
     # rdx, the first slot of its first array of 1 KB or more (-1)
     Z_LO = 0x048; Z_HI = 0x050; Z_NS = 0x058; Z_NG = 0x060; Z_A = 0x068; Z_W = 0x070; Z_FX = 0x078; Z_FX0 = 0x080;
     Z_FXN = 0x088; Z_TWO = 0x090; Z_BIG = 0x098;
-    # how many: nodes, vregs, blocks, groups of six call arguments, notes, intervals, jumps written, and nodes that
+    # how many: nodes, vregs, blocks, groups of six call arguments, notes, intervals, what Z_JUMPS has, and nodes that
     # spend every caller-saved register, rax, rcx, rdx
     Z_N = 0x0A0; Z_NV = 0x0A8; Z_NB = 0x0B0; Z_NP = 0x0B8; Z_NN = 0x0C0; Z_NI = 0x0C8; Z_NJ = 0x0D0; Z_NCL = 0x0D8;
     Z_NCA = 0x0E0; Z_NCC = 0x0E8; Z_NCD = 0x0F0;
@@ -108,10 +108,10 @@ enum FzState {
     # the registers: where the piece of A being walked ends (-1), how many wipes stay, callee-saved registers taken (a
     # bit each), new places in the frame, the frame bytes above them
     Z_SEGE = 0x228; Z_WK = 0x230; Z_USED = 0x238; Z_XS = 0x240; Z_XB = 0x248;
-    # the writer: bytes written, the code position of the first, who writes the prologue (1 the pass, 2 and the fn has
-    # no frame), the frame's size, bytes pushed for the call being written, the argument that waits in r11 (a bit),
-    # the place whose ZF the last instruction left (-1), an address in registers
-    Z_O = 0x250; Z_AT = 0x258; Z_OWN = 0x260; Z_FSZ = 0x268; Z_PX = 0x270; Z_MVX = 0x278; Z_LASTZ = 0x280;
+    # the writer: bytes written, how many there may be, 1 = the fn has no frame, the frame's size, bytes pushed for the
+    # call being written, the argument that waits in r11 (a bit), the place whose ZF the last instruction left (-1), an
+    # address in registers
+    Z_O = 0x250; Z_ROOM = 0x258; Z_BARE = 0x260; Z_FSZ = 0x268; Z_PX = 0x270; Z_MVX = 0x278; Z_LASTZ = 0x280;
     Z_EA_B = 0x288; Z_EA_I = 0x290; Z_EA_S = 0x298; Z_EA_D = 0x2A0;
     # the report: 1 = it is wanted, the code position where this fn was given up; all fns looked at and the bytes of
     # their code, those left alone and theirs, how many reasons there were
@@ -139,8 +139,8 @@ enum FzSmall {
 #   Z_NOTES    65,536 of a code position and a fact
 #   Z_CLL, Z_CLA, Z_CLC, Z_CLD   65,536 each: the nodes that spend every caller-saved register, rax, rcx, rdx
 #   Z_IVALS    65,536 intervals: from, to, the next one of the same register
-#   Z_JUMPS    131,072 of three words: where in the new code its rel32 is, the block it goes to, or -1 and the
-#              position it goes to
+#   Z_JUMPS    131,072 of three words, what the new code waits for: where in it a jump's rel32 is, the block it goes to,
+#              or -1 and the position it goes to; or where the bytes of a fixup are, -2 and which one
 #   Z_OUT      4 MB, the new code
 enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; }
 enum FzTable {
@@ -178,6 +178,7 @@ fn _fz_whytext(w): i64 {
     if (w == 84) { return "a `defer` or a `secret var`"; }
     if (w == 80) { return "a third result, in r8"; }
     if (w == 85) { return "a system call of macOS whose number is worked out when it runs"; }
+    if (w == 86) { return "a prologue that is not the ordinary one"; }
     # what it is too large for
     if (w == 1 || w == 2 || w == 9 || w == 18 || w == 43) { return "more nodes, values, blocks or calls than a table holds"; }
     if (w == 10) { return "more than 16 values pushed where a block ends"; }
