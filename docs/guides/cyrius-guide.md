@@ -5175,10 +5175,10 @@ named with the path it was looked for at, rc 127.
 
 ### Notes on single verbs
 
-**`self` and `soak` compile the fork that belongs to the host they run on**, not
+**In a cyrius checkout `self` and `soak` compile the fork that belongs to the host they run on**, not
 `src/main.cyr`: that file is the x86-64 **Linux** fork. The forks are `main.cyr` / `main_aarch64_native.cyr` /
 `main_riscv64.cyr` / `main_aarch64_macho.cyr` / `main_x86_macho.cyr` / `main_win.cyr`, and a missing one is
-refused by name rather than substituted. `soak` RUNS the compiler it builds, so a selector of another
+refused by name rather than substituted. `soak` RUNS what it builds, there and in any project, so a selector of another
 target (`cyrius soak --aarch64` on x86_64, `--target=cx` on every host) is refused.
 
 **`capacity`** compiles the source it is given, or with no argument the host's compiler fork, or else `src/main.cyr` /
