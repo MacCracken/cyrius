@@ -333,12 +333,18 @@ fn _hl_psrc_bad(S, noff, a, e): i64 {
     if (_agc_hdl() == 1) { if (_agc_ovr_is(noff) == 1 || _mv_dst_sid(S, noff) == 0) { return 0; } }
     var dt = _agc_t;
     if (dt >= 0 || dt <= 0 - 2048) { return 0; }
-    if (_dx_plain(S, 0 - dt) == 0) { return 0; }
+    if (_asg_dplain(S, 0 - dt) == 0) { return 0; }
     var sv = GTI(S);
     STI(S, a);
     if (_sdp_err(S, a, e, noff, 0 - dt) == 1) { _asg_tup_refd = 1; }   # and no typed-pointer warning beside it
     STI(S, sv);
     return 0;
+}
+# 1 = the destination's struct `sid` is judged by these two arms: a plain struct, and an inline `Str` (6.8.8: `t = &h;` of a handle,
+# `t = pps;` and `t = *pz;` stored their word in t.data). A tuple and a dyn have words of their own.
+fn _asg_dplain(S, sid): i64 {
+    if (sid == _STR_SID(S)) { return 1; }
+    return _dx_plain(S, sid);
 }
 # ... into a `Str` HANDLE alike (D3): `s = p;` with `p: *P`, `s = &o;`, `s = &s2;` made s read the other struct as its
 # header, where `var s: Str = p;` is refused. A `Str` handle is no operand of `_agc_operand`, so it is asked here (`ss`
@@ -376,7 +382,7 @@ fn _asg_dstar(S, noff, term): i64 {
     var dt = _agc_t;
     if (dt >= 0) { return 0; }
     if (dt <= 0 - 2048) { return 0; }
-    if (_dx_plain(S, 0 - dt) == 0) { return 0; }
+    if (_asg_dplain(S, 0 - dt) == 0) { return 0; }
     if (_agg_dx_err(S, dt, 0 - ps, noff) == 1) {   # 6.7.16: the source as written, from its `*`
         _asg_tup_refd = 1;   # 6.7.16: and no "assigning non-pointer to typed pointer" beside the refusal
         return 0;

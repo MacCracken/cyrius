@@ -967,7 +967,7 @@ fn _fsc_psrc(S, ft, fnoff, term): i64 {
     var pe = _ie_pe;
     var ps = _hl_psrc_asg(S, a, pe);
     if (ps <= 0 || _dx_plain(S, ps) == 0) { return _fsc_pbad(S, ft, fnoff, a, pe); }   # 6.8.8: `= &names`, an array of `Str`, was a word
-    if (ps != ft) { _fsc_type_err(S, _hl_pname(S), fnoff, ps, ft); return 0; }   # 6.7.16: 'gq(&q)', as written
+    if (ps != ft) { return _fsc_perr(S, _hl_pname(S), fnoff, ps, ft, _hl_psa); }   # 6.7.16: 'gq(&q)', as written
     var amp = _hl_psamp;
     PCMPE(S);
     if (amp == 0) { if (_ps_is_sz(_ps_step(GPSC(S)), STRUCTSZ(S, ft - 1)) == 0) { return 2; } }   # 6.7.13: a zero-size T steps 8
@@ -982,7 +982,14 @@ fn _fsc_pbad(S, ft, fnoff, a, e): i64 {
     if (_dx_plain(S, ft) == 0) { return 0; }
     var u = _ppd_bad(S, a, e, ft, 1);
     if (u <= 0 || _ppd_h == 1) { return 0; }
-    _fsc_type_err(S, _src_span_nm(S, _pa_b, _pa_e, TOKVAL(S, _pa_e - 1)), fnoff, u, ft);
+    return _fsc_perr(S, _istr_vpnm(S), fnoff, u, ft, _pa_b);
+}
+# ... said at the value's own token `at` (6.8.8: it was at a parenthesis or the `if` before it). 0.
+fn _fsc_perr(S, snoff, fnoff, ss, ds, at): i64 {
+    var sv = GTI(S);
+    STI(S, at);
+    _fsc_type_err(S, snoff, fnoff, ss, ds);
+    STI(S, sv);
     return 0;
 }
 # Record as the copy's source the struct whose ADDRESS hidden temp `h` (`_HTEMP`) holds: a frame slot

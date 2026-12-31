@@ -647,7 +647,8 @@ fn _ret_small_ptr(S, st): i64 {
     return 0;
 }
 # A struct return of another struct, by name: `kind` 0 a value (`u` (a `U8`)), 1 a pointer (`pu` (a
-# `*U8`)), 2 a dereference (`*gu(pu)` (a `U8`), `_ret_sid_refuse_d`), 3 an address-of (`&u` (a `*U8`), 6.7.13 D4 (a)). Reported at
+# `*U8`)), 2 a dereference (`*gu(pu)` (a `U8`), `_ret_sid_refuse_d`), 3 an address-of (`&u` (a `*U8`), 6.7.13 D4 (a)), 4 a pointer
+# or handle of `_pa_d` stars, `nm` as it is spelled (6.8.8, from a fn returning `Str`: `_istr_rsv`). Reported at
 # token `ti`; the parse goes on (no cascade). `nm` the result of a call to fn `fi` is named as the source spells it
 # (`Pt.dup`, `_fn_src_name`; -1: a name as written). CHANGELOG [6.7.15]
 fn _ret_sid_refuse(S, ti, nm, fi, usid, kind): i64 {
@@ -681,6 +682,7 @@ fn _rsr_print(S, ti, nm, usid, kind): i64 {
     PRSTR(S + 0xEC00000 + nm);
     PRSTR("` (a `");
     if (kind == 1 || kind == 3) { PRSTR("*"); }
+    if (kind == 4) { var d = 0; while (d < _pa_d) { PRSTR("*"); d = d + 1; } }
     _sn_pr(S, usid);
     PRSTR("`)\n");
     _err_excerpt_at(S, ti);   # 6.7.17: the source line and caret, as every error has

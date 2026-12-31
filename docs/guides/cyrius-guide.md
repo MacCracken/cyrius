@@ -1921,6 +1921,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `o = &z;`, `h = &z;`, `var x: P = if (c) { &z } else { .. };`, `z` another struct | `o = pz;` with `pz: *Z` |
 | `h = hz;`, `var h: P = hz;`, `s = hz;`, a handle of another struct into one, a `Str`'s too (6.8.8) | `h = pz;` |
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
+| `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
 | `var a, b, c = callptr(&two);`, `return callptr(&one);` in a fn declared `: (i64, i64)` | `= two()`, `return one();` |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `two` returns two values | `= two()`, `take(two())` |
 
@@ -2775,10 +2776,11 @@ through `p`. The same holds at top level, in the declaration zone and after the 
 - **A nested struct literal's `Str` leaf** takes the handle: `O { a, 1, 2 }` with O's first field a
   `WS { s: Str; n; }` stores `a` in `o.v.s`. A frame's inline `t` is refused there, and so is a `Str` for a
   nested struct whose first leaf is no `Str`.
-- **Another struct** is refused: a struct value into a handle, and a pointer to one (`h = pq;` with
-  `pq: *Q`). A `Str` dereference into another struct's declaration is refused too (*cannot copy '\*u' into a
-  variable of a different struct/vector type: 'l'*); ⚠ the assignment `l = *u` only warns, and stores the
-  first word.
+- **Another struct** is refused: a struct value into a handle, a pointer to one (`h = pq;` with `pq: *Q`) and a
+  handle of one, into a `Str` variable, a `Str` field, a literal's element, through a `*Str` and from a fn that
+  returns `Str` (6.8.8; a field took any pointer before). A `Str` dereference into another struct's declaration is refused too
+  (*cannot copy '\*u' into a variable of a different struct/vector type: 'l'*); ⚠ the assignment `l = *u` only warns,
+  and stores the first word.
 - **At top level** `var H: Str = gt;`, with `gt` an inline `Str` global above or below it, is a handle to
   gt's header. The untyped `var H = gt;` takes gt's first word there, so `f(H)` would read the string's
   bytes as a header: write the annotation. (In a fn, `var h = gt;` is the handle.)

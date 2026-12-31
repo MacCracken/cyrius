@@ -158,7 +158,8 @@
 # `Str` slot (D18's class, met in the bite): a `Str` field (a local's, a global's, through a `*W`, a for step, top level), a literal's `Str`
 # element (in a fn, in the zone), a store through a `*Str` (`**pp` too) and `return` from a fn returning `Str` (a tail call
 # too) refuse it with the position's words, as a `P` there does (SP1-SP10; each stored or returned the struct's first
-# word); a `: Str` value, a handle and a `*Q1` keep their store (SPK1).
+# word); a `: Str` value and a `Str` handle keep their store (SPK1). A `*Q1` and a handle of another struct are refused there
+# since 6.8.8 (refused_in_every_spelling.sh, SF).
 #
 # 6.7.17 (the user's decision D19, 2026-10-22; the same issue's row 2): `*p` of a `*Str` as a nested struct field's
 # literal element reaching a `Str` first leaf — `O { *p, 1, 2 }` with O's first field a `WS { s: Str; n; }` — is p, as
@@ -1307,8 +1308,8 @@ fn go(): i64 { var q: Q1; return f(r(&q)); }'
 refused SP10 "a fn returning the struct \`Str\` takes a value of that struct, or a pointer to one — got \`*pq\` (a \`Q1\`)" "\`return (*pq);\` from a fn returning \`Str\`"
 row SPK1 "$HQ"'
 fn r(): Str { return str_from("abcd"); }
-fn go(): i64 { var w: W = W { str_from("ab"), 1 }; w.s = str_from("abc"); var w2: W = W { w.s, 2 }; var h: Str = str_from("x"); var p: **Str = &h; *p = r(); var q: Q1; var pq: *Q1 = &q; w.s = pq; var a = 0; if (w.s == pq) { a = 1; } return a * 100 + str_len(w2.s) * 10 + str_len(h); }'
-runs SPK1 134 "controls: a \`: Str\` call / field into a \`Str\` field and a literal, through a \`**Str\` (6.7.17: \`&h\` of the handle is one, D107), a \`*Q1\` rebinding a field"
+fn go(): i64 { var w: W = W { str_from("ab"), 1 }; w.s = str_from("abc"); var w2: W = W { w.s, 2 }; var h: Str = str_from("x"); var p: **Str = &h; *p = r(); var q: Q1; var pq: *Q1 = &q; var un = pq; w.s = un; var a = 0; if (w.s == pq) { a = 1; } return a * 100 + str_len(w2.s) * 10 + str_len(h); }'
+runs SPK1 134 "controls: a \`: Str\` call / field into a \`Str\` field and a literal, through a \`**Str\` (6.7.17: \`&h\` of the handle is one, D107), a \`*Q1\` into a field by an untyped name (6.8.8: refused by its own)"
 # --- NS: 6.7.17 (the user's D19, 2026-10-22) `*p` of a `*Str` as a nested struct field's element reaching a `Str` first
 # leaf is p, as the direct literal `WS { *p, 1 }` stores it; it stored the header's data word (exit 50 on every target).
 # A `Str` value off the field's first-leaf chain is refused by name, as a `Str` name there is (NS2). ---

@@ -1931,15 +1931,35 @@ fn _istr_rax_into(S, dli, dgv, term): i64 {
 # first word as the header's address — silently, a crash at the next `str_len` — where the same value into a `P` field,
 # through a `*P` or from a fn returning a `P1` is refused by name. A `Str` field and a fn's `Str` result are handles (the
 # guide), so they take the handle's rule: a struct VALUE of another type — a call, method, operator, if-expression,
-# name, field or dereference, inside any wrap — is refused with the position's own words; a handle, a `*T`, a `Str` and
-# an untyped value keep their store. CHANGELOG [6.7.17]
+# name, field or dereference, inside any wrap — is refused with the position's own words; a `Str` and an untyped value
+# keep their store. CHANGELOG [6.7.17]
+# ⛔ 6.8.8 (the user's D3: what one spelling refuses, every spelling refuses) — AND A POINTER TO ANOTHER STRUCT, A HANDLE OF ONE (E2) AND A
+# POINTER OF ANOTHER DEPTH: `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;` read the other struct as the header, data and length, in
+# silence (6.7.17 let them pass as a handle's rebind), where a `Str` variable (6.8.7) and a struct's field refuse them. CHANGELOG [6.8.8]
 # The value [st, e) at the cursor (`st`), parsed — PCMPE, its emission unchanged — with the static-struct records armed
 # (`_ret_expr_sid`'s reading): its struct when it is such a value of another type than `Str` (`_istr_vk` 2 for a
-# dereference of a `*U`, named by `_hl_dname`), `_ess_nm` / `_ess_fi` naming it; else 0. A tuple and a dyn keep their own
-# refusals.
+# dereference of a `*U`, named by `_hl_dname`), `_ess_nm` / `_ess_fi` naming it; or (`_istr_vk` 3) the struct that it points at, the span
+# that names it in `_pa_b` / `_pa_e`, its stars in `_pa_d`; else 0. A tuple and a dyn keep their own refusals.
 var _istr_vk = 0;
 fn _istr_vsid(S, st, e): i64 {
     _istr_vk = 0;
+    var u = _istr_vval(S, st, e);
+    if (u != 0) { return u; }
+    return _istr_vpt(S, st, e);
+}
+# ... kind 3 alone, of a value [st, e) that is parsed.
+fn _istr_vpt(S, st, e): i64 {
+    var u = _ppd_bad(S, st, e, _STR_SID(S), 1);
+    if (u <= 0) { return 0; }
+    _istr_vk = 3;
+    return u;
+}
+# ... and its refusal: the element [st, e) of a nested struct, carried to its first leaf, the `Str` field `fnoff` (`_spi_expr`).
+fn _istr_vptr(S, st, e, fnoff): i64 {
+    if (_istr_vpt(S, st, e) != 0) { _istr_verr_f(S, fnoff); }
+    return 0;
+}
+fn _istr_vval(S, st, e): i64 {
     var a = _ie_unparen(S, st, e);
     var pe = _ie_pe;
     if (pe == a + 1) { if (TOKTYP(S, a) == 2) { return _istr_vnm(S, TOKVAL(S, a)); } }
@@ -1994,9 +2014,12 @@ fn _istr_vok(S, u): i64 {
 # A `Str` field's or a literal `Str` element's refusal (`fnoff` the field): the field store's words.
 fn _istr_verr_f(S, fnoff): i64 {
     if (_istr_vk == 2) { _fsc_type_err(S, _hl_dname(S), fnoff, 0, 0); return 0; }
+    if (_istr_vk == 3) { return _fsc_perr(S, _istr_vpnm(S), fnoff, 0, 0, _pa_b); }
     _fsc_type_errf(S, _ess_nm, _ess_fi, fnoff, 0, 0);   # a `Str` is one struct at every T
     return 0;
 }
+# ... the pointer or handle of kind 3 as the source spells it.
+fn _istr_vpnm(S): i64 { return _src_span_nm(S, _pa_b, _pa_e, TOKVAL(S, _pa_e - 1)); }
 # `w.s = <v>` into a `Str` field (`_fsc_src`, ending at `term`): the inline `Str` arm (`_istr_fsc`), then the value with
 # D18's check (2: parsed, the value in rax).
 fn _istr_fsrc(S, fnoff, term): i64 {
@@ -2035,6 +2058,13 @@ fn _istr_dsvc(S, d, ti, term): i64 {
     if (u == 0) { return _mv_span(S, ti, GTI(S), ss, 3); }   # 6.7.17 (D99): a multi-value call, as through a `*P`
     var pn = _hl_lastnm(S, d + 1, ti - 1, TOKVAL(S, d + 1));
     if (_istr_vk == 2) { _agg_dx_err(S, 0 - ss, 0 - u, pn); return 0; }
+    if (_istr_vk == 3) {
+        var sv = GTI(S);
+        STI(S, _pa_b);
+        ERR_IDENT(S, "cannot copy ", _istr_vpnm(S), " into a variable of a different struct/vector type: ", pn);
+        STI(S, sv);
+        return 0;
+    }
     _err_ident_fn(S, "cannot copy ", _ess_nm, _ess_fi, " into a variable of a different struct/vector type: ", pn);
     return 0;
 }
@@ -2048,6 +2078,7 @@ fn _istr_rsv(S, st): i64 {
     var u = _istr_vsid(S, st, e);
     if (u == 0) { return _mv_span(S, st, GTI(S), ss, 4); }   # 6.7.17 (D99): a multi-value call, as from a fn returning a struct
     if (_istr_vk == 2) { return _ret_sid_refuse_d(S, st, _hl_dna, _hl_dne, _hl_dnm, u); }
+    if (_istr_vk == 3) { return _ret_sid_refuse(S, _pa_b, _istr_vpnm(S), 0 - 1, u, 4); }
     return _ret_sid_refuse(S, st, _ess_nm, _ess_fi, u, 0);
 }
 # 1 = the tail call `return f(..);` (`cfi`) in a fn returning `Str` reaches a callee returning a struct of another type:

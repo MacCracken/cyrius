@@ -760,6 +760,7 @@ fn _spi_expr(S, ft): i64 {
     }
     _spi_leaf_check(S, _spi_first_fk(S, ft), st, bx);
     _ppd_fld(S, st, GTI(S), 0, _spi_first_si, _spi_first_fi);   # 6.8.6 (D1): `O { &z, 5 }`, O's first leaf a `*P`
+    if (_spi_first_str(S, ft) == 1) { _istr_vptr(S, st, GTI(S), GETFNAME(S, _spi_first_si, _spi_first_fi)); }   # 6.8.8: ... a `Str`
     return 2;
 }
 # ⛔ 6.7.13 — A 9-16 B METHOD OR OPERATOR RESULT IN PARENTHESES AS A NESTED-STRUCT LITERAL ELEMENT
