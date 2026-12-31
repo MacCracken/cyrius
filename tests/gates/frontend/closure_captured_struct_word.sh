@@ -58,6 +58,12 @@
 # mutant: operand_takes_inner_note src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (bare == 0) { ev = 0 - 1; }\n" => "" -> "P50 "
 # mutant: handle_not_noted src/frontend/parse/expr/closure.cyr _cwp_strh "    if (_cl_snap_type(esl) >= 0) { return 0; }" => "    if (_cl_snap_type(esl) >= 0 - 99999) { return 0; }" -> "K10 "
 # mutant: handle_operand_not_taken src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (fi >= 0) { _cwp_opd(S, rb); }\n" => "" -> "K11 "
+# mutant: a_pointer_to_one_refused src/frontend/parse/expr/closure.cyr _cwp_strh "    if (_cl_snap_ptrp(esl) == 1) { return 0; }\n" => "" -> "K13 "
+# mutant: a_left_operand_refused src/frontend/parse/expr/closure.cyr _cwp_strh "    if (e >= 2) { return 0; }" => "" -> "K13 "
+# mutant: a_pointers_distance_refused src/frontend/parse/expr/closure.cyr _cwp_strh "            if (_hl_name_pw(S, TOKVAL(S, a - 2)) != 0) { return 0; }\n" => "" -> "K13 "
+# mutant: an_address_of_a_name_refused src/frontend/parse/expr/closure.cyr _cwp_strh "            if (TOKTYP(S, a - 3) == 27) { return 0; }\n" => "" -> "K13 "
+# mutant: a_dereference_refused src/frontend/parse/expr/closure.cyr _cwp_strh "elif (t == 8) { if (e != 1) { if (e != 11) { if (e != 29) { return 0; } } } }" => "" -> "K13 "
+# mutant: handle_said_by_syntax_only src/frontend/parse/expr/closure.cyr _cwp_strh "_panic + _syntax_only" => "_panic" -> "N2h "
 # mutant: untyped_operand_refused src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (fi >= 0) { _cwp_opd(S, rb); }" => "    if (str == 1) { _cwp_opd(S, rb); }" -> "K12 "
 # mutant: distance_refused src/frontend/parse/expr/closure.cyr _cwp_strh "            if (_hl_name_ty(S, TOKVAL(S, a - 2)) != 0) { return 0; }\n" => "" -> "K11 "
 set -u
@@ -311,6 +317,8 @@ one K11 "a Str handle that is an operator fn's Str, its word or a distance is re
 zero K11
 one K12 "... and an operator fn's untyped parameter, whatever its left operand is" 'struct HK { k: K3; } fn K3_mul(a: K3, b): i64 { return load64(b + 8); } fn mk3(): K3 { var k = K3 { 1, 2, 3 }; return k; } '"$(c1 'var s = str_from("abcd"); var k = K3 { 1, 2, 3 }; var h: HK; h.k = k; var pk: *K3 = &k;' 'return k * s + mk3() * s + (k) * s + h.k * s + *pk * s + mk3() * (s) - 24;')" ""
 zero K12
+one K13 "... and where no operator stands before the name for it: a \`*Str\`, \`s * 0\`, \`u - s\` of a pointer, \`&n - s\`, \`*s\`" "$(c1 'var s = str_from("abcd"); var n = 3; var p: *Str = 0; var u: *u8 = s;' 'var d: Str = *s; return (x - p) + (x - s * 0) + (u - s) + (&n - s) * 0 + d.len - 4;')" ""
+zero K13
 one K8 "two in one expression: each has its line" "fn go(): i64 { $SETK var f = |x| x + s + o; return fncall1(f, 0); }" "$(ref s x)
 $(ref o x)"
 # 6.8.7 (the user's D3): the first operand of an expression body is judged as behind a `return` (O3), so `s == o` has O3's one line
@@ -446,6 +454,9 @@ one N1 "return s; and an expression body" "fn go(): i64 { $SETK var f = |x| { re
 printf '%s\n' 'struct K3 { x; y; z; }' "fn go(): i64 { $SETK var f = |x| other(s) + (100 - s); return 0; }" > "$T/y.cyr"
 comp "$CC" "$T/y.cyr" "$T/y" --syntax-only
 if grep -qF "$MSG" "$T/got"; then bad "N2 --syntax-only: $(head -1 "$T/got")"; else ok "N2 --syntax-only says nothing: other(s) may be another file's fn that takes a K3"; fi
+{ echo "$HD"; c1 'var s = str_from("abcd");' 'return other(x) * s;'; echo 'alloc_init(); var e = go(); sys_exit(e);'; } > "$T/y.cyr"
+comp "$CC" "$T/y.cyr" "$T/y" --syntax-only
+if grep -qF "$hs" "$T/got"; then bad "N2h --syntax-only: $(head -1 "$T/got")"; else ok "N2h ... nor of a \`Str\` handle: other(x) may give a struct with an operator fn"; fi
 { echo "$HD"; echo "fn go(): i64 { $SETK var f = |x| 0"; awk 'BEGIN { for (i = 0; i < 1500; i++) print "    + rd(s)"; }'; echo '    ; return 0; }'; echo 'alloc_init(); syscall(60, go());'; } > "$T/m.cyr"
 comp "$CC" "$T/m.cyr" "$T/m"
 m=$(grep -cF "$MSG" "$T/got" || true)
