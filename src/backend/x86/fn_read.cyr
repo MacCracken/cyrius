@@ -305,11 +305,17 @@ fn _fz_arg(a, k, v, nd, r): i64 {
     }
     return 0;
 }
-# The note of the call or the system call at p, the last one up to it: its low 12 bits, or -1.
+# The note of the call or the system call at p, the last one up to it: its low 12 bits, or -1. Z_NK is 1 when the note
+# before it says that the callee is `#naked`.
 fn _fz_note(p): i64 {
     var n = 0 - 1;
+    var nk = 0;
+    store64(_fzs + Z_NK, 0);
     while (_z(Z_CI) < _z(Z_NN) && _fz_npos(_z(Z_CI)) <= p) {
-        if (_fz_nval(_z(Z_CI)) >= 0) { n = _fz_nval(_z(Z_CI)) & 4095; }
+        var v = _fz_nval(_z(Z_CI));
+        if (v >= 0) { n = v & 4095; store64(_fzs + Z_NK, nk); }
+        nk = 0;
+        if (v == 0 - 3) { nk = 1; }
         store64(_fzs + Z_CI, _z(Z_CI) + 1);
     }
     return n;
@@ -326,6 +332,7 @@ fn _fz_args(n, nd): i64 {
     var a = _fzs + Z_ARGS + _z(Z_NP) * 96;
     store64(_zn(nd) + N_Y, _z(Z_NP));
     store64(_zn(nd) + N_X, n);
+    store64(_zn(nd) + N_SC, _z(Z_NK));
     if (_z(Z_NP) + n / 6 + 1 >= 16300) { return _fz_bail(18); }
     var i = 0;
     # they are the last n values pushed: the shuffle between was stepped over, the `add rsp` after the call goes
@@ -1167,7 +1174,7 @@ fn _fz_lift0(S): i64 {
         i = i - 1;
         var v = _fz_nval(i);
         if (v == 0 - 2) { store64(_fzs + Z_P, _fz_npos(i)); return _fz_bail(80); }
-        elif (v < 0) { store64(_fzs + Z_TWO, 1); }
+        elif (v == 0 - 1) { store64(_fzs + Z_TWO, 1); }
     }
     store64(_fzs + Z_CI, i);
     _fz_nextwide(i);

@@ -6033,6 +6033,7 @@ fn _eadd_rsp_imm(S, imm): i64 {
 fn ECALLPOPS(S, n): i64 {
     var left = n;   # the arguments to pop: 6.8.7, the last ones are made in their registers (x86/opnd.cyr)
     if (_ag_lo >= 0 && n <= _ARG_REG_COUNT()) { left = _ag_fold(S, n, _ag_lo); }
+    var nk = _ag_lo;   # below 0: the callee is `#naked` (`_call_lo`, parse/fn/sig.cyr)
     _ag_lo = 0;
     if (_IR_REC1(S, IR_CALL_POPS, n) == 1) { return 0; }
     # Win64 path (v5.5.7 strict-compliance): always allocate 32 B
@@ -6137,7 +6138,8 @@ fn ECALLPOPS(S, n): i64 {
         # as opaque rather than as a shuttle they may fold. CHANGELOG [6.6.5]
         _xcall_pad = _xdepth & 1;
         if (_xcall_pad == 1) { _IR_REC0(S, IR_RAW_EMIT); EB(S, 0x50); _xdepth = _xdepth + 1; }
-        _fz_cnote(S, n);   # 6.8.8: n arguments are in place here (common/fn_nodes.cyr, the notes)
+        if (nk < 0) { _fz_cnote(S, 0 - 3); }   # 6.8.8: the last one in rax too (common/fn_nodes.cyr, the notes)
+        _fz_cnote(S, n);   # ... n arguments are in place here
         return 0;
     }
     # >6 args (SysV): stack = [a1..aN], aN on top. Need a1..a6 in

@@ -411,7 +411,8 @@ fn _fe_wanted(a, n, r, i, done): i64 {
     }
     return 0;
 }
-# The arguments of node p to their registers, those after the sixth to the stack.
+# The arguments of node p to their registers, those after the sixth to the stack. A `#naked` callee finds the last one
+# in rax too, as with the emitters' code.
 fn _fe_args(p): i64 {
     var n = load64(p + N_X);
     var a = _fzs + Z_ARGS + load64(p + N_Y) * 96;
@@ -439,6 +440,7 @@ fn _fe_args(p): i64 {
         }
     }
     store64(_fzs + Z_MVX, 0);
+    if (load64(p + N_SC) == 1 && n > 0) { _o_rr(0x89, _fz_areg(n - 1), 0); }
     return 0;
 }
 # `syscall` with n registers set, and what its target wants around it (`_fz_sysc`).

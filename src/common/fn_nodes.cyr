@@ -26,7 +26,8 @@
 # [first + N_IX << N_SC + N_DP], N_IX a vreg or -1. N_X says more of the operation:
 #   FZ_LD, FZ_ST   the width in bytes, negative for a load that extends the sign
 #   FZ_SETC, FZ_CBR, FZ_TBR   the condition, as the second byte of `0F 8x`
-#   the calls      how many arguments; N_Y is their first group in Z_ARGS (`FZ_SYSC`: the number is one of them)
+#   the calls      how many arguments; N_Y is their first group in Z_ARGS (`FZ_SYSC`: the number is one of them); N_SC 1
+#                  = the callee is `#naked`: the last one is in rax too
 #   FZ_XG, FZ_GX, FZ_XLD, FZ_XST   the xmm register; N_Y 4 = the last two move an f32, else 8 bytes
 #   FZ_SUB         (`_fz_div`) the power of two that this is the remainder by; N_Y is the dividend
 #   FZ_MOV         1 = this may be a wipe (`_fz_wipes`)
@@ -116,6 +117,8 @@ enum FzState {
     # the report: 1 = it is wanted, the code position where this fn was given up; all fns looked at and the bytes of
     # their code, those left alone and theirs, how many reasons there were
     Z_REP = 0x2A8; Z_WHYP = 0x2B0; Z_RN = 0x2B8; Z_RB = 0x2C0; Z_LN = 0x2C8; Z_LB = 0x2D0; Z_NWHY = 0x2D8;
+    # ... and of the reader: 1 = the callee of the call whose note was read last is `#naked`
+    Z_NK = 0x2E0;
 }
 # Its small tables: what each register holds and the pushed values (a kind and a value each); a byte for each slot
 # that stays in memory, as the reading assumed and as it found; for each register the first interval, the first that
@@ -666,6 +669,7 @@ fn _fz_to(tcp, said): i64 {
 #             call with more than six from the stack to their places
 #   2048 + n  a system call is next, and n of its registers are set, the number's too
 #   -1, -2    the fn loads a second result here, or a third
+#   -3        the next note's call is one of a `#naked` fn, which finds the last argument in rax as well
 # ⛔ Neither a call's arguments nor a second result can be told from the bytes: both guesses gave wrong programs.
 #inline
 fn _fz_npos(i): i64 { return load64(_fzs + Z_NOTES + i * 16); }
