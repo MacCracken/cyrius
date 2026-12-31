@@ -18,8 +18,8 @@
 #                `p + i` by a struct of 24 bytes is one multiply on the right of a sum. 6.8.8: nor does one with a constant in its
 #                middle, `p + 16 + i * 8`, `a[i + 1]`, `p + (i - 3) * 8`, or one whose base is a pointer in a slot, `a[i]`.
 #   W <fn>       (6.8.8) a store makes no sum either, and copies no address: a field through a pointer, of a global and of the
-#                frame; an element, its index a sum; `store64` through a sum of three. A constant is the store's own operand.
-#                `p.f += v` and `p.d = x * x` add no offset to the pointer.
+#                frame; an element, its index a sum; `store64` through a sum of three. A constant is the store's own operand, and a
+#                `store64` that is a statement makes no 0. `p.f += v` and `p.d = x * x` add no offset to the pointer.
 #   G <fn>       a global read or written, of each size, is one instruction: no address of it in a register. In a `kernel;` image
 #                it is one (platform/kernel_upper_half_boots.sh runs what is copied elsewhere there): it is seen.
 #   F            a global further than 2 GiB from the code that reads it is refused, by a compiler built here without the cap on
@@ -47,7 +47,7 @@
 #                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
 #                twenty times slower, with every value right.)
 #   X            a program that ends without an exit of its own ends with its last value, under CYRIUS_IR=3 too: the exit's move of
-#                it is no part of the global's load before it.
+#                it is no part of the global's load before it. A `store64(..);` that ends a fn with an `asm` block leaves 0.
 #   I            CYRIUS_IR=1 records and changes nothing: the default build's bytes, for the shapes test and the compiler.
 #
 # Mutants: tests/data/mutants/operands.txt and here:
@@ -60,6 +60,7 @@
 # mutant: field_address_last src/backend/x86/opnd.cyr _rx_store "elif (c == _po_end) {" => "elif (c == 0) {" -> "W field"
 # mutant: field_at_zero_added src/backend/x86/opnd.cyr _rx_store "elif (c == _rx_end) {" => "elif (c == 0) {" -> "W const0"
 # mutant: constant_through_rax src/backend/x86/opnd.cyr _sa_const "    var b = _codebuf_base + p;\n" => "    var b = _codebuf_base + p;\n    if (n > 0) { return 0; }\n" -> "W const"
+# mutant: zero_nobody_reads src/backend/x86/emit.cyr EZERO_BACK "    if (c != _xz_end) {" => "    if (c > 0) {" -> "W st"
 # mutant: offset_waits_with_the_address src/backend/x86/opnd.cyr _rx_park "if (load64(_ps_r + 16) == 1 && load64(_ps_r + 40) != 0) {" => "if (load64(_ps_r + 16) == 9) {" -> "W fadd1"
 # mutant: chain_start_forgotten src/backend/x86/opnd.cyr _rx_void "    if (ll < lo) { _ll_st = ll; }" => "" -> "W elem1"
 # mutant: right_side_on_the_stack src/backend/x86/opnd.cyr _rx_pop "if (p < 0 || cp != _last_emovca_cp) { return 0; }" => "return 0;" -> "P sub"
@@ -271,7 +272,7 @@ if [ "$n" = 1 ] && [ "$s" = 1 ]; then ok "A at_mid1"; else bad "A at_mid1: 400 s
 for f in field:0:1 field0:1:1 gfield:0:1 const:0:2 const0:0:1 elem:0:1 elem1:0:1 gelem:0:1 st:0:1 st3:1:1 float:0:1 fadd1:1:2; do
     c=${f##*:}; f=${f%:*}; w=${f#*:}; f=${f%:*}
     body "w_$f" > "$T/b"
-    n=$(grep -cE '^48 (01 |05 |0[13] |2[9bd] |83 [ce][012] |83 e[89a] |81 [ce][012] |81 e[89a] |c1 e[012] |89 c[1-7] )' "$T/b" || :)
+    n=$(grep -cE '^48 (01 |05 |0[13] |2[9bd] |83 [ce][012] |83 e[89a] |81 [ce][012] |81 e[89a] |c1 e[012] |89 c[1-7] |31 c0)' "$T/b" || :)
     s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :)
     m=$(grep -cE '^((66 )?(4[89] )?(88|89|c6|c7) ([04][0-7]|8[012346])|f2 (41 )?0f 11 ([04]|8[012346]))' "$T/b" || :)
     k=$(grep -cE '^(b8 07|48 89 [04][0-7])' "$T/b" || :); case $f in const*) ;; *) k=0 ;; esac
@@ -383,6 +384,10 @@ for m in 0 3; do
     CYRIUS_IR=$m "$CC" < "$T/x.cyr" > "$T/x" 2> /dev/null && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
     if [ "$rc" = 7 ]; then ok "X CYRIUS_IR=$m"; else bad "X CYRIUS_IR=$m: exit $rc, the last value is 7"; fi
 done
+# a store that is a statement is worth 0 to a program without a global, and to a fn with an `asm` block that ends with it
+printf 'fn f(a): i64 { asm { nop; } store64(a, 9); }\nfn g(): i64 { var t: i64[2]; return f(&t); }\nsyscall(60, g());\n' > "$T/x.cyr"
+"$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
+if [ "$rc" = 0 ]; then ok "X a store behind an asm block"; else bad "X a store behind an asm block: exit $rc, want 0: $(grep -m1 '^error' "$T/err")"; fi
 # F: the compiler with `_check_mem_cap` open; two arrays of 1.5 GB and a global behind them, in live code and in dead code
 mkdir "$T/cap" && cp -R src lib "$T/cap/" && awk '/^    if \(extent <= lim\) \{ return 0; \}$/ { print "    if (extent > 0) { return 0; }"; n++; next } { print } END { exit n != 1 }' \
     src/common/util.cyr > "$T/cap/src/common/util.cyr" && (cd "$T/cap" && "$CC" < src/main.cyr > "$T/capless" 2> "$T/err") && chmod +x "$T/capless"

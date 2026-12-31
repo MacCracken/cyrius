@@ -941,7 +941,21 @@ fn ESTORE8(S): i64 { if (_rx_store(S, 1) == 1) { return 0; } if (_IR_REC0(S, IR_
 fn ESTORE16(S): i64 { if (_rx_store(S, 2) == 1) { return 0; } if (_IR_REC0(S, IR_STORE16) == 1) { return 0; } EB(S, 0x66); E2(S, 0x0189); return 0; }
 fn ESTORE32(S): i64 { if (_rx_store(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x0189); return 0; }
 fn ESTORE64(S): i64 { if (_rx_store(S, 8) == 1) { return 0; } if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
-fn EXORAA(S): i64 { if (_IR_REC0(S, IR_XOR_AA) == 1) { return 0; } E3(S, 0xC03148); _flags_set(S); return 0; }
+fn EXORAA(S): i64 { if (_IR_REC0(S, IR_XOR_AA) == 1) { return 0; } E3(S, 0xC03148); _flags_set(S); _xz_end = GCP(S); return 0; }
+# The value of a call that is a statement of its own, which nobody reads: when it is a constant and the last emit, the 0
+# that `store64(p, v)` is worth or an `#inline` fn's `return 0;`, it is taken back. CHANGELOG [6.8.8]
+fn EZERO_BACK(S): i64 {
+    var c = GCP(S);
+    var st = c - 3;
+    if (c != _xz_end) {
+        if (_kmv_at(c) == 0) { return 0; }
+        st = _kmv_st;
+    }
+    if (_ir_enabled != 0) { _ir_back(S, st); }
+    SCP(S, st);
+    _rx_void(S, st, c);
+    return 0;
+}
 # Bitwise
 fn EANDR(S): i64 { _alu_rr(S, IR_AND, 4); return 0; }
 fn EORR(S): i64 { _alu_rr(S, IR_OR, 1); return 0; }

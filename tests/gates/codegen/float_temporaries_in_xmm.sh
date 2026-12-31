@@ -66,7 +66,7 @@
 #       (13c) a vector no move reads is stored nowhere (`vunread`); a word-by-word copy (`vcopy`) names none of them,
 #       and a vector whose upper word is read alone (`vhi`) keeps its store. Values: row (3); on PE the value forms
 #       hold their vector parameters and save them: row (11a) `f64v2_add`. (13d) one f32v4 column product
-#       (`vprod_r`) costs at most 456 instructions and three fifths of the scalar product's (`sprod_v`), counted from their
+#       (`vprod_r`) costs at most 442 instructions and three fifths of the scalar product's (`sprod_v`), counted from their
 #       loops (the issue's line was a half; 6.8.8 made the scalar one a tenth shorter).
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
@@ -596,7 +596,7 @@ if CYRIUS_SYMS="$T/vsyms" "$T/cc" < "$flr" > "$T/vec" 2> "$T/vec.err" && [ -s "$
     if [ "$st" -ge 1 ]; then ok "(13c) vhi: a vector whose upper word is read alone keeps its store"
     else bad "(13c) vhi: no vector store to the frame (want >= 1: its upper word is read there)"; fi
     # (13d) the issue's acceptance line "the f32v4 column product stays at least 2x cheaper than the scalar one". 6.8.8 took a
-    # tenth of the scalar one's instructions, and none of the column's 454, so the column is held by its own number too. Judged
+    # tenth of the scalar one's instructions, and 16 of the column's 454, so the column is held by its own number too. Judged
     # on one product's instructions (every turn of both runs its whole loop body): vprod_r's column loop (its largest) 4
     # times, the rest of the fn once and its four `vcol` calls' bodies; sprod_v's inner loop (its smallest) 16 times, its
     # outer loop's (its largest) own words 4 times and the rest once (both end in the same `vdig`, not counted). A loop
@@ -609,8 +609,8 @@ if CYRIUS_SYMS="$T/vsyms" "$T/cc" < "$flr" > "$T/vec" 2> "$T/vec.err" && [ -s "$
     if [ "$vn" -ge 2 ] && [ "$sn" -ge 3 ] && [ "$nc" -gt 0 ]; then
         vp=$((vt - vc + 4 * vc + 4 * nc)); sp=$((st - so + 4 * (so - si) + 16 * si)); rr=$((sp * 100 / vp))
         rr="$((rr / 100)).$((rr / 10 % 10))$((rr % 10))x"
-        if [ "$vp" -le 456 ] && [ $((sp * 3)) -ge $((5 * vp)) ]; then ok "(13d) the f32v4 column product: $vp instructions, the scalar one $sp ($rr cheaper)"
-        else bad "(13d) the f32v4 column product: $vp instructions (want at most 456), the scalar one $sp ($rr cheaper; want 5 / 3 at least)"; fi
+        if [ "$vp" -le 442 ] && [ $((sp * 3)) -ge $((5 * vp)) ]; then ok "(13d) the f32v4 column product: $vp instructions, the scalar one $sp ($rr cheaper)"
+        else bad "(13d) the f32v4 column product: $vp instructions (want at most 442), the scalar one $sp ($rr cheaper; want 5 / 3 at least)"; fi
     else bad "(13d) cannot read the products' loops (vprod_r '$lv', want its size and a loop; sprod_v '$ls', want its size and two; vcol $nc)"; fi
 else
     bad "(13) $flr does not compile: $(grep -m1 '^error' "$T/vec.err")"
