@@ -140,6 +140,28 @@ var e = main(); syscall(60, e);"; then
     fi
 fi
 
+# ── rows divert_parens, tco_parens (6.8.8) — a literal in parentheses is wrapped as the bare one is, so the divert has to
+# fire for it too (it passed the bytes' address, exit 0); a call in parentheses is no literal and keeps its TCO. ───────
+if run_src divert_parens "fn slen(s: Str): i64 { return str_len(s); }
+const KL = \"$LIT\";
+fn tailer(k): i64 { if (k) { return slen((\"$LIT\")); } return slen(((KL))); }
+fn main(): i64 { alloc_init(); var a = tailer(1); if (a != tailer(0)) { return 100; } return a; }
+var e = main(); syscall(60, e);"; then
+    if [ "$rc" != "$WANT_LEN" ]; then
+        echo "  FAIL: tail_call_literal_divert [divert_parens]: exit $rc, expected $WANT_LEN — a string literal in parentheses in tail position was not wrapped in str_from()"; fail=1
+    fi
+fi
+if run_src tco_parens "fn deep(n, s: Str): i64 {
+    if (n == 0) { return str_len(s); }
+    return deep(n - 1, (s));
+}
+fn main(): i64 { alloc_init(); return deep($DEPTH, (str_from(\"$LIT\"))); }
+var e = main(); syscall(60, e);"; then
+    if [ "$rc" != "$WANT_LEN" ]; then
+        echo "  FAIL: tail_call_literal_divert [tco_parens]: exit $rc, expected $WANT_LEN — a tail call with an argument in parentheses lost its TCO"; fail=1
+    fi
+fi
+
 # ── row both_positions — the two call positions in ONE program must agree. This is the shape
 # the defect actually had: `var r = f(lit)` and `return f(lit)` disagreeing in the same
 # compiland, which no single-position test can see. ─────────────────────────────────────
@@ -204,11 +226,15 @@ sed -n '/^fn _tc_must_divert/,/^}/p' src/frontend/parse/fn/*.cyr | grep -q '_tc_
 sed -n '/^fn _tc_args_divert/,/^}/p' src/frontend/parse/fn/*.cyr | grep -q '_tc_str_literal_arg(S, ti_after, cfi)' \
   || { echo "  FAIL: tail_call_literal_divert [source_criterion]: the tail path no longer routes its \`: Str\` divert through _tc_str_literal_arg"; fail=1; }
 TCB=$(sed -n '/^fn _tc_str_literal_arg/,/^}/p' src/frontend/parse/fn/*.cyr)
-echo "$TCB" | grep -q 'if (TOKTYP(S, i) == 30' \
-  || { echo "  FAIL: tail_call_literal_divert [source_criterion]: _tc_str_literal_arg no longer tests for a string-literal token"; fail=1; }
-# 6.7.2: a STRING CONST is its literal, so both sides also take one — through the same predicate.
-echo "$TCB" | grep -q '_cst_str_tok(S, i)' \
-  || { echo "  FAIL: tail_call_literal_divert [source_criterion]: _tc_str_literal_arg no longer treats a string const as its literal — the two sides would disagree on one"; fail=1; }
+# 6.8.8: ONE FN SAYS WHAT IS WRAPPED, `_strl_arg`, asked by both sides of their own token: a string literal first, a string const (6.7.2),
+# or either in parentheses that hold the whole argument.
+echo "$TCB" | grep -qF 'if (_strl_arg(S, i) == 1) {' \
+  || { echo "  FAIL: tail_call_literal_divert [source_criterion]: _tc_str_literal_arg no longer asks _strl_arg"; fail=1; }
+SLB=$(sed -n '/^fn _strl_arg(/,/^}/p' src/frontend/parse/fn/*.cyr)
+echo "$SLB" | grep -qF 'if (t == 30) { return 1; }' \
+  || { echo "  FAIL: tail_call_literal_divert [source_criterion]: _strl_arg no longer tests for a string-literal token"; fail=1; }
+echo "$SLB" | grep -qF 'return _cst_str_tok(S, ti);' \
+  || { echo "  FAIL: tail_call_literal_divert [source_criterion]: _strl_arg no longer treats a string const as its literal"; fail=1; }
 # 6.6.17 (a10): both sides ask ONE per-argument reader, `_pm_str` (the overflow row past ordinal 61),
 # so the criterion is that each calls it with its own position and that it reads _fnt_strmask.
 sed -n '/^fn _pm_str(/,/}/p' src/frontend/parse/fn/*.cyr | grep -q '_fnt_strmask + fi \* 8' \
@@ -221,7 +247,7 @@ echo "$TCB" | grep -q '_pm_str(fi, pos)' \
 echo "$TCB" | grep -q 'i = _arg_next(S, i);' \
   || { echo "  FAIL: tail_call_literal_divert [source_criterion]: _tc_str_literal_arg no longer steps argument by argument (_arg_next), testing the FIRST token of each"; fail=1; }
 FPB=$(sed -n '/^fn _try_push_str_literal_arg/,/^}/p' src/frontend/parse/fn/*.cyr)
-echo "$FPB" | grep -q 'if (PEEKT(S) != 30) { if (_cst_str_tok(S, GTI(S)) == 0) { return 0; } }' \
+echo "$FPB" | grep -qF 'if (_strl_arg(S, GTI(S)) == 0) { return 0; }' \
   || { echo "  FAIL: tail_call_literal_divert [source_criterion]: _try_push_str_literal_arg no longer wraps only a literal at an argument's FIRST token — the tail path's predicate is now mis-matched"; fail=1; }
 echo "$FPB" | grep -q '_pm_str(fi, argc)' \
   || { echo "  FAIL: tail_call_literal_divert [source_criterion]: _try_push_str_literal_arg no longer gates on the per-argument strmask bit — the tail path's predicate is now mis-matched"; fail=1; }

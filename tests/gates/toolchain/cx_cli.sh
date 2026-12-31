@@ -78,8 +78,9 @@ if "$CYR" build --no-deps --target=cx "$T/ts.cyr" "$T/ts.cyx" >/dev/null 2>"$T/t
     echo "FAIL: f64_sin compiled on cx without lib/math.cyr"; exit 1
 fi
 grep -qF 'f64_sin on cx requires include "lib/math.cyr" (provides _f64_sin_polyfill)' "$T/ts.err" || { echo "FAIL: wrong error for f64_sin:"; cat "$T/ts.err"; exit 1; }
-{ echo 'include "lib/math.cyr"'; cat "$T/ts.cyr"; } > "$T/tsm.cyr"
-"$CYR" build --no-deps --target=cx "$T/tsm.cyr" "$T/tsm.cyx" >/dev/null 2>&1 || { echo "FAIL: f64_sin with lib/math.cyr does not build for cx"; exit 1; }
+mkdir -p "$T/sin" && ln -s "$ROOT/lib" "$T/sin/lib"
+{ echo 'include "lib/math.cyr"'; cat "$T/ts.cyr"; } > "$T/sin/tsm.cyr"
+( cd "$T/sin" && "$CYR" build --no-deps --target=cx tsm.cyr "$T/tsm.cyx" ) >/dev/null 2>"$T/ts.err" || { echo "FAIL: f64_sin with lib/math.cyr does not build for cx:"; cat "$T/ts.err"; exit 1; }
 rc=0; "$CYR" run "$T/tsm.cyx" >/dev/null 2>&1 || rc=$?
 [ "$rc" = "84" ] || { echo "FAIL: cx sin(1.0) * 100: exit $rc (want 84)"; exit 1; }
 
@@ -192,4 +193,4 @@ deps_of
 deps_of --target=cx
 [ "$got" = "dep_cx.cyr " ] || { echo "FAIL: (9) the deps of --target=cx are [$got] (want dep_cx.cyr; rc $rc): $(grep -m1 error "$T/p.out" || true)"; exit 1; }
 
-echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; transcendentals fail loud; guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21); cxvm is built for this host, and --target=cx compiles what the host's build does (6.8.2)"
+echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; f64_sin calls lib/math.cyr and is refused without it (6.8.8); guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21); cxvm is built for this host, and --target=cx compiles what the host's build does (6.8.2)"

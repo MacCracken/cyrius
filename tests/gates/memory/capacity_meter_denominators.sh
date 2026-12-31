@@ -144,7 +144,7 @@ done
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC=$(pwd)/$CC ;; esac
 [ -x "$CC" ] || fail "axis 4: no compiler at $CC"
-T=$(mktemp -d) && [ -d "$T" ] || fail "mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: capacity_meter_denominators: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 awk 'BEGIN {
     print "include \"lib/alloc.cyr\"\ninclude \"lib/fnptr.cyr\"\ninclude \"lib/syscalls.cyr\"\ninclude \"lib/async.cyr\""
