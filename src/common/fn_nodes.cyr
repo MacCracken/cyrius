@@ -58,7 +58,7 @@ enum FzOp {
 # live in one block. V_DEF: the node that made it last (-1), V_USES: how often it is read, V_LAST: the last node that
 # reads it, V_LOC: its place (0 - 15 a register, 1024 + n new place n of the frame, -1 none yet), V_FROM and V_TO: the
 # interval it is live in, V_WT: how often it is used, eight times more for each loop, V_HINT: the register it would
-# like, or -1.
+# like, or -1 (and while the fn is written, 64 and more: what `_fz_handson` said of it).
 enum FzVreg { V_DEF = 0; V_USES = 8; V_LAST = 16; V_LOC = 24; V_FROM = 32; V_TO = 40; V_WT = 48; V_HINT = 56; }
 # Node i reads at time i * 2 and writes at i * 2 + 1.
 #
@@ -74,9 +74,10 @@ enum FzBlock {
 # `store64(_fzs + Z_N, v)` writes it. A new word goes behind the last one, up to 0x400.
 enum FzState {
     # the pass: 1 = it is on, why this fn is left alone, CYRIUS_FZ_OFF, _CAP and _FROM, how many fns it has seen, 1 =
-    # print the nodes, where the first note was lost (0), and the arena's base, for the accessors that ask for it
+    # print the nodes, where the first note was lost (0), and what `_fz_tail` clears at the end of a fn that was left
+    # alone (0, or registers, a bit each)
     Z_ON = 0x000; Z_WHY = 0x008; Z_OFF = 0x010; Z_CAP = 0x018; Z_FROM = 0x020; Z_SEEN = 0x028; Z_DUMP = 0x030;
-    Z_LOST = 0x038; Z_S = 0x040;
+    Z_LOST = 0x038; Z_TAIL = 0x040;
     # the fn: its code [LO, HI), its slots that the pass follows, all globals, the global that is rax, 64-bit words in
     # a set of globals, the fixup being looked for, the fn's fixups [FX0, FXN), 1 = its code loads a second result, in
     # rdx, the first slot of its first array or struct of 1 KB or more (-1)
@@ -116,11 +117,6 @@ enum FzState {
     # the report: 1 = it is wanted, the code position where this fn was given up; all fns looked at and the bytes of
     # their code, those left alone and theirs, how many reasons there were
     Z_REP = 0x2A8; Z_WHYP = 0x2B0; Z_RN = 0x2B8; Z_RB = 0x2C0; Z_LN = 0x2C8; Z_LB = 0x2D0; Z_NWHY = 0x2D8;
-    # ... and of the reader: 1 = the callee of the call whose note was read last is `#naked`
-    Z_NK = 0x2E0;
-    # ... and of the writer: the global that `_fz_handson` was asked for last (-1), and its answer; what `_fz_tail` has to
-    # put at the end of a fn that was left alone (0, or registers, a bit each)
-    Z_HOV = 0x2E8; Z_HOA = 0x2F0; Z_TAIL = 0x2F8;
 }
 # Its small tables: what each register holds and the pushed values (a kind and a value each); a byte for each slot
 # that stays in memory, as the reading assumed and as it found; for each register the first interval, the first that

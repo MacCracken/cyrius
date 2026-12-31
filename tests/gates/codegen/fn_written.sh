@@ -26,7 +26,7 @@
 # mutant: constant_behind_rip src/backend/x86/fn_write.cyr _fe_st "    elif (_z(Z_EA_B) == 16) { _o_movi(10, bv); l = 10; }" => "    elif (_z(Z_EA_B) == 17) { _o_movi(10, bv); l = 10; }" -> "B plain"
 # mutant: shift_count_not_spent src/backend/x86/fn_write.cyr _fz_clobs "if (load64(p + N_BK) == 1) { _fz_spend(i, 2); }" => "" -> "B plain"
 # mutant: restored_in_order src/backend/x86/fn_write.cyr _fe_epi "                _o_bp(r, 0 - (n + 1) * 8);" => "                _o_bp(r, 0 - (_fz_nused() - n) * 8);" -> "B plain"
-# mutant: naked_callee_unknown src/backend/x86/fn_read.cyr _fz_note "        if (v == 0 - 3) { nk = 1; }\n" => "" -> "A "
+# mutant: naked_callee_unknown src/backend/x86/fn_read.cyr _fz_note "        if (v == 0 - 3) { nk = 4096; }\n" => "" -> "A "
 # mutant: unread_load_goes src/common/fn_nodes.cyr _fz_deadld "    if (k == 4) { return 1; }" => "    if (k > 0) { return 1; }" -> "X a load"
 # mutant: unread_remainder_goes src/common/fn_nodes.cyr _fz_pure "    if (op >= FZ_MOV && op <= FZ_NEG) { return 1; }" => "    if (op >= FZ_MOV && op <= FZ_MOD) { return 1; }" -> "X a "
 # mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "

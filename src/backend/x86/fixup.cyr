@@ -2636,7 +2636,6 @@ fn _fz_settle(S): i64 {
 # The fn: its prologue ends at save_cp, where it saves the callee-saved registers, and what is read begins at
 # fn_start, behind them. Its vregs get registers, and it is written again. The answer is `_fz_hook`'s.
 fn _fz_run(S, save_cp, fn_start): i64 {
-    store64(_fzs + Z_S, S);
     store64(_fzs + Z_LO, fn_start);
     store64(_fzs + Z_P, fn_start);
     store64(_fzs + Z_HI, GCP(S));

@@ -611,8 +611,7 @@ fn _fz_ndcall(i, dp): i64 {
     if (d < 0) { return 1; }
     return _fz_ndcall(d, dp - 1);
 }
-# 1 when (k, v), which the fn returns, may be. The last global that was asked for is kept with its answer: most fns
-# return A.
+# 1 when (k, v), which the fn returns, may be. A global keeps the answer, for most returns are of A.
 fn _fz_handson(k, v): i64 {
     if (k > 1) { return 0; }
     if (k == 0) { return 1; }
@@ -620,16 +619,16 @@ fn _fz_handson(k, v): i64 {
         if (load64(_zv(v) + V_DEF) < 0) { return 1; }
         return _fz_ndcall(load64(_zv(v) + V_DEF), 4);
     }
-    if (_z(Z_HOV) == v) { return _z(Z_HOA); }
-    store64(_fzs + Z_HOV, v);
-    store64(_fzs + Z_HOA, 1);
+    var h = _zv(v) + V_HINT;
+    if (load64(h) > 63) { return load64(h) - 64; }
+    store64(h, 65);
     var i = 0;
     while (i < _z(Z_N)) {
         var p = _zn(i);
         if (load64(p + N_DST) == v && load64(p + N_OP) != FZ_NOP) { if (_fz_ndcall(i, 4) == 1) { return 1; } }
         i = i + 1;
     }
-    store64(_fzs + Z_HOA, 0);
+    store64(h, 64);
     return 0;
 }
 # 0 into every new place of the frame, where the fn wipes.
@@ -912,7 +911,6 @@ fn _fe_goto(b, tb): i64 {
 fn _fz_emit(): i64 {
     store64(_fzs + Z_O, 0);
     store64(_fzs + Z_NJ, 0);
-    store64(_fzs + Z_HOV, 0 - 1);
     _fe_pro();
     var b = 0;
     while (b < _z(Z_NB) && _fe_room() == 1) {
