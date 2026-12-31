@@ -41,7 +41,6 @@
 # mutant: addra_unrecorded src/backend/x86/emit.cyr EADDRA_IMM "    _IR_REC0(S, IR_RAW_EMIT);\n    EB(S, 0x48); EB(S, 0x05);" => "    EB(S, 0x48); EB(S, 0x05);" -> "hopm CYRIUS_IR=3"
 # mutant: reads_mem_ignored src/common/ir.cyr _ir_reads_mem "    if (op == IR_LOAD64) { return 1; }" => "    if (op == IR_LOAD64) { return 0; }" -> "dsep CYRIUS_IR=3"
 # mutant: seam_whole_run src/common/ir.cyr _wp_shift "if (o < l) { l = o; }" => "" -> "seam CYRIUS_IR=3"
-# mutant: indirect_call_reads_nothing src/common/ir.cyr ir_dead_store_capped "elif (oj == IR_CALL_INDIRECT) { j = count; }" => "" -> "cind CYRIUS_IR=3"
 # mutant: voided_fixup_patched src/backend/x86/fixup.cyr _fx_patch "        if (coff >= 0) {\n            if (ftype == 2) {" => "        if (coff >= 0 - 1) {\n            if (ftype == 2) {" -> "vfx CYRIUS_DCE=1"
 # mutant: voided_fixup_relocated src/backend/pe/emit.cyr _pe_reloc_layout "        if (L64(_fixup_base + rl_fi * 16) < 0) { rl_ft = 2; }" => "        if (L64(_fixup_base + rl_fi * 16) < 0 - 1) { rl_ft = 2; }" -> "vfx PE CYRIUS_DCE=1: relocations below .text"
 set -u
@@ -320,6 +319,8 @@ check "seam CYRIUS_IR=3, compacted once more by CYRIUS_DCE=1" 7 "$(run "$D/seam.
 # slot. `ir_dead_store_capped` ended its scan at IR_CALL, IR_CALL_KNOWN and IR_SYSCALL and stepped over
 # IR_CALL_INDIRECT; when the slot was used again in the same block (here for an argument of the inlined `g<i16>`), the
 # callee's store was deleted and the call went through what the slot held before (exit 139 for 0; `fncall1` alike).
+# 6.8.8: the callee is worked out behind the arguments and called in rax (x86/emit.cyr ECALL_LATE), so no store of it is
+# left to be deleted: the two rows stay, their mutant is gone.
 for c in callptr fncall1; do
     cat > "$D/cind_$c.cyr" <<EOF
 include "lib/fnptr.cyr"

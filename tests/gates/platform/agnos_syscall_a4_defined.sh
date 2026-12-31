@@ -1,7 +1,7 @@
 #!/bin/sh
 # agnos_syscall_a4_defined.sh — v6.6.7. On AGNOS every `syscall` instruction cycc emits must
-# hand the kernel a DEFINED a4 (r10): either the site's own 4th argument (`pop r10`) or an
-# explicit zero (`xor r10d, r10d`).
+# hand the kernel a DEFINED a4 (r10): either the site's own 4th argument (`pop r10`, or `mov r10, rax`
+# since 6.8.8) or an explicit zero (`xor r10d, r10d`).
 #
 # ⛔ WHY. The agnos kernel reads a4 = r10 on EVERY syscall entry (syscall_hw.cyr stores it
 # unconditionally), and two of the busiest arms branch on it: read#5 BLOCKS on an empty pipe /
@@ -73,10 +73,11 @@ scan() {  # $1 = disassembly → prints "<sites> <xor> <pop_r10> <exit> <bad>"
         p = line[NR - 1]
         if (p ~ /xorl\t%r10d, %r10d/) { xr++; next }
         if (p ~ /xorl\t%eax, %eax/ && line[NR - 2] ~ /movq\t%rax, %rdi/) { ex++; next }
+        # its own a4 comes by a pop, or (6.8.8) by a move before the arguments behind it and the number are made
         ok = 0
-        for (k = NR - 1; k > 0 && k >= NR - 8; k--) {
-            if (line[k] !~ /\tpopq\t/) break
-            if (line[k] ~ /popq\t%r10$/) { ok = 1; break }
+        for (k = NR - 1; k > 0 && k >= NR - 24; k--) {
+            if (line[k] ~ /\t(call|j|ret|syscall|ud2)/) break
+            if (line[k] ~ /(popq\t|movq\t%rax, )%r10$/) { ok = 1; break }
         }
         if (ok) { pr++ } else { bad++; print "    BAD site: " p > "/dev/stderr" }
     }
