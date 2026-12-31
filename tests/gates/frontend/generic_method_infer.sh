@@ -1089,7 +1089,7 @@ lrow LR17 '' 'var x = 0; x = s.vv<i64>(4, 2);' "vector return type does not matc
 LENV=CYRIUS_ASYNC=1
 lrow LR18 'async fn af(p: P): i64 { return p.mm<i64>(3); }' '' "\`async fn af\` returns 2 values, and a Future carries one i64" "async fn af returning p.mm<i64>(3) (compiled: the second value lost)"
 LENV=
-lrow LR19 'fn tk(t: (i64, i64)): i64 { return t.0; }' 'tk(p.mm<i64>(3));' "a multi-value call 'P_mm' is not a tuple argument" "tk(p.mm<i64>(3)) (unchanged)"
+lrow LR19 'fn tk(t: (i64, i64)): i64 { return t.0; }' 'tk(p.mm<i64>(3));' "a multi-value call 'P.mm' is not a tuple argument" "tk(p.mm<i64>(3)) (unchanged)"
 # LC: a field compared with the `.m<..>(` token shape is a comparison, and a pair-returning fn's comparison return keeps
 # its dropped-tag warning (the shape alone is no method call).
 cat > "$D/lc.cyr" <<'X'

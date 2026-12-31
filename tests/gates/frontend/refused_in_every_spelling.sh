@@ -97,6 +97,7 @@
 # mutant: declared_str_takes_a_literal src/frontend/parse/decl/handle.cyr _sdp_err "    if (sid == _STR_SID(S)) { if (_strw_err(S, b, e) == 1) { return 1; } }" => "" -> "LS (x86"
 # mutant: str_place_takes_a_literal src/frontend/parse/decl/struct_copy.cyr _istr_vpt "    if (_strw_err(S, st, e) == 1) { return 0; }" => "" -> "LSf (x86"
 # mutant: str_among_the_values_takes_a_literal src/frontend/parse/types/ptr_ann.cyr _ppd_mret "{ if (_strw_err(S, t, GTI(S)) == 1) { return 1; } }" => "{ }" -> "LSr (x86"
+# mutant: method_is_named_by_the_table src/frontend/parse/fn/call_args.cyr _tup_arg_mrc "_fn_src_name(S, _mrc_fi, _mrc_fn), 0);" => "_mrc_fn, 0);" -> "OPw (x86"
 # mutant: small_struct_is_a_strs_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_say "        return _ppd_sval(S, kind, ti, e, ds, dn);" => "        return 0;" -> "PS (x86"
 # mutant: small_struct_in_a_branch src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }\n" => "" -> "PS (x86"
 # mutant: returned_word_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "        if (kind != 0 && kind != 1 && kind != 3) { return 0; }\n" => "" -> "K23 (x86"
@@ -1498,7 +1499,7 @@ syscall(60, m());'
 with OPt "a tuple operand" "a multi-value call 'two' is not a tuple argument - bind it first: \`var t: (i64, i64) = two(..);\`, then pass \`t\`" "$OPF"'
 fn m(): i64 { var o = P { 1, 2 }; var q = Q { 1 }; return P_mul(o, @@two()) + o * @@two() + q * @@callptr(&two); }
 syscall(60, m());'
-with OPw "... a method, in parentheses too" "a multi-value call 'P_tw' is not a tuple argument - bind it first: \`var t: (i64, i64) = ...;\`, then pass \`t\`" "$OPF"'
+with OPw "... a method, in parentheses too" "a multi-value call 'P.tw' is not a tuple argument - bind it first: \`var t: (i64, i64) = ...;\`, then pass \`t\`" "$OPF"'
 fn m(): i64 { var o = P { 1, 2 }; return P_mul(o, @@o.tw()) + o * @@g.tw() + o * (@@g.tw()); }
 syscall(60, m());'
 with OPk "a constant for a tuple" "cannot pass an integer to tuple parameter 'y' (i64, i64) of 'P_mul' - it takes a tuple" "$OPF"'

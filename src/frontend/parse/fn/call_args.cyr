@@ -1655,7 +1655,7 @@ fn _tup_arg_mrc(S, fi, argc, st, e): i64 {
     if (_mv_callee_any(S, _mrc_fi) == 0) { return 0; }   # declared or counted (6.7.13); a counted `: i64` too (6.7.14)
     var ps = GFPSID(S, fi, argc);
     if (_tup_is(S, ps) == 0) { return 0; }
-    return _tup_arg_mv_err(S, st, ps, _mrc_fn, 0);
+    return _tup_arg_mv_err(S, st, ps, _fn_src_name(S, _mrc_fi, _mrc_fn), 0);   # 6.8.8: `P.tw`, not the table's `P_tw`
 }
 # The R17 report at token `ti`: tuple `ps`, the call named `noff`; `tail` != 0 spells the call in
 # the hint as `name<tail>` (a free call), 0 as `...`. 1 = refused (reported once).
