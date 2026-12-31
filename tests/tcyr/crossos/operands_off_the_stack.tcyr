@@ -24,6 +24,8 @@
 #   K  a right side of several steps, made in the second register and spare ones (6.8.8): nested deeper than there are
 #      spare registers, longer than is looked at, one that begins with what was pushed (`q[i] += v`, a struct of five
 #      bytes stored in two pieces), a remainder, a comparison, a float in it
+#   L  a call's arguments, each made in its own register (6.8.8): none writes the register of an earlier one, though an
+#      inlined fn of three results writes the third and the fourth, a remainder the third, and each has several steps
 #   G  a constant right operand is the instruction's own where a field holds it: each operator at the ends of the fields
 #      (12 bits signed and unsigned, a run of ones, a count of 0 to 63) and one past them
 # Every operator here gives another number when its sides are swapped. The expected values are literals.
@@ -33,6 +35,7 @@ include "lib/string.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
 include "lib/fnptr.cyr"
+include "lib/simd.cyr"
 
 var b8: u8[16];
 var w64: i64[16];
@@ -329,6 +332,28 @@ fn k_named(v): i64 {   # to a global's own address
     store8(&g3, v - 1);
     return g1 * 10000 + g2 * 100 + g3;
 }
+
+# --- L
+#inline
+fn m_three(x, y): (i64, i64, i64) { return (x * 2 - y, y - 7, x + 9); }
+fn m_6(a, b, c, d, e, f): i64 { return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
+fn m_4(a, b, c, d): i64 { return a - b * 3 + c * 5 - d * 7; }
+fn m_steps(a, b, c): i64 {
+    return m_6(a - (b - c), b - (c - a), c - (a - b), a + b - c, b + c - a, a * b - c);
+}
+fn m_three_in(a, b, c): i64 { return m_6(a, b - a, m_three(c, a), m_three(b, c), m_three(a + 5, b), m_three(c, c - 1)); }
+fn m_rems(a, b, c): i64 { return m_6(a % b, b % a, (a + c) % b, a * c % 7, b % c, (c - a % b) % 9); }
+fn m_calls(a, b, c): i64 { return m_4(m_4(a, b, c, a), b - a, m_4(c, a, b, b - c), c % a); }
+fn m_last(a, b, c): i64 { return m_4(a - b, m_4(a, b, c, a) - c, b - (c - a), c * 2); }
+fn m_mem(p: *Wide, q: *i64, i): i64 { return m_6(p.a - q[i], q[i + 1] - p.b, p.e, q[i] % p.a, b8[i + 1], q[p.a & 1]); }
+fn m_deep(a, b): i64 {
+    return m_4(a, b - (a - (b * 3 - (a * 5 - (b * 7 - (a * 9 - (b * 11 - (a - b))))))), b - (a - (b * 3 - (a * 5 -
+            (b * 7 - (a * 9 - (b * 11 - (a - b))))))), a - 1);
+}
+fn m_flt(x: f64, n): i64 { return m_4(n - 1, f64_to(x * 2.0), n - f64_to(x), f64_to(x - 0.5) - n); }
+fn m_two(v: f64v2, a, b): i64 { return f64_to(f64v2_lo(v)) * 100 + f64_to(f64v2_hi(v)) * 10 + a - b; }
+fn m_vec(a, b): i64 { var v = f64v2_make(3.0, 4.0); return m_two(v, a - (b - 1), b - (a - 2)); }
+fn m_ptr(f, a, b): i64 { return callptr(f, a - 1, b - (a - 1), a * b, b % a) + fncall4(f, a, a - b, b, b - (a - 2)); }
 
 # --- I
 fn i_rem(x): i64 {
@@ -1343,6 +1368,30 @@ fn main(): i64 {
     assert_eq(k_small(&w64, 2, 44), 4445, "a struct of five bytes through an address");
     assert_eq(k_one(&w64, 2, 44), 308, "a struct of one word through an address");
     assert_eq(k_named(21), 422220, "a global's address, pushed");
+
+    test_group("L: a call's arguments in their registers");
+    assert_eq(m_steps(9, 4, 7), 2926272, "m_steps(9, 4, 7)");
+    assert_eq(m_steps(0 - 9, 400, 30), 0 - 358201869, "m_steps(-9, 400, 30)");
+    assert_eq(m_three_in(9, 4, 7), 1041459, "m_three_in(9, 4, 7)");
+    assert_eq(m_three_in(0 - 2, 5, 60), 6072268, "m_three_in(-2, 5, 60)");
+    assert_eq(m_rems(9, 4, 7), 640041, "m_rems(9, 4, 7)");
+    assert_eq(m_rems(0 - 9, 40, 70), 1102131, "m_rems(-9, 40, 70)");
+    assert_eq(m_calls(9, 4, 7), 40, "m_calls(9, 4, 7)");
+    assert_eq(m_calls(0 - 9, 40, 70), 2623, "m_calls(-9, 40, 70)");
+    assert_eq(m_last(9, 4, 7), 51, "m_last(9, 4, 7)");
+    assert_eq(m_last(0 - 9, 40, 70), 0 - 1866, "m_last(-9, 40, 70)");
+    assert_eq(m_deep(9, 4), 0 - 151, "m_deep(9, 4)");
+    assert_eq(m_deep(0 - 9, 40), 2189, "m_deep(-9, 40)");
+    b8[1] = 9;
+    b8[2] = 8;
+    store64(kq, 6);
+    store64(kq + 8, 15);
+    store64(kq + 16, 27);
+    var lw: Wide = Wide { 4, 5, 0, 0, 2 };
+    assert_eq(m_mem(&lw, kq, 1), 683409, "fields and elements as arguments");
+    assert_eq(m_flt(6.25, 40), 418, "f64 operations in the arguments");
+    assert_eq(m_vec(9, 4), 349, "integers beside a vector");
+    assert_eq(m_ptr(&m_4, 9, 4), 207, "through a pointer");
     return assert_summary();
 }
 var r = main();

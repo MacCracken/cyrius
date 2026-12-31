@@ -165,7 +165,7 @@ many() {
     while [ "$i" -lt 40 ]; do echo "$1" | sed "s/@/$i/"; i=$((i + 1)); done > "$T/s.cyr"
     echo 'syscall(60, 0);' >> "$T/s.cyr"
 }
-size() { "$T/cc/$1.emit" < "$T/s.cyr" 2> /dev/null | wc -c | tr -d ' '; }
+size() { CYRIUS_WX=0 "$T/cc/$1.emit" < "$T/s.cyr" 2> /dev/null | wc -c | tr -d ' '; }   # no pages of 64 KiB between code and data
 for d in $LEGS; do
     l=$(drv "$d" label)
     z=""

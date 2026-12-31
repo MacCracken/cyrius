@@ -96,7 +96,8 @@ was filled with `nop`s.
 - `src/backend/riscv64/` has six files: `emit`, `jump`, `fixup`, `syscalls`, `float` (the scalar floats) and `vector`
   (lane by lane: the base has no vector instruction). It shares three with aarch64 in `src/backend/common/`:
   `dce_words.cyr`, the dead-code pass for a backend whose instructions are all 4 bytes, `syscall_rows.cyr`, the rows of
-  the system-call translation, and since 6.8.7 `operand_words.cyr`, which keeps an operator's operands off the stack.
+  the system-call translation, and since 6.8.7 `operand_words.cyr`, which keeps an operator's operands and, since 6.8.8,
+  a call's arguments off the stack.
 - What shared code needs to know about a backend it asks by name (`src/backend/common/target.cyr`), and a backend that
   leaves an answer out does not build. "Not x86" and "aarch64" had been one flag until 6.8.1.
 - `a0` is the accumulator and `a1` the second operand; `a0` to `a5` carry a call's first six arguments and `a7` a system

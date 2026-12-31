@@ -13,7 +13,9 @@
 #   _BOW_PUSH            the bytes of its push
 #   _bow_push_at(at)     1 when a push is at code offset `at`
 #   _BOW_MOV1            the word `mov second, acc`
-#   _BOW_R0, _BOW_R1     the numbers of the accumulator and of the second register
+#   _BOW_R0, _BOW_R1     the numbers of the accumulator and of the second register. A call's six arguments are in the
+#                        accumulator and the five registers behind it
+#   _BOW_MOV0            the word `mov acc, acc`: a move out of it, with the number of steps added at _BOW_SD
 #   _bow_use(w)          what the word `w` does with its register fields: 1 writes the one at bit _BOW_SD, 2 reads it,
 #                        4, 8 and 16 read those at _BOW_SN, _BOW_SM and _BOW_SA; 32 for a word with none of them, 64 the
 #                        high half of an address, which stays with the low one; 0 for one that no run holds: a branch, a
@@ -259,6 +261,59 @@ fn _ow_pop_at(S): i64 {
     }
     _fx_shift(S, p, 0 - _BOW_PUSH);
     return _ow_done(p - _BOW_PUSH, c);
+}
+# A CALL'S ARGUMENTS IN THEIR REGISTERS, ECALLPOPS's, for `n` of them, all in registers and all pushed: how many are
+# left to pop. The parser evaluates each into the accumulator, left to right, and pushes it. From the last one back,
+# each whose code is a run is made in its own register, with no push and no pop. The one before those is in the
+# accumulator when they begin: it goes to its register there, and the first argument of all is in it already. The rest
+# wait on the stack and are popped as before: `f(g(a), b, c + 1)` pops nothing, `f(a, g(b), c)` pops one. No argument's
+# code writes a register that holds an earlier one: a spare one takes its place. CHANGELOG [6.8.8]
+fn _ow_args(S, n): i64 {
+    var c = GCP(S);
+    var e = c;                         # behind the push of argument j
+    if (_ow_at(S, _xdepth) != c) { return n; }
+    var j = n - 1;
+    while (j > 0) {
+        var q = _ow_at(S, _xdepth - n + j);
+        if (q < 0 || q >= e) { break; }
+        var h = e - _BOW_PUSH;
+        var k = _ow_run(S, q, h);
+        if (k < 0 || _ow_in == 1 || ((k >> _BOW_R0) & 1) == 0) { break; }
+        if (_ow_args_clear(q, h, k, j) == 0) { break; }
+        _ow_ren(q, h, _BOW_R0, _BOW_R0 + j);
+        if (e == GCP(S)) { SCP(S, h); } else { _fx_shift(S, e, 0 - _BOW_PUSH); }
+        e = q;
+        j = j - 1;
+    }
+    var at = e - _BOW_PUSH;
+    var d = 0 - _BOW_PUSH;
+    if (j > 0) {
+        var r = 0;
+        if (at >= 4 && _fx_lbl < at) { r = _ow_ret(S, at - 4, _BOW_R0 + j); }
+        if (r == 0) {
+            store32(_codebuf_base + at, _BOW_MOV0 + (j << _BOW_SD));
+            d = d + 4;
+        }
+    }
+    if (d != 0) { if (e == GCP(S)) { SCP(S, e + d); } else { _fx_shift(S, e, d); } }
+    _xdepth = _xdepth - (n - j);
+    _ow_done(at - 4, c);
+    return j;
+}
+# The registers of arguments 0 to j but the accumulator, out of the run [p, c) of argument j. 0 when no spare one is
+# left: then the run is right still, and goes over the stack.
+fn _ow_args_clear(p, c, k, j): i64 {
+    var i = 1;
+    while (i <= j) {
+        if (((k >> (_BOW_R0 + i)) & 1) != 0) {
+            var f = _ow_free(k);
+            if (f < 0) { return 0; }
+            _ow_ren(p, c, _BOW_R0 + i, f);
+            k = k | (1 << f);
+        }
+        i = i + 1;
+    }
+    return 1;
 }
 # AN ADDRESS'S LAST STEP IS THE NEXT INSTRUCTION'S OWN. `_ow_popc` left `X into acc; W into second; leaf` (`_ow_ix` the
 # code position behind it, `_ow_ixw` where W is), and W adds a constant to X or shifts it. An instruction that can do so

@@ -262,6 +262,7 @@ fn _rv_swap(S): i64 {
 # out. CHANGELOG [6.8.7] [6.8.8]
 var _BOW_PUSH = 8;
 var _BOW_MOV1 = 0x00050593;      # mv a1, a0
+var _BOW_MOV0 = 0x00050513;
 var _BOW_R0 = 10;
 var _BOW_R1 = 11;
 var _BOW_SD = 7;
@@ -891,17 +892,13 @@ fn ESTOREPARM(S, pidx, lidx, pc): i64 {
 }
 # The `n` pushed arguments, the last at sp, into their registers. Past six, the first six are read out from under the
 # others and those move up over the room they leave, from the highest down, so none is overwritten before it is read.
-# Up to six, the last one is in a0 still when its push is the last thing written, and does not go round the stack.
+# Up to six, the last ones are made in their registers (common/operand_words.cyr `_ow_args`), and only those before them
+# are read from the stack.
 fn ECALLPOPS(S, n): i64 {
     if (n == 0) { return 0; }
-    if (n <= 6 && _ow_pushed(S) == 1) {
-        _xdepth = _xdepth - n;
-        _ow_unpush(S);
-        if (n == 1) { return 0; }
-        _rv_mv(S, 9 + n, 10);
-        var j = n - 2;
-        while (j >= 0) { _rv_ld(S, 10 + j, 2, (n - 2 - j) * 16); j = j - 1; }
-        return _rv_add(S, 2, 2, (n - 1) * 16);
+    if (n <= 6) {
+        n = _ow_args(S, n);
+        if (n == 0) { return 0; }
     }
     var regs = n;
     if (n > 6) { regs = 6; }

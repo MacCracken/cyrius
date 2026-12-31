@@ -199,6 +199,7 @@ fn EMOVCA(S): i64 { EW(S, 0xAA0003E1); _last_emovca_cp = GCP(S); return 0; }
 # given out. CHANGELOG [6.7.20] [6.8.7] [6.8.8]
 var _BOW_PUSH = 4;
 var _BOW_MOV1 = 0xAA0003E1;      # mov x1, x0
+var _BOW_MOV0 = 0xAA0003E0;
 var _BOW_R0 = 0;
 var _BOW_R1 = 1;
 var _BOW_SD = 0;
@@ -2954,7 +2955,8 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
 # `mov xN, x0`, or nothing at all for x0 (v5.6.25: 1-argument calls). That is the LAST argument of
 # every 2..6-argument call — `str x0, [sp, #-16]!; ldr xN, [sp], #16` (15,395 into x1 alone in the
 # native compiler, 8 B) becomes one 4-byte `mov`. x0 itself is unchanged either way, and the pops
-# after it (into x(N-1) .. x0) read the stack below as before. CHANGELOG [6.7.20]
+# after it (into x(N-1) .. x0) read the stack below as before. 6.8.8: a call's last arguments do not come here
+# (ECALLPOPS); arm64 macOS's own emitters do. CHANGELOG [6.7.20] [6.8.8]
 fn EPOPARG(S, n): i64 {
     _xdepth = _xdepth - 1;
     if (_ow_pushed(S) == 1) {
@@ -3003,7 +3005,8 @@ fn ESTR_SP(S, reg, imm): i64 {
 
 fn ECALLPOPS(S, n): i64 {
     if (n <= 6) {
-        var i = n - 1;
+        if (n == 0) { return 0; }
+        var i = _ow_args(S, n) - 1;   # 6.8.8: the last ones are made in their registers (common/operand_words.cyr)
         while (i >= 0) { EPOPARG(S, i); i = i - 1; }
         return 0;
     }

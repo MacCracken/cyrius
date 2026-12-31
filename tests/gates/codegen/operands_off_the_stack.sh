@@ -1,11 +1,12 @@
 #!/bin/sh
-# operands_off_the_stack.sh — 6.8.7: on aarch64 and riscv64 an operand that is straight code does not go to the stack, and
-# no word that a branch skips is made to write another register.
+# operands_off_the_stack.sh — 6.8.7: on aarch64 and riscv64 an operand that is straight code does not go to the stack, nor
+# (6.8.8) does an argument, and no word that a branch skips is made to write another register.
 #
 # WHY. Both backends pushed the left side of every operator and every address, evaluated the other side and popped:
 # `a - g` was nine instructions on riscv64, three of them the subtraction's. src/backend/common/operand_words.cyr takes
 # the push away where the other side is straight code, and makes one of the two values in the second register. Since 6.8.8
-# that side may have any number of steps, in spare registers (`a - (b - i)` was 8 and 10 instructions, and is 5). The load of a
+# that side may have any number of steps, in spare registers (`a - (b - i)` was 8 and 10 instructions, and is 5), and each
+# of a call's arguments is made in its own register (`f(a, b)` was 7 and 11, and is 4 and 6). The load of a
 # local that the last instruction stored is left out. A constant on the right is the operator's own immediate, and a
 # condition branches on its comparison without a 0 or 1 made of it. The last step of an address, a constant or an
 # index, is the load's or the store's own. By a constant power of two nothing is divided. An index that is a constant
@@ -39,8 +40,8 @@
 # mutant: undef_twice src/backend/aarch64/fixup.cyr _backend_fn_addr "    if (w == 0xD503201F) { return 0; }\n" => "" -> "U aarch64 DCE=1 PIE=1"
 # mutant: pop_never_folds src/backend/common/operand_words.cyr _ow_pop "    if (p < 0 || p >= c - 4) { return 0; }\n" => "    return 0;\n" -> "W riscv64 a - g"
 # mutant: popc_never_folds src/backend/common/operand_words.cyr _ow_popc "    if (p < 0) { return 0; }\n" => "    if (p < c) { return 0; }\n" -> "W aarch64 b8[i] = v"
-# mutant: last_argument_pushed src/backend/riscv64/emit.cyr ECALLPOPS "if (n <= 6 && _ow_pushed(S) == 1) {" => "if (n < 0) {" -> "W riscv64 f(a, b)"
-# mutant: arguments_shifted src/backend/riscv64/emit.cyr ECALLPOPS "_rv_ld(S, 10 + j, 2, (n - 2 - j) * 16); j = j - 1; }\n        return" => "_rv_ld(S, 10 + j, 2, (n - 1 - j) * 16); j = j - 1; }\n        return" -> "R riscv64 DCE=0"
+# mutant: last_argument_pushed src/backend/common/operand_words.cyr _ow_args "    if (_ow_at(S, _xdepth) != c) { return n; }\n" => "    if (n > 0) { return n; }\n" -> "W riscv64 f(a, b)"
+# mutant: arguments_shifted src/backend/riscv64/emit.cyr ECALLPOPS "_rv_ld(S, 10 + k, 2, (n - 1 - k) * 16);" => "_rv_ld(S, 10 + k, 2, (n - k) * 16);" -> "R riscv64 DCE=0"
 # mutant: any_store_is_its src/backend/common/operand_words.cyr _ow_stored "    if (load32(_codebuf_base + _efl_store_cp - 4) == w) { return 1; }\n    return 0;" => "    return 1;" -> "R aarch64 DCE=0"
 # mutant: a64_landing_forgets_no_store src/backend/aarch64/jump.cyr EPATCH "    _efl_store_cp = 0 - 1;\n" => "" -> "R aarch64 DCE=0"
 # mutant: rv_landing_forgets_no_store src/backend/riscv64/jump.cyr EPATCH "    _efl_store_cp = 0 - 1;\n" => "" -> "R riscv64 DCE=0"
@@ -101,6 +102,10 @@
 # mutant: value_run_over src/backend/common/operand_words.cyr _ow_pop_at "        if (m == c) { if (_ow_clear(p, c, k, _BOW_R0) == 0) { return 0; } }\n" => "        if (m == c) { }\n" -> "R aarch64 DCE=0"
 # mutant: any_spare src/backend/common/operand_words.cyr _ow_free "    k = _BOW_SPARE & (0 - 1 - k);\n" => "    k = _BOW_SPARE;\n" -> "R riscv64 DCE=0"
 # mutant: one_level src/backend/common/operand_words.cyr _ow_clear "    var f = _ow_free(k);\n" => "    var f = _ow_free(k);\n    if ((k & _BOW_SPARE) != 0) { return 0; }\n" -> "W aarch64 a - (b - (i - (v - (a - (b - i)))))"
+# mutant: arguments_stop_at_a_step src/backend/common/operand_words.cyr _ow_args "        if (_ow_args_clear(q, h, k, j) == 0) { break; }\n" => "        if ((k & (k - 1)) != 0) { break; }\n" -> "W riscv64 f3(a + b, i * v, b - v)"
+# mutant: earlier_argument_run_over src/backend/common/operand_words.cyr _ow_args_clear "    while (i <= j) {\n" => "    while (i <= j && i < 2) {\n" -> "R aarch64 DCE=0"
+# mutant: argument_in_the_next_register src/backend/common/operand_words.cyr _ow_args "        if (at >= 4 && _fx_lbl < at) { r = _ow_ret(S, at - 4, _BOW_R0 + j); }\n" => "        if (at >= 4 && _fx_lbl < at) { r = _ow_ret(S, at - 4, _BOW_R0 + j - 1); }\n" -> "R riscv64 DCE=0"
+# mutant: argument_behind_a_branch src/backend/common/operand_words.cyr _ow_args "        if (at >= 4 && _fx_lbl < at) {" => "        if (at >= 4) {" -> "K aarch64"
 # mutant: half_an_address src/backend/common/operand_words.cyr _ow_ret "(_bow_use(w) & 67) != 1" => "(_bow_use(w) & 3) != 1" -> "R aarch64 DCE=0"
 # CHANGELOG [6.8.7] [6.8.8]
 set -u
@@ -156,7 +161,11 @@ return load64(a + b);|3|4
 return load64(a + 8);|2|2
 return load16(a + b * 2);|3|5
 return load64(a + b * 8 + 16);|4|5
-return f(a, b);|7|11
+return f(a, b);|4|6
+return f3(a + b, i * v, b - v);|11|13
+return f3(f(a, b), g, i);|9|10
+return f3(a, f(b, i), v);|10|14
+return f6(a, b, i, v, a, b);|8|10
 b8[i] = v;|6|6
 b8[3] = v;|4|4
 q[i] = v;|5|6
@@ -188,6 +197,8 @@ EOT
     echo 'struct S2 { x: i64; y: i64; }'
     echo 'var g = 5;'; echo 'var gs: S2 = S2 { 1, 2 };'; echo 'var b8: u8[16];'; echo 'var e: i64[4];'
     echo 'fn f(x, y): i64 { return x; }'
+    echo 'fn f3(x, y, z): i64 { return x; }'
+    echo 'fn f6(x, y, z, u, v, w): i64 { return x; }'
     echo 'fn s0(a, b, i, v): i64 { return 0; }'
     n=0
     while IFS='|' read -r body _; do
@@ -200,7 +211,7 @@ EOT
     echo 'syscall(60, end(0));'
 } > "$T/shapes.cyr"
 NSHAPE=$(grep -c . "$T/table")
-[ "$NSHAPE" -ge 56 ] || bad "W: the table has lost rows ($NSHAPE)"
+[ "$NSHAPE" -ge 60 ] || bad "W: the table has lost rows ($NSHAPE)"
 
 # sizes <driver>: "<fn> <instructions>" for each fn of the program, from the addresses CYRIUS_SYMS writes, in address order
 sizes() {
@@ -388,5 +399,5 @@ done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red"; exit 1; fi
 if [ "$skips" -ne 0 ]; then echo "SKIP: $G: $skips target(s) could not run here; every row that ran is green (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G: $GATE_ROWS rows: operands that are straight code stay off the stack, and no word a branch skips is changed"
+echo "PASS: $G: $GATE_ROWS rows: operands and arguments that are straight code stay off the stack, and no word a branch skips is changed"
 exit 0
