@@ -139,8 +139,23 @@ fn _ra_slots(S): i64 {
 # aggregate spans is barred in `out` when one of its span's slots is flagged in `taint` or barred in `out`, to a
 # fixpoint (time-shared slots make spans overlap). Never more than the 6.7.23 bar: only those aggregates are judged.
 # tests/tcyr/crossos/inline_struct_values.tcyr (`b6`), float_locals_in_registers.tcyr. CHANGELOG [6.8.0]
+# ⛔ 6.8.8 — AN AGGREGATE BASED PAST THE FN'S LAST SLOT BARS THE SLOTS THAT IT REACHES DOWN TO. A struct passed by value in
+# the argument list of an `#inline` call is copied into a temporary where a later argument may write it, and its slots go
+# back when the arguments are done (`_inl_flc_release`). With another replay's locals in some of them later, the fn ends
+# with fewer slots than the struct spans: nobody asked for its base, and its other words went to a register, so the call got
+# what lay in the frame (6.8.0 to 6.8.7). CHANGELOG [6.8.8]
 fn _agg_bar(S, n, taint, out): i64 {
     if (n > 256) { n = 256; }
+    var b = n;
+    while (b < _flc_hwm && b < 256) {
+        var sp = 0;
+        if (_agg_span != 0) { sp = load64(_agg_span + b * 8); }
+        while (sp > 1) {
+            sp = sp - 1;
+            if (b >= sp) { if (b - sp < n) { store8(out + b - sp, 1); } }
+        }
+        b = b + 1;
+    }
     var ch = 1;
     while (ch == 1) {
         ch = 0;
