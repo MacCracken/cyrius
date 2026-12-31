@@ -22,6 +22,7 @@
 #   textDocument/documentSymbol → SymbolInformation[]
 #   textDocument/references → Location[]
 #   textDocument/semanticTokens/full → SemanticTokens
+#   any other request → error -32601 (6.8.8); any other notification → nothing
 
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -171,19 +172,72 @@ fn json_get_str(json, key): i64 {
     return result;
 }
 
-# Extract integer "id" from JSON-RPC message
-fn json_get_id(body): i64 {
-    var id_pos = json_find(body, "\"id\":");
-    if (id_pos < 0) { id_pos = json_find(body, "\"id\": "); }
-    var id = 0;
-    if (id_pos >= 0) {
-        while (load8(body + id_pos) == 32) { id_pos += 1; }
-        while (load8(body + id_pos) >= 48 && load8(body + id_pos) <= 57) {
-            id = id * 10 + load8(body + id_pos) - 48;
-            id_pos += 1;
+# The offset of the value of `key` in the message itself, or -1. An object inside it has keys of its own: the `id` in the
+# params of `$/cancelRequest` is another request's, and that message is a notification. CHANGELOG [6.8.8]
+fn _lsp_top(body, key): i64 {
+    var kl = strlen(key);
+    var depth = 0;
+    var i = 0;
+    while (load8(body + i) != 0) {
+        var c = load8(body + i);
+        if (c == 34) {
+            var e = _lsp_str_end(body, i);
+            var v = _lsp_skip_ws(body, e);
+            if (depth == 1 && load8(body + v) == 58 && e - i == kl + 2) {
+                if (memeq(body + i + 1, key, kl) == 1) { return _lsp_skip_ws(body, v + 1); }
+            }
+            i = e;
+            continue;
         }
+        if (c == 123 || c == 91) { depth = depth + 1; }
+        if (c == 125 || c == 93) { depth = depth - 1; }
+        i = i + 1;
     }
-    return id;
+    return -1;
+}
+
+# The offset past the string whose opening quote is at `i`, or of the end of the text.
+fn _lsp_str_end(body, i): i64 {
+    i = i + 1;
+    while (load8(body + i) != 0) {
+        var c = load8(body + i);
+        i = i + 1;
+        if (c == 34) { return i; }
+        if (c == 92 && load8(body + i) != 0) { i = i + 1; }
+    }
+    return i;
+}
+
+fn _lsp_skip_ws(body, i): i64 {
+    while (load8(body + i) == 32 || load8(body + i) == 9 || load8(body + i) == 10 || load8(body + i) == 13) { i = i + 1; }
+    return i;
+}
+
+# body[a, b) as a fresh cstr.
+fn _lsp_dup(body, a, b): i64 {
+    var r = alloc(b - a + 1);
+    memcpy(r, body + a, b - a);
+    store8(r + b - a, 0);
+    return r;
+}
+
+# The `id` of a JSON-RPC message as it is written, a number or a string with its quotes, for the answer to repeat; 0 for a
+# message without one, a notification. Through 6.8.7 a string id was answered as 0. CHANGELOG [6.8.8]
+fn json_get_id(body): i64 {
+    var a = _lsp_top(body, "id");
+    if (a < 0) { return 0; }
+    var b = a;
+    if (load8(body + a) == 34) { return _lsp_dup(body, a, _lsp_str_end(body, a)); }
+    while (load8(body + b) > 32 && load8(body + b) != 44 && load8(body + b) != 125) { b = b + 1; }
+    return _lsp_dup(body, a, b);
+}
+
+# The `method` of a message, without its quotes; 0 for a message without one, an answer.
+fn _lsp_method(body): i64 {
+    var a = _lsp_top(body, "method");
+    if (a < 0) { return 0; }
+    if (load8(body + a) != 34) { return 0; }
+    return _lsp_dup(body, a + 1, _lsp_str_end(body, a) - 1);
 }
 
 # Convert file:// URI to local path
@@ -3209,7 +3263,7 @@ fn handle_initialize(body) : i64 {
     var id = json_get_id(body);
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
-    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, id);
     str_builder_add_cstr(sb, ",\"result\":{\"capabilities\":{");
     str_builder_add_cstr(sb, "\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},");
     # v5.7.39: advertise definitionProvider + documentSymbolProvider (semanticTokensProvider
@@ -3248,10 +3302,23 @@ fn handle_shutdown(body): i64 {
     var id = json_get_id(body);
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
-    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, id);
     str_builder_add_cstr(sb, ",\"result\":null}");
     send_response(str_data(str_builder_build(sb)));
     log_msg("shutdown");
+    return 0;
+}
+
+# A request that this server does not know: the protocol's MethodNotFound. It had no answer, and an editor waited for one.
+# CHANGELOG [6.8.8]
+fn handle_unknown(body, method): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
+    str_builder_add_cstr(sb, json_get_id(body));
+    str_builder_add_cstr(sb, ",\"error\":{\"code\":-32601,\"message\":\"method not found: ");
+    str_builder_add_cstr(sb, method);   # as the message wrote it, its escapes with it
+    str_builder_add_cstr(sb, "\"}}");
+    send_response(str_data(str_builder_build(sb)));
     return 0;
 }
 
@@ -3416,7 +3483,7 @@ fn handle_definition(body): i64 {
 
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
-    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, id);
     if (found == 1) {
         # Build a single-Location response. Range is the full IDENT.
         str_builder_add_cstr(sb, ",\"result\":{\"uri\":\"file://");
@@ -3510,7 +3577,7 @@ fn handle_hover(body): i64 {
 
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
-    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, id);
     if (found == 1) {
         # value = "**<kind>** `<name>`\n\nDefined at <path>:<line+1>"
         str_builder_add_cstr(sb, ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"**");
@@ -3608,7 +3675,7 @@ fn handle_workspace_symbol(body): i64 {
     if (q != 0) { ql = strlen(q); }
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
-    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, id);
     str_builder_add_cstr(sb, ",\"result\":[");
     var first = 1;
     var i = 0;
@@ -3637,7 +3704,7 @@ fn handle_document_symbol(body): i64 {
 
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
-    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, id);
     str_builder_add_cstr(sb, ",\"result\":[");
 
     var first = 1;
@@ -3730,7 +3797,7 @@ fn handle_references(body): i64 {
 
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
-    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, id);
     str_builder_add_cstr(sb, ",\"result\":[");
 
     var first = 1;
@@ -4084,7 +4151,7 @@ fn handle_semantic_tokens(body): i64 {
 
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
-    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, id);
     str_builder_add_cstr(sb, ",\"result\":{\"data\":[");
 
     var first = 1;
@@ -4239,52 +4306,30 @@ fn main(): i64 {
         var body = read_body(clen);
         if (body == 0) { running = 0; break; }
 
-        # Match methods — check longer names first to avoid prefix ambiguity
-        # Handle both compact ("method":"X") and spaced ("method": "X") JSON
-        if (json_find(body, "\"method\":\"initialized\"") >= 0 || json_find(body, "\"method\": \"initialized\"") >= 0) {
-            # No response needed
-        }
-        elif (json_find(body, "\"method\":\"initialize\"") >= 0 || json_find(body, "\"method\": \"initialize\"") >= 0) {
-            handle_initialize(body);
-        }
-        elif (json_find(body, "\"method\":\"shutdown\"") >= 0 || json_find(body, "\"method\": \"shutdown\"") >= 0) {
+        # By the message's own `method`, whole. A notification has no `id` and gets no answer; a request always gets one.
+        var m = _lsp_method(body);
+        if (m == 0) { continue; }   # an answer, to a question this server does not ask
+        if (streq(m, "exit") == 1) { running = 0; }
+        elif (streq(m, "textDocument/didOpen") == 1) { handle_did_open_or_save(body); }
+        elif (streq(m, "textDocument/didSave") == 1) { handle_did_open_or_save(body); }
+        elif (streq(m, "textDocument/didChange") == 1) { handle_did_open_or_save(body); }
+        elif (json_get_id(body) == 0) { }   # `initialized`, `$/cancelRequest`, and any other
+        elif (streq(m, "initialize") == 1) { handle_initialize(body); }
+        elif (streq(m, "shutdown") == 1) {
             handle_shutdown(body);
             running = 0;
         }
-        elif (json_find(body, "\"method\":\"exit\"") >= 0 || json_find(body, "\"method\": \"exit\"") >= 0) {
-            running = 0;
-        }
-        elif (json_find(body, "\"textDocument/didOpen\"") >= 0) {
-            handle_did_open_or_save(body);
-        }
-        elif (json_find(body, "\"textDocument/didSave\"") >= 0) {
-            handle_did_open_or_save(body);
-        }
-        elif (json_find(body, "\"textDocument/didChange\"") >= 0) {
-            handle_did_open_or_save(body);
-        }
         # v5.7.39: cross-file go-to-def + outline.
-        elif (json_find(body, "\"textDocument/definition\"") >= 0) {
-            handle_definition(body);
-        }
+        elif (streq(m, "textDocument/definition") == 1) { handle_definition(body); }
         # v6.1.24: hover (symbol kind + definition site).
-        elif (json_find(body, "\"textDocument/hover\"") >= 0) {
-            handle_hover(body);
-        }
-        elif (json_find(body, "\"textDocument/documentSymbol\"") >= 0) {
-            handle_document_symbol(body);
-        }
+        elif (streq(m, "textDocument/hover") == 1) { handle_hover(body); }
+        elif (streq(m, "textDocument/documentSymbol") == 1) { handle_document_symbol(body); }
         # 6.7.22: a name search across the index.
-        elif (json_find(body, "\"workspace/symbol\"") >= 0) {
-            handle_workspace_symbol(body);
-        }
+        elif (streq(m, "workspace/symbol") == 1) { handle_workspace_symbol(body); }
         # v5.9.10: find-all-uses + semantic-tokens.
-        elif (json_find(body, "\"textDocument/references\"") >= 0) {
-            handle_references(body);
-        }
-        elif (json_find(body, "\"textDocument/semanticTokens/full\"") >= 0) {
-            handle_semantic_tokens(body);
-        }
+        elif (streq(m, "textDocument/references") == 1) { handle_references(body); }
+        elif (streq(m, "textDocument/semanticTokens/full") == 1) { handle_semantic_tokens(body); }
+        else { handle_unknown(body, m); }
     }
 
     _cu_cleanup();   # 6.7.16: the lib/ include file's private directory, should a compile have left it

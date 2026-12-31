@@ -2542,6 +2542,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/lsp_keywords_cover_the_reserved_set.sh"
 # 6.7.22 — cyrius-lsp answers workspace/symbol: a case-folded name search over every indexed file
 # (Claude Code's LSP tool asks it to find a symbol across a project; nothing answered it before).
 _chk_gate "$ROOT/tests/gates/toolchain/lsp_workspace_symbol.sh"
+# 6.8.8 — a request that cyrius-lsp does not know had no answer: error -32601 now, with the id as it was written; no notification has
+# an answer. 5 rows, 5 mutants.
+_chk_gate "$ROOT/tests/gates/toolchain/lsp_answers_every_request.sh"
 
 # 6.7.12 — cyrius-lsp publishes each diagnostic at cycc's column (the column out of the message),
 # on the URI of the file it names (an included file's error is not pinned to the open file's
