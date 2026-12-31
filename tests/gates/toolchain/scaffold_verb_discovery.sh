@@ -26,7 +26,7 @@
 # (the three shipped defects); a flat walk; a directory argument ignored, or run over nothing; an empty
 # directory passed; tests/bcyr walked twice; an unopenable target let through.
 # mutant: scaffold_elsewhere programs/cyrius-init.cyr _tests_rel "\"tests/\"" => "\"corpus/\"" -> "tests/vprobe.tcyr exists"
-# mutant: test_walk cbt/cyrius.cyr - "            _tests_walk(\"tests\");" => "            _tests_walk(\"tests/tcyr\");" -> "src/test.cyr and tests/vprobe.tcyr both ran"
+# mutant: test_walk cbt/commands/tests.cyr _tests_suite "{ _tests_walk(\"tests\"); }" => "{ _tests_walk(\"tests/tcyr\"); }" -> "src/test.cyr and tests/vprobe.tcyr both ran"
 # mutant: bench_walk cbt/commands/benches.cyr _bench_all "_bench_walk_dir(\"tests\", &pass_store, &fail_store, &found_store);" => "" -> "no 'No benchmarks found'"
 # mutant: fuzz_walk cbt/commands/fuzz.cyr cmd_fuzz "_fuzz_walk_dir(\"tests\", &pass_store, &fail_store, &found_store);" => "" -> "no 'No fuzz harnesses found'"
 # mutant: flat_walk cbt/commands/tests.cyr _corpus_walk_d "if (is_symlink(str_from(full)) == 0) { n = n + _corpus_walk_d(full, cd, depth + 1); }" => "" -> "test tests finds tests/unit/nested.tcyr"

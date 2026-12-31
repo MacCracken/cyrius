@@ -540,6 +540,36 @@ fn cmd_tests(dir): i64 {
     return _tests_verdict();
 }
 
+# The project's whole suite: bare `cyrius test`, and each iteration of `cyrius soak` in a project that is no compiler's (6.8.8). 0 passed,
+# 1 failed, -1 no test found (nothing printed).
+#
+# v6.5.11: RECURSIVE, via the same `_tests_walk` the plural `cyrius tests`
+# verb used from v6.0.62 (removed at 6.7.12; `cyrius test <dir>` is that walk).
+# This was two depth-1 `dir_list` scans (tests/tcyr, then tests), so a test in
+# a subfolder silently never ran while the verb still exited 0 — the same defect the v6.5.7 pass fixed for
+# bench/fuzz and never brought this verb along with. See axis 4 of
+# tests/gates/toolchain/scaffold_verb_discovery.sh: top-level-only is a
+# defect, not a design choice.
+#
+# ONE root, deliberately: tests/tcyr lives UNDER tests/, so walking both
+# recursively would visit every file in it TWICE (axis 7's double-count).
+# 6.6.17 (P1): `[build] test` runs FIRST when declared, then the tests/ walk — what the
+# init templates and 25 consumer CIs always said bare `cyrius test` did; each file once.
+fn _tests_suite(): i64 {
+    _pass = 0; _fail = 0; _test_skip = 0;
+    _tests_found = 0;
+    var t_decl = _cfg_resolve_test();
+    if (t_decl == 0 - 1) { return 1; }
+    _tests_seen = vec_new();
+    if (t_decl != 0) { _tests_run_declared(t_decl); }
+    if (is_dir(str_from("tests")) == 1) { _tests_walk("tests"); }
+    # 6.6.10: a directory the walk could not list is a failure already named (and counted
+    # in _fail) — not "no tests", and not a green dry run. CHANGELOG [6.6.10]
+    if (_tests_found == 0 && _fail > 0) { return 1; }
+    if (_tests_found == 0) { return 0 - 1; }
+    return _tests_verdict();
+}
+
 # The end of a `cyrius test` run over more than one file: `\nP passed, F failed`, and 1 when any
 # test failed. v6.6.5 — a dry run has no verdict to report; printing "0 passed, 0 failed" would be
 # a result for work that was never done. (6.6.10: an unlistable directory is still a failure —

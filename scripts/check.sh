@@ -3266,6 +3266,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_includes_all_used.sh"
 # a real status) through `_raw_fail_describe`, never the raw `_self_host_step` return as an
 # "exit". Exit 77 with no compiler or CLI.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrius_soak_describes_failures.sh"
+# 6.8.8 — in a project that is no compiler's an iteration of `cyrius soak` is the project's tests, as `cyrius test` runs
+# them. It took src/main.cyr for a compiler and failed. Exit 77 with no compiler.
+_chk_gate "$ROOT/tests/gates/toolchain/soak_in_a_project.sh"
 # 6.6.11 (B10: S2) — a named dep's THIN PROFILE of a package the consumer declares as a stdlib
 # leaf (bote → libro → sigil-mldsa) is neither vendored nor auto-included; the fold is the
 # package and the build succeeds on it alone. 6.8.5: in every order of the tables, and by the unit in the test scope.

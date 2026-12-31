@@ -2804,6 +2804,10 @@ fn _self_host_src(): i64 {
     return "src/main.cyr";
 }
 
+# 1 = the current directory is a compiler's tree, a cyrius checkout: it has the cx fork, which every host's checkout has and no other project
+# (`_cx_jit_cc` asks the same). An ordinary project's `src/main.cyr` is its program, no compiler. CHANGELOG [6.8.8]
+fn _is_compiler_tree(): i64 { return file_exists("src/main_cx.cyr"); }
+
 # v6.6.6 (bite 24b) — the no-argument default for `cyrius capacity`. THE HOST'S OWN FORK
 # FIRST: the dispatch used to start at the bare literal `src/main.cyr`, which is the x86-64
 # LINUX fork, so inside a cyrius checkout on ARM or macOS a bare `cyrius capacity` compiled

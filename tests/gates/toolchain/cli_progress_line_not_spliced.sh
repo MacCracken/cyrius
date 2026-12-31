@@ -433,6 +433,7 @@ case "$(cat)" in *NOSTART*) echo "no program" ;; *) cat "$0" ;; esac
 STUB
 chmod +x "$D/nshome/bin/cycc"
 echo '# a compiler' > "$D/ns/src/main.cyr"
+: > "$D/ns/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
 for f in h.fcyr smoke/probe.smcyr tests/tcyr/t.tcyr; do echo '# NOSTART' > "$D/ns/$f"; done
 for v in "fuzz h.fcyr" "fuzz --poison=ab h.fcyr" smoke "soak 1"; do
   case $v in fuzz*) nd='h\.fcyr' ;; smoke) nd='probe\.smcyr' ;; *) nd='^\[1/1\]' ;; esac

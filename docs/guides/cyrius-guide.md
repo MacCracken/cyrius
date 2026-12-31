@@ -4729,8 +4729,10 @@ that file, `cyrius test <dir>` every `.tcyr` under the directory, and with sever
 that does not exist is refused, and a run that finds nothing exits 1. The suite forms, and every `bench` / `fuzz` / `smoke`
 form, end with an `N passed, M failed` tally of the files they ran.
 
-⚠ `cyrius soak` builds `src/main.cyr` as a compiler that must reproduce itself before it runs the `.scyr` harnesses. In
-any project but a compiler's that step fails, and so does the verb.
+`cyrius soak [N]` runs the project's tests N times (100 when no number is given), each time as a bare `cyrius test` does,
+`[test]` included, and then each `.scyr` harness once. It exits 1 when an iteration or a harness failed, or when there is
+neither a test nor a harness. In a cyrius checkout an iteration is the self-host check of this host's compiler and then
+`tests/tcyr`. Before 6.8.8 every project's `src/main.cyr` was taken for a compiler, and the verb failed.
 
 **What `cyrius test <file>` says.** It prints the test's own output (its `N passed, M failed (T
 total)` assert summary), and its exit status is the test's: non-zero, with a
@@ -5153,7 +5155,7 @@ cyrius coverage --programs 'programs/*_test.cyr' --per-entry   # RUN programs jo
 cyrius coverage --exec='programs/*_test.cyr' [--min <pct>]     # EXECUTION coverage: every .tcyr + these programs built instrumented and run
 cyrius capacity [--check] [src]          # report compiler capacity / CI gate
 cyrius self                              # self-host check: compile THIS HOST's compiler fork twice, cmp
-cyrius soak [N]                          # N-iter built-in self-host + tests/scyr/*.scyr
+cyrius soak [N]                          # the project's tests N times (in a cyrius checkout after a self-host), then the .scyr harnesses
 cyrius pulsar                            # x86-64 LINUX ONLY: rebuild cycc + cross bins + tools, then install
 cyrius lsp                               # build + install cyrius-lsp into ~/.cyrius/bin/
 ```
@@ -7961,7 +7963,7 @@ name one each. Two of them are refused before anything is compiled:
 
 ```text
 error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>
-error: soak runs the compiler it builds, on this host, and --target=cx builds one for another target: run soak without it
+error: soak runs what it builds, on this host, and --target=cx builds for another target: run soak without it
 error: run: prog.cyx is cx bytecode, and --aarch64 names another target: run it without that
 error: fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host
 ```

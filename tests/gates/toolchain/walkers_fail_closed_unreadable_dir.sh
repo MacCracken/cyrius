@@ -66,7 +66,7 @@
 # mutant: audit_goes_on programs/cyrius_type_audit.cyr _scan_dir "if (lr < 0) {" => "if (lr == 1) {" -> "W9 cyrius_type_audit with src/ unreadable"
 # mutant: versions_none programs/cyriusly.cyr _cmd_list "if (dir_list_checked(str_from(versions_dir), entries) < 0) {" => "if (dir_list_checked(str_from(versions_dir), entries) == 1) {" -> "W10 cyriusly list with versions/ unreadable"
 # mutant: smoke_root_opened cbt/commands/soak_smoke.cyr cmd_smoke "if (is_dir(str_from(sdir)) == 1) {" => "if (file_exists(sdir) == 1) {" -> "W11 `cyrius smoke` with tests/smcyr unreadable"
-# mutant: soak_root_opened cbt/commands/soak_smoke.cyr cmd_soak "if (is_dir(str_from(sdir)) == 1) {" => "if (file_exists(sdir) == 1) {" -> "W12 `cyrius soak 1` with tests/scyr unreadable"
+# mutant: soak_root_opened cbt/commands/soak_smoke.cyr _soak_harnesses "if (is_dir(str_from(sdir)) == 1) {" => "if (file_exists(sdir) == 1) {" -> "W12 `cyrius soak 1` with tests/scyr unreadable"
 # mutant: vidya_partial programs/vidya.cyr vidya_load_dir "if (vec_len(unl) > 0) { return 0 - 1; }" => "" -> "W13 vidya_load_dir on an unreadable content directory"
 # mutant: soak_absent cbt/commands/soak_smoke.cyr cmd_soak "if (is_dir(str_from(\"tests/tcyr\")) == 1) {" => "if (1 == 1) {" -> "A1 `cyrius soak 1` with no tests/ at all"
 # mutant: lock_absent cbt/deps/lock.cyr _deps_lock_files "if (is_dir(str_from(dir)) == 0) { return out; }" => "" -> "A2 `cyrius deps --lock` with no lib/"
@@ -140,6 +140,7 @@ while (n > 0) {
 }
 syscall(60, 0);
 SELFCOPY
+: > "$K/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
 cy "$K" soak 1
 check "A1 \`cyrius soak 1\` with no tests/ at all: rc 0, '1/1 passed', no 'cannot list'" "0 yes no" "$RC $(has '1/1 passed') $(has 'cannot list')"
 

@@ -175,7 +175,7 @@ while IFS='|' read -r sel runs ops <&3; do
                 elif [ -n "$MISS" ]; then want=named; LEFT="$LEFT $sel"
                     if [ "$RC" != 0 ] && grep -qF "$MISS" "$T/err"; then got=named; fi
                 else want=0; fi ;;
-            soak) want="1 1"; got="$RC $(errs "error: soak runs the compiler it builds, on this host, and $sel builds one for another target: run soak without it")" ;;
+            soak) want="1 1"; got="$RC $(errs "error: soak runs what it builds, on this host, and $sel builds for another target: run soak without it")" ;;
             capacity|distlib|publish|deps)
                 if [ "$sel" = --target=js ]; then want="1 1"; got="$RC $(errs "$nojs")"
                 else want=taken; got=taken; ! grep -qE "nothing that runs|another target|unknown" "$T/err" || got=refused; fi ;;
