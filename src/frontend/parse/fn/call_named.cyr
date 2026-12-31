@@ -14,7 +14,7 @@
 fn _try_push_str_literal_arg(S, fi, argc): i64 {
     if (fi < 0) { return 0; }
     if (_pm_str(fi, argc) == 0) { return 0; }   # 6.6.17 (a10)
-    if (PEEKT(S) != 30) { if (_cst_str_tok(S, GTI(S)) == 0) { return 0; } }   # 6.7.2: or a string const
+    if (_strl_arg(S, GTI(S)) == 0) { return 0; }
     var sf_fi = FINDFN(S, _STR_FROM_NOFF(S));
     PCMPE(S);
     EPUSHR(S);
@@ -29,13 +29,26 @@ fn _try_push_str_literal_arg(S, fi, argc): i64 {
     return 1;
 }
 
+# The criterion, of the argument at token ti: a string literal first (`"ab"`, `"ab" + 1`), a string const (6.7.2), or, 6.8.8, either of them
+# in parentheses that hold the whole argument: `f(("ab"))` passed the bytes' address as the header, in silence. CHANGELOG [6.8.8]
+fn _strl_arg(S, ti): i64 {
+    var t = TOKTYP(S, ti);
+    if (t == 30) { return 1; }
+    if (t == 2) { return _cst_str_tok(S, ti); }
+    if (t != 10) { return 0; }
+    var e = _arg_next(S, ti);
+    if (TOKTYP(S, _ie_unparen(S, ti, e)) == 15) { return 0; }   # an if-expression: its branches are refused (`_pa_chk`)
+    if (_strl_at(S, ti, e) >= 0) { return 1; }
+    return 0;
+}
+
 # ⭐ 6.6.5 — PARSE_FNCALL'S `: Str` WRAP CRITERION, ASKED OF A CALL WITHOUT PARSING IT.
 #
 # The `return f(args);` tail path emits its own epilogue + `jmp` and never enters
 # PARSE_FNCALL, so anything PARSE_FNCALL does to an ARGUMENT must be replicated there or
 # diverted back. The divert is the cheap, safe half — but only if its predicate is EXACTLY the
 # helper's. `_try_push_str_literal_arg` wraps an argument iff (a) that argument's FIRST token
-# is a string literal and (b) the callee's `_fnt_strmask` bit for that argument's POSITION is
+# is a string literal (`_strl_arg`) and (b) the callee's `_fnt_strmask` bit for that argument's POSITION is
 # set. This answers the same question over the raw token stream, so the divert cannot fire
 # where the wrap would not, and cannot fail to fire where it would.
 #
@@ -59,7 +72,7 @@ fn _tc_str_literal_arg(S, ti_open, fi): i64 {
     var pos = 0;
     var n = GTCNT(S);
     while (i < n) {
-        if (TOKTYP(S, i) == 30 || _cst_str_tok(S, i) == 1) { if (_pm_str(fi, pos) != 0) { return 1; } }
+        if (_strl_arg(S, i) == 1) { if (_pm_str(fi, pos) != 0) { return 1; } }
         i = _arg_next(S, i);
         if (TOKTYP(S, i) != 31) { return 0; }   # the call's `)`, or EOF
         i = i + 1;

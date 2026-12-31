@@ -340,6 +340,10 @@ fn _param_wants_struct_ptr(S, tnoff, isptr): i64 {
 # type's name in both scans, so the token before it says whether a `*` precedes it. CHANGELOG [6.7.11]
 fn _param_class(S, tnoff): i64 {
     var c = _classify_param_type(S, tnoff);
+    if (c == 0) {   # 6.8.8: `x: T` of an instance at T = Str, as `x: Str` (by its name: pass 1 may ask before `Str` is declared)
+        var ts = _tp_resolve(S, tnoff);
+        if (ts > 0 && ts < 2048) { return IS_STR_FIELD(S, ts); }
+    }
     if (TOKTYP(S, GTI(S) - 1) != 8) { return c; }
     if (_ptc_is_vec(c) == 1) { return 9; }
     return c;

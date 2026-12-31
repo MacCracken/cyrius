@@ -22,7 +22,7 @@
 #   W*  D1: a step on what a generic method returns, `width(o.m(pn) + 1)`, and the method with its list written out: it was read from the
 #       method's own text, an i64, so `width<T>(p: *T)` ran at an i64
 #   S*  (6.8.8) a `Str` whose header is wanted: `t = &u;` of two inline ones, an operator's operand `o - *u`, one of the values that a fn
-#       returns, `return (tw_t, 1);`: each gave the address or the data word. And `return if (c) { &a } else { p };` of an 8-byte struct
+#       returns, `return (tw_t, 1);`, a literal in parentheses for a `Str` parameter: each gave the address or the data word. And `return if (c) { &a } else { p };` of an 8-byte struct
 #   F*  C3: a forwarder of a `: stack` pair, below its caller, on a receiver in parentheses: `(*gpf()).rg(3)`, `(gp + 0).rg(3)`.
 #       SIGSEGV, for the caller's `?` took the call for a boxed Result. (6.8.8) and on what a generic gives back by value of a
 #       dereference, `tw_idv(*(gp + 0)).rg(3)`
@@ -401,6 +401,11 @@ fn tw_v1(): (Str, i64) { return (tw_t, 1); }
 fn tw_v2(): (i64, *Str) { return (1, tw_t); }
 fn s4(): i64 { var a, i = tw_v1(); var j, b = tw_v2(); return str_len(a) * 10 * i + str_len(b) * j; }
 fn tw_v3(u: Str): (Str, i64) { return (*u, 1); }
+fn tw_ln(n, s: Str): i64 { return str_len(s) + n; }
+fn tw_lt<T>(n, s: T): i64 { return str_len(s) + n; }
+fn s8(): i64 { return tw_ln(1, "abcd") * 100 + tw_ln(1, ("abcd")) * 10 + tw_ln(s: (("abcd" + 1)), n: 1); }
+fn s9(): i64 { return tw_lt<Str>(1, "abcd") * 10 + tw_lt<Str>(1, ("abc")); }
+fn s10(): i64 { return tw_ln(0, ("abcdefg")); }
 fn tw_v4(p: *Str): (i64, Str) { return (1, *p); }
 fn s5(): i64 { var u = tw_mkn(7); var a, i = tw_v3(u); var j, b = tw_v4(u); return str_len(a) * 10 * i + str_len(b) * j; }
 fn tw_q1(c, p: *TwQ): TwQ { var l = TwQ { 5 }; return if (c) { &l } else { p }; }
@@ -504,6 +509,9 @@ assert_eq(s4(), 66, "S4 return (tw_t, 1); into a Str, and as a *Str");
 assert_eq(s5(), 77, "S5 return (*u, 1); of a handle, and of a *Str");
 assert_eq(s6(1) * 10 + s6(0), 56, "S6 return if (c) { &a } else { p }; of 8 bytes");
 assert_eq(s7(1) * 1000 + s7(0), 123456, "S7 ... of 3 bytes");
+assert_eq(s8(), 554, "S8 a string literal in parentheses for a Str parameter is the Str");
+assert_eq(s9(), 54, "S9 ... for a T at a Str");
+assert_eq(s10(), 7, "S10 ... of a call that is returned");
 
 test_group("W a step on what a generic method returns");
 assert_eq(w1(), 44, "W1 the plain ones: tw_w(o.mp(&n)), tw_w(tw_id(&n) + 1)");

@@ -1927,6 +1927,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `h = hz;`, `var h: P = hz;`, `s = hz;`, a handle of another struct into one, a `Str`'s too (6.8.8) | `h = pz;` |
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
+| `s = ("ab");`, `w.st = "ab";`, `W { KS, 1 }`, `return if (c) { s } else { "ab" };`, `(Str, i64)`'s `return ("ab", 1);`, `KS` a string const (6.8.8) | `var s: Str = "ab";` |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
 | `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, `mks` returns a `Str`, `s` is one, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
 | `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |
@@ -2699,7 +2700,14 @@ var n = slen("abcde");        # = 5 — the compiler emits str_from("abcde")
 
 The CALLEE's `: Str` annotation decides, so the wrap happens on every target and in every call
 syntax: a direct call, a method `obj.m("lit")`, a tail call `return f("lit")`, a named argument, a
-vector-returning receive (`var v: f64v2 = f("lit", k)`). `f(str_from("abcde"))` is always correct too.
+vector-returning receive (`var v: f64v2 = f("lit", k)`). `f(str_from("abcde"))` is always correct too. The literal
+may stand in parentheses, `f(("abcde"))`, and a generic's `x: T` at `T = Str` takes it as `x: Str` does (6.8.8).
+
+**Anywhere else a literal is refused as a `Str`** (6.8.8): it is the address of its bytes, and a `Str` is a `{ data; len; }`
+header. `var s: Str = "abcd";`, `s = "abcd";`, `w.name = "abcd";`, `W { "abcd", 1 }`, `*ps = "abcd";`, `return "abcd";` from a
+fn declared `: Str` and `if (c) { s } else { "abcd" }` say *a string literal is the address of its bytes, no 'Str' (a
+{data, len} header): write str_from("..")*. So does the name of a string `const`. A `*Str` takes the address, as every
+pointer does.
 
 ### A `Str` passed to a `: cstring` parameter warns
 

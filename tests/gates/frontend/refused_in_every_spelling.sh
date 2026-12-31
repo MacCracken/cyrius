@@ -45,6 +45,9 @@
 #   SF        a `Str` place that takes another struct (6.8.8): a field, an element of a literal, `*ps`, what a fn returns, one of its several
 #             values, an inline `Str`. The address of any struct, a pointer to one, a handle of one, a pointer of another depth went in as
 #             the header, data and length (8 for the filed program). A struct's field and a `Str` variable refuse them
+#   LS        a string literal in a `Str` place (6.8.8): the address of its bytes went in as the header, so the length was read out of what
+#             stands behind them (0 for the filed program), or into t.data of an inline `Str`. An argument is wrapped in `str_from`: in
+#             parentheses, and for a generic's `x: T` at T = Str, it was not (K21)
 #   DM        a handle, a `Str`'s too, bound by `a, h = f();` to a pointer to another struct (34 for the filed program), and a `Str` among
 #             f's values bound to a pointer or a handle of another struct. `var h: *S` in its place, and `h = pz;`, are refused
 #   SW        a `Str` that a call through `&f` or a dereference gives, in another struct's place: its word went into the first field (2 for
@@ -84,6 +87,14 @@
 # mutant: str_place_takes_any_pointer src/frontend/parse/decl/struct_copy.cyr _istr_vsid "    return _istr_vpt(S, st, e);" => "    return 0;" -> "SF (x86"
 # mutant: nested_str_leaf_takes_any_pointer src/frontend/parse/decl/struct_lit.cyr _spi_expr "    if (_spi_first_str(S, ft) == 1) { _istr_vptr(S, st, GTI(S), GETFNAME(S, _spi_first_si, _spi_first_fi)); }" => "" -> "SFa (x86"
 # mutant: inline_str_is_not_judged src/frontend/parse/assign.cyr _asg_dplain "    if (sid == _STR_SID(S)) { return 1; }" => "" -> "SFi (x86"
+# mutant: declared_str_takes_a_literal src/frontend/parse/decl/handle.cyr _sdp_err "    if (sid == _STR_SID(S)) { if (_strl_err(S, b, e) == 1) { return 1; } }" => "" -> "LS (x86"
+# mutant: str_place_takes_a_literal src/frontend/parse/decl/struct_copy.cyr _istr_vpt "    if (_strl_err(S, st, e) == 1) { return 0; }" => "" -> "LSf (x86"
+# mutant: str_among_the_values_takes_a_literal src/frontend/parse/types/ptr_ann.cyr _ppd_mret "{ if (_strl_err(S, t, GTI(S)) == 1) { return 1; } }" => "{ }" -> "LSr (x86"
+# mutant: str_argument_takes_a_branch src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (dw == 1 && sp == _STR_SID(S)) { if (_strl_err(S, a, e) == 1) { return 1; } }" => "" -> "LSp (x86"
+# mutant: literal_and_a_step_is_a_str src/frontend/parse/types/ptr_ann.cyr _strl_at "{ i = _strl_cl(S, i + 2); }" => "{ }" -> "LSs (x86"
+# mutant: named_literal_is_a_str src/frontend/parse/types/ptr_ann.cyr _strl_at "{ if (_cst_str_nm(S, a) == 0) { return 0 - 1; } }" => "{ return 0 - 1; }" -> "LSk (x86"
+# mutant: literal_argument_in_parentheses src/frontend/parse/fn/call_named.cyr _strl_arg "    if (_strl_at(S, ti, e) >= 0) { return 1; }" => "" -> "K21 (x86"
+# mutant: generic_str_parameter src/frontend/parse/fn/sig.cyr _param_class "return IS_STR_FIELD(S, ts);" => "return 0;" -> "K21 (x86"
 # mutant: str_among_the_values_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_eann "    _ppd_h = 1;\n    _ppd_d = 1;\n    return s;" => "    return 0;" -> "SFm (x86"
 # mutant: small_struct_among_values_is_an_address src/frontend/parse/expr/stamp.cyr _mret_sval "if (_ppd_esid(S, k) <= 0) { return 0; }" => "return 0;" -> "SFx (x86"
 # mutant: destructure_binds_any_handle src/frontend/parse/types/ptr_ann.cyr _ppd_masg "                ds = _hl_hdl(S, t, t + 1);" => "                ds = 0;" -> "DM (x86"
@@ -1023,6 +1034,79 @@ syscall(60, m());'
 with SFu "... its own *T, used at a P alone" "$(SFE p)" 'fn k<T>(p: *T): i64 { var w: W; w.n = 1; w.st = @@p; return w.n; }
 fn m(): i64 { return k(&g) + k(&gt); }
 syscall(60, m());'
+# ── LS ── a string literal where a `Str` is wanted
+LSE() { echo "a string literal is the address of its bytes, no 'Str' (a {data, len} header): write str_from(${1:-\"..\"})"; }
+row LS no "var s: Str = \"abcd\"; the filed program" "5:28: $(LSE)" <<'P'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+fn m(): i64 { var s: Str = "abcd"; return str_len(s); }
+alloc_init();
+syscall(60, m());
+P
+with LSa "assigned, in parentheses, joined, in a for step, a branch" "$(LSE)" 'fn m(s: Str): i64 {
+    s = @@"ab"; s = (@@"ab"); s = @@"a" + "b"; for (var i = 0; i < 1; s = @@"ab") { i += 1; }
+    s = if (g.a) { gt } else { @@"ab" }; var h: Str = if (g.a) { (@@"ab") } else { gt }; return str_len(h) + str_len(s);
+}
+syscall(60, m(0));'
+with LSs "... and a step" "$(LSE)" 'fn m(s: Str, n): i64 { s = @@"abc" + 1; s = (@@"abc" + n); var h: Str = (@@"abc") - 1; return str_len(h); }
+syscall(60, m(0, 1));'
+with LSk "a string const, and one of the fn" "$(LSE KS)" 'const KS = "ab";
+fn m(w: *W): i64 { var h: Str = @@KS; h = @@KS + 1; w.st = (@@KS); var x = W { @@KS, 1 }; return x.n; }
+fn n(): Str { const KS = "cd"; return @@KS; }
+syscall(60, m(0));'
+with LSf "a field, through a pointer, an element of a literal, one of a literal in it, *ps" "$(LSE)" 'fn m(w: *W, ps: *Str): i64 {
+    var v: W; v.st = @@"ab"; w.st = @@"ab"; w.st = (@@"ab"); w.st = if (w.n) { gt } else { @@"ab" }; *ps = @@"ab";
+    var x = W { @@"ab", 1 }; var y = W { st: (@@"ab"), n: 1 }; var z = N { 1, @@"ab", 2, 3 }; return x.n + y.n + z.k + v.n;
+}
+syscall(60, m(0, 0));'
+with LSi "an inline Str" "$(LSE)" 'fn m(): i64 { var t = Str { "ab", 2 }; t = @@"cd"; var u: Str; u = (@@"cd"); return t.len + u.len; }
+syscall(60, m());'
+with LSr "returned, one of several values too" "$(LSE)" 'fn a(): Str { return @@"ab"; }
+fn b(c): Str { if (c) { return (@@"ab"); } return if (c) { gt } else { @@"ab" }; }
+fn c(): (Str, i64) { return (@@"ab", 1); }
+fn d(): (i64, Str) { return (1, (@@"ab")); }
+fn m(): i64 { var s, n = c(); var k, t = d(); return a() == b(1) + n + k; }
+syscall(60, m());'
+with LSp "an argument: a branch" "$(LSE)" 'fn f(n, s: Str): i64 { return str_len(s) + n; }
+fn m(): i64 { return f(1, if (g.a) { @@"ab" } else { gt }) + callptr(&f, 1, if (g.a) { gt } else { @@"ab" }); }
+syscall(60, m());'
+with LSz "in the declaration zone" "$(LSE)" 'var s: Str = @@"ab";
+var x = W { @@"ab", 1 };
+var y: N = N { 1, @@"ab", 2, 3 };
+syscall(60, x.n + y.k + str_len(s));'
+with LSt "at top level" "$(LSE)" 'var s: Str = gt;
+g.a = 1;
+s = @@"ab";
+gt = @@"ab";
+var h: Str = @@"ab";
+var y = W { @@"ab", 1 };
+syscall(60, y.n + str_len(h));'
+with LSl "in a closure" "$(LSE)" 'fn m(): i64 { var f = |n| { var h: Str = @@"ab"; h = @@"ab"; var w: W; w.st = @@"ab"; return str_len(h) + n; }; return fncall1(f, 1); }
+alloc_init();
+syscall(60, m());'
+with LSg "in a generic, called or not" "$(LSE)" 'struct G<T> { v: T; n: i64; }
+fn k<T>(t: T): i64 { var h: Str = @@"ab"; return str_len(h); }
+fn u<T>(t: T): i64 { var w: W; w.st = @@"ab"; return w.n; }
+fn m(): i64 { var x = G<Str> { @@"ab", 1 }; x.v = @@"ab"; return k(1) + x.n; }
+syscall(60, m());'
+with K21 "control: an argument is the Str, in parentheses and at a T too; a *Str, an untyped name and memory take the address" 73 'const KS = "abcdef";
+trait Tk { fn tk(self, s: Str): i64; }
+impl Tk for P { fn tk(self, s: Str): i64 { return str_len(s); } }
+fn f(n, s: Str): i64 { return str_len(s) + n; }
+fn tl(n): i64 { if (n) { return f(0, ("abcde")); } return f(0, (KS)); }
+fn gn<T>(x: T): T { return x; }
+fn gp<T>(n, x: *T, y: T): i64 { return x.len + str_len(y); }
+fn m(): i64 {
+    var o = P { 1, 2 }; var d: dyn Tk = &o; var s: Str = str_from("abc"); var p: *Str = "abc"; var a = "abc";
+    var n = f(1, ("ab")) + f(n: 1, s: (("ab"))) + f(1, ("abc" + 1)) + f(1, (KS)) + f(1, ("ab") + 1);
+    n += o.tk(("abcd")) + d.tk(("abcd")) + callptr(&f, 1, ("ab")) + fncall2(&f, 1, ("ab"));
+    n += tl(1) + tl(0) + str_len(gn<Str>("abcdefg")) + str_len(gn<Str>((KS))) + gp<Str>(1, "ab", ("abc"));
+    s = str_from(("ab")); n += str_len(s) + strlen(a) + (p == a); s = str_from(KS); return n + str_len(s);
+}
+alloc_init();
+syscall(60, m());'
 with K16 "control: what a Str place takes: a Str, its address, a *Str, memory of no struct, an untyped name, a generic at a Str" 60 'fn k<T>(p: *T): i64 { var w: W; w.st = p; return str_len(w.st); }
 fn r(c, p: *Str): Str { if (c) { return p; } return &gt; }
 fn f(s: Str): (Str, i64) { return (s, 5); }
@@ -1206,7 +1290,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=1778   # 254 programs on 7 targets
+floor=1869   # 267 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

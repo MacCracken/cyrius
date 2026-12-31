@@ -1955,6 +1955,7 @@ fn _istr_vsid(S, st, e): i64 {
 }
 # ... kind 3 alone, of a value [st, e) that is parsed.
 fn _istr_vpt(S, st, e): i64 {
+    if (_strl_err(S, st, e) == 1) { return 0; }   # said
     var u = _ppd_bad(S, st, e, _STR_SID(S), 1);
     if (u <= 0) { return 0; }
     _istr_vk = 3;

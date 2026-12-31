@@ -31,6 +31,7 @@ fn _pa_chk(S, fi, k, a, e): i64 {
     if (dw == 0) { dw = 1; }   # a by-value struct takes a `*S` of its own struct
     var sa = _pa_sid(S, a, e);
     if (sa <= 0) {   # 6.8.6: an if-expression whose branches differ, a handle no argument arm read
+        if (dw == 1 && sp == _STR_SID(S)) { if (_strl_err(S, a, e) == 1) { return 1; } }   # 6.8.8: a branch that is a string literal
         sa = _ppd_bad(S, a, e, sp, dw);
         if (_tn_has(_pa_b) == 1) { return 0; }   # said: its own refusal is at that token
         _pa_nt = 0 - 1;
@@ -146,6 +147,62 @@ fn _ppd_ie(S, b, be, ds, dd): i64 {
         i = e + 1;
     }
     return 0;
+}
+# ⛔ 6.8.8 (AGENT DEFAULT b8) — A STRING LITERAL IS NO `Str`. `var s: Str = "abcd";` held the bytes' address, and `str_len(s)` read the length out
+# of the bytes after them, with no message: so did `s = "abcd";`, `w.st = "abcd";`, a literal's element, `*ps = "abcd";`, `return "abcd";`, a
+# string const and an if-expression's branch. (Into an inline `Str` the address went into t.data and t.len was left.) Each is refused, once, at
+# the literal. An argument is wrapped in `str_from` (`_try_push_str_literal_arg`), and so it is in parentheses. Into a `*Str` it stays an
+# address, as into every `*T` (the user's D53 and D59). CHANGELOG [6.8.8]
+# The literal's token when the value [ti, e) is one, or its address and one operand (`"abcd" + 1`), in any parentheses, or has a branch that is;
+# else -1.
+fn _strl_at(S, ti, e): i64 {
+    if (e <= ti) { return 0 - 1; }
+    var a = _ie_unparen(S, ti, e);
+    var be = _ie_pe;
+    if (TOKTYP(S, a) == 15) { return _strl_ie(S, a, be); }
+    while (TOKTYP(S, a) == 10) { a = a + 1; }
+    if (TOKTYP(S, a) != 30) { if (_cst_str_nm(S, a) == 0) { return 0 - 1; } }
+    var i = _strl_cl(S, a + 1);
+    var op = TOKTYP(S, i);
+    if (i < be) { if (op == 6 || op == 7) { if (TOKTYP(S, i + 1) == 1 || TOKTYP(S, i + 1) == 2) { i = _strl_cl(S, i + 2); } } }
+    if (i < be) { return 0 - 1; }
+    return a;
+}
+# The first token from i on that is no `)`.
+fn _strl_cl(S, i): i64 {
+    while (TOKTYP(S, i) == 11) { i = i + 1; }
+    return i;
+}
+fn _strl_ie(S, b, be): i64 {
+    if (_pa_iend(S, b) != be) { return 0 - 1; }
+    while (b < be) {
+        var o = _pa_iopen(S, b);
+        var e = _pa_brace(S, o);
+        var a = _strl_at(S, o + 1, e);
+        if (a >= 0) { return a; }
+        b = e + 1;
+    }
+    return 0 - 1;
+}
+# ... refused into a `Str` place. 1 = refused.
+fn _strl_err(S, ti, e): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    var a = _strl_at(S, ti, e);
+    if (a < 0) { return 0; }
+    _tp_refd_at = a;   # the line says no typed-pointer warning beside it (`_tp_warn`)
+    if (_tn_once(S, a) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": a string literal is the address of its bytes, no 'Str' (a {data, len} header): write str_from(");
+    if (TOKTYP(S, a) == 30) { PRSTR("\"..\""); } else { PRSTR(S + 0xEC00000 + TOKVAL(S, a)); }
+    PRSTR(")\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 1;
 }
 # The refusal of such a value [ti, e), once, at the value. `kind`: 0 a declaration, 1 an assignment or a literal's
 # element (`dn` the destination's name), 2 a return (`dn` 0, or the number of a multi-value return's element), 3 a store
@@ -328,6 +385,7 @@ fn _ppd_mret(S, k, t): i64 {
     var ds = _ppd_esid(S, k);
     if (ds <= 0) { return 0; }
     var d = _ppd_d;
+    if (_ppd_h == 1 && GIDEP(S) == 0) { if (_strl_err(S, t, GTI(S)) == 1) { return 1; } }   # `: Str`, not `: *Str`
     if (GIDEP(S) == 0) { if (_ppd_say(S, 2 + 2 * _ppd_h, t, GTI(S), ds, d, k + 1) == 1) { return 1; } }
     if (d == 1 && ds == _STR_SID(S)) { return _istr_eret(S, t); }
     return 0;
