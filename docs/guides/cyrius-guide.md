@@ -8502,6 +8502,13 @@ if (st >= 0 && (st & BKS_CAPABLE) != 0) {
   before 1.57.7. There are no TCP options: `sys_setsockopt` and `sock_set_nodelay` answer -38. The time limits work:
   `sock_set_recv_timeout`, `sock_set_send_timeout`. `sys_socket` takes TCP over IPv4 alone, and `sys_accept4` does not wait:
   -11 when nobody is there.
+- **Names** (6.8.8): `net_resolve_ipv4` and `net_resolve_ipv4_ms` find a host by its name, and so does what calls them,
+  `http_get` for one. They ask the nameserver that the kernel has from the DHCP lease, and the first IPv4 one in
+  `/etc/resolv.conf` only when the kernel has none. With neither the answer is -1: 127.0.0.1 is not asked. Until 6.8.8 only
+  an address, `localhost` and the names in `/etc/hosts` were found. There is no IPv6.
+- **Datagrams of your own**: `udp_socket` is an error there and `sock_sendto` answers -38. Use `sys_udp_bind`,
+  `sys_udp_send`, `sys_udp_recv`, which does not wait, and `sys_udp_unbind`; the machine has 8 places. ⚠ The kernel packs an
+  address the other way round than `lib/net.cyr`: 10.0.2.3 is `0x0A000203` in its calls and `0x0302000A` in `sock_connect`.
 - **Reads and writes** of an empty or a full pipe wait, as on Linux; `sys_read_nb` and `sys_write_nb` do not.
 - **What agnos has no call for** answers -38: `sys_fstat`, `sys_access`, `sys_fchdir`, `sys_ftruncate`, `sys_fcntl`,
   `sys_ioctl`, `sys_ppoll`, the `*at` family. Ask a path with `sys_stat`. `sys_chmod` does nothing and answers 0,

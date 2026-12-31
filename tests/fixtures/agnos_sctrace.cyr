@@ -182,6 +182,27 @@
 #     added. One pipe: pipe#25 hands out 3 (read) and 4 (write), its ring 4080 bytes. The read end shows
 #     EPOLLIN while it holds bytes, and with EPOLLHUP once 4 is closed; the write end EPOLLOUT while 512
 #     bytes fit, and with EPOLLERR once 3 is closed. EP_KEYS (0x20000): a key at 1.5 s.
+# The dns:<letters> modes (6.8.8) are a kernel with a network, for a lookup by name (lib/net.cyr's
+# net_resolve_ipv4, lib/async_agnos.cyr's async_resolve). The clock is the ep* modes' own: it starts at
+# 1 s, #95 and #40 read it, and only sleep_ms#41 moves it. The k-th getrandom#45 writes the two bytes of
+# 0x2B67 + k * 0x9777 (k from 0): a lookup's id is 0x2B67 (11111), its port 0xC2DE (49886), the next draw
+# 0x5A55 (23125). net_config#61 field 3 answers 10.0.2.3 as the kernel packs it (0x0A000203). udp_bind#51
+# answers listener 2 and udp_unbind#54 0; udp_send#52 keeps the query, logs it as `dq <id> <questions>
+# <type> <class> <a4>` and answers its frame's length, a4 + 42. No name opens, but the two files below.
+# A capital letter is a datagram: 5 ms after a send, or after the datagram before it, udp_recv#53 hands out
+# the next one, logs `dr <letter> <sender's address> <its port> <length> 0`, and writes the sender through
+# a4 as the kernel does (address @0, port @8); it answers 0 while there is none.
+#   A the answer, 10.1.2.3 · C the same behind a CNAME · N no such name · L nothing: this send is lost
+#   and these five say 10.66.66.66, each wrong in one thing:
+#   I another id · Q another question · S from 10.9.9.9 · P from port 5353 · B the query itself, no response
+#   `*` after a letter: that datagram again and again, one at every #53.
+# A small letter is what the kernel is like:
+#   n  no nameserver (#61 field 3 answers 0) · o  a kernel that does not know the field (-1)
+#   c  /etc/resolv.conf is there and names 10.0.2.9 · h  /etc/hosts is there: 10.4.4.4 svc.example
+#   f  every #51 is -1 (the table of 8 is full) · t  the first #51 is -1 (the port is taken)
+#   d  #52 answers -1 (the network is down) · u  #53 answers -1
+#   z  no clock: #95 answers -1 and #40 stands still at 0 · w  every #41 lasts 10 ms at least, a timer tick
+#   e  #45 answers -1 (no random bytes) · g  the first #45 alone gives any · l  the second #45 writes 80
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths; and #116
 # answers -1 in every mode but k1720 and k158, a kernel before 1.57.20. #117 - #119 answer -1 in EVERY mode: a
@@ -1008,6 +1029,181 @@ fn _st_ep_answer(pid, mode, nr, k, regs): i64 {
     return _st_answer(mode, nr, k, a1, a3);
 }
 
+# ── dns:<letters> (6.8.8): a kernel with a nameserver (see the mode list at the top) ──
+fn _st_is_dn(mode): i64 { return memeq(mode, "dns:", 4); }
+
+var _dn_q[512];              # the last query sent, its length, and where it went
+var _dn_qlen = 0;
+var _dn_to = 0;
+var _dn_port = 0;
+var _dn_next = 4;            # the letter in hand, and when its datagram is there (µs)
+var _dn_at = 0;
+var _dn_sends = 0;
+var _dn_file = 0;            # what is left of the file open#7 opened (fd 5)
+
+# 1 iff the mode has the letter `c`.
+fn _st_dn_has(mode, c): i64 {
+    var i = 4;
+    while (load8(mode + i) != 0) {
+        if (load8(mode + i) == c) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The datagram letter in hand: small letters are passed over; 0 at the end of the list.
+fn _st_dn_letter(mode): i64 {
+    while (load8(mode + _dn_next) >= 97) { _dn_next = _dn_next + 1; }
+    return load8(mode + _dn_next);
+}
+
+# udp_send#52(dst, sport << 16 | dport, buf, len): the query, read out of the child.
+fn _st_dn_send(pid, mode, regs): i64 {
+    var len = load64(regs + 56);
+    if (_st_dn_has(mode, 100) == 1 || len <= 0 || len > 512) { return 0 - 1; }
+    var i = 0;
+    var w[8];
+    while (i < len) {
+        store64(&w, 0);
+        syscall(101, 2, pid, load64(regs + 96) + i, &w);      # PTRACE_PEEKDATA
+        store8(&_dn_q + i, load8(&w));
+        i = i + 1;
+    }
+    _dn_qlen = len;
+    _dn_to = load64(regs + 112);
+    _dn_port = load64(regs + 104) & 0xFFFF;
+    _st_line("dq", load8(&_dn_q) * 256 + load8(&_dn_q + 1), load8(&_dn_q + 5), load8(&_dn_q + len - 3),
+      load8(&_dn_q + len - 1), len);
+    if (_dn_sends > 0 && _st_dn_letter(mode) == 76) { _dn_next = _dn_next + 1; }     # L: that send is over
+    _dn_sends = _dn_sends + 1;
+    _dn_at = _ep_us + 5000;
+    return len + 42;
+}
+
+# One A record at `r`, named by the two-byte pointer `name`: its 16 bytes.
+fn _st_dn_a(r, name, a, b, c, d): i64 {
+    memset(r, 0, 16);
+    store8(r, name >> 8);
+    store8(r + 1, name & 0xFF);
+    store8(r + 3, 1);
+    store8(r + 5, 1);
+    store8(r + 9, 60);
+    store8(r + 11, 4);
+    store8(r + 12, a);
+    store8(r + 13, b);
+    store8(r + 14, c);
+    store8(r + 15, d);
+    return 16;
+}
+
+# udp_recv#53(listener, buf, maxlen, addr_out): the datagram in hand, or 0 while there is none.
+fn _st_dn_recv(pid, mode, regs): i64 {
+    if (load64(regs + 112) != 2 || _st_dn_has(mode, 117) == 1) { return 0 - 1; }
+    var c = _st_dn_letter(mode);
+    if (_dn_sends == 0 || c == 0 || c == 76 || _ep_us < _dn_at) { return 0; }
+    if (load8(mode + _dn_next + 1) != 42) { _dn_next = _dn_next + 1; _dn_at = _ep_us + 5000; }
+    var r[640];
+    memcpy(&r, &_dn_q, _dn_qlen);
+    var n = _dn_qlen;
+    var from = _dn_to;
+    var port = _dn_port;
+    store8(&r + 2, 0x81);                                          # a response, recursion asked for
+    store8(&r + 3, 0x80);
+    if (c == 78) { store8(&r + 3, 0x83); }                         # N: no such name
+    elif (c == 65) {                                               # A
+        store8(&r + 7, 1);
+        n = n + _st_dn_a(&r + n, 0xC00C, 10, 1, 2, 3);
+    } elif (c == 67) {                                             # C: a CNAME, then the A record of its target
+        store8(&r + 7, 2);
+        _st_dn_a(&r + n, 0xC00C, 3, 99, 100, 110);                 # its data: the label "cdn" and the root
+        store8(&r + n + 3, 5);
+        store8(&r + n + 11, 5);
+        store8(&r + n + 16, 0);
+        n = n + 17;
+        n = n + _st_dn_a(&r + n, 0xC000 | (n - 5), 10, 1, 2, 3);
+    } else {                                                       # a forgery, wrong in one thing
+        store8(&r + 7, 1);
+        n = n + _st_dn_a(&r + n, 0xC00C, 10, 66, 66, 66);
+        if (c == 73) { store8(&r + 1, load8(&r + 1) ^ 1); }
+        if (c == 81) { store8(&r + 13, load8(&r + 13) ^ 1); }
+        if (c == 83) { from = 0x0A090909; }
+        if (c == 80) { port = 5353; }
+        if (c == 66) { store8(&r + 2, 1); }
+    }
+    if (n > load64(regs + 96)) { n = load64(regs + 96); }
+    var name[8];
+    store64(&name, c);
+    syscall(1, 1, "dr ", 3);
+    _st_line(&name, from, port, n, 0, 0);
+    var lv[16];
+    store64(&lv, &r);
+    store64(&lv + 8, n);
+    var rv[16];
+    store64(&rv, load64(regs + 104));
+    store64(&rv + 8, n);
+    if (syscall(311, pid, &lv, 1, &rv, 1, 0) != n) { return 0 - 1; }      # process_vm_writev
+    if (load64(regs + 56) != 0) {
+        _st_poke(pid, load64(regs + 56), from);
+        _st_poke(pid, load64(regs + 56) + 8, port);
+    }
+    return n;
+}
+
+fn _st_dn_answer(pid, mode, nr, k, regs): i64 {
+    var a1 = load64(regs + 112);
+    var a2 = load64(regs + 104);
+    var a3 = load64(regs + 96);
+    var z = _st_dn_has(mode, 122);
+    if (nr == 27) { return _st_cli_mmap(pid, regs, a1); }
+    if (nr == 95) { if (z == 1) { return 0 - 1; } return _ep_us; }
+    if (nr == 40) { if (z == 1) { return 0; } return _ep_us / 1000; }
+    if (nr == 41) {
+        if (a1 < 10 && _st_dn_has(mode, 119) == 1) { a1 = 10; }
+        _ep_us = _ep_us + a1 * 1000;
+        return 0;
+    }
+    if (nr == 45) {
+        if (_st_dn_has(mode, 101) == 1 || (k > 0 && _st_dn_has(mode, 103) == 1)) { return 0 - 1; }
+        var v = 0x2B67 + k * 0x9777;
+        if (k == 1 && _st_dn_has(mode, 108) == 1) { v = 80; }
+        _st_poke_bytes(pid, a1, v & 0xFF, 1);
+        _st_poke_bytes(pid, a1 + 1, (v >> 8) & 0xFF, 1);
+        return a2;
+    }
+    if (nr == 61 && a1 == 3) {
+        if (_st_dn_has(mode, 110) == 1) { return 0; }
+        if (_st_dn_has(mode, 111) == 1) { return 0 - 1; }
+        return 0x0A000203;
+    }
+    if (nr == 7) {
+        if (_st_dn_has(mode, 99) == 1 && _st_name_is(pid, a1, a2, "/etc/resolv.conf") == 1) {
+            _dn_file = "nameserver 10.0.2.9\n";
+            return 5;
+        }
+        if (_st_dn_has(mode, 104) == 1 && _st_name_is(pid, a1, a2, "/etc/hosts") == 1) {
+            _dn_file = "10.4.4.4 svc.example\n";
+            return 5;
+        }
+        return 0 - 1;
+    }
+    if (nr == 5) {
+        if (a1 != 5 || _dn_file == 0) { return 0; }
+        var n = strlen(_dn_file);
+        var i = 0;
+        while (i < n) { _st_poke_bytes(pid, a2 + i, load8(_dn_file + i), 1); i = i + 1; }
+        _dn_file = 0;
+        return n;
+    }
+    if (nr == 47) { return 0 - 1; }
+    if (nr == 51) {
+        if (_st_dn_has(mode, 102) == 1 || (k == 0 && _st_dn_has(mode, 116) == 1)) { return 0 - 1; }
+        return 2;
+    }
+    if (nr == 52) { return _st_dn_send(pid, mode, regs); }
+    if (nr == 53) { return _st_dn_recv(pid, mode, regs); }
+    return _st_answer(mode, nr, k, a1, a3);
+}
+
 # ── cli (6.7.16): a command-line program run to its end (see the mode list at the top) ──
 fn _st_is_cli(mode): i64 {
     if (_st_mode_is(mode, "cli") == 1) { return 1; }
@@ -1106,8 +1302,8 @@ fn _st_cli_read(pid, fd, buf, len): i64 {
 # on its 2-byte `syscall` with a Linux anonymous mmap in the registers and resumed with
 # PTRACE_SYSCALL to that syscall's EXIT stop — PTRACE_GET_SYSCALL_INFO's op 2 after an op 1 (the
 # skipped call reports an exit stop of its own first; the op needs PTRACE_O_TRACESYSGOOD, which
-# main sets in this mode and the k* and ep* ones). At most three stops: anything else and the child is killed, never let
-# run on — its next syscall would execute for real. `regs` is restored and the map answered (0
+# main sets in this mode and the k*, ep* and dns: ones). At most three stops: anything else and the child
+# is killed, never let run on — its next syscall would execute for real. `regs` is restored and the map answered (0
 # when Linux refused it: agnos's failure value).
 fn _st_cli_mmap(pid, regs, len): i64 {
     var sv[216];
@@ -1248,10 +1444,11 @@ fn main(): i64 {
     syscall(61, pid, &st, 0, 0);
     # PTRACE_O_EXITKILL: a tracer that dies takes its child with it. Detached, the child ran on
     # NATIVELY — every agnos number it asked for became a different Linux call (open#7 poll,
-    # mkdir#9 mmap, exit#0 read). CHANGELOG [6.7.16] cli, k* and ep* add PTRACE_O_TRACESYSGOOD: syscall
+    # mkdir#9 mmap, exit#0 read). CHANGELOG [6.7.16] cli, k*, ep* and dns: add PTRACE_O_TRACESYSGOOD: syscall
     # stops report SIGTRAP | 0x80, which PTRACE_GET_SYSCALL_INFO needs.
     var opts = 0x100000;
     if (_st_is_cli(mode) == 1 || _st_is_k(mode) == 1 || _st_is_ep(mode) == 1) { opts = opts | 1; }
+    if (_st_is_dn(mode) == 1) { opts = opts | 1; }
     syscall(101, 0x4200, pid, 0, opts);   # PTRACE_SETOPTIONS
     var regs[216];                        # struct user_regs_struct
     var n = 0;
@@ -1305,6 +1502,7 @@ fn main(): i64 {
         elif (_st_is_cli(mode) == 1) { ans = _st_cli_answer(pid, mode, nr, k, &regs); }
         elif (_st_is_k(mode) == 1) { ans = _st_k_answer(pid, mode, nr, k, &regs); }
         elif (_st_is_ep(mode) == 1) { ans = _st_ep_answer(pid, mode, nr, k, &regs); }
+        elif (_st_is_dn(mode) == 1) { ans = _st_dn_answer(pid, mode, nr, k, &regs); }
         else { ans = _st_answer(mode, nr, k, load64(&regs + 112), load64(&regs + 96)); }
         store64(&regs + 80, ans);
         syscall(101, 13, pid, 0, &regs);    # PTRACE_SETREGS

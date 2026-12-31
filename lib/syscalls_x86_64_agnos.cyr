@@ -2966,6 +2966,10 @@ fn sys_accept4(fd, srcaddr, srcaddrlen, flags): i64 {
 # rides `len` on a4=r10; #53 rides the optional 16-byte `addr_out` on
 # a4=r10 (peer src_ip@+0, src_port@+8; pass 0 to skip). recv: 0 = none
 # yet, -1 = bad arg. Always udp_unbind after a query (8-slot table).
+# An address is the kernel's ip4() form here, (oct1<<24)|…|oct4, as #47's and net_config's: the other
+# byte order than lib/net.cyr's, whose lookup turns it round. A listener keeps ONE datagram, the newest
+# (proposals/archived/2026-06-14-agnos-net-entropy-clock-syscalls.md). For a name use net_resolve_ipv4,
+# which does all of this since 6.8.8.
 fn sys_udp_bind(port): i64 { return syscall(SYS_UDP_BIND, port); }
 # Send a datagram (#52): dst_ip + packed (src<<16|dst) ports; `len` rides
 # a4=r10. Returns the FRAME length accepted (payload + 42, agnos 1.57.7 — not the payload
