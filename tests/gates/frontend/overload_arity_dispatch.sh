@@ -33,7 +33,11 @@
 # mutant: a_constant_is_a_text src/frontend/parse/fn/call_kind.cyr _ik_name "    if (GVECP(S, vi) == 1) { return 1; }\n" => "" -> "N3: a const that is a whole number"
 # mutant: one_known_operand_is_enough src/frontend/parse/fn/call_kind.cyr _ik_val "        if (_ik_val(S, p + 1, e) == 0) { return 0; }" => "        if (_ik_val(S, p + 1, e) == 1) { return 1; }" -> "S18: an untyped name's sum may be an address"
 # mutant: any_field_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_field "    return _cstr_tok_int(S, fi + 2);" => "    return 1;" -> "M16: a field declared T may hold anything"
-# mutant: a_generic_pointee_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_elem "    if (d == 8) {" => "    if (d == 99) {" -> "E8: an element of a generic's *T may be anything"
+# mutant: an_i64_element_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_elem "_ek_w(d) >= 8" => "_ek_w(d) > 8" -> "E1: an i64 array's element may be a text"
+# mutant: a_bool_element_is_a_text src/frontend/parse/fn/call_kind.cyr _ik_elem "    if (_ek_fk(d) == 16) { return 1; }\n" => "" -> "E16: a bool array's"
+# mutant: any_range_counts src/frontend/parse/ctrl.cyr PARSE_FOR "var firk = _ik_val(S, fiti + 2, GTI(S) - 2);" => "var firk = 1;" -> "N12: the variable of a range over a text's addresses"
+# mutant: a_ranges_end_is_not_asked src/frontend/parse/ctrl.cyr PARSE_FOR "            if (firk == 0) { firk = _ik_rend(S); }" => "" -> "N14: a range whose end is a number"
+# mutant: a_slices_len_is_a_text src/frontend/parse/fn/call_kind.cyr _ik_field "_noff_is(S, TOKVAL(S, dt + 1), \"len\", 3); } }" => "0; } }" -> "E19: a slice's len"
 # mutant: only_an_i64_call_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_code "    if (c < 0 - 8) { return 0; }" => "    if (c != 0 - 8) { return 0; }" -> "C1: a call declared i32"
 # mutant: a_wrapped_literal_is_passed src/frontend/parse/fn/call_kind.cyr _check_int_lit_cstring_arg "    if (TOKTYP(S, lt) != 1) { if (TOKTYP(S, lt) != 10) { return 0; } }" => "    if (TOKTYP(S, lt) != 1) { return 0; }" -> "literal (42) to cstring param"
 set -e

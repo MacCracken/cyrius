@@ -961,10 +961,10 @@ fn _owncall_args(S, fi, noff, int0): i64 {
 # WHAT THE COMPILER KNOWS IS AN INTEGER, by the tokens of a value: the `_int` overload route's question
 # ⛔ 6.8.8 (agent default b50) — THE SAME ANSWER IN EVERY SPELLING. `println(x)` reads its argument as a text unless the
 # compiler knows it is a number, and it asked only a bare name declared an integer and a call declared `: i64` (6.7.6,
-# 6.0.3). A range's variable, a const, an enum constant, a field declared `i64`, an element, `-x`, `x + 1`, `a == b` and
+# 6.0.3). A range's variable, a const, an enum constant, a field declared `i64`, an `i32` element, `-x`, `x + 1`, `a == b` and
 # `f(): i32` were each read as the address of a text: SIGSEGV with no message. Now each of them is a number. What may be an
-# address stays one (ADR-002): an untyped name, field, call or element, `p + 1` of any pointer, a sum with an operand that
-# is not known, and a Str's own data pointer. CHANGELOG [6.8.8]
+# address stays one (ADR-002): an untyped name, field or call, an element of 8 bytes, `p + 1` of any pointer, a sum with an
+# operand that is not known, and a Str's own data pointer. CHANGELOG [6.8.8]
 #
 # 1 = the value [a, e) is an integer, in every reader here; 0 = not known to be one.
 fn _ik_val(S, a, e): i64 {
@@ -1027,7 +1027,7 @@ fn _ik_one(S, a, e): i64 {
         return 0;
     }
     if (t == 7 || t == 37) { return _ik_val(S, a + 1, e); }   # `-x`, `~x`
-    if (t == 8) { return _ik_elem(S, _hl_pw(S, a + 1, e)); }
+    if (t == 8) { return _ik_elem(_hl_pw(S, a + 1, e)); }
     if (TOKTYP(S, e - 1) == 29) { return _ik_sub(S, a, e); }
     if (t == 10) { if (_call_close(S, a) == e - 1) { return _ik_val(S, a, e); } }
     if (TOKTYP(S, a + 1) == 10) { if (_call_close(S, a + 1) == e - 1) {
@@ -1068,16 +1068,25 @@ fn _ik_name(S, noff): i64 {
     if (GVECP(S, vi) == 1) { return 1; }
     return GVINTD(S, vi) | GVBOOL(S, vi);
 }
-# An element read through step word `w` (`p[i]`, `*p`), or of an array whose descriptor stands where a word keeps its kind.
-# A `*T` of a generic's own T has i64's kind and may hold anything.
-fn _ik_elem(S, w): i64 {
+# An element read through step word `w` (`p[i]`, `*p`), or of an array whose descriptor stands where a word keeps its kind: one
+# that is narrower than an address, or a `bool`. ⛔ An 8-byte one is not known to be a number: a `cstring[N]` takes no
+# subscript, so an `i64[N]` is how a program keeps a list of texts, and `println(names[i])` prints one (6.8.7 did). The
+# tree gives eight such elements to a `cstring` parameter, and each is a text.
+fn _ik_elem(w): i64 {
     if (w <= 0) { return 0; }
     if (_ps_pinned(w) == 1) { return 0; }
     var d = (w >> 40) & 0xFF;
-    if (_ek_w(d) == 0 || _ek_w(d) > 8) { return 0; }
+    if (_ek_fk(d) == 16) { return 1; }
+    if (_ek_w(d) == 0 || _ek_w(d) >= 8) { return 0; }
     if (_ek_lt(d) != 0) { return 0; }
-    if (d == 8) { if (_cur_fn_ix >= 0) { if (GFTP(S, _cur_fn_ix) != 0 || _tp_c0 != 0) { return 0; } } }
     return 1;
+}
+# ... the end of a range, the cursor on it. A range's variable is a number when its start or its end is known to be one:
+# `for p in s..s + 3` walks the addresses of a text.
+fn _ik_rend(S): i64 {
+    var e = _hdr_brace(S, GTI(S));
+    if (e < 0) { return 0; }
+    return _ik_val(S, GTI(S), e);
 }
 # `X[i]`, its `]` the last token: X a typed array's name, a `T[N]` field, or a typed pointer.
 fn _ik_sub(S, a, e): i64 {
@@ -1100,19 +1109,33 @@ fn _ik_sub(S, a, e): i64 {
             if (_ed_sid(d) != 0) { return 0; }
         }
     }
-    if (d > 0) { return _ik_elem(S, d << 40); }
-    return _ik_elem(S, _hl_pw(S, a, b));
+    if (d > 0) { return _ik_elem(d << 40); }
+    return _ik_elem(_hl_pw(S, a, b));
 }
-# The element descriptor of the array `noff` names, 0 for no array.
+# The element descriptor of the array or slice `noff` names, 0 for neither.
 fn _ik_aname(S, noff): i64 {
     if (GINFN(S) == 1) {
         var li = FINDLOCAL(S, noff);
-        if (li >= 0) { return GLAEW(S, li); }
+        if (li >= 0) {
+            if (GLSLICE(S, li) == 1) { return (GSLICE_W(S, li) >> 32) & 0xFF; }
+            return GLAEW(S, li);
+        }
         if (_hl_capn(S, noff) == 1) { return _cl_snap_aew(_cl_snap_find(S, noff)); }
     }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     return _arr_gdesc(S, vi);
+}
+# The slice word (`_slw`) of the slice that `noff` names, a local or a closure's capture; 0 for anything else.
+fn _ik_slw(S, noff): i64 {
+    if (GINFN(S) == 0) { return 0; }
+    var li = FINDLOCAL(S, noff);
+    if (li >= 0) {
+        if (GLSLICE(S, li) == 1) { return GSLICE_W(S, li); }
+        return 0;
+    }
+    if (_hl_capn(S, noff) == 1) { return _cl_snap_slw(_cl_snap_find(S, noff)); }
+    return 0;
 }
 # The struct before the `.` at token `dt` of the chain from token `a` (a `Str` field or call is one too), 0 for none.
 fn _ik_recv(S, a, dt): i64 {
@@ -1133,12 +1156,13 @@ fn _ik_fld(S, a, dt): i64 {
     if (fi < 0) { return 0 - 1; }
     return ((t - 1) << 32) | fi;
 }
-# ... declared an integer or a `bool`, or a Str's `len`; and `E.A`, an enum's constant. A field declared `T` in a generic
+# ... declared an integer or a `bool`, or the `len` of a Str or a slice; and `E.A`, an enum's constant. A field declared `T` in a generic
 # struct has i64's cell and may hold anything, so an 8-byte one is known by its annotation's name alone.
 fn _ik_field(S, a, dt): i64 {
     if (dt == a + 1) { if (_ofs_is_value(S, TOKVAL(S, a)) == 0) {
             if (_enum_variant_in(S, TOKVAL(S, a), TOKVAL(S, dt + 1)) >= 0) { return 1; }
-        } }
+        }
+        if (_ik_slw(S, TOKVAL(S, a)) != 0) { return _noff_is(S, TOKVAL(S, dt + 1), "len", 3); } }
     var fi = _ik_fld(S, a, dt);
     if (fi < 0) { return 0; }
     var si = fi >> 32;
