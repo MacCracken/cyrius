@@ -109,7 +109,7 @@ refused() {
         leg=$(drv "$d" label)
         rc=0
         timeout 60 "$T/cc/$d.emit" < "$T/p.cyr" > "$T/p.$leg" 2> "$T/err" || rc=$?
-        got=$(grep -aE '^(error|warning):' "$T/err" | sed 's/^error:<source>://')
+        got=$(grep -aE '^(error|warning):' "$T/err" | sed 's/^error:<source>://' || true)
         if [ "$rc" != 0 ] && [ ! -s "$T/p.$leg" ] && [ "$got" = "$3" ]; then ok "$1 ($leg): $2: refused"
         else bad "$1 ($leg): $2: rc $rc, $(printf '%s' "$got" | head -2 | cut -c1-230 | tr '\n' '|') want $3"; fi
     done
@@ -121,7 +121,7 @@ warned() {
         leg=$(drv "$d" label)
         rc=0
         timeout 60 "$T/cc/$d.emit" < "$T/p.cyr" > "$T/p.$leg" 2> "$T/err" || rc=$?
-        got=$(grep -aE '^(error|warning):' "$T/err" | sed 's/^warning:<source>://')
+        got=$(grep -aE '^(error|warning):' "$T/err" | sed 's/^warning:<source>://' || true)
         if [ "$rc" != 0 ] || [ ! -s "$T/p.$leg" ] || [ "$got" != "$4" ]; then
             bad "$1 ($leg): $3: rc $rc, $(printf '%s' "$got" | head -2 | cut -c1-230 | tr '\n' '|') want $4"
             continue
