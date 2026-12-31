@@ -49,6 +49,7 @@ short_half_stored src/backend/x86/opnd.cyr _sa_put "        if (w == 2) { EB(S, 
 constant_a_byte_short src/backend/x86/opnd.cyr _sa_put "        elif (w == 2) { EB(S, _sa_v & 0xFF); EB(S, (_sa_v >> 8) & 0xFF); }" => "        elif (w == 2) { EB(S, _sa_v & 0xFF); EB(S, 0); }" -> crossos/store_shapes.tcyr "a constant is stored"
 field_offset_lost src/backend/x86/opnd.cyr _sa_last "        _ea_d = _ea_d + k;\n" => "" -> crossos/store_shapes.tcyr "a field through a pointer"
 float_taken_for_a_word src/backend/x86/opnd.cyr _sa_val "    l = _fx_at(S, 2 - (w >> 3));" => "    l = _fx_at(S, 2);\n    if (w == 8) { l = 0; _sa_c = 2; _sa_v = 0; e = e - 1; }" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+value_of_another_slot src/backend/x86/opnd.cyr _sa_val "            _sa_slot = load32(_codebuf_base + e - 4);" => "            _sa_slot = load32(_codebuf_base + e - 4) + 8;" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
 parked_offset_lost src/backend/x86/opnd.cyr _rx_store "    if (r == 11) { _ea_d = _pk_k; }" => "" -> crossos/store_shapes.tcyr "an element, its index a sum"
 parked_load_unmoved src/backend/x86/opnd.cyr _rx_park "    if (_pk_k != 0 && m > 0) { _pk_disp(S, m); }\n" => "" -> crossos/store_shapes.tcyr "a float is stored"
 zero_kept_by_its_reader src/frontend/parse/stmt.cyr _stmt_drop "    if (GINFN(S) == 1 && _fo_asm == 0) { EZERO_BACK(S); }" => "    EZERO_BACK(S);" -> tests/gates/codegen/operands_without_the_stack.sh "X "

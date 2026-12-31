@@ -1151,7 +1151,7 @@ fn _ag_syscall(S, n): i64 {
 # The parser writes a store in one of two orders. The address of an element, or of `store64(p, v)`, comes first and waits
 # while the value is made; a field's value comes first and waits while the address is made, in rcx in the end:
 #   address first  A in rax; push; V in rax; pop rcx; mov [rcx], rax       (`_sa_first`, form B by now)
-#   address last   V in rax; push; A in rax; mov rcx, rax; add rcx, k; pop rax; mov [rcx], rax      (`_sa_last`)
+#   address last   V in rax; push; A in rax; mov rcx, rax; add rcx, k; pop rax; mov [rcx], rax      (`_sa_last`, `_sa_rcx`)
 # Either is V in rax, A in rcx, or its two registers in rcx and rdx, and `mov [rcx + rdx * 8 + k], rax`. A is a chain, so it is
 # made in its registers from the start; when it is not, it is copied there once. A sum at its end (`_ea_*`) is the
 # store's own address, as it is a load's. A constant V is the store's own operand (`mov qword [rcx + 8], 0`), and a V that
@@ -1284,9 +1284,17 @@ fn _sa_first(S, w, c): i64 {
     return _sa_put(S, w, _sa_b, _sa_x);
 }
 # The value first, its push's record in `r`: where its code begins when the store takes it as it is, a constant or an xmm
-# register's; else where it ends, at `e`.
+# register's, or when it is one load of a frame slot, which then goes behind the address (`_sa_slot`, its displacement):
+# a float local that lives in an xmm register is stored from there only when nothing stands between its load and the
+# store (x86/float.cyr L4). Else where it ends, at `e`.
+var _sa_slot = 0;
 fn _sa_val(S, w, r, e): i64 {
     _sa_c = 0;
+    _sa_slot = 0;
+    if (load64(r + 8) == e - 7) { if ((load32(_codebuf_base + e - 7) & 0xFFFFFF) == 0x858B48) {
+            _sa_slot = load32(_codebuf_base + e - 4);
+            return e - 7;
+        } }
     var k = load64(r + 144);
     if (k > 0 && k < e) { if (_sa_const(k, e - k) == 1) { _sa_c = 1; return k; } }
     var l = load64(r + 136);
@@ -1342,7 +1350,14 @@ fn _sa_last(S, w, c, p): i64 {
     }
     _fx_shift(S, p, v - p);
     _rx_void(S, v, c);
+    _sa_load(S);
     return _sa_put(S, w, _sa_b, _sa_x);
+}
+fn _sa_load(S): i64 {
+    if (_sa_slot == 0) { return 0; }
+    E3(S, 0x858B48);                                                  # mov rax, [slot]
+    _kimm32(S, _sa_slot);
+    return 0;
 }
 # ... which no register but rax makes: the value stays on the stack, and only the constants are the store's own.
 fn _sa_pop(S, w, c, a): i64 {
@@ -1366,13 +1381,13 @@ fn _sa_rcx(S, w, c): i64 {
         elif (load8(b + 1) == 0x81) { k = load32(b + 3); if (k > 0x7FFFFFFF) { k = k - 0x100000000; } e = _rx_l; }
     }
     var v = _sa_val(S, w, _ps_r, _rx_st);
-    if (e == c && _sa_c == 0) { return 0; }
+    if (e == c && _sa_c == 0 && _sa_slot == 0) { return 0; }
     if (_ir_enabled != 0) { _ea_rec(S, v); }
     SCP(S, e);
     if (v != _rx_st) { _fx_shift(S, _rx_st, v - _rx_st); }
     _rx_void(S, v, c);
+    _sa_load(S);
     _ea_d = k;
-    _ea_sc = 0;
     return _sa_put(S, w, 1, 0 - 1);
 }
 

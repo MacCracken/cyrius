@@ -35,7 +35,7 @@
 #                own), and a system call, whose number is loaded last. One with a call in an argument is seen as well.
 #   S <fn>       `p[i] OP= v` leaves the stack alone: v a slot, a sum of products, a quotient; one with a call in v leaves the
 #                address there: it is seen.
-#   L <fn>       a float goes from memory to its operation and back without rax: a product of two elements, a compare, a
+#   L <fn>       a float goes from memory to its operation and back without rax: (6.8.8) a local to a field; a product of two elements, a compare, a
 #                square root, an f32, a global; an element that takes a product, and `p[i] += a * b`; a loop whose locals are in
 #                registers. One that is handed back goes to rax: it is seen.
 #   R <fn>       in a loop over locals every one of them is in a register, the operators' operands and the arguments too: no
@@ -68,6 +68,7 @@
 # mutant: number_taken_from_under_a_call src/backend/x86/opnd.cyr _ag_syscall "    if (_ag_all == 0 || p < 1" => "    if (left > 0 || p < 1" -> "X a system call"
 # mutant: callee_before_its_arguments src/backend/x86/emit.cyr ECALL_LATE "if (_TARGET_PE == 0 && n <= _ARG_REG_COUNT()) {" => "if (n < 0) {" -> "N viaptr"
 # mutant: environment_on_the_stack src/backend/x86/opnd.cyr _rx_ins "        if (o != 0xBA || i == 0) { return 0; }" => "        return 0;" -> "N viaptr"
+# mutant: value_in_front_of_its_address src/backend/x86/opnd.cyr _sa_val "    if (load64(r + 8) == e - 7) {" => "    if (load64(r + 8) == 0) {" -> "L fput"
 # mutant: chain_start_forgotten src/backend/x86/opnd.cyr _rx_void "    if (ll < lo) { _ll_st = ll; }" => "" -> "W elem1"
 # mutant: right_side_on_the_stack src/backend/x86/opnd.cyr _rx_pop "if (p < 0 || cp != _last_emovca_cp) { return 0; }" => "return 0;" -> "P sub"
 # mutant: left_side_on_the_stack src/backend/x86/opnd.cyr _rx_popc "if (p < 0) { return 0; }" => "return 0;" -> "A elem8"
@@ -213,6 +214,7 @@ fn froot(p: *f64, i, q: *f64): i64 { if (f64_sqrt(p[i]) > gf) { return 1; } retu
 fn fone(p: *f32, i, q: *f32): i64 { if (p[i] / q[i] == p[i + 1]) { return 1; } return 2; }
 fn fset(p: *f64, i, q: *f64): i64 { p[i] = q[i] * q[0]; q[1] = p[i] + p[0]; return 0; }
 fn fadd(p: *f64, i, q: *f64): i64 { p[i] += q[i] * q[0]; p[1] -= q[1]; return 0; }
+fn fput(p: *F, i, q: *f64): i64 { var x: f64 = q[i]; q[1] = x + x; p.d = x; p.d = x + x; q[2] = x; return 0; }
 fn floop(p: *f64, n, q: *f64): i64 {
     for i in 0..n { var x: f64 = p[i]; q[i] = x; for j in 0..n { q[j] += x * p[j]; } q[0] = x; }
     return 0;
@@ -333,7 +335,7 @@ for f in iadd:0:0 isum:2:0 iquo:0:0 icall:4:2; do
     if [ "$n" -gt 7 ] && [ "$s" = "$w" ] && [ "$m" = "$c" ]; then ok "S $f"
     else bad "S $f: $s pushes and pops in $n instructions (want $w), the address brought back to rcx $m times (want $c)"; fi
 done
-for f in fmul:0 froot:0 fone:0 fset:0 fadd:0 floop:0 fback:2; do
+for f in fmul:0 froot:0 fone:0 fset:0 fadd:0 fput:0 floop:0 fback:2; do
     w=${f#*:}; f=${f%%:*}
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^66 (4[0-9a-f] )?0f [67]e ' "$T/b" || :); m=$(grep -cE '^(66|f2|f3) (4[0-9a-f] )?0f (10|11|2e|5[89cef]) [0-7]' "$T/b" || :)

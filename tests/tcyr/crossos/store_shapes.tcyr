@@ -211,6 +211,8 @@ fn homes_o(i, j, v): i64 {
 fn floats(p: *P, q: *f64, u: *f32, i, x: f64, y: f32): i64 {
     p.e = x * 2.0 + x; p.f = y * y; q[i + 20] = x / 3.0; q[i + 21] += x; u[i + 60] = y - 1.0; u[i + 61] -= y * 2.0;
     q[i + 24] = x; u[i + 70] = y; q[26] = q[i + 20] * q[i + 21]; p.e += x; p.f *= y;
+    var p2: *P = p + 2; var z: f64 = x + 1.0;
+    p2.e = x; p2.f = y; p2.n = p; p2.n = 0; p2.last = i; p2.far[i] = i; p2.a = z;
     return 0;
 }
 fn f4(v: f32): i64 { return load32(&v); }
@@ -229,6 +231,9 @@ fn floats_o(p, i, x: f64, y: f32): i64 {
     w8(o(p) + o(208), f64_mul(r8(o(p) + o(160) + o(i) * o(8)), r8(o(p) + o(168) + o(i) * o(8))));
     w8(o(p) + offsetof(P, e), od(e) + od(x));
     w4(o(p) + offsetof(P, f), f4(os(f) * os(y)));
+    var p2 = o(p) + 2 * sizeof(P);
+    w8(o(p2) + offsetof(P, e), od(x)); w4(o(p2) + offsetof(P, f), f4(os(y))); w8(o(p2) + offsetof(P, n), 0); w8(o(p2) + offsetof(P, last), i);
+    w8(o(p2) + offsetof(P, far) + o(i) * o(8), i); w8(o(p2), od(x) + od(1.0));
     return 0;
 }
 
