@@ -76,7 +76,7 @@
 # mutant: M-RV6 src/frontend/parse/fn/ret_agg.cyr _ret_sval "        EVADDR(S, FINDVAR(S, TOKVAL(S, a)));" => "        PCMPE(S);" -> "R0 "
 # mutant: M-RV7 src/frontend/parse/fn/ret_agg.cyr _ret_sval "_src_span_nm(S, a, pe, TOKVAL(S, pe - 1))" => "TOKVAL(S, a)" -> "X1c "
 # mutant: M-RM1 src/frontend/parse/fn/ret_agg.cyr _ret_struct_big "is not a local or a global of the fn's struct\", 71" => "is not a local\", 40" -> "K3 "
-# mutant: M-RM2 src/frontend/parse/fn/call_agg.cyr _refuse_pair_return "takes a local, a global or a field of that struct, \", 95);\n    _ew(\"or a call returning it — got `\", 32);" => "takes a local of that struct or a call returning it — got `\", 105);" -> "K3b "
+# mutant: M-RM2 src/frontend/parse/fn/call_agg.cyr _refuse_pair_return "takes a local, a global or a field of that struct, \", 94);\n    _ew(\"or a call returning it — got `\", 32);" => "takes a local of that struct or a call returning it — got `\", 104);" -> "K3b "
 # mutant: M-RM3 src/frontend/parse/fn/ret_agg.cyr _ret_big_err "\"struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it\", 112" => "\"struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct\", 101" -> "K3c "
 # mutant: M-RN1 src/frontend/parse/fn/ret_agg.cyr _ret_fld_nm "    return _src_span_nm(S, ist, GTI(S) - k, dflt);" => "    return dflt;" -> "X3b "
 set -u
