@@ -54,7 +54,8 @@
 # mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "
 # mutant: fixups_filled_too_soon src/backend/x86/fn_write.cyr _o_fix "{ return _o_wait(0 - 2, fx); }" => "{ store64(_fixup_base + fx * 16, 0 - 1); return _o_wait(0 - 2, fx); }" -> "R "
 # mutant: padding_the_other_way src/backend/x86/fn_write.cyr _fz_odd "    return (n + _z(Z_BARE) + 1) & 1;" => "    return (n + _z(Z_BARE)) & 1;" -> "S rsp"
-# mutant: third_result_on_the_way src/backend/x86/fn_write.cyr _fz_clobn "    if (op == FZ_GR8) { _fz_iadd(8, i * 2 - 1, i * 2); }" => "    if (op == FZ_NOP) { return 0; }" -> "B plain"
+# mutant: third_result_on_the_way src/backend/x86/fn_write.cyr _fz_clobn "    if (op == FZ_GR8) { return _fz_since(i, 8); }" => "" -> "B plain"
+# mutant: first_result_over_the_second src/backend/x86/fn_write.cyr _fz_since "    return _fz_iadd(r, c * 2 + 1, i * 2);" => "    if (r == 8) { return _fz_iadd(r, c * 2 + 1, i * 2); }\n    return _fz_spend(i, 4);" -> "B plain"
 # mutant: mask_in_the_frame src/backend/x86/fn_write.cyr _fe_alu "else { _o2(0x8B40 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }" => "else { _o2(0x8B41 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }" -> "C plain"
 # mutant: mask_asked_for_as_64_bits src/backend/x86/fn_write.cyr _fe_cmp "        if (bv == 0xFFFFFFFF) {" => "        if (bv == 0xFFFFFFFE) {" -> "B plain"
 # mutant: no_xmm_registers src/backend/x86/fn_write.cyr _fz_xkind "    if ((f & 3) != 2 " => "    if ((f & 3) != 3 " -> "V v_f64"
@@ -246,7 +247,9 @@ fn t_five(a, b, c, d, e): i64 { var x, y, z = t_arms(a); var u, v, w = t_arms(b 
 fn t_f32(x): (i64, i64, f64) { return (x, x + 1, 0.75); }
 fn t_hand(x): (i64, i64, f32) { return t_f32(x * 2); }
 fn t_late(a, b): i64 { var x, y, z = three(a, b); return ((z * z + z) ^ y) * y * z - x; }
-fn b_results(x): i64 { var t = t_late(x, 9); for i in 0..9 { var a, b, c = t_five(i, x, 3, 4, 5); t = t * 7 + a + b * 10 + c * 100; } var d, e, f = t_hand(x); return t * 100 + d + e + f; }
+# (the first result, that nobody reads, is stored all the same, for it wipes a: not where the second one waits)
+fn t_drop(x, b, a): i64 { a, b = pair(x); return b; }
+fn b_results(x): i64 { var t = t_late(x, 9) + t_drop(x, 0, 0); for i in 0..9 { var a, b, c = t_five(i, x, 3, 4, 5); t = t * 7 + a + b * 10 + c * 100; } var d, e, f = t_hand(x); return t * 100 + d + e + f; }
 # 32 bits of a value: kept, stored, asked for, of locals in registers and in the frame
 fn b_mask(x): i64 {
     var a = x * 0x100000003; var b = a * 7; var c = b ^ a; var d = c * 5; var e = d + b; var f = e * 3; var h = f - c; var i = h * 9; var j = i ^ d; var k = j * 11; var l = k + e; var m = l * 13; var n = 0; var t = 0;
@@ -356,7 +359,7 @@ mask 98041424807692
 vecs 5237738168690576660
 xmm 114750317248288
 whole 145482155638064
-results 92663262654629
+results 92776252754229
 meet 12351611160510
 calls 28
 WANT

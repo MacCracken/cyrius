@@ -49,6 +49,13 @@ fn _fz_clob0(): i64 {
     store64(_fzs + Z_NCD, 0);
     return 0;
 }
+# Node i takes a call's second or third result from register r: r is taken from the call on. ⛔ For the call's first result too,
+# which is put in its place before; where nobody reads that one it lives at one time alone, and crosses nothing.
+fn _fz_since(i, r): i64 {
+    var c = i - 1;
+    while (load64(_zn(c) + N_OP) != FZ_CALL && load64(_zn(c) + N_OP) != FZ_CALLI) { c = c - 1; }
+    return _fz_iadd(r, c * 2 + 1, i * 2);
+}
 fn _fz_clobn(i, p, op): i64 {
     if (op <= FZ_SAR) { if (load64(p + N_BK) == 1) { _fz_spend(i, 2); } return 0; }
     if (op == FZ_CALL || op == FZ_CALLI || op == FZ_SYSC) {
@@ -58,9 +65,9 @@ fn _fz_clobn(i, p, op): i64 {
         return _fz_spend(i, 15);
     }
     if (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { return _fz_spend(i, 5); }
-    if (op == FZ_GDX) { return _fz_spend(i, 4); }
+    if (op == FZ_GDX) { return _fz_since(i, 2); }
     if (op == FZ_BLOB) { return _fz_spend(i, load64(p + N_X) & 3); }
-    if (op == FZ_GR8) { _fz_iadd(8, i * 2 - 1, i * 2); }      # from the call before it on r8 is taken
+    if (op == FZ_GR8) { return _fz_since(i, 8); }
     return 0;
 }
 # 1 when a value in register r would not live through [s, e].
