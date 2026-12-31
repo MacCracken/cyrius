@@ -36,7 +36,8 @@ fn _fz_rok(r): i64 {
 # ---- what the registers and the stack hold ----
 # rdx after a division or a wide multiply is a value that mostly nobody wants, and a node for it would count one use
 # too many of its operands, so that nothing folds. So the register says only that there is one (kind 5), and `_pd_get`
-# makes it when it is first read. Its node has the division's code position.
+# makes it when it is first read. Its node has the division's code position. ⛔ It is set before the division's own node is
+# made: `a = a / b;` writes a there, and then the remainder is one of operands that changed.
 fn _pd_set(op, ak, av, bk, bv, sg): i64 {
     store64(_fzs + Z_PD_OP, op);
     store64(_fzs + Z_PD_AK, ak);
@@ -91,11 +92,13 @@ fn _fz_loose(g): i64 {
 }
 
 # ---- where a block ends, and where the next starts ----
-# What the register of argument i holds goes to that register's global.
+# What the register of argument i holds goes to that register's global. (Not a remainder that nobody has read: made here
+# it would be a second division, and its operands may be others by now.)
 fn _fz_bendr(i): i64 {
     var r = _fz_areg(i);
-    if (_sk(r) == 0) { return 0; }
-    return _fz_wg(_z(Z_A) + 17 + i, _sk(r), _sv(r));
+    var k = load64(_fzs + Z_REGS + r * 16);
+    if (k == 0 || k == 5) { return 0; }
+    return _fz_wg(_z(Z_A) + 17 + i, k, _sv(r));
 }
 # The block being read ends here: what the next one may want goes to its globals.
 fn _fz_bend(): i64 {
@@ -773,9 +776,9 @@ fn _fz_idiv(e): i64 {
         _ss(0, 0, 0);
         return _ss(2, _rk(), _rv());
     }
+    _pd_set(FZ_MOD, ak, av, bk, bv, 0);
     _fz_div(0, ak, av, bk, bv);
-    _ss(0, _rk(), _rv());
-    return _pd_set(FZ_MOD, ak, av, bk, bv, 0);
+    return _ss(0, _rk(), _rv());
 }
 # rdx:rax = rax * the operand just read (sg 1: signed).
 fn _fz_mulh(sg): i64 {
@@ -785,9 +788,9 @@ fn _fz_mulh(sg): i64 {
     var av = _sv(0);
     if (ak == 0 || bk == 0) { return _fz_bail(6); }
     store64(_fzs + Z_FK, 0);
+    _pd_set(FZ_MULH, ak, av, bk, bv, sg);
     _fz_alu(FZ_MUL, ak, av, bk, bv);
-    _ss(0, _rk(), _rv());
-    return _pd_set(FZ_MULH, ak, av, bk, bv, sg);
+    return _ss(0, _rk(), _rv());
 }
 # FF: inc, dec, call and push of the operand.
 fn _fz_oneff(p, g, e, W): i64 {

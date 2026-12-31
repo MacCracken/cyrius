@@ -10,7 +10,8 @@
 #   L   the pass's state is one region of the arena, laid out by hand in three enums: no two words are one, no small table
 #       reaches the next, no large one does, and the last ends where the heap map says that the region does.
 #   R   it does read: CYRIUS_FZ=3 names every fn and prints its nodes. Small fns, with the operations that they are made
-#       of; and most of a test with a library.
+#       of; and most of a test with a library. A quotient that is written over its dividend is one division, with no
+#       remainder made behind it because the block ends.
 #   C   a node keeps the code position it was read from (what a line table needs): the bytes there are the division's, the
 #       product's, the call's. A remainder and the high word of a product are made where they are read first, and have the
 #       position of the instruction that worked them out.
@@ -26,6 +27,7 @@
 # mutant: switch_not_read src/backend/x86/fixup.cyr _fz_knobs "    store64(_fzs + Z_ON, 1);" => "    store64(_fzs + Z_ON, 0);" -> "R f"
 # mutant: position_not_kept src/common/fn_nodes.cyr _fz_nd "store64(p + N_CP, _z(Z_P));" => "store64(p + N_CP, _z(Z_LO));" -> "C "
 # mutant: remainder_where_read src/backend/x86/fn_read.cyr _pd_get "    store64(_fzs + Z_P, _z(Z_PD_P));\n" => "" -> "C "
+# mutant: remainder_at_a_block_s_end src/backend/x86/fn_read.cyr _fz_bendr "    var k = load64(_fzs + Z_REGS + r * 16);" => "    var k = _sk(r);" -> "R f_quot"
 # mutant: room_not_asked src/backend/x86/fn_write.cyr _fe_room "    return _fz_bail(50);" => "    return 1;" -> "S src/main.cyr"
 # mutant: old_passes_left_out src/frontend/parse/fn/def.cyr - "    if (_gk_on == 0 && nodes == 0) {" => "    if (_gk_on == 0 && _z(Z_ON) == 0) {" -> "S "
 # mutant: a_kernel_is_written src/backend/x86/fixup.cyr _fz_here "L64(S + 0x18FCA0) != 0" => "L64(S + 0x18FCA0) > 9" -> "S a kernel"
@@ -101,6 +103,7 @@ fn f_rem(a, b): i64 {
 }
 fn f_call(a): i64 { return f_rem(a, 7) + f_sum(&a, 1); }
 fn f_ten(a): i64 { return a / 10 + syscall(39); }
+fn f_quot(a, b): i64 { var x = f_ten(a); x = x / b; if (x == 0) { return 1; } return x; }
 syscall(60, f_call(40) + f_ten(1));
 CYR
 CYRIUS_FZ=3 "$CC" < "$T/f.cyr" > "$T/f.on" 2> "$T/f.err" || bad "R f: CYRIUS_FZ=3 does not compile"
@@ -109,6 +112,8 @@ nodes() { awk -v f="$1" '/^fz: fn /{ on = ($5 == f); next } on' "$T/f.err"; }
 for w in "f_sum 14" "f_sum 17" "f_sum 21" "f_rem 12" "f_rem 13" "f_call 19" "f_call 21"; do
   if nodes "${w% *}" | grep -q ": op${w#* } "; then ok "R ${w% *} has an operation ${w#* }"; else bad "R f: ${w% *} has no node of operation ${w#* }"; fi
 done
+g=$(nodes f_quot | sed -n 's/^.*: op\(1[23]\) .*/\1/p' | tr '\n' ' ')
+if [ "$g" = "12 " ]; then ok "R f_quot divides once"; else bad "R f_quot divides once: operations '$g', not 12 alone"; fi
 t=tests/tcyr/crossos/operand_shapes.tcyr
 CYRIUS_FZ=3 "$CC" < "$t" 2>&1 > /dev/null | awk '/^fz: fn /{ n++ } /^fz: left alone/{ l++ } END { print n + 0, l + 0 }' > "$T/share"
 read -r n l < "$T/share"
@@ -126,7 +131,8 @@ if [ "$n" -gt 2000 ] && [ $((l * 4)) -gt $((n * 3)) ]; then ok "C $l of $n nodes
 k=$(CYRIUS_FZ=0 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep -c '^fz' || true)
 k="$k $(CYRIUS_FZ=1 CYRIUS_FZ_CAP=2 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep '^fz' || true)"
 k="$k $(CYRIUS_FZ=3 CYRIUS_FZ_FROM=3 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep '^fz: fn' || true)"
-if [ "$k" = "0 fz: fn 2 is f_rem fz: fn 4 is f_ten" ]; then ok "K the switches"; else bad "K the switches say: $k"; fi
+if [ "$k" = "0 fz: fn 2 is f_rem fz: fn 4 is f_ten
+fz: fn 5 is f_quot" ]; then ok "K the switches"; else bad "K the switches say: $k"; fi
 
 # ── S: the same program ──────────────────────────────────────────────────────────────────────
 printf 'kernel;\nfn k(a): i64 { return a * 3; }\nvar x = k(4);\n' > "$T/kernel.cyr"
