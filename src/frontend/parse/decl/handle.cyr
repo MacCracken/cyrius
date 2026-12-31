@@ -63,6 +63,7 @@ fn _sci_star(S, ti): i64 {
     if (TOKTYP(S, ti + 1) != 2) { return 0; }
     if (TOKTYP(S, ti + 2) != 5) { return 0; }
     if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }
+    if (_anm_pw(S, ti + 1, ti + 2) != 0) { return 0; }   # 6.8.8: and an array of pointers
     return 1;
 }
 # ⛔ 6.7.17 (D12, the user's decision, 2026-10-22) — A POINTER OF ANOTHER DEPTH INTO A STRUCT DECLARATION IS REFUSED BY
@@ -3741,7 +3742,7 @@ fn _hl_psid(S, a, e): i64 {
 # names the pointee `*S` (`_pp_sid`): S, `_hl_cp` 1; else 0. CHANGELOG [6.7.14]
 fn _hl_dref_psid(S, a, e): i64 {
     var sid = _hl_amp_psid(S, a, e);   # 6.7.15 (D21 A): `*(&ps)` is ps
-    if (sid <= 0) { sid = _pp_sid(S, _ps_pin(_hl_pw(S, a, e))); }
+    if (sid <= 0) { sid = _pp_sid(S, _ps_pin(_hl_opw(S, a, e))); }
     _hl_cp = 0;
     if (sid <= 0) { return 0; }
     _hl_cp = 1;
@@ -3782,7 +3783,7 @@ fn _hl_pw(S, a, e): i64 {
     if (TOKTYP(S, a) == 8) {
         var aw = _amp_pw(S, a + 1, e);   # 6.7.15 (D21 A): `*(&p)` is p
         if (aw != 0) { return aw; }
-        return _pp_inner(S, _hl_pw(S, a + 1, e));
+        return _pp_inner(S, _hl_opw(S, a + 1, e));
     }
     return _hl_cw(S, a, e);
 }
@@ -3867,11 +3868,22 @@ fn _hl_dpsid(S, a, e): i64 {
                 _hl_damp = 1;
                 return t;
             } } }
-    var t2 = _hl_psid(S, a, e);
+    var t2 = _hl_osid(S, a, e);
     if (t2 > 0) { return t2; }
     t2 = _hl_hdl(S, a, e);
     if (t2 > 0) { _hl_dhs = 1; }
     return t2;
+}
+# ... the struct a typed pointer points at, the operand [a, e) of a dereference: `_hl_psid`'s, or (6.8.8) the one that the first element of
+# an array of `*S` does, by the array's name (`_anm_pw`).
+fn _hl_osid(S, a, e): i64 {
+    var t = _hl_psid(S, a, e);
+    if (t > 0) { return t; }
+    if (_anm_pw(S, a, e) == 0) { return 0; }
+    t = _pa_ael(S);
+    if (_pa_d != 2) { return 0; }
+    _hl_cp = 1;
+    return t;
 }
 # The struct a HANDLE operand [a, e) points at — a `Str` handle (`_hl_hstr`) or a plain struct's (`_hl_hst`) — `_hl_cp`
 # 1 (read as a `*S`); else 0. CHANGELOG [6.8.0]

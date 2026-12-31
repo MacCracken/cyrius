@@ -1596,7 +1596,7 @@ fn _vsl_dst(S, d, eq): i64 {
                 if (_vsl_vname(S, TOKVAL(S, b + 1)) == 1) { return 0; }
                 return 1;
             } } }
-    if (_ps_vdesc(_hl_pw(S, d + 1, eq)) != 0) { return 0; }
+    if (_ps_vdesc(_hl_opw(S, d + 1, eq)) != 0) { return 0; }
     return 1;
 }
 # 1 = the variable `noff` is a vector (a local, a closure's capture, a global).
@@ -1996,6 +1996,11 @@ fn _arr_gelem_toks(S, n): i64 {
     if (d < 0) { d = _arr_gdecl(S, GTCNT(S) - 1, vi); }
     return _arr_elem_decl(S, d);
 }
+# ... of the global array vi, wherever it is declared.
+fn _arr_gel_vi(S, vi): i64 {
+    if (_arr_gdesc(S, vi) != 0x80) { return 0; }
+    return _arr_elem_decl(S, _arr_gdecl(S, GTCNT(S) - 1, vi));
+}
 # ... the last declaration of the global vi before token k, by the name it has THERE: of a module's `tab` that is `tab`, whatever another
 # file writes (`us_tab`, a `use`'s name), and two modules may each have a `tab`. -1: none.
 fn _arr_gdecl(S, k, vi): i64 {
@@ -2149,7 +2154,7 @@ fn _vnm_lty(S, noff): i64 {
 fn _vval_dref(S, d, pe): i64 {
     if (pe - d < 2) { return 0; }
     if (_gz_split(S, d, pe) != 0 - 1) { return 0; }
-    var vd = _ps_vdesc(_hl_pw(S, d + 1, pe));
+    var vd = _ps_vdesc(_hl_opw(S, d + 1, pe));
     if (vd == 0) { vd = _amp_vd(S, d + 1, pe); }
     if (vd == 0) { return 0; }
     return 0 - vd;

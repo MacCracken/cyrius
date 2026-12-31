@@ -656,7 +656,7 @@ fn _flt_chain(S, a, e): i64 {
 # The float kind (1 f64, 2 f32, 0 none) of what the pointer [a, e) points at, from its declared type; or of the variable
 # it is the address of (`*(&x)`).
 fn _flt_ptee(S, a, e): i64 {
-    var w = _hl_pw(S, a, e);
+    var w = _hl_opw(S, a, e);
     if (w > 0) { return _flt_ek((w >> 40) & 0xFF); }
     return _flt_ek(_amp_ew(S, a, e));
 }

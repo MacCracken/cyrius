@@ -72,7 +72,7 @@
 # mutant: str_deref_unsaid src/frontend/parse/expr/callee.cyr _icall_istr "    if (k == 0) { if (_istr_dref(S, a, pe) == 0) { return 0; } }" => "    if (k == 0) { return 0; }" -> "S2 "
 # mutant: capture_unsaid src/frontend/parse/expr/callee.cyr _icall_istr "    var a = _ie_unparen(S, t, e);\n" => "    if (k == 3) { return 0; }\n    var a = _ie_unparen(S, t, e);\n" -> "S4 "
 # mutant: str_said_per_instance src/frontend/parse/expr/callee.cyr _icall_istr "if (_warn_seen(a, \"_icall_istr\", ord) == 1) { return 0; }" => "" -> "S6 "
-# mutant: handle_deref_unsaid src/frontend/parse/expr/callee.cyr _istr_dref "if (_hl_psid(S, a + 1, pe) != ss) { if (_hl_hstr(S, a + 1, pe) != ss) { return 0; } }" => "if (_hl_psid(S, a + 1, pe) != ss) { return 0; }" -> "S7 "
+# mutant: handle_deref_unsaid src/frontend/parse/expr/callee.cyr _istr_dref "if (_hl_osid(S, a + 1, pe) != ss) { if (_hl_hstr(S, a + 1, pe) != ss) { return 0; } }" => "if (_hl_psid(S, a + 1, pe) != ss) { return 0; }" -> "S7 "
 # mutant: paren_field_unsaid src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "W25 "
 # mutant: refused_callee_warns src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "if (_err_n + _tsc_n != ce_en) { ce_en = 0 - 1; }" => "" -> "R21 "
 # mutant: vector_judged_twice src/frontend/parse/decl/vector.cyr _vop_whole "if (ti0 == _icall_sa) { return 0; }" => "" -> "R18 "

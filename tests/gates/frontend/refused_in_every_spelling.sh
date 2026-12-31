@@ -33,7 +33,7 @@
 #   EL        `*(&az)`, the first element of an array of structs, where a number or another struct is wanted: its first word, and one word
 #             of the other struct stored. `*(&l)` is refused
 #   AP        the first element of an array of pointers, `*(&pa)` with `pa: *P[2]` (6.8.8), where another struct, a pointer to one or a
-#             number is wanted: Z's fields read as P's, or a crash. `*(&p)` with `p: *P` is refused in each
+#             number is wanted: Z's fields read as P's, or a crash. `*(&p)` with `p: *P` is refused in each. And the array by its name, `*pa`
 #   DC        the count and the types of `var a, b, c = callptr(&f);`: three names over two values, two over one or over a struct of more
 #             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused. And the count of
 #             `return callptr(&f);`, as of `return f();` and `return fncall0(&f);`
@@ -120,6 +120,7 @@
 # mutant: tuple_field_through_f src/frontend/parse/decl/field.cyr _tup_fsc_call "_dt_call_open_cp(S)" => "_dt_call_open(S)" -> "MVk (x86"
 # mutant: literal_str_through_f src/frontend/parse/decl/struct_lit.cyr _spi_mvc "_dt_call_open_cp(S)" => "_dt_call_open(S)" -> "MVu (x86"
 # mutant: counted_callee_in_a_pointer_is_refused src/frontend/parse/deref_store.cyr _psv_not "    if (_icall_open_at(S, a) >= 0) { fi = _hl_ic_fi(S, a); }" => "    if (_icall_open_at(S, a) >= 0) { return 0; }" -> "K13 (x86"
+# mutant: named_double_pointers_element_takes_any src/frontend/parse/types/ptr_ann.cyr _ppd_der "        dd = _pa_d - 2;" => "        dd = 0;" -> "APo (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -662,9 +663,29 @@ syscall(60, m());"
 syscall(60, m());"
     with APi "***(&X); $D" "cannot dereference '**(&X)': it is an inline struct value (struct 'P'), not a pointer - use '**(&X)' itself" "fn m(): i64 { $D store64(&X, &g); return @@***(&X); }
 syscall(60, m());"
+    with APj "vz(*X), in a closure and a generic too; $D" "cannot pass '*X' to a parameter of a different struct type in a call to 'vz'" "fn k<T>(t: T): i64 { $D store64(&X, &g); return vz(@@*X); }
+fn m(): i64 { $D store64(&X, &g); var f = |n| vz(@@*X) + n; return k(1) + fncall1(f, 1) + callptr(&vz, @@*X); }
+syscall(60, m());"
+    with APk "var z: Z = *X; z = *X; at top level; $D" "$(OCP '*X' z)" "$D
+store64(&X, &g);
+var z: Z @@= *X;
+z = @@*X;
+syscall(60, z.w);"
+    with APl "w.z = *X; $D" "cannot copy '*X' into a struct field of a different struct type: 'z'" "fn m(): i64 { $D store64(&X, &g); var w: W; w.z = @@*X; return 1; }
+syscall(60, m());"
+    with APm "return *X; from a fn of an i64; $D" "a struct value cannot be returned as i64 - '*X' is the struct 'P'" "fn m(): i64 { $D store64(&X, &g); return @@*X; }
+syscall(60, m());"
+    with APn "**X; $D" "cannot dereference '*X': it is an inline struct value (struct 'P'), not a pointer - use '*X' itself" "fn m(): i64 { $D store64(&X, &g); return @@**X; }
+syscall(60, m());"
+    D2="var Y: **P$x;"
+    with APo "*Y = &gz; $D2" "cannot assign '*Y: *P' from '&gz', a '*Z' $DT" "var gp: *P = &g;
+fn m(): i64 { $D2 store64(&Y, &gp); *Y = @@&gz; return 1; }
+syscall(60, m());"
     with K20 "control: its own struct's places, and a word where a word is wanted; $D" 73 "fn m(): i64 { $D store64(&X, &g); var q: *P = *(&X); var a = *(&X); var h: P = *(&X); var z: Z = a; *(&X) = 0; *(&X) = a; return (q == a) + (h.b == 2) * 2 + (z.x == 1) * 4 + (**(&X)).b * 33; }
 syscall(60, m());"
 done
+with K9n "control: the names of such arrays stay words" 40 'fn m(): i64 { var a: i64[2]; var n = 9; a[0] = &n; var b[16]; store64(&b, &n); return *a + *b + load64(a) + *(a + 0) + (load64(b) == 9) * 4; }
+syscall(60, m());'
 with K9 "control: an array of integers, a byte array and a scalar of the name in a block stay words" 25 'fn m(): i64 { var a: i32[2]; a[0] = 4; var b[16]; store64(&b, 9); var az: P[2]; if (g.a) { var az = 5; return *(&a) + *(&b) + *(&az) + 7; } return load64(&az); }
 syscall(60, m());'
 
@@ -1324,7 +1345,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=1932   # 276 programs on 7 targets
+floor=2023   # 289 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

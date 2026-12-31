@@ -1641,6 +1641,9 @@ With `var pa: *S[2]`, `*(&pa)` is a `*S`, as `*(&p)` is with `p: *S` (6.8.8): `(
 `*(&pa) + 1` one S further, and a `**T` parameter of a generic takes S from `&pa`. The second element is a word,
 `load64(&pa + 8)`: `var h: S = load64(&pa + 8);` binds a handle to it.
 
+The name `pa` is that first element too, so `*pa` is the struct that it points at, as `*p` is (6.8.8): `var o: S = *pa;`,
+`(*pa).b`, `*pa = o;`, and `*pi` of a `*i32[2]` is an `i32`. `pa + n` is n bytes further, not n structs.
+
 ### Returning a struct by value (v6.6.6)
 
 A fn declared `: Point` returns the struct itself. One of 8 bytes or less travels in one register, one of 9 to 16 in
@@ -1924,7 +1927,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `idv<i64>(t)`, `pick(1, t)`, `t` a struct over 8 bytes for a parameter `: U` that the call makes an integer | `w(t)` with `fn w(n: i64)` |
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct | `&z` |
 | `o = &z;`, `h = &z;`, `var x: P = if (c) { &z } else { .. };`, `z` another struct | `o = pz;` with `pz: *Z` |
-| `var q: *Z = *(&pa);`, `vz(**(&pa))`, `var n: i64 = **(&pa);`, `pa` an array of `*P` (6.8.8) | `*(&p)` with `p: *P` |
+| `var q: *Z = *(&pa);`, `vz(**(&pa))`, `vz(*pa)`, `var n: i64 = *pa;`, `pa` an array of `*P` (6.8.8) | `*(&p)`, `*p` with `p: *P` |
 | `h = hz;`, `var h: P = hz;`, `s = hz;`, a handle of another struct into one, a `Str`'s too (6.8.8) | `h = pz;` |
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
