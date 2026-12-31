@@ -150,6 +150,9 @@
 # 6.7.19 — axis 13's cap message (cyrfmt reads files whole; the cap is 8 × max(size, 1028 KB)):
 #   F1  _fmt_overflow back to "would exceed 8 MB"                                  9+0
 #   F2  the message prints the 1028 KB floor's cap (8421376), not _OUT_CAP         3+0
+# mutant: marker_and_the_name programs/cyrlint.cyr lint_file "start_in == 0 && skip_line == 0) {" => "start_in == 0) {" -> "with it none is"
+# mutant: marker_and_the_brace programs/cyrlint.cyr lint_file "if (brace_depth < 0 && skip_line == 0) {" => "if (brace_depth < 0) {" -> "with it none is"
+# mutant: marker_and_init_order programs/cyrlint.cyr _gio_skip "    return _line_has(buf, ls, _find_eol(buf, off, total), \"#skip-lint\");" => "    return 0;" -> "with it none is"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -564,6 +567,35 @@ if lint_run "$T/tail_a.cyr" "$T/head_b.cyr"; then n11=$(grep -c '^  deferral lin
 check "a paragraph never joins across files" 0 "$n11"
 if lint_run "$F/split.cyr" "$F/clean.cyr"; then n11=$(sed -n 's/^\([0-9]*\) untracked deferrals$/\1/p' "$T/le" | paste -sd'|' -); else n11=$LHARD; fi
 check "per-file deferral counts (split, then clean)" "2|0" "$n11"
+
+echo "axis 11b — #skip-lint exempts its line from every rule that names a line (6.8.8: a fn's name, init-order and an unmatched } did not ask)"
+# `~` stands for the marker, `T` for a tab, `%` for a space; the marked twin draws nothing, the plain one each line below
+cat > "$T/skip.in" <<'EOF'
+var A = 1 + Z; ~
+var B =  ~
+    2 + Z;
+fn fooBar(): i64 { return 1; } ~
+pub fn barBaz(): i64 { return 1; } ~
+fn g(): i64 {
+    var a[16]; ~T
+    store64(&a + 16, 1); ~%
+    sys_write(1, "abc", 9); ~
+    var long = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890"; ~
+    return 0;
+}
+fn t(): i64 {
+    assert_summary(); ~
+}
+var Z = g();
+} ~
+EOF
+tr T% '\t ' < "$T/skip.in" | sed 's/~/#skip-lint/' > "$T/skip_marked.cyr"
+tr T% '\t ' < "$T/skip.in" | sed 's/~/#/' > "$T/skip_plain.cyr"
+sk() { sed -n 's/^  warn line \([0-9]*\): .*/\1/p' "$T/lo" "$T/le" | sort -n | uniq | paste -sd' ' -; }
+if lint_run "$T/skip_plain.cyr"; then sp=$(sk); else sp=$LHARD; fi
+check "without the marker each line is warned about" "1 2 4 5 7 8 9 10 14 17" "$sp"
+if lint_run "$T/skip_marked.cyr"; then sm=$(sk); else sm=$LHARD; fi
+check "with it none is" "" "$sm"
 
 echo "axis 12 — through the CLI, both flag positions (bite 8 forwards the flag)"
 mkdir -p "$T/home/versions/$(cat "$ROOT/VERSION")"

@@ -5732,7 +5732,8 @@ still refuses the file. The cost: such a name misspelled (or an include left out
 fn names, unclosed braces, a global's initializer that reads a later global, a bare array's overrun, a write's length, a
 test's lost summary, and the deferral markers. Each is below where it needs a word.
 
-`#skip-lint` on a line exempts it from every rule but the one about fn names. For a line that is long
+`#skip-lint` on the line that a warning names exempts it from every rule (6.8.8: a fn's name, a global that reads a later
+one and an unmatched `}` too; before, these three did not listen). For a line that is long
 only because of a string literal, split the literal instead
 ([string literals joined by `+`](#string-literals-joined-by--6719)),
 which keeps every other rule on. The rules read strings and comments as such: what stands inside a string literal, over
