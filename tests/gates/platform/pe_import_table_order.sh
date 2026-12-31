@@ -20,9 +20,9 @@
 #   D  every dll digit is an id `_pe_dll_name` maps (0-4), and the LAST record's mark is `-`:
 #      a `+` there would walk `_pe_ens` past the end of the literal.
 #   E  cybs's constant table holds them: the bootstrap compiler keeps every enum member in a
-#      fixed 256-slot table (bootstrap/cybs.cyr parse_enum_def: names at 0x1200000, values at
-#      0x1200800, the count at 0x1201000) and checks no bound, so a 257th member overwrites value
-#      0 with a name offset, silently. PeImp put 94 members there (165 in all at 6.7.20). The count
+#      fixed table of 4,096 (bootstrap/cybs.cyr parse_enum_def: names at 0x1200000, values at
+#      0x1208000, the count at 0x1210000) and refuses one more by name since 6.8.8 (through 6.8.7 it was
+#      256 and unchecked: a 257th member overwrote value 0 with a name offset, silently). The count
 #      is every enum member under src/ but the main_*.cyr forks, plus the lib/ files main.cyr
 #      includes — a superset of what cybs reads (both arms of main.cyr's Sys #ifdef count: 171).
 #   F  three PE builds ($CYCC, default build/cycc; CYRIUS_TARGET_WIN=1): a write imports the
@@ -59,7 +59,7 @@ CYBS=bootstrap/cybs.cyr
 [ -f "$CYBS" ] || { echo "FAIL: pe_import_table_order: $CYBS is missing"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 FLOOR=90
-CYBS_CONSTS=256
+CYBS_CONSTS=4096
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_import_table_order: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
@@ -137,9 +137,9 @@ else
     ok "D: every dll id is one _pe_dll_name maps (0 $dll_ok); the last record ends its bundle"
 fi
 
-# ── E: cybs's 256-slot constant table ─────────────────────────────────────────────────────
-if ! awk '/^parse_enum_def:/ { f = 1 } f && /add rsi, 0x1200000/ { a = 1 } f && /add rsi, 0x1200800/ { b = 1 } f && /add rsi, 0x1201000/ { c = 1 } /^find_const_index:/ { f = 0 } END { exit !(a && b && c) }' "$CYBS"; then
-    bad "E: bootstrap/cybs.cyr's parse_enum_def no longer stores at 0x1200000 / 0x1200800 / 0x1201000 — re-derive the $CYBS_CONSTS-slot cap"
+# ── E: cybs's constant table ─────────────────────────────────────────────────────
+if ! awk '/^parse_enum_def:/ { f = 1 } f && /add rsi, 0x1200000/ { a = 1 } f && /add rsi, 0x1208000/ { b = 1 } f && /add rsi, 0x1210000/ { c = 1 } /^find_const_index:/ { f = 0 } END { exit !(a && b && c) }' "$CYBS"; then
+    bad "E: bootstrap/cybs.cyr's parse_enum_def no longer stores at 0x1200000 / 0x1208000 / 0x1210000 — re-derive the $CYBS_CONSTS-slot cap"
 else
     nconst=$(find src -name '*.cyr' ! -name 'main_*.cyr' | { cat; echo lib/alloc.cyr; echo lib/vec.cyr; } | sort | xargs awk '
         /^enum[ \t]/ { e = 1 }
@@ -152,7 +152,7 @@ else
     if [ "$nconst" -lt "$nm" ]; then
         bad "E: counted $nconst enum members under src/ — fewer than PeImp's $nm alone (the census is broken)"
     elif [ "$nconst" -gt "$CYBS_CONSTS" ]; then
-        bad "E: $nconst enum members under src/ — cybs's constant table holds $CYBS_CONSTS, unchecked (bootstrap/cybs.cyr parse_enum_def)"
+        bad "E: $nconst enum members under src/ — cybs's constant table holds $CYBS_CONSTS (bootstrap/cybs.cyr parse_enum_def)"
     else
         ok "E: $nconst enum members under src/ fit cybs's $CYBS_CONSTS-slot constant table ($((CYBS_CONSTS - nconst)) free)"
     fi

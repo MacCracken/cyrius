@@ -228,6 +228,7 @@ fn _tc_after_args_divert(argc): i64 {
 # The ordinary call the tail arm takes instead of the `jmp`, its arguments already in their
 # registers: call, clean up, and jump to the return landing like any other `return`.
 fn _tc_emit_call(S, fi, argc): i64 {
+    _fz_cnote(S, argc);   # 6.8.8: for a fn read as nodes (common/fn_nodes.cyr)
     var foff = L64(_fnt_offsets + fi * 8);
     if (foff >= 0) { ECALLTO(S, foff); }
     else { ECALLFIX(S, fi); }
