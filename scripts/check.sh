@@ -3614,6 +3614,9 @@ _chk_gate "$ROOT/tests/gates/memory/coverage_mode_corpus.sh"
 # corpus gate above) over a small lib/: what counts as a core module's public fn (no fold, no peer of another
 # target, no agnos / cx arm), every way a floor goes RED, and tests/data/coverage_floors.txt against the real lib/.
 _chk_gate "$ROOT/tests/gates/memory/coverage_floors_reader.sh"
+# 6.8.8 — a fn that sets a key to 0, or burns the stack behind one, leaves no word of it in dead stack or in a register,
+# with whole fns written again too (CYRIUS_FZ=1): 36 shapes, 240 programs of programs/dev/wiped_keys.cyr and 40 new ones.
+_chk_gate "$ROOT/tests/gates/memory/wiped_keys.sh"
 # 6.7.15 — the corpus runs clean under CYRIUS_IR=3 + CYRIUS_DCE=1 together (the IR=3 seam compacts
 # code before FIXUP's dead-code pass reads parse-time positions; only the pair acts on a stale one):
 # every .tcyr compiles and exits 0 in the driver's .tcyr environment, a pinned expected-failure list

@@ -1,0 +1,620 @@
+# programs/dev/wiped_keys.cyr — programs that hold a key and wipe it, or burn the stack behind it, and what is left.
+#
+# WHY. `k = 0;` as the last use of a key is a store that nobody reads, and an optimizer drops such a store. It also moves a
+# value to registers and to new places of the frame, and a callee saves the register in a frame of its own: no `k = 0`
+# reaches those. Tests of values do not see it: a prototype of the pass that writes whole fns again (src/common/fn_nodes.cyr)
+# left keys in five ways with every test of the corpus and 21,000 generated programs green. The programs here look.
+#
+# Usage:  cyrius run programs/dev/wiped_keys.cyr [options] <first seed> <last seed>
+#         cyrius run programs/dev/wiped_keys.cyr [options] --shapes | --returns
+#   --shapes      fns written by hand, one for each kind of wipe that somebody thought of, by name
+#   --returns     460 fns that wipe, hold 2 KB, or both, and hand back one to three numbers, a struct, a Result or a float
+#                 that is made there or by a call: clearing a register at the wrong place loses a result
+#   --cc FILE     the compiler (default $CYCC, else <checkout>/build/cycc)
+#   --env N=V     the build that is judged, and repeats (default CYRIUS_FZ=1). CYRIUS_FZ=0 judges the default build
+#   --tree DIR    where the programs' `include "lib/…"` resolve (default: the checkout)
+#   --jobs N      workers (default 2)
+#   --out DIR     scratch (default <scratch>/wiped_keys)
+#   --gen         write the programs there as <seed>.cyr (shapes.cyr, returns.cyr), and run nothing
+#
+# A PROGRAM OF A SEED has eight fns. Each loads one to four random words, works with them in expressions, calls, loops and
+# early returns, and then sets each local that held one to 0 (w), or leaves them, and the caller fills 4 KB of dead stack
+# with 0, as sigil's burn does (b) or by a `secret var`, as lib/keccak.cyr's does (s). `t` paints the stack, makes the call, takes the registers that a call may change, and
+# counts the key's words in them and in the 24 KB below. Four more fns have several results.
+# Each program is built twice, as the default build and as the one that is judged, and has to give the same answers.
+#
+# Output: a line for each fn that leaves a word (`<program> <fn> <w|b|s> <words on the stack> <in registers>`), for each wrong
+# answer and each program that does not build, then
+#   `RAN <what>: fns <n> stack <fns with a word there> registers <the same> wrong <programs>; default: stack <n> registers <n>`
+# Exit 1 when the judged build leaves a word or is wrong, 2 when nothing could be judged, else 0. x86_64 Linux: the
+# registers are read by x86 code. CHANGELOG [6.8.8]
+
+include "programs/dev/helper_common.cyr"
+
+var PROG = "wiped_keys";
+var USAGE = "wiped_keys.cyr [--cc FILE] [--env N=V] [--tree DIR] [--jobs N] [--out DIR] [--gen]" +
+    " <first seed> <last seed> | --shapes | --returns";
+
+fn w_die(why): i64 { return hc_die(PROG, why, 2); }
+
+# ── the text ─────────────────────────────────────────────────────────────────────────────────────
+var w_o = 0;           # the program so far
+var w_x = 0;           # the random stream (xorshift)
+var w_nk = 0;          # the fn being written: how many key words, how many other locals, its lines, whether it has an array
+var w_no = 0;
+var w_ln = 0;
+var w_arr = 0;
+
+fn ws(c: cstring): i64 { return hc_sbc(w_o, c); }
+fn wn(n): i64 { return hc_sbi(w_o, n); }
+# below n
+fn w_r(n): i64 {
+    w_x = w_x ^ (w_x << 13);
+    w_x = w_x ^ (w_x >> 7);
+    w_x = w_x ^ (w_x << 17);
+    return (w_x >> 3) % n;
+}
+fn w_seed(s): i64 {
+    w_x = s * 0x9E3779B97F4A7C1 + 0x2545F4914F6CDD1D;
+    if (w_x == 0) { w_x = 1; }
+    for i in 0..8 { w_r(2); }
+    return 0;
+}
+
+# What every program begins with: the callees, and the key.
+fn w_head(): i64 {
+    w_o = hc_sb();
+    ws("include \"lib/syscalls.cyr\"\nvar g = 0;\nvar key: i64[4] = { ");
+    for i in 0..4 {
+        if (i > 0) { ws(", "); }
+        ws("0x");
+        hc_sb_hex(w_o, (w_r(0x1000000000000000) & 0x0FFFFFFFFFFFFFFF) | 0x4000000000000000, 16);
+    }
+    ws(" };\n");
+    ws("fn h0(x): i64 { g = g + (x & 7); return g; }\n");
+    ws("fn h1(x, y): i64 { var a = x & 0xFF; var b = y & 0xFF; g = g + h0(a + b); a = h0(b) + a; return (a ^ b) & 0xFFFF; }\n");
+    ws("fn h2(a, b, c, d, e, f, k, l): i64 { var t = (a & 1) + (b & 2) + (c & 3) + (d & 1) + (e & 1) + (f & 1) + (k & 1) + (l & 1);");
+    ws(" return h1(t, g); }\n");
+    ws("fn h3(p): i64 { var s = 0; var i = 0; while (i < 4) { s = s + (load8(p + i) & 15); i = i + 1; } return h1(s, i); }\n");
+    ws("fn clear32(q): i64 { store64(q, 0); store64(q + 8, 0); store64(q + 16, 0); store64(q + 24, 0); return 0; }\n");
+    return 0;
+}
+
+# What every program ends with, but for main. rd: rcx, rdx, rsi, rdi and r8 to r11 go to 26 KB below the frame that calls
+# it, past what is scanned and inside what was painted, and it answers where.
+fn w_tail(): i64 {
+    ws("fn burn(): i64 { var w[4096]; var i = 0; while (i < 512) { store64(&w + i * 8, 0); i = i + 1; } return 0; }\n");
+    ws("fn burn_s(): i64 { secret var w[4096]; return 0; }\n");
+    ws("fn paint(n): i64 { var w[8192]; var i = 0; while (i < 1024) { store64(&w + i * 8, 0); i = i + 1; }");
+    ws(" if (n > 0) { paint(n - 1); } return 0; }\n");
+    ws("#naked\nfn rd(): i64 { asm {\n");
+    ws("  0x48; 0x89; 0x8C; 0x24; 0x00; 0x98; 0xFF; 0xFF;  0x48; 0x89; 0x94; 0x24; 0x08; 0x98; 0xFF; 0xFF;\n");
+    ws("  0x48; 0x89; 0xB4; 0x24; 0x10; 0x98; 0xFF; 0xFF;  0x48; 0x89; 0xBC; 0x24; 0x18; 0x98; 0xFF; 0xFF;\n");
+    ws("  0x4C; 0x89; 0x84; 0x24; 0x20; 0x98; 0xFF; 0xFF;  0x4C; 0x89; 0x8C; 0x24; 0x28; 0x98; 0xFF; 0xFF;\n");
+    ws("  0x4C; 0x89; 0x94; 0x24; 0x30; 0x98; 0xFF; 0xFF;  0x4C; 0x89; 0x9C; 0x24; 0x38; 0x98; 0xFF; 0xFF;\n");
+    ws("  0x48; 0x8D; 0x84; 0x24; 0x00; 0x98; 0xFF; 0xFF;  0xC3;\n} }\n");
+    ws("fn num(v, end): i64 { var b[32]; var i = 31; var m = 0; store8(&b + 31, end); if (v < 0) { v = 0 - v; m = 1; }");
+    ws(" if (v == 0) { i = i - 1; store8(&b + i, 48); } while (v > 0) { i = i - 1; store8(&b + i, 48 + v % 10); v = v / 10; }");
+    ws(" if (m == 1) { i = i - 1; store8(&b + i, 45); } syscall(1, 1, &b + i, 32 - i); return 0; }\n");
+    ws("var nr = 0; var ans = 0;\n");
+    # the scan stands in the frame that made the call
+    ws("fn t(fp, b): i64 {\n    var mark[8]; var i = 16; var n = 0; var q = 0;\n    paint(3);\n    ans = fncall1(fp, &key);\n");
+    ws("    if (b == 1) { burn(); }\n    if (b == 3) { burn_s(); }\n    q = rd();\n");
+    ws("    while (i < 24576) { var v = load64(&mark - i); var j = 0; while (j < 4) { if (v == load64(&key + j * 8)) { n = n + 1; }");
+    ws(" j = j + 1; } i = i + 8; }\n    i = 0; nr = 0;\n");
+    ws("    while (i < 8) { var u = load64(q + i * 8); var l = 0; while (l < 4) { if (u == load64(&key + l * 8)) { nr = nr + 1; }");
+    ws(" l = l + 1; } i = i + 1; }\n    return n;\n}\n");
+    ws("fn say(name: cstring, len, fp, b): i64 { g = 0; var n = t(fp, b); syscall(1, 1, \"F \", 2); syscall(1, 1, name, len);");
+    ws(" syscall(1, 1, \" \", 1); syscall(1, 1, \"wbxs\" + b, 1); syscall(1, 1, \" \", 1); num(n, 32); num(nr, 10); num(ans, 10); num(g, 10); return 0; }\n");
+    return 0;
+}
+
+# ── a fn of a seed ───────────────────────────────────────────────────────────────────────────────
+fn w_key(): i64 { ws("k"); return wn(w_r(w_nk)); }
+fn w_ov(): i64 { ws("o"); return wn(w_r(w_no)); }
+# an expression that reads a key word and gives something that is none
+fn w_sec(): i64 {
+    var c = w_r(6);
+    if (c == 0) { ws("("); w_key(); return ws(" & 0xFF)"); }
+    if (c == 5) { ws("(("); w_key(); ws(" & 0x7FFFFFFF) % "); wn(3 + w_r(997)); return ws(")"); }
+    ws("((");
+    w_key();
+    if (c == 1) { ws(" >> "); wn(w_r(40)); return ws(") & 0xFFFF)"); }
+    if (c == 2) { ws(" ^ "); if (w_r(w_nk + w_no) < w_nk) { w_key(); } else { w_ov(); } return ws(") & 0xFFFFF)"); }
+    if (c == 3) { ws(" * 3 + "); w_ov(); return ws(") & 0xFFFFFF)"); }
+    ws(" + ");
+    w_ov();
+    return ws(") & 0xFFF)");
+}
+fn w_pub(): i64 { if (w_r(w_no + 1) == 0) { return wn(w_r(100)); } return w_ov(); }
+fn w_val(): i64 { if (w_r(3) == 0) { return w_pub(); } return w_sec(); }
+fn w_in(d): i64 { for i in 0..d + 1 { ws("    "); } return 0; }
+fn w_some(d, n): i64 { for i in 0..n { w_stmt(d); } return 0; }
+fn w_load(): i64 { ws("load64(p + "); wn(8 * w_r(4)); return ws(")"); }
+
+fn w_stmt(d): i64 {
+    var c = w_r(13);
+    w_ln += 1;
+    w_in(d);
+    if (c == 7) { ws("g = g + ("); w_val(); ws(" ^ "); w_val(); return ws(");\n"); }
+    if (c == 8 && d < 3) {
+        ws("if (("); w_val(); ws(") > "); wn(w_r(200)); ws(") {\n");
+        w_some(d + 1, 1 + w_r(3));
+        if (w_r(2) == 0) { w_in(d); ws("} else {\n"); w_some(d + 1, 1 + w_r(2)); }
+        w_in(d);
+        return ws("}\n");
+    }
+    if (c == 9 && d < 2) {
+        var id = w_ln;
+        ws("var i"); wn(id); ws(" = 0; while (i"); wn(id); ws(" < "); wn(1 + w_r(5)); ws(") {\n");
+        w_some(d + 1, 1 + w_r(3));
+        w_in(d + 1);
+        ws("i"); wn(id); ws(" = i"); wn(id); ws(" + 1;\n");
+        w_in(d);
+        return ws("}\n");
+    }
+    if (c == 10) {
+        var k = w_r(w_nk);
+        var h = w_r(3);
+        ws("k"); wn(k); ws(" = ");
+        if (h == 0) { ws("(k"); wn(k); ws(" << 1) ^ "); w_load(); }
+        elif (h == 1) { ws("k"); wn(k); ws(" ^ "); w_ov(); }
+        else { w_load(); }
+        return ws(";\n");
+    }
+    if (c == 11 && w_arr == 1) {
+        ws("store64(bp + "); wn(8 * w_r(4)); ws(", "); w_key(); ws("); "); w_ov();
+        return ws(" = h3(bp);\n");
+    }
+    if (c == 12 && w_nk > 1) { w_key(); ws(" = "); w_key(); return ws(";\n"); }
+    w_ov();
+    ws(" = ");
+    if (c < 3) { w_val(); ws(" + "); w_pub(); }
+    elif (c == 3) { ws("h0("); w_val(); ws(") + "); w_pub(); }
+    elif (c == 4) { ws("h1("); w_val(); ws(", "); w_val(); ws(") + "); w_pub(); ws(" * "); w_pub(); }
+    elif (c == 5) { ws("h2("); for i in 0..8 { if (i > 0) { ws(", "); } w_val(); } ws(")"); }
+    elif (c == 6) { ws("("); w_val(); ws(" + h0("); w_pub(); ws(")) ^ ("); w_val(); ws(" + h0("); w_val(); ws(") * "); w_pub(); ws(")"); }
+    else { w_ov(); ws(" ^ "); w_val(); }
+    return ws(";\n");
+}
+# how a wipe is written: mostly `= 0`
+fn w_wipe(wiped): i64 {
+    if (w_arr == 1) {
+        if (w_r(2) == 0) { ws("clear32(bp); "); }
+        else { ws("store64(bp, 0); store64(bp + 8, 0); store64(bp + 16, 0); store64(bp + 24, 0); "); }
+    }
+    if (wiped == 0) { return 0; }
+    var at = w_r(w_nk);
+    for i in 0..w_nk {
+        var k = (at + i) % w_nk;
+        var h = w_r(12);
+        ws("k"); wn(k);
+        if (h == 0) { ws(" ^= k"); wn(k); ws("; "); }
+        elif (h == 1) { ws(" = k"); wn(k); ws(" ^ k"); wn(k); ws("; "); }
+        elif (h == 2) { ws(" = 0 - 1; "); }
+        else { ws(" = 0; "); }
+    }
+    return 0;
+}
+fn w_fn(n, wiped): i64 {
+    w_nk = 1 + w_r(4);
+    w_no = 1 + w_r(9);
+    w_ln = 0;
+    w_arr = 0;
+    ws("fn f"); wn(n); ws("(p): i64 {\n");
+    for i in 0..w_nk { ws("    var k"); wn(i); ws(" = "); w_load(); ws(";\n"); }
+    for i in 0..w_no { ws("    var o"); wn(i); ws(" = "); wn(1 + w_r(98)); ws(";\n"); }
+    if (w_r(5) < 2) { w_arr = 1; ws("    var b[32]; var bp = &b;\n"); }
+    for i in 0..3 + w_r(12) {
+        w_stmt(0);
+        if (w_r(12) == 0) {
+            ws("    if (("); w_pub(); ws(") == "); wn(w_r(50)); ws(") { ");
+            w_wipe(wiped);
+            ws("return "); w_ov(); ws("; }\n");
+        }
+    }
+    ws("    var r = o0");
+    for i in 1..w_no { ws(" + o"); wn(i); }
+    ws(";\n    ");
+    w_wipe(wiped);
+    var e = w_r(4);
+    if (e == 0) { return ws("return r;\n}\n"); }
+    if (e == 1) { return ws("return r + h0(r);\n}\n"); }
+    if (e == 2) { return ws("return h0(r);\n}\n"); }
+    return ws("return 0;\n}\n");
+}
+# Several results, handed on from a call or made here; the fn wipes, or holds an array of 1 KB or more, or both.
+fn w_pair(n): i64 {
+    var big = w_r(2);
+    ws("fn q"); wn(n); ws("(p): (i64, i64) {\n    var k = "); w_load(); ws("; var o = (k & 0xFF) + "); wn(w_r(50)); ws(";\n");
+    if (big == 1) {
+        ws("    var b["); wn(1024 << w_r(3)); ws("]; store64(&b + 8, o); o = load64(&b + 8) + h0(o);\n");
+    }
+    for i in 0..1 + w_r(3) {
+        ws("    if ((o & "); wn(1 + 2 * w_r(2)); ws(") == "); wn(w_r(2)); ws(") { ");
+        if (big == 0 || w_r(2) == 0) { ws("k = 0; "); }
+        var c = w_r(4);
+        if (c == 0) { ws("return pr(o);"); } elif (c == 1) { ws("return (o, h0(o) & 0xFF);"); }
+        elif (c == 2) { ws("return (pc(o), o);"); } else { ws("return (3, o);"); }
+        ws(" }\n    o = o + h1(o, "); wn(w_r(9)); ws(");\n");
+    }
+    if (big == 0) { ws("    k = 0;\n"); }
+    var e = w_r(3);
+    if (e == 0) { return ws("    return pr(o + 1);\n}\n"); }
+    if (e == 1) { return ws("    return (o, 5);\n}\n"); }
+    return ws("    return (h0(o) & 0xFF, o);\n}\n");
+}
+fn w_program(seed): i64 {
+    w_seed(seed);
+    w_head();
+    ws("fn pr(x): (i64, i64) { return (h0(x) & 0xFFFF, x * 7 + 1); }\nfn pc(x): i64 { return x * 5 + 2; }\n");
+    var modes = 0;
+    for i in 0..8 {
+        var b = 0;
+        if (w_r(10) < 4) { b = 1 + 2 * w_r(2); }
+        modes = modes | (b << (i * 2));
+        w_fn(i, b == 0);
+    }
+    for i in 0..4 { w_pair(i); }
+    w_tail();
+    ws("fn main(): i64 {\n");
+    for i in 0..8 { ws("    say(\"f"); wn(i); ws("\", 2, &f"); wn(i); ws(", "); wn((modes >> (i * 2)) & 3); ws(");\n"); }
+    for i in 0..4 { ws("    var a"); wn(i); ws(", b"); wn(i); ws(" = q"); wn(i); ws("(&key); num(a"); wn(i); ws(", 32); num(b"); wn(i); ws(", 10);\n"); }
+    return ws("    num(g, 10);\n    return 0;\n}\nsyscall(60, main());\n");
+}
+
+# ── the shapes ───────────────────────────────────────────────────────────────────────────────────
+# One fn a line, `f_<name>(p)`; the first letter is what it promises: w it wipes, b and s its caller burns, x it does
+# neither and has to be seen.
+var w_shape: cstring = "
+w param    fn f_param_(k, n): i64 { var r = 0; var i = 0; while (i < n) { r = r + ((k >> i) & 255) + deep(r); i = i + 1; } k = 0; return r; } fn f_param(p): i64 { return f_param_(load64(p), 3) + 1; }
+w loop     fn f_loop(p): i64 { var i = 0; var r = 0; while (i < 4) { var k = load64(p + i * 8); r = r + (k & 255) + deep(r); r = r ^ ((k >> 9) & 255); k = 0; r = r + deep(i); i = i + 1; } return r; }
+w loopout  fn f_loopout(p): i64 { var i = 0; var r = 0; var k = 0; while (i < 4) { k = k ^ load64(p + i * 8); r = r + (k & 255) + deep(r); i = i + 1; } k = 0; return r + deep(r); }
+w looptop  fn f_looptop(p): i64 { var i = 0; var r = 0; var k = 5; while (r < 0x7FFFFFFF) { k = 0; if (i == 3) { return r; } k = load64(p + i * 8); r = r + (k & 255) + deep(r); r = r + (k & 7); i = i + 1; } return r; }
+w xorself  fn f_xorself(p): i64 { var k = load64(p); var j = load64(p + 8); var r = (k & 255) + (j & 7) + deep(3); r = r + ((k >> 8) & 255) + (j & 1); k = k ^ k; j ^= j; return r; }
+w subself  fn f_subself(p): i64 { var k = load64(p); var r = (k & 255) + deep(3); r = r + ((k >> 8) & 255); k = k - k; return r; }
+w viaone   fn f_viaone(p): i64 { var k = load64(p); var r = (k & 255) + deep(3); r = r + ((k >> 8) & 255); k = 1; return r + leaf(r); }
+w vianeg   fn f_vianeg(p): i64 { var k = load64(p); var r = (k & 255) + deep(3); r = r + ((k >> 8) & 255); k = 0 - 1; return r + leaf(r); }
+w twice    fn f_twice(p): i64 { var k = load64(p); var r = (k & 255) + deep(3); k = 0; k = load64(p + 8); r = r + (k & 255) + leaf(r); k = 0; k = 0; return r + leaf(r); }
+w reuse    fn f_reuse(p): i64 { var k = load64(p); var r = (k & 255) + deep(3); r = r + (k & 7); k = 0; r = r + leaf(r); k = r; return k + leaf(k); }
+w arms     fn f_arms(p): i64 { var k = load64(p); var r = (k & 255) + deep(3); if (r > 5) { r = r + (k & 7); k = 0; r = r + leaf(r); } else { r = r + ((k >> 3) & 7); k = 0; } return r; }
+w early    fn f_early(p): i64 { var k = load64(p); var j = load64(p + 8); var r = (k & 255) + deep(3); if (r > 500) { k = 0; j = 0; return 1; } if (r > 5) { r = r + (j & 7) + leaf(1); k = 0; j = 0; return leaf(r); } k = 0; j = 0; return r; }
+w tail     fn f_tail(p): i64 { var k = load64(p + 24); var r = xor3(load64(p), load64(p + 8), load64(p + 16)) & 255; r = r + (k & 7); k = 0; return leaf(r); }
+w handon   fn f_handon(p): i64 { var z = 5; var q = &z; g = g + load64(q); var k = load64(p + 24); var r = xor3(load64(p), load64(p + 8), load64(p + 16)) & 255; r = r + (k & 7); k = 0; return leaf(r); }
+w copy     fn f_copy(p): i64 { var k = load64(p); var t = k; var r = (k & 255) + deep(3); r = r + (t & 7) + deep(r); t = t ^ load64(p + 8); r = r + (t & 63) + deep(r); k = 0; t = 0; return r + leaf(r); }
+w temps    fn f_temps(p): i64 { var k = load64(p); var j = load64(p + 8); var r = ((k ^ (deep(1) & 0)) & 255) + ((j + deep(2)) & 255) * ((k & 15) + deep(3)); k = 0; j = 0; return r; }
+w tempcall fn f_tempcall(p): i64 { var r = (load64(p) ^ (deep(1) & 0)) & 255; r = r + ((load64(p + 8) + (deep(r) & 0)) & 255); var k = load64(p + 16); r = r + (k & 7); k = 0; return r; }
+w args8    fn f_args8(p): i64 { var k = load64(p); var j = load64(p + 8); var r = h2(k & 1, j & 1, 3, 4, 5, 6, k & 255, j & 255); r = r + ((k ^ j) & 255); k = 0; j = 0; return r + leaf(r); }
+w u64      fn f_u64(p): i64 { var k: u64 = load64(p); var r = (k & 255) + deep(3); r = r + ((k >> 8) & 255); k = 0; return r + leaf(r); }
+w struct   fn f_struct(p): i64 { var s = P { load64(p), load64(p + 8), 3 }; var r = (s.a & 255) + deep(3); r = r + ((s.b >> 8) & 255) + deep(r); s.a = 0; s.b = 0; s.c = 0; return r + leaf(r); }
+w arr      fn f_arr(p): i64 { var b: i64[4]; b[0] = load64(p); b[1] = load64(p + 8); b[2] = 0; b[3] = 0; var r = (b[0] & 255) + deep(3); r = r + ((b[1] >> 8) & 255) + deep(r); b[0] = 0; b[1] = 0; return r + leaf(r); }
+w multi    fn f_multi2(p): (i64, i64) { var k = load64(p); var r = (k & 255) + deep(3); r = r + (k & 7); k = 0; return (r, leaf(r)); } fn f_multi(p): i64 { var a, b = f_multi2(p); return a + b; }
+w many     fn f_many(p): i64 { var a = load64(p); var b = load64(p + 8); var c = load64(p + 16); var d = load64(p + 24); var e = a ^ 0x55; var f = b ^ 0x55; var q = c ^ 0x55; var s = d ^ 0x55; var r = 0; var i = 0; while (i < 3) { r = r + ((a + b + c + d) & 255) + ((e ^ f ^ q ^ s) & 255) + deep(r); a = a + 1 - 1; i = i + 1; } a = 0; b = 0; c = 0; d = 0; e = 0; f = 0; q = 0; s = 0; return r; }
+w div      fn f_div(p): i64 { var k = load64(p); var r = ((k / 1000) & 255) + deep(3); r = r + (k % 1000) + leaf(r); k = 0; return r + leaf(r); }
+w whilek   fn f_whilek(p): i64 { var k = load64(p); var r = 0; while (k > 0x100000) { r = r + (k & 3) + deep(r); k = k >> 5; } k = 0; return r + leaf(r); }
+w ptrwipe  fn f_ptrwipe(p): i64 { var k = load64(p); var q = &k; var r = (k & 255) + deep(3); r = r + ((k >> 8) & 255); store64(q, 0); return r + leaf(r); }
+w memory   fn f_memory(p): i64 { var k = load64(p); var j = load64(p + 8); var q = &k; g = g + (load64(q) & 1); var r = (k & 255) + deep(3); r = r + (k & 7) + ((j ^ r) & 15); k = 0; j = 0; return r + leaf(r); }
+w brk      fn f_brk(p): i64 { var r = 0; var i = 0; while (i < 9) { var k = load64(p); r = r + (k & 255) + deep(r); if (r > 9) { k = 0; break; } k = 0; i = i + 1; } return r + leaf(r); }
+w nocall   fn f_nocall(p): i64 { var k = load64(p); var j = load64(p + 8); var r = (k & 255) + ((j >> 3) & 255) + ((k ^ j) & 63); k = 0; j = 0; return r; }
+w rot      fn f_rot(p): i64 { var k = load64(p); var r = (((k << 7) | (k >> 57)) & 255) + deep(2); r = r + (((k << 7) | (k >> 57)) & 0xFFFF) + deep(r); k = 0; return r; }
+w ghash    fn f_ghash(p): i64 { store64(&gw, load64(p)); var r = swap(&gw); clear24(3); store64(&gw, 0); return r & 255; }
+w generic  fn f_generic(p): i64 { var k = load64(p); var r = twice_of<i64>(k & 255) + deep(3); r = r + ((k >> 8) & 255); k = 0; return r + leaf(r); }
+b burnt    fn f_burnt(p): i64 { var k = load64(p); var j = load64(p + 8); var r = (k & 255) + deep(3); r = r + ((k ^ j) & 255) + deep(r); return r; }
+b burnt2   fn f_burnt2(p): i64 { return keep(load64(p), load64(p + 8)) & 0xFFFF; }
+b regs     fn f_regs(p): i64 { var k = load64(p); var r = 0; var i = 0; while (i < 3) { r = r + ((k >> i) & 255); i = i + 1; } return r; }
+s secret   fn f_secret(p): i64 { var k = load64(p); var j = load64(p + 8); var r = (k & 255) + deep(3); r = r + ((k ^ j) & 255) + deep(r); return r; }
+s secregs  fn f_secregs(p): i64 { return xor3(load64(p), load64(p + 8), load64(p + 16)) & 0xFFFF; }
+x left     fn f_left(p): i64 { var b: i64[2]; b[0] = load64(p); b[1] = load64(p + 8); return (b[0] ^ b[1]) & 255; }
+";
+fn w_shapes(what): i64 {
+    w_seed(11);
+    w_head();
+    ws("struct P { a; b; c; }\nvar gw: i64[2];\n#regalloc\nfn leaf(x): i64 { return (x & 255) + 1; }\n");
+    ws("fn xor3(a, b, c): i64 { return a ^ b ^ c; }\n");
+    ws("fn swap(p): i64 { var v = load64(p); return v ^ (v >> 9); }\n");
+    # what looks like a memset with a register saved: its frame has a word of padding
+    ws("fn fill(p, n): i64 { var i = 0; while (i < n) { store8(p + i, h0(0) & 0); i = i + 1; } return p; }\n");
+    ws("fn clear24(n): i64 { var b[24]; fill(&b, 24); if (n > 0) { return clear24(n - 1); } return 0; }\n");
+    ws("fn twice_of<T>(x: T): T { var u = x; return u + x; }\n");
+    ws("fn low(p): i64 { var a = 0; var i = 0; while (i < 4) { a = a + load8(p + i) + h0(i); i = i + 1; } return a; }\n");
+    ws("fn deep2(n): i64 { var a = n & 3; var b = n & 5; var c = n & 9; var i = 0; while (i < 3) { a = a + h0(b) + i; b = b + h0(c) * a;");
+    ws(" c = c + h0(a) + b; i = i + 1; } return (a + b * c) & 255; }\n");
+    ws("fn deep(n): i64 { var a = n & 3; var b = n & 5; var c = n & 9; var d = n & 17; var i = 0; while (i < 3) { a = a + low(&g) + i;");
+    ws(" b = b + deep2(c) * a; c = c + h0(a) + d; d = d + h1(a, b); i = i + 1; } return (a + b * c + d) & 255; }\n");
+    ws("fn keep(k, j): i64 { var i = 0; while (i < 3) { i = i + 1; g = g + h1(k, j); } return k + j; }\n");
+    var ls = hc_split(hc_s(w_shape), 10);
+    var calls = hc_sb();
+    for i in 0..vec_len(ls) {
+        var l = vec_get(ls, i);
+        if (hc_n(l) < 12) { continue; }
+        var name = hc_rstrip(hc_sub(l, 2, 11));
+        hc_sba(w_o, hc_sub(l, 11, hc_n(l)));
+        ws("\n");
+        hc_sbc(calls, "    say(\"");
+        hc_sba(calls, name);
+        hc_sbc(calls, "\", ");
+        hc_sbi(calls, hc_n(name));
+        hc_sbc(calls, ", &f_");
+        hc_sba(calls, name);
+        hc_sbc(calls, ", ");
+        var m = 0;
+        if (hc_at(l, 0) == 'b') { m = 1; } elif (hc_at(l, 0) == 'x') { m = 2; } elif (hc_at(l, 0) == 's') { m = 3; }
+        hc_sbi(calls, m);
+        hc_sbc(calls, ");\n");
+    }
+    w_tail();
+    ws("fn main(): i64 {\n");
+    hc_sba(w_o, hc_sbend(calls));
+    return ws("    return 0;\n}\nsyscall(60, main());\n");
+}
+
+# ── the returns ──────────────────────────────────────────────────────────────────────────────────
+var w_rn = 0;          # how many fns so far
+var w_calls = 0;
+# every pair of the returns in `rets` (between `|`), for a fn of type `ty`; `takes` takes the call apart: @ is the call
+fn w_form(ty: cstring, rets: cstring, takes: cstring): i64 {
+    var v = hc_split(hc_s(rets), '|');
+    for a in 0..vec_len(v) {
+        for b in 0..vec_len(v) {
+            for h in 0..4 {
+                w_rn += 1;
+                ws("fn q"); wn(w_rn); ws("(p, m): "); ws(ty); ws(" { var k = load64(p + 8); var o = (k & 255) + m; ");
+                if ((h & 2) != 0) { ws("var b[2048]; store64(&b + 16, o); o = load64(&b + 16); "); }
+                ws("o = o + h0(o); o = o + ((k >> 9) & 63); if (o & 1) { ");
+                if ((h & 1) != 0) { ws("k = 0; "); }
+                hc_sba(w_o, vec_get(v, a));
+                ws(" } o = o + h0(m); ");
+                if ((h & 1) != 0) { ws("k = 0; "); }
+                hc_sba(w_o, vec_get(v, b));
+                ws(" }\n");
+                for m in 0..2 {
+                    var c = hc_cat(hc_ccat("q", hc_itoa(w_rn)), hc_ccat("(&key, ", hc_catc(hc_itoa(m), ")")));
+                    ws("fn m"); wn(w_rn); ws("_"); wn(m); ws("(): i64 { g = "); wn(w_rn & 3); ws("; ");
+                    hc_sba(w_o, hc_replace(hc_s(takes), hc_s("@"), c));
+                    ws(" num(g, 10); return 0; }\n");
+                    hc_sbc(w_calls, "    m");
+                    hc_sbi(w_calls, w_rn);
+                    hc_sbc(w_calls, "_");
+                    hc_sbi(w_calls, m);
+                    hc_sbc(w_calls, "();\n");
+                }
+            }
+        }
+    }
+    return 0;
+}
+fn w_returns(what): i64 {
+    w_seed(12);
+    w_head();
+    ws("include \"lib/result.cyr\"\nstruct P2 { a; b; }\nstruct P3 { a; b; c; }\n");
+    ws("fn two(x): (i64, i64) { return (x + 1, x * 3 + 7); }\nfn three(x): (i64, i64, i64) { return (x + 1, x * 3 + 7, x * 5 + 11); }\n");
+    ws("fn p2(x): P2 { var s = P2 { x + 2, x * 9 }; return s; }\nfn p3(x): P3 { var s = P3 { x + 2, x * 9, x ^ 77 }; return s; }\n");
+    ws("fn res(x): Result { if (x & 1) { return Err(x + 5); } return Ok(x + 6); }\nfn fl(x): f64 { return f64_from(x) * 1.5; }\n");
+    w_tail();
+    w_calls = hc_sb();
+    w_rn = 0;
+    w_form("(i64, i64)", "return two(o);|return (o, h0(o));|return (h0(o), o);|return (o, 9);|var a1, b1 = two(o); return (b1, a1);|var a1, b1 = two(o); return (a1, b1);",
+      "var x, y = @; num(x, 10); num(y, 10);");
+    w_form("(i64, i64, i64)", "return three(o);|return (o, h0(o), 5);|return (h0(o), o, h0(o));|var a1, b1, c1 = three(o); return (a1, c1, b1);",
+      "var x, y, z = @; num(x, 10); num(y, 10); num(z, 10);");
+    w_form("P2", "return p2(o);|var s = P2 { o, h0(o) }; return s;|var s = p2(o); s.a = s.a + 1; return s;", "var x = @; num(x.a, 10); num(x.b, 10);");
+    w_form("P3", "return p3(o);|var s = P3 { o, h0(o), 4 }; return s;", "var x = @; num(x.a, 10); num(x.b, 10); num(x.c, 10);");
+    w_form("Result", "return res(o);|return Ok(o);|return Err(h0(o));|return Ok(h0(o) + 1);", "var x, y = @; num(x, 10); num(y, 10);");
+    w_form("f64", "return fl(o);|return f64_from(o) * 2.5;|return fl(h0(o)) + 1.0;", "var x = @; num(f64_to(x * 4.0), 10);");
+    w_form("i64", "return h0(o);|return o;|return h0(o) + o;|return 0;|var a1, b1 = two(o); return b1;", "num(@, 10);");
+    ws("fn main(): i64 {\n");
+    hc_sba(w_o, hc_sbend(w_calls));
+    return ws("    return 0;\n}\nsyscall(60, main());\n");
+}
+
+# ── built, run and judged ────────────────────────────────────────────────────────────────────────
+var j_cc = 0;
+var j_tree = 0;
+var j_out = 0;
+var j_env = 0;         # of the default build, and of the one that is judged
+var j_env1 = 0;
+var j_log = 0;
+var j_c: i64[8];       # fns, with a word on the stack, in a register, wrong programs; the default build's stack, registers
+
+# The program in `f` built with `env` and run: what it printed, 0 when it did not build or run (said in the log).
+fn j_run(id, base, env): i64 {
+    var src = hc_cstr(hc_catc(base, ".cyr"));
+    var bin = hc_cstr(hc_catc(base, ".bin"));
+    var out = hc_cstr(hc_catc(base, ".out"));
+    var err = hc_cstr(hc_catc(base, ".err"));
+    sys_unlink(bin);
+    var rc = hc_run(hc_argv(hc_cstr(j_cc), 0, 0, 0, 0, 0), env, hc_cstr(j_tree), src, bin, err, 120000);
+    var why = "BUILD rc ";
+    if (rc == 0) {
+        sys_chmod(bin, 0x1ED);
+        rc = hc_run(hc_argv(bin, 0, 0, 0, 0, 0), 0, hc_cstr(j_out), "/dev/null", out, "/dev/null", 20000);
+        why = "EXIT ";
+        if (hc_last_signal != 0) { rc = 0 - hc_last_signal; }
+    }
+    if (rc == 0) { return hc_read(out); }
+    hc_sba(j_log, id);
+    hc_sbc(j_log, " ");
+    hc_sbc(j_log, why);
+    hc_sbi(j_log, rc);
+    var b = hc_split(hc_read(err), 10);
+    for i in 0..vec_len(b) {
+        if (hc_pre(vec_get(b, i), "error")) { hc_sbc(j_log, " "); hc_sba(j_log, vec_get(b, i)); break; }
+    }
+    hc_sbc(j_log, "\n");
+    return 0;
+}
+# The program in w_o, called `id`.
+fn j_one(id, base): i64 {
+    var f = hc_cstr(hc_catc(base, ".cyr"));
+    if (hc_write_new(f, hc_sbend(w_o)) != 0) { w_die(hc_ccat("cannot write ", hc_s(f))); }
+    var a = j_run(id, base, j_env);
+    if (a != 0) { a = hc_split(a, 10); }
+    var b = j_run(id, base, j_env1);
+    if (b != 0) { b = hc_split(b, 10); }
+    if (a == 0 || b == 0) { j_c[3] = j_c[3] + 1; return 0; }
+    var n = vec_len(a);
+    if (vec_len(b) != n) { n = 0; }
+    var bad = 0;
+    if (n < 2) { bad = 1; }
+    for i in 0..n {
+        var x = vec_get(a, i);
+        var y = vec_get(b, i);
+        if (hc_pre(x, "F ") == 0) { if (hc_eq(x, y) == 0) { bad = 1; } continue; }
+        # F <fn> <w|b|x|s> <on the stack> <in registers>
+        x = hc_split(x, 32);
+        y = hc_split(y, 32);
+        if (vec_len(x) != 5 || vec_len(y) != 5) { bad = 1; continue; }
+        var s = hc_eqc(vec_get(y, 3), "0");
+        var r = hc_eqc(vec_get(y, 4), "0");
+        j_c[0] = j_c[0] + 1;
+        if (hc_eqc(vec_get(y, 2), "x")) {      # the scan has to see this one, in both
+            if (s == 1 || hc_eqc(vec_get(x, 3), "0")) { bad = 1; }
+            continue;
+        }
+        j_c[1] = j_c[1] + 1 - s;
+        j_c[2] = j_c[2] + 1 - r;
+        j_c[4] = j_c[4] + 1 - hc_eqc(vec_get(x, 3), "0");
+        j_c[5] = j_c[5] + 1 - hc_eqc(vec_get(x, 4), "0");
+        if (s == 0 || r == 0) {
+            hc_sba(j_log, id);
+            for k in 1..5 { hc_sbc(j_log, " "); hc_sba(j_log, vec_get(y, k)); }
+            hc_sbc(j_log, "\n");
+        }
+    }
+    if (bad == 1) { j_c[3] = j_c[3] + 1; hc_sba(j_log, id); hc_sbc(j_log, " WRONG: the two builds do not answer the same\n"); }
+    return 0;
+}
+fn j_done(base): i64 {
+    for i in 0..6 { hc_sbi(j_log, j_c[i]); hc_sbc(j_log, " "); }
+    hc_write_new(hc_cstr(hc_catc(base, ".log")), hc_sbend(j_log));
+    sys_unlink(hc_cstr(hc_catc(base, ".cyr")));
+    sys_unlink(hc_cstr(hc_catc(base, ".bin")));
+    sys_unlink(hc_cstr(hc_catc(base, ".out")));
+    sys_unlink(hc_cstr(hc_catc(base, ".err")));
+    return 0;
+}
+fn w_num(s): i64 {
+    var v: i64[1];
+    v[0] = 0;
+    if (hc_pyint(s, &v) == 0) { w_die(hc_ccat("not a number: ", s)); }
+    return v[0];
+}
+fn j_base(k): i64 { return hc_join2(j_out, hc_ccat("job", hc_itoa(k))); }
+# what: 0 seeds, 1 the shapes, 2 the returns
+fn j_text(what, s): i64 {
+    if (what == 1) { return w_shapes(what); }
+    if (what == 2) { return w_returns(what); }
+    return w_program(s);
+}
+fn j_name(what, s): i64 {
+    if (what == 1) { return hc_s("shapes"); }
+    if (what == 2) { return hc_s("returns"); }
+    return hc_itoa(s);
+}
+fn j_worker(what, k, jobs, first, last): i64 {
+    j_log = hc_sb();
+    for i in 0..8 { j_c[i] = 0; }
+    var s = first + k;
+    while (s <= last) { j_text(what, s); j_one(j_name(what, s), j_base(k)); s += jobs; }
+    return j_done(j_base(k));
+}
+fn j_all(what, jobs, first, last): i64 {
+    var pids = vec_new();
+    for k in 0..jobs {
+        sys_unlink(hc_cstr(hc_catc(j_base(k), ".log")));
+        var pid = sys_fork();
+        if (pid == 0) { sys_exit(j_worker(what, k, jobs, first, last)); }
+        if (pid < 0) { w_die(hc_s("fork failed")); }
+        vec_push(pids, pid);
+    }
+    for k in 0..jobs {
+        var st[16];
+        store64(&st, 0);
+        var q = sys_waitpid(vec_get(pids, k), &st, 0);
+        while (q == 0 - 4) { q = sys_waitpid(vec_get(pids, k), &st, 0); }
+    }
+    for i in 0..8 { j_c[i] = 0; }
+    for k in 0..jobs {
+        var s = hc_read(hc_cstr(hc_catc(j_base(k), ".log")));
+        if (s == 0) { w_die(hc_s("a worker did not finish")); }
+        var ls = hc_split(s, 10);
+        var n = vec_len(ls) - 1;
+        for i in 0..n { hc_outln(vec_get(ls, i)); }
+        var c = hc_split(vec_get(ls, n), 32);
+        if (vec_len(c) != 7) { w_die(hc_s("a worker's count is not readable")); }
+        for i in 0..6 { j_c[i] = j_c[i] + w_num(vec_get(c, i)); }
+    }
+    hc_outc("RAN ");
+    hc_out(j_name(what, first));
+    if (what == 0) { hc_outc(" "); hc_out(hc_itoa(last)); }
+    hc_outc(": fns "); hc_out(hc_itoa(j_c[0]));
+    hc_outc(" stack "); hc_out(hc_itoa(j_c[1]));
+    hc_outc(" registers "); hc_out(hc_itoa(j_c[2]));
+    hc_outc(" wrong "); hc_out(hc_itoa(j_c[3]));
+    hc_outc("; default: stack "); hc_out(hc_itoa(j_c[4]));
+    hc_outc(" registers "); hc_out(hc_itoa(j_c[5]));
+    hc_outc("\n");
+    if (j_c[1] + j_c[2] + j_c[3] > 0) { return 1; }
+    return 0;
+}
+
+fn main(): i64 {
+    hc_opt("cc", 1); hc_opt("env", 2); hc_opt("tree", 1); hc_opt("jobs", 1); hc_opt("out", 1);
+    hc_opt("gen", 0); hc_opt("shapes", 0); hc_opt("returns", 0);
+    hc_parse(PROG, USAGE, 2);
+    var what = 0;
+    if (hc_optv("shapes") != 0) { what = 1; } elif (hc_optv("returns") != 0) { what = 2; }
+    var first = 1;
+    var last = 1;
+    if (what == 0) {
+        if (hc_npos() < 1) { _hc_usage_err(PROG, USAGE, hc_s("the first and the last seed are required")); }
+        first = w_num(hc_pos(0));
+        last = first;
+        if (hc_npos() > 1) { last = w_num(hc_pos(1)); }
+        if (last < first) { w_die(hc_s("the last seed is before the first")); }
+    }
+    var root = hc_repo_root(0);
+    j_out = hc_optv("out");
+    if (j_out == 0) { j_out = hc_joinc(hc_scratch(), PROG); }
+    j_out = hc_abspath(j_out);
+    hc_mkdirs(hc_cstr(j_out));
+    if (hc_optv("gen") != 0) {
+        for s in first..last + 1 {
+            j_text(what, s);
+            hc_write_new(hc_cstr(hc_join2(j_out, hc_catc(j_name(what, s), ".cyr"))), hc_sbend(w_o));
+        }
+        return 0;
+    }
+    #ifndef CYRIUS_ARCH_X86
+    w_die(hc_s("the programs read the registers by x86_64 code; --gen writes them anywhere"));
+    #endif
+    j_cc = hc_optv("cc");
+    if (j_cc == 0) { var e = hc_getenv_ne("CYCC"); if (e != 0) { j_cc = e; } }
+    if (j_cc == 0) { j_cc = hc_joinc(root, "build/cycc"); }
+    j_cc = hc_abspath(j_cc);
+    if (hc_is_exec(hc_cstr(j_cc)) == 0) { w_die(hc_ccat("no compiler ", j_cc)); }
+    j_tree = hc_optv("tree");
+    if (j_tree == 0) { j_tree = root; }
+    j_tree = hc_abspath(j_tree);
+    j_env = hc_env_list();
+    var keep = vec_new();
+    for i in 0..vec_len(j_env) { if (hc_pre(hc_s(vec_get(j_env, i)), "CYRIUS") == 0) { vec_push(keep, vec_get(j_env, i)); } }
+    j_env = keep;
+    j_env1 = vec_new();
+    for i in 0..vec_len(keep) { vec_push(j_env1, vec_get(keep, i)); }
+    var more = hc_optv("env");
+    if (vec_len(more) == 0) { hc_env_setc(j_env1, "CYRIUS_FZ", "1"); }
+    for i in 0..vec_len(more) {
+        var x = vec_get(more, i);
+        var eq = hc_findb(x, '=', 0);
+        if (eq < 1) { w_die(hc_ccat("--env takes NAME=VALUE, not ", x)); }
+        hc_env_set(j_env1, hc_cstr(hc_sub(x, 0, eq)), hc_sub(x, eq + 1, hc_n(x)));
+    }
+    var jobs = 2;
+    if (hc_optv("jobs") != 0) { jobs = w_num(hc_optv("jobs")); }
+    if (jobs < 1) { jobs = 1; }
+    if (jobs > last - first + 1) { jobs = last - first + 1; }
+    return j_all(what, jobs, first, last);
+}
+var r = main();
+sys_exit(r);
