@@ -1125,7 +1125,9 @@ fn _fr_vty(S, li): i64 {
 }
 fn _fr_fty(S, li): i64 {
     var t = GLTYPE(S, li);
-    if (t == F64_TYID || t == F32_TYID) { return 1; }
+    # A `*f64` has its element's type here, and is an address: a general register's (6.8.8, when x86_64 began to load a
+    # pointer by a whole move of its own, `mov rcx, [slot]`).
+    if (t == F64_TYID || t == F32_TYID) { return 1 - GLPTRP(S, li); }
     if (_agg_fw != 0 && li >= 0 && li < 256) { if (load8(_agg_fw + li) != 0) { return 1; } }   # 6.8.0
     return 0;
 }
