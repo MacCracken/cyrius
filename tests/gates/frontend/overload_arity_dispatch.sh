@@ -39,6 +39,7 @@
 # mutant: a_ranges_end_is_not_asked src/frontend/parse/ctrl.cyr PARSE_FOR "            if (firk == 0) { firk = _ik_rend(S); }" => "" -> "N14: a range whose end is a number"
 # mutant: a_slices_len_is_a_text src/frontend/parse/fn/call_kind.cyr _ik_field "_noff_is(S, TOKVAL(S, dt + 1), \"len\", 3); } }" => "0; } }" -> "E19: a slice's len"
 # mutant: only_an_i64_call_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_code "    if (c < 0 - 8) { return 0; }" => "    if (c != 0 - 8) { return 0; }" -> "C1: a call declared i32"
+# mutant: an_empty_value_without_end src/frontend/parse/fn/call_kind.cyr _ik_one "            if (e == a + 2) { return 0; }" => "" -> "an empty value, ()"
 # mutant: a_wrapped_literal_is_passed src/frontend/parse/fn/call_kind.cyr _check_int_lit_cstring_arg "    if (TOKTYP(S, lt) != 1) { if (TOKTYP(S, lt) != 10) { return 0; } }" => "    if (TOKTYP(S, lt) != 1) { return 0; }" -> "literal (42) to cstring param"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -177,6 +178,12 @@ check "literal 0 (NULL) still legal" 11     "$(run "$LIT"'fn main(): i64 { retur
 # 6.8.8: in parentheses it is the same literal.
 check "literal (42) to cstring param" NOEMIT "$(run "$LIT"'fn main(): i64 { return want((42)); }')"
 check "literal ((0)) still legal"     11     "$(run "$LIT"'fn main(): i64 { return want(((0))); }')"
+# ... and an argument that is no value is an error, with an `_int` sibling too: the reader of the value asked `()` without end.
+for x in '()' '(())' '-()' '1 + ()'; do
+    printf 'fn wa(a: cstring): i64 { return 1; }\nfn wa_int(a: i64): i64 { return 2; }\nfn main(): i64 { return wa(%s); }\n' "$x" > "$D/n.cyr"
+    rc=0; ( ulimit -c 0; timeout 20 "$CC" < "$D/n.cyr" > "$D/n.bin" 2> "$D/n.err" ) || rc=$?
+    check "an empty value, $x" "1 1" "$rc $(grep -c '^error:.*unexpected' "$D/n.err" || true)"
+done
 
 # ---------------------------------------------------------------------------
 # AXIS 7 — a sibling defined BELOW the call is judged as one defined ABOVE it (6.7.9).

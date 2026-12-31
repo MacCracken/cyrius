@@ -1029,7 +1029,10 @@ fn _ik_one(S, a, e): i64 {
     if (t == 7 || t == 37) { return _ik_val(S, a + 1, e); }   # `-x`, `~x`
     if (t == 8) { return _ik_elem(_hl_pw(S, a + 1, e)); }
     if (TOKTYP(S, e - 1) == 29) { return _ik_sub(S, a, e); }
-    if (t == 10) { if (_call_close(S, a) == e - 1) { return _ik_val(S, a, e); } }
+    if (t == 10) { if (_call_close(S, a) == e - 1) {
+            if (e == a + 2) { return 0; }   # `()` is no value, and stays what it is
+            return _ik_val(S, a, e);
+        } }
     if (TOKTYP(S, a + 1) == 10) { if (_call_close(S, a + 1) == e - 1) {
             # a builtin that gives a number of its own: load8 / 16 / 32, f64_to, the f64 comparisons, bitget
             if (t == 25 || t == 42 || t == 43 || t == 67 || t == 102) { return 1; }
