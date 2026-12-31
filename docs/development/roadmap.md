@@ -49,7 +49,7 @@ placements and links; an item's text is its proposal or its section, here or in 
    uses; `dce = false`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keep it
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4, which stood beside it,
    are 6.8.11 and 6.8.10. Record: CHANGELOG [6.8.6].
-6. **What is left after 6.8.8** (the user, 2026-12-31: "Yes, all four"): 6.8.9 the source limits and repairs, 6.8.10 the stdlib's conventions and its documents,
+6. **What is left after 6.8.8** (the user, 2026-12-31: "Yes, all four"): 6.8.9 the source limits, the twelve folds on 6.8.8 and repairs, 6.8.10 the stdlib's conventions and its documents,
    6.8.11 the stdlib's speed, 6.8.12 the v6.8.x closeout. Each has its paragraph below.
 
 **6.8.5** — ✅ a slice is given its length or refused and its elements are reached in place, the first bites of the stdlib
@@ -93,13 +93,17 @@ settled in its question round, at its open.
 
 **6.8.9** — the source limits and repairs (the user, 2026-12-31: "makes sense to get it in before closeout"): [64 MiB of source, the tables
 that would be the next limit with it, and a warning before a limit is reached](issues/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
-("lets get it to 64MB for time being"), and what 6.8.8 leaves open.
+("lets get it to 64MB for time being"); **all twelve folds on pin 6.8.8**, released and vendored again; and what 6.8.8 leaves open.
+The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of
+the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and with `cyrius build --release`, so the pass is proven on every
+library, and drops what it worked around in older compilers. On 6.8.8's tree the pass makes each library 10 to 32 % smaller than 6.8.7 did, and writes 91 % or more of eleven of
+them; ganita's float code is the exception, at 67 %.
 
 **6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
 changes programs: each convention and each removal is the user's decision, in one round at the open.
 
-**6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and the twelve folds on the latest pin.
+**6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and a second release of each fold that calls what 6.8.10 changed.
 
 **6.8.12** — the v6.8.x closeout ([cycle-discipline.md](cycle-discipline.md)).
 
