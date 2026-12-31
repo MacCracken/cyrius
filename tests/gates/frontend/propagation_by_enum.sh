@@ -15,7 +15,7 @@
 #       every spelling of it, as an expression and as a statement. The tag decides, and one that goes on goes on with 0
 #   O   `?` on an `Option` returns the `None` and goes on with the value of a `Some` (the user's E8): 105 for the filed program, the `Some`
 #       handed back. How the callee is declared, where it stands and how it is reached change nothing
-#   O+a ... one program, with an `Option`, a `Result`, an enum of its own and an `Option` whose `Some` has the tag 0: one answer
+#   O+a ... one program, with an `Option`, a `Result`, an enum of its own and an `Option` whose `Some` has the tag 0: one answer; O+t with the tag 2
 #   P   refused by name: an `Either` (the agent default b5), and what cannot be known: a call through a variable, a fn that hands one on, two
 #       enums from one fn, a fn declared `: Option` that gives none, one declared `: Result` that gives an Option
 #   H   refused by name, at the `?`: a `None` that would leave a fn that gives another enum, whose caller read an `Ok` (the filed one's tag is
@@ -53,7 +53,7 @@
 # mutant: tag_handed_on_is_a_word src/frontend/parse/pair_check.cyr _tok_q_flags "    if ((fl & 768) == 0) { return 0; }" => "    if ((fl & 256) == 0) { return 0; }" -> "N+b (x86"
 # mutant: statement_asks_the_template src/frontend/parse/stmt.cyr _stmt_call_pair "    return _q_how(S, GTI(S) - 1);" => "    var ff = FINDFN(S, TOKVAL(S, GTI(S) - 1));\n    if (ff < 0 || (GFLG(S, ff) & 768) == 0) { return 0; }\n    return 1;" -> "N+s (x86"
 # mutant: option_is_a_result src/frontend/parse/pair_check.cyr _q_how "{ return r + 4; }" => "{ return r; }" -> "O (x86"
-# mutant: some_is_one src/frontend/parse/expr/term.cyr _q_split "good = _qk_some;" => "good = 1;" -> "O+a (x86): with enum Option: stack { Some"
+# mutant: some_is_one src/frontend/parse/expr/term.cyr _q_split "good = _qk_some;" => "good = 1;" -> "O+t (x86"
 # mutant: enum_is_not_handed_on src/frontend/parse/pair_scan.cyr _tok_fn_flags "    var fl = GFLG(S, fi) & _qk_mask;" => "    var fl = GFLG(S, fi) & 768;" -> "O+a (x86): with lib/tagged.cyr's Option"
 # mutant: first_return_decides src/frontend/parse/pair_scan.cyr _pair_body_walk "(fl & 256) != 0 && _qk_on == 0" => "(fl & 256) != 0" -> "P+e (x86"
 # mutant: question_mark_names_no_enum src/frontend/parse/pair_check.cyr _tok_q_flags "    return (fl & _qk_mask & (0 - 513)) | 256;" => "    return 256;" -> "P+e2 (x86"
@@ -537,6 +537,14 @@ shapes "lib/tagged.cyr's Option" 'include "lib/tagged.cyr"' Some 'None()' None O
 shapes "lib/tagged.cyr's Result" 'include "lib/tagged.cyr"' Ok 'Err(9)' Err Result
 shapes "an enum of its own, named Result" 'enum Result: stack { Go(v); No(); Never(e); }' Go 'No()' No Result
 shapes "enum Option: stack { Some(v); None(); }" 'enum Option: stack { Some(v); None(); }' Some 'None()' None Option
+row O+t 250 "an Option whose Some has the tag 2" <<'P'
+include "lib/syscalls.cyr"
+enum Option: stack { None(); Later(e); Some(v); }
+fn half(n) { if (n % 2 == 0) { return Some(n / 2); } return None(); }
+fn t(n) { var v = half(n)?; return Some(v + 1); }
+var a, b = t(8); var c, d = t(7);
+syscall(60, a * 100 + b * 10 + c);
+P
 
 # ── P ── refused by name
 PRE='include "lib/syscalls.cyr"
@@ -848,7 +856,7 @@ if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ];
 else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
 
 echo
-floor=429   # 61 programs on 7 targets, one file read alone
+floor=436   # 62 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
