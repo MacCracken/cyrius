@@ -406,6 +406,25 @@ fn _dyn_slot_pair(S, fi, fp): i64 {
 # and a struct into a `*i64` passed their first word as the address (SIGSEGV), and no refusal named the parameter.
 # `_dyn_def_open` is `_gen_def_open` with the trait member's list for a prototype. Only those readers ask it: a prototype
 # has no body to read. CHANGELOG [6.8.2]
+# 6.8.8 (the user's E8) — THE FN IN THE SLOT OF PROTOTYPE `fi` THAT GIVES ANOTHER ENUM than `ek`, which the trait declares, or -1: a member
+# declared `: Result` whose method returns an Option passed for a Result at `d.m(x)?`, in silence, where `s.m(x)?` is refused. Every impl of the
+# trait is asked, its methods' flags final (`_ensure_pair_flags`). CHANGELOG [6.8.8]
+fn _dyn_enum_odd(S, fi, ek): i64 {
+    var k = _dyn_pf_k(fi);
+    if (k < 0) { return 0 - 1; }
+    var ii = 0;
+    while (ii < _ti_n) {
+        if (L64(_ti_tab + ii * 64 + 48) == L64(_trm_tab + k * 32 + 24)) {
+            var m = _dyn_slot_fi(S, ii, k);
+            if (m >= 0) {
+                var q = GFLG(S, m) & 0xE000000;
+                if (q != 0 && q != ek) { return m; }
+            }
+        }
+        ii = ii + 1;
+    }
+    return 0 - 1;
+}
 var _dyn_pk_fi = 0 - 1;   # the prototype asked for last, and its member: one call's arguments ask many times
 var _dyn_pk_k = 0 - 1;
 # The trait member whose prototype is fn `fi` (`_dyn_proto`'s table asked backwards), or -1. Asked only of a fn with no

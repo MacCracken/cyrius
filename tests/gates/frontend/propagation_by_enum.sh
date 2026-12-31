@@ -54,13 +54,15 @@
 # mutant: question_mark_names_no_enum src/frontend/parse/pair_check.cyr _tok_q_flags "    return (fl & _qk_mask & (0 - 513)) | 256;" => "    return 256;" -> "P+e2 (x86"
 # mutant: instance_names_no_enum src/frontend/parse/expr/term.cyr _q_split "    if ((how & 4) != 0) { ek = 0x2000100; }\n" => "" -> "O+a (x86): with lib/tagged.cyr's Option"
 # mutant: either_goes_on src/frontend/parse/pair_check.cyr _q_how "    if (k == 0x4000000) { return _q_no(1, fi); }\n" => "    if (k == 0x4000000) { return r; }\n" -> "P (x86"
-# mutant: variable_is_a_box src/frontend/parse/pair_check.cyr _q_how "    if ((fl & 0x10000000) != 0) { return _q_no(5, fi); }\n" => "" -> "P+b (x86"
+# mutant: variable_is_a_box src/frontend/parse/pair_check.cyr _q_how "    if (r == 0 && (fl & 0x10000000) != 0) { return _q_no(5, fi); }" => "" -> "P+b (x86"
+# mutant: declared_result_is_a_box src/frontend/parse/pair_check.cyr _q_how "    if (r == 0 && (fl & 0x10000000) != 0)" => "    if (r == 0 && d == 0 && (fl & 0x10000000) != 0)" -> "P+c2 (x86"
 # mutant: tag_or_payload src/frontend/parse/pair_check.cyr _q_how "    if (r == 2 && (fl & 0x10000000) != 0) { return _q_no(5, fi); }" => "" -> "P+d (x86"
 # mutant: declared_option_is_a_box src/frontend/parse/pair_check.cyr _q_how "        return _q_no(3, fi);" => "        return 0;" -> "P+f (x86"
 # mutant: declaration_unasked src/frontend/parse/pair_check.cyr _q_how " && d != 0 - 17) { return r; }" => ") { return r; }" -> "P+g (x86"
 # mutant: name_is_enough src/frontend/parse/types/enum.cyr _enum_field_mem "        if (t == 14) { return 0; }" => "        if (t == 14) { return 1; }" -> "K (x86"
 # mutant: asked_with_no_option src/frontend/parse/pair_check.cyr _q_how "    if (_qk_on == 0) { return r; }\n" => "" -> "K+a (x86"
 # mutant: dyn_names_no_enum src/frontend/parse/types/dyn_call.cyr _dyn_proto " | 256 | _enum_ann_kind(S, fi)" => " | 256" -> "O+a (x86): with lib/tagged.cyr's Result"
+# mutant: slot_gives_what_it_likes src/frontend/parse/types/dyn_call.cyr _dyn_enum_odd "                if (q != 0 && q != ek) { return m; }\n" => "" -> "P+h (x86"
 # mutant: name_is_an_option src/frontend/parse/pair_check.cyr _q_how "    if (d == 0 - 17 && _qk_opt == 0) { d = 0 - 18; }" => "" -> "K+e (x86"
 # mutant: sibling_is_no_option src/frontend/parse/pair_check.cyr _q_no "    if (_syntax_only == 1) { if (why == 3 || why == 4) { return 0; } }\n" => "" -> "L"
 # mutant: disagreeing_methods_name_one src/frontend/parse/pair_check.cyr _tok_call_flags "    if (ek == 1) { return fl & 768; }\n" => "" -> "K+c (x86"
@@ -548,6 +550,9 @@ syscall(60, 0);'
 no P+c "a fn that hands such a call on" "cannot tell whether 'hand', which hands on a call through a variable,$VIA" 'fn t(p, n) { var v = hand(p, n)@@?; return Some(v); }
 fn hand(p, n) { return callptr(p, n); }
 syscall(60, 0);'
+no P+c2 "... declared : Result" "cannot tell whether 'hand', which hands on a call through a variable,$VIA" 'fn t(p, n) { var v = hand(p, n)@@?; return Ok(v); }
+fn hand(p, n): Result { return callptr(p, n); }
+syscall(60, 0);'
 no P+d "... beside \`return None();\`" "cannot tell whether 'hand', which hands on a call through a variable,$VIA" 'fn t(p, n) { var v = hand(p, n)@@?; return Some(v); }
 fn hand(p, n) { if (n) { return callptr(p, n); } return None(); }
 syscall(60, 0);'
@@ -565,6 +570,15 @@ fn t(n) { var v = f(n)@@?; return Some(v); }
 syscall(60, 0);'
 no P+g2 "declared : Result, an Option returned" "cannot tell which case goes on: 'f' is declared \`: Result\`, and its \`return\`s give another enum - declare the one that they give" 'fn f(n): Result { return half(n); }
 fn t(n) { var v = f(n)@@?; return Ok(v); }
+syscall(60, 0);'
+no P+h "through a dyn, declared : Result, one of two methods gives an Option" "cannot tell which case goes on: 'Q.r' is declared \`: Result\`, and its \`return\`s give another enum - declare the one that they give" 'trait R { fn r(self, n): Result; }
+impl R for S { fn r(self, n): Result { return res(n); } }
+fn t(d: dyn R, n) { var v = d.r(n)@@?; return Ok(v); }
+impl R for Q { fn r(self, n): Result { return half(n); } }
+syscall(60, 0);'
+no P+h2 "... declared : Option, a default gives a Result" "cannot tell which case goes on: 'S.r' is declared \`: Option\`, and its \`return\`s give another enum - declare the one that they give" 'trait R { fn r(self, n): Option { return res(n); } }
+impl R for S { }
+fn t(d: dyn R, n) { d.r(n)@@?; return Some(1); }
 syscall(60, 0);'
 
 # ── K ── what is no Option
@@ -645,7 +659,7 @@ if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ];
 else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
 
 echo
-floor=295   # 42 programs on 7 targets, one file read alone
+floor=316   # 45 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
