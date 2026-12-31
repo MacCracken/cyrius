@@ -2544,7 +2544,7 @@ fn _x86_regalloc_knobs(): i64 {
 #   CYRIUS_FZ_OFF=N   without a part of it (FzOff), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named),
 #                     CYRIUS_FZ_FROM=N not the first N: to find the fn, and the part, that a wrong program comes from
 #   CYRIUS_FZ_ROOM=N  a fn may have no more than about N bytes of new code (the table holds 4 MB)
-enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; }
+enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; FZO_TAIL = 16; }
 fn _fz_knobs(): i64 {
     var e = _read_env("CYRIUS_FZ");
     if (e == 0) { return 0; }
@@ -2679,7 +2679,7 @@ fn _fz_hook(S, fi, save_cp, fn_start): i64 {
         var size = GCP(S) - fn_start;
         store64(_fzs + Z_WHY, 0);
         r = _fz_run(S, save_cp, fn_start);
-        if (r == 0) { store64(_fzs + Z_TAIL, _fz_burnt(S, fn_start)); }
+        if (r == 0 && (_z(Z_OFF) & FZO_TAIL) == 0) { store64(_fzs + Z_TAIL, _fz_burnt(S, fn_start)); }
         _fz_count(size);
         if (_z(Z_WHY) != 0 && _z(Z_REP) == 1) {
             _ew("fz: left alone: ", 16); PRSTR(name);

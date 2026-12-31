@@ -890,8 +890,8 @@ fn _fz_rot(h): i64 {
     }
     return 1;
 }
-# Block b ends in a jump to block tb: a loop's head again, a return that is all the block does, nothing where tb is
-# next.
+# Block b ends in a jump to block tb: a loop's head again, a return that is all the block does and is short, nothing
+# where tb is next.
 fn _fe_goto(b, tb): i64 {
     var q = _zb(tb);
     var f = load64(q + B_FIRST);
@@ -900,7 +900,9 @@ fn _fe_goto(b, tb): i64 {
         _fe_run(f, e - 1);
         _fe_br(e - 1, tb + 1, 1);
         tb = load64(q + B_S1);
-    } elif (tb != b + 1 && e == f + 1 && load64(_zn(f) + N_OP) == FZ_RET && _fz_nused() < 3) { return _fe_node(f); }
+    } elif (tb != b + 1 && e == f + 1 && load64(_zn(f) + N_OP) == FZ_RET) {
+        if (_fz_nused() < 3 && _fz_clears() == 0) { return _fe_node(f); }
+    }
     if (tb == b + 1) { return 0; }
     _o1(0xE9);
     return _fe_rel(tb, 0);
@@ -913,7 +915,7 @@ fn _fz_emit(): i64 {
     store64(_fzs + Z_HOV, 0 - 1);
     _fe_pro();
     var b = 0;
-    while (b < _z(Z_NB) && _z(Z_WHY) == 0) {
+    while (b < _z(Z_NB) && _fe_room() == 1) {
         var q = _zb(b);
         var f = load64(q + B_FIRST);
         var e = load64(q + B_END);
