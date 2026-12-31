@@ -1022,8 +1022,8 @@ fn _dm_cmp0(S, op): i64 {
 # register from the start, with no push and no pop. The one before those is in rax when they begin: it goes to its
 # register by a move where it was pushed, or, the first argument of all, is made there when it is a chain as well. The
 # rest wait on the stack and are popped as before: `f(g(a), b, c + 1)` pops nothing, `f(a, g(b), c)` pops one.
-#   ⭐ No argument reaches another's register: a chain moved to r uses r alone (`_rx_ren`), and one for r8 or r9, whose
-#   forms need a REX bit more, stays in rax and is moved from there at its end.
+#   ⭐ No argument reaches another's register: a chain moved to r uses r alone, and rax when it needs a second one
+#   (`_rx_ren`); one for r8 or r9, whose forms need a REX bit more, stays in rax and is moved from there at its end.
 # ⛔ rax HOLDS THE LAST ARGUMENT AT THE CALL NO MORE, which no ABI promises. A direct call to a `#naked` fn keeps it: its
 # `asm` is all there is, and a filed program reads it (`_call_lo`, parse/fn/sig.cyr).
 #
