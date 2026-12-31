@@ -83,11 +83,14 @@ fn _sci_ppsrc(S, b, dnoff, pscale): i64 {
     return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);
 }
 # The refusal of the value [b, e) when it points at another struct than `sid`, or stands behind another number of stars, into the struct
-# `dnoff`: the value (of an if-expression the first such branch) named as spelled. A handle's name and a call that returns one are judged
-# elsewhere. In a generic's base it is held when some T makes the two one. 1 = refused.
+# `dnoff`: the value (of an if-expression the first such branch) named as spelled. In a generic's base it is held when some T makes the two
+# one. 1 = refused.
+# ⛔ 6.8.8 (the user's E2, 2026-12-30) — A HANDLE OF ANOTHER STRUCT TOO, by its name or from a call, a field or `callptr(&f)` that gives a `Str`:
+# `h = hz;` bound h to the Z and read its fields as h's own, and so did `var h: S = hz;` of a global hz and at top level, where a local's was
+# refused. (6.6.16's C2 took it as a rebind at any pair of struct types.) A handle of the same struct rebinds. CHANGELOG [6.8.8]
 fn _sdp_err(S, b, e, dnoff, sid): i64 {
     var u = _ppd_bad(S, b, e, sid, 1);
-    if (u <= 0 || _ppd_h == 1) { return 0; }
+    if (u <= 0) { return 0; }
     var sv = GTI(S);
     if (sv == b && TOKTYP(S, b) == 15) { STI(S, _pa_b); }   # at the branch
     b = _pa_b;

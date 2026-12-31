@@ -42,7 +42,7 @@ fn _asg_rejudge(S, idx, t, g): i64 {
 # a `*T` global warn. Into a `*T` (the slot's typed-pointer bit) the value is typed as one whole primary (`_tpv_sid`: a
 # name, a call, either through nested fields) and kept only when it is T (`0 - lt`), so `l = mkh().name;` (a `: Str`
 # field) into a `*Str` stays quiet. A struct local that is no `*T` (a handle) keeps the call arm: a struct call into it
-# is a rebind at any type (6.6.16 (C2)), quiet as its declaration and a handle global are
+# is a copy or a rebind (6.6.16 (C2); 6.8.8: of its own struct), quiet as its declaration and a handle global are
 # (issues/archived/2026-10-19-str-call-into-other-struct-pointer-local-not-warned.md). Warning text only. CHANGELOG [6.7.16]
 fn _asg_ret_peek(S, noff): i64 {
     _asg_ret_sid = 0;
@@ -544,7 +544,7 @@ fn _asg_paren(S, noff, term, which): i64 {
     return 0;
 }
 # 6.7.6 — `q = h.name;` with a `: Str` field into a struct VALUE of another type is refused by name;
-# a handle destination rebinds at any type (6.6.16 C2), and a `Str` one is a handle. See `_fls_note`.
+# into a handle `_hl_psrc_bad` has judged it (6.8.8), and a `Str` one takes it. See `_fls_note`.
 fn _fls_asg_check(S, noff, st): i64 {
     if (_fls_whole(S, st) == 0) { return 0; }
     _agc_operand(S, noff);
@@ -691,9 +691,9 @@ fn _try_aggregate_copy_assign(S, noff, term): i64 {
     }
     # ⛔ 6.6.16 (C2) — read whether the destination is a HANDLE (`_agc_hdl`) before the source
     # probe resets the globals. handle <- handle is a pointer REBIND — the one-word store below,
-    # at ANY pair of struct types, exactly as before a handle was an operand: Str and every heap
-    # handle idiom rely on it. It returns ahead of the type check, so a rebind between handles of
-    # two struct types stays legal. Every other pair holding a handle copies the struct (through
+    # exactly as before a handle was an operand: Str and every heap handle idiom rely on it. It
+    # returns ahead of this type check; handles of two struct types are refused where the value is
+    # parsed (6.8.8, the user's E2: `_hl_psrc_bad`). Every other pair holding a handle copies the struct (through
     # its address, the `_AGC_DREF` / deref-band path) and is type-checked like any copy.
     var dh = _agc_hdl();
     var dst_li = _agc_li;

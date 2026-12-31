@@ -104,8 +104,9 @@ fn ways_out(): i64 {
     h.p = t;
     assert_eq(p.b * 10 + h.p.b, 99, "a handle of the same struct");
     var q: Z = &z;
-    t = q;   # a pointer to a Z is refused here since 6.8.7
-    assert_eq(t.b, 6, "a handle is bound to a handle of another struct");
+    var w = q;
+    t = w;   # `t = q;` is refused since 6.8.8, and a pointer to a Z since 6.8.7
+    assert_eq(t.b, 6, "a handle is bound to another struct's memory by an untyped name");
     var ns: N[3];
     var np: *N = &ns;
     np += 1;
@@ -124,7 +125,7 @@ fn pick(c, p: *P): i64 {
     return h.b;
 }
 fn handles(): i64 {
-    test_group("what a handle is bound to (6.8.7: a pointer to another struct is refused)");
+    test_group("what a handle is bound to (a pointer to another struct is refused, and a handle of one)");
     var o = P { 3, 5 };
     var p: *P = &o;
     var pp: **P = &p;

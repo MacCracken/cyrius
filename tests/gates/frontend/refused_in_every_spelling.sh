@@ -36,8 +36,10 @@
 #             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused. And the count of
 #             `return callptr(&f);`, as of `return f();` and `return fncall0(&f);`
 #   HR        a handle bound to a pointer to another struct, or of another depth: `h = pz;`, `h = &z;`, `h = pp;`, whose fields it then read as
-#             its own. `var h: P = pz;` and `h = z;` are refused. A `Str` handle too: `s = p;`. (A handle of another struct is a rebind by the
-#             guide: K14, K15)
+#             its own. `var h: P = pz;` and `h = z;` are refused. A `Str` handle too: `s = p;`
+#   HH        a handle bound to a handle of another struct (6.8.8, the user's E2): `h = hz;`, `var h: S = ghz;` of a global, at top level; it
+#             read Z's fields as S's. `var h: S = hz;` of a local, and `h = hz;` in a closure that captured hz, were refused. What gives a
+#             `Str` is a handle of one
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
@@ -67,6 +69,7 @@
 # mutant: pointer_is_judged_twice src/frontend/parse/assign.cyr _hl_psrc_bad " || _mv_dst_sid(S, noff) == 0" => "" -> "HRq (x86"
 # mutant: pointer_field_is_judged_twice src/frontend/parse/assign.cyr _hl_psrc_bad "_agc_ovr_is(noff) == 1 || " => "" -> "HRw (x86"
 # mutant: str_handle_takes_any_pointer src/frontend/parse/assign_copy.cyr _pcmpe_struct_assign "        elif (hd < 0) { _istr_pbad(S, noff, st, 0 - hd); }" => "" -> "HRs (x86"
+# mutant: handle_of_another_struct_rebinds src/frontend/parse/decl/handle.cyr _sdp_err "    if (u <= 0) { return 0; }" => "    if (u <= 0 || _ppd_h == 1) { return 0; }" -> "HH (x86"
 # mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
 # mutant: known_callee_is_the_wrapper src/frontend/parse/fn/call_args.cyr _mv_open_fi "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "MVq (x86"
 # mutant: known_callee_has_no_name src/frontend/parse/fn/call_args.cyr _mv_nm "    return TOKVAL(S, f);" => "    return noff;" -> "MVr (x86"
@@ -802,27 +805,64 @@ gs = @@mkp();
 syscall(60, m());'
 with HRsd "of another depth: s = &t; of a handle t" "$(QHR '&t' s)" 'fn m(t: Str): i64 { var s: Str @@= &t; s = @@&t; return s == t; }
 syscall(60, m(0));'
-with K14 "control: what a handle is bound to: its own struct, memory of no struct, a handle of another struct" 78 'fn m(): i64 {
+row HH no "h = hz; the filed program" "3:90: $(QHR hz h)" <<'P'
+struct S { a: i64; b: i64; }
+struct Z { z: i64; y: i64; }
+fn m(): i64 { var z = Z { 7, 8 }; var o = S { 1, 2 }; var hz: Z = &z; var h: S = &o; h = hz; return h.a; }
+syscall(60, m());
+P
+with HHa "declared, assigned, in parentheses, in a for step; a handle of memory of no struct" "$(QHR hz h)" 'fn m(): i64 { var hz: Z = alloc(16); var h: P @@= hz; h = @@hz; h = ((@@hz)); for (var i = 0; i < 1; h = @@hz) { i += 1; } return h.b; }
+syscall(60, m());'
+with HHb "of a global handle, and into one" "$(QHR ghz gh)" 'var ghz: Z = &gz;
+fn m(): i64 { gh = @@ghz; { var gh: P @@= ghz; gh = @@ghz; } return gh.b; }
+syscall(60, m());'
+with HHd "in the declaration zone" "$(QHR ghz h)" 'var ghz: Z = &gz;
+var h: P = @@ghz;
+syscall(60, h.b);'
+with HHt "at top level" "$(QHR ghz h)" 'var ghz: Z = &gz;
+g.a = 1;
+var h: P @@= ghz;
+h = @@ghz;
+syscall(60, h.b);'
+with HHl "in a closure, a captured handle" "$(QHR hz h)" 'fn m(): i64 { var hz: Z = &gz; var f = |n| { var h: P @@= hz; h = @@hz; return h.b + n; }; return fncall1(f, 1); }
+syscall(60, m());'
+with HHg "in a generic, called or not" "$(QHR hz h)" 'fn k<T>(t: T): i64 { var hz: Z = &gz; var h: P @@= hz; h = @@hz; return h.b; }
+fn u<T>(t: T): i64 { var hz: Z = &gz; var h: P @@= hz; h = @@hz; return h.b; }
+fn m(): i64 { return k(1); }
+syscall(60, m());'
+with HHm "in a method, of 8 bytes, a parameter" "$(QHR hz h)" 'impl Q { fn mm(self, hz: *Z): i64 { return 0; } fn mh(self): i64 { var hz: Z = &gz; var h: Q @@= hz; h = @@hz; return h.a; } }
+syscall(60, gq.mh());'
+with HHs "into a Str handle" "$(QHR gh s)" 'fn m(s: Str): i64 { s = @@gh; var r = s == gh; { var s: Str @@= gh; s = (@@gh); } return r; }
+syscall(60, m(0));'
+with HHr "a Str: its handle, into a struct's too" "$(QHR s h)" 'fn m(s: Str): i64 { var h: P @@= s; h = @@s; { var h = P { 1, 2 }; h = @@s; var q: *P = &h; } return h == s; }
+syscall(60, m(0));'
+with HHq "... what gives one: a call, by its name" "$(QHR 'mks()' h)" 'fn mks(): Str { return str_from("abc"); }
+fn m(): i64 { var h: P @@= mks(); h = @@mks(); h = (@@mks()); return h.b; }
+syscall(60, m());'
+with HHp "... a field" "$(QHR w.s h)" 'struct WS { n: i64; s: Str; }
+fn m(w: *WS): i64 { var h: P @@= w.s; h = @@w.s; { var h = P { 1, 2 }; h = @@w.s; } return h.b; }
+syscall(60, m(0));'
+with K14 "control: what a handle is bound to: its own struct, memory of no struct, the word of another struct by an untyped name" 78 'fn m(): i64 {
     var o = P { 3, 5 }; var p: *P = &o; var pp: **P = &p; var buf[16]; store64(&buf + 8, 7); var by: *i64 = &buf; var hz: Z = &gz;
     var h: P = &g; var r = h.b;
     h = &o; r += h.b; h = p; r += h.b; h = *pp; r += h.b; h = mkp(); r += h.b; h = (p); r += h.b;
-    h = &buf; r += h.b; h = by; r += h.b; h = hz; r += h.b; h = p + 0; r += h.b;
+    h = &buf; r += h.b; h = by; r += h.b; var un = hz; var hu: P = un; r += hu.b; h = p + 0; r += h.b;
     gh = &o; r += gh.b; gh = &g; gh = o; r += g.b * 5 - (o.b == 5) - 1;
     return r;
 }
 syscall(60, m());'
-with K15 "control: what a Str handle is bound to: a Str, by its handle, its address or a *Str; memory of no struct; a handle of another struct" 71 'fn m(): i64 {
+with K15 "control: what a Str handle is bound to: a Str, by its handle, its address or a *Str; memory of no struct; another struct by an untyped name" 71 'fn m(): i64 {
     alloc_init();
     var t: Str = Str { "abcdefg", 7 }; var q: *Str = str_from("ab"); var qq: **Str = &q; var buf[16]; store64(&buf + 8, 4);
     var s = str_from("abc"); var r = str_len(s); var names: Str[2]; store64(&names + 8, 2);
     s = &t; r += str_len(s); s = t; r += str_len(s); s = q; r += str_len(s); s = *qq; r += str_len(s); s = &names; r += str_len(s);
-    s = &buf; r += str_len(s); var by: *i64 = &buf; s = by; r += str_len(s); var h: P = &g; s = h; r += str_len(s) * 20; s = 0;
+    s = &buf; r += str_len(s); var by: *i64 = &buf; s = by; r += str_len(s); var h: P = &g; var un = h; var su: Str = un; r += str_len(su) * 20; s = 0;
     return r;
 }
 syscall(60, m());'
 
 echo
-floor=1127   # 161 programs on 7 targets
+floor=1211   # 173 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -1547,7 +1547,7 @@ callee gets its own copy; pass `&p` to a `q: *Point` and the callee works on `p`
 | `alloc(..)`, `&x`, an untyped value, a call that returns a `*S8` or an untyped value, a call through a fn pointer in a variable | a handle |
 | an integer | a handle to that address: `0` is the null handle, and `var a: Num = 1;` points at address 1 (write `Num { 1 }`) |
 | another handle | a second handle to the same struct |
-| the address of ANOTHER struct, a pointer to one, `&p` of a pointer or a handle | refused |
+| the address of ANOTHER struct, a pointer to one, a handle of one, `&p` of a pointer or a handle | refused |
 
 A byte buffer, a scalar and an array of numbers have no struct type, so `var q: S8 = &buf;` lays S8 over the buffer.
 With no initializer, `var p: Point;` is inline.
@@ -1583,16 +1583,17 @@ or less that the image holds from the start (a literal of constants) may stand b
 |---|---|---|
 | a struct value: an inline variable, a by-value parameter, a struct-typed field, `*p` | a struct value, a handle, a `*P3` (a name, a field, a call, `p + 1`), `*p`, `&l`, the address of an array of the struct, an if-expression of these pointers | the struct is copied |
 | a handle, a `*P3` | a struct value | copied INTO the struct that the left side points at; it still points there |
-| a handle, a `*P3` | a handle, a `*P3`, `&l`, `alloc(..)`, an untyped address, `0` | rebound: it points at the other |
+| a handle, a `*P3` | a handle of a P3, a `*P3`, `&l`, `alloc(..)`, an untyped address, `0` | rebound: it points at the other |
 | a `*P3` slot reached through a dereference or a field, `*ppq`, `w.pq` | a struct value | copied into the struct that the slot points at |
 | a `*P3` DECLARED from an inline struct value, a literal's `*P3` element, `return s;` from a fn returning `*P3` | an inline struct value or a struct-typed field | takes its ADDRESS |
 
 - **It is so in a fn, at top level and in a `for` step.** At top level a call, method or operator result over 8 bytes
   has no frame to land in and is refused.
-- **Another struct's value or pointer is refused by name**: *cannot copy '&z' into a variable of a different
+- **Another struct's value, pointer or handle is refused by name**: *cannot copy '&z' into a variable of a different
   struct/vector type: 'q'*, *cannot copy 'mkq' into a struct field of a different struct type: 's'*. So is a pointer of
-  another depth: `&p` of a pointer or a handle, a `**P3`. A HANDLE of another struct still rebinds a handle. To lay a P3
-  over another struct's memory, go through an untyped name: `var w = &z; a = w;`.
+  another depth: `&p` of a pointer or a handle, a `**P3`. Through 6.8.7 a handle of another struct, `a = hz;`, was bound and
+  read the other struct's fields as its own (6.8.8). A `Str` and a call that returns one are handles too. To lay a P3 over
+  another struct's memory, go through an untyped name: `var w = hz; a = w;`.
 - **A call that returns several values is no struct**: *a multi-value call 'mk' is not assigned to struct 'P2' - bind it
   first*.
 - **What points at no struct is one word**, stored in the first field: the address of a scalar, a tuple, a vector or an
@@ -1918,6 +1919,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `idv<i64>(t)`, `pick(1, t)`, `t` a struct over 8 bytes for a parameter `: U` that the call makes an integer | `w(t)` with `fn w(n: i64)` |
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct | `&z` |
 | `o = &z;`, `h = &z;`, `var x: P = if (c) { &z } else { .. };`, `z` another struct | `o = pz;` with `pz: *Z` |
+| `h = hz;`, `var h: P = hz;`, `s = hz;`, a handle of another struct into one, a `Str`'s too (6.8.8) | `h = pz;` |
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
 | `var a, b, c = callptr(&two);`, `return callptr(&one);` in a fn declared `: (i64, i64)` | `= two()`, `return one();` |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `two` returns two values | `= two()`, `take(two())` |

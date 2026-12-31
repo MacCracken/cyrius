@@ -254,8 +254,8 @@ fn _try_struct_call_assign(S, noff, term): i64 {
 
 # ⛔ 6.7.10 (B7-1) — `dst = src;` between one-slot (8 B or less) struct operands (`_agc_operand` just
 # ran on `dst`), now that one can be a HANDLE (the handle line) or a `*T` (B7-1c, `_small_sptr`):
-# exactly as over 8 B — handle <- handle is a pointer REBIND, at any pair of struct types, before the
-# type check (0: the one-word store); a handle and a value COPY the struct through the handle's address,
+# exactly as over 8 B — handle <- handle is a pointer REBIND (0: the one-word store; two of different
+# structs are refused by `_hl_psrc_bad`, 6.8.8); a handle and a value COPY the struct through the handle's address,
 # byte-exact. Two values keep the one-word store, and a mismatch is refused by name, as before. 1 =
 # copied (`src ;` consumed).
 fn _hl_small_copy(S, noff, src_noff, dt): i64 {
@@ -325,8 +325,9 @@ fn _hl_psrc_copy(S, noff, st, term): i64 {
 # and a branch of an if-expression that points at another struct. Each put its word into o's first field, in silence. What points at no
 # struct (`&n`, `&buf`, a `*i64`) is stored as before.
 # Into a HANDLE too (D3): `h = pz;`, `h = &z;`, `h = pp;` bound h to another struct and read its fields as h's own, where `var h: P = pz;` is
-# refused. A pointer to its own struct, and what points at no struct, rebind it; so does a handle of any struct (`h = hz;`, 6.6.16's C2:
-# `_ppd_h`). A `*P` and the slot of one are not judged here: `_ppd_asg`, `_ppd_der` and `_ppd_fld` have spoken. 0. CHANGELOG [6.8.7]
+# refused. A pointer to its own struct, a handle of it, and what points at no struct rebind it; a handle of another struct is refused
+# (6.8.8, the user's E2: `_sdp_err`). A `*P` and the slot of one are not judged here: `_ppd_asg`, `_ppd_der` and `_ppd_fld` have spoken. 0.
+# CHANGELOG [6.8.7]
 fn _hl_psrc_bad(S, noff, a, e): i64 {
     if (_agc_operand(S, noff) == 0) { return 0; }
     if (_agc_hdl() == 1) { if (_agc_ovr_is(noff) == 1 || _mv_dst_sid(S, noff) == 0) { return 0; } }
@@ -341,7 +342,7 @@ fn _hl_psrc_bad(S, noff, a, e): i64 {
 }
 # ... into a `Str` HANDLE alike (D3): `s = p;` with `p: *P`, `s = &o;`, `s = &s2;` made s read the other struct as its
 # header, where `var s: Str = p;` is refused. A `Str` handle is no operand of `_agc_operand`, so it is asked here (`ss`
-# the Str, the value at `st`, the cursor past it). A `*Str`, an untyped address and a handle rebind it. 0. CHANGELOG [6.8.7]
+# the Str, the value at `st`, the cursor past it). A `*Str`, an untyped address and a `Str` handle rebind it. 0. CHANGELOG [6.8.7]
 fn _istr_pbad(S, noff, st, ss): i64 {
     var sv = GTI(S);
     var a = _ie_unparen(S, st, sv);
@@ -432,8 +433,8 @@ fn _hl_call_into(S, fi, n, term): i64 {
 # `x = f(..);` — x a struct operand (`_agc_operand` just ran) and f returning a DIFFERENT struct:
 # refused by name (1). Reads `_agc_t`. CHANGELOG [6.6.11]
 # 6.6.16 (C2): into a HANDLE, a call returning a struct HANDLE (`Str`: class 0 over 8 B, the
-# address in rax) is handle <- handle, a rebind at any type — as before, when a handle was not an
-# operand at all. A struct VALUE of a different type is refused, as into an inline one.
+# address in rax) is handle <- handle, no struct value: `_hl_psrc_bad` refuses it, in the words of the
+# declaration (6.8.8). A struct VALUE of a different type is refused here, as into an inline one.
 fn _sca_mismatch(S, fi, noff): i64 {
     if (fi < 0) { return 0; }
     if (_grc_err < 0) { return 0; }   # a failed instantiation: the call refuses itself, once

@@ -127,7 +127,8 @@ fn main(): i64 {
     var a: Pt = alloc(24);
     var n = 5;
     a = n;
-    a = GQ;
+    var u = GQ;
+    a = u;
     var q: Q;
     q.name = str_from("qq");
     q.n = 3;
@@ -138,7 +139,7 @@ fn main(): i64 {
 }
 syscall(60, main());
 EOF
-chk "P2 (control: int, another struct's global, i64 field, i64 method)" p2.cyr "assigning non-pointer to typed pointer" 4
+chk "P2 (control: int, another struct's global by an untyped name, i64 field, i64 method)" p2.cyr "assigning non-pointer to typed pointer" 4
 
 # D (6.7.13, D9 (a), the user 2026-10-15; issues/archived/2026-10-13-double-pointer-dereference-is-an-untyped-word.md):
 # `*pp` of a `pp: **T` is a `*T`, so `var q: *T = *pp;` and `q = *pp;` are silent — a `**i64` local, parameter,
@@ -477,7 +478,7 @@ fw5() {   # <row> <file in $D> <want warnings: `L:C` per line, or empty> <want e
 #   `_tp_call_pointee` with 6.7.16's earlier calls-only test      -> RED SF0 SF1 SF2 (the fields, the names, the wraps)
 #   `_tpv_peel` refusing any wrap                                 -> RED SF2 (the wrapped siblings, the handle)
 #   `_tpv_peel` without its `;` test (`(h.name) + 0` taken whole)  -> RED SF3 (18:31, 19:28 missing)
-#   `_asg_hdl_call` not peeling                                    -> RED SF2 (`k = (str_from(..))` into a P3 handle)
+#   `_asg_hdl_call` not peeling                                    -> RED SF2 (`k = (str_from(..))` into a handle)
 cat > "$D/sf0.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/str.cyr"
@@ -549,7 +550,7 @@ fn main(): i64 {
     l = (h.name);
     var m: *Str = 0;
     m = ((str_from("wxyz")));
-    var k: P3 = alloc(24);
+    var k: Str = 0;
     k = (str_from("ab"));
     var u = k;
     return str_len(a) + str_len(b) + str_len(c) + str_len(d) + str_len(e) + str_len(f) + g + str_len(GZ) + str_len(l) + str_len(m) + str_len(GA) + str_len(GB) + str_len(u);

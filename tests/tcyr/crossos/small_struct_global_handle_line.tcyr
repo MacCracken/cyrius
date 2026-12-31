@@ -30,8 +30,8 @@
 #   A handle global's consumers take its STRUCT, as a handle local's do: a by-value argument (`f(G)`,
 #   `f((G))`, a method's, a generic's), `return G` / `return (G)`, an operator's right operand, an
 #   if-expression branch, `q = G` / `G = q` / `G = V` / `V = G` (copied through the address; handle <-
-#   handle REBINDS, at any type), `G = mk()` / `G = b.dbl()` / `G = b + b` / `G = if ..` / `G = w.s`
-#   (copied into the object), `w.s = G`, a nested literal element — inside a fn and at top level, where
+#   handle REBINDS; 6.8.8: one of the same struct, or a word of no type), `G = mk()` / `G = b.dbl()` /
+#   `G = b + b` / `G = if ..` / `G = w.s` (copied into the object), `w.s = G`, a nested literal element — inside a fn and at top level, where
 #   a 3 / 5 / 6 / 7-byte struct goes through a hidden global (there is no frame). A handle into a `*T`
 #   parameter, an untyped parameter, a `self: *T` receiver or a dyn passes its address, `&G` is its
 #   slot, `G + n` is pointer arithmetic and `var q: S8 = G;` binds, as at 16 B.
@@ -315,8 +315,8 @@ fn c_rb_h() {
     store64(&BH, y);
     return r;
 }
-fn c_rbt_8() { var x = load64(&X8); AU8.u = 2; X8 = AU8; X8.v = 4; var r = AU8.u; store64(&X8, x); return r; }
-fn c_rbt_h() { var x = load64(&XH); AUH.u = 2; XH = AUH; XH.v = 4; var r = AUH.u; store64(&XH, x); return r; }
+fn c_rbt_8() { var x = load64(&X8); AU8.u = 2; var w = AU8; X8 = w; X8.v = 4; var r = AU8.u; store64(&X8, x); return r; }
+fn c_rbt_h() { var x = load64(&XH); AUH.u = 2; var w = AUH; XH = w; XH.v = 4; var r = AUH.u; store64(&XH, x); return r; }
 fn c_decl_8() { A8.v = 5; var c: S8 = A8; c.v = 9; return A8.v; }
 fn c_decl_h() { AH.v = 5; var c: H = AH; c.v = 9; return AH.v; }
 fn c_call_8() { var x = load64(&X8); X8 = mk8(6); return load64(x); }
@@ -908,8 +908,8 @@ assert_eq(c_vout_8(), 4, "8 B: G = V copies into the object");
 assert_eq(c_vout_h(), 4, "16 B: G = V copies into the object");
 assert_eq(c_rb_8(), 58, "8 B: G = G2 between handles rebinds");
 assert_eq(c_rb_h(), 58, "16 B: G = G2 between handles rebinds");
-assert_eq(c_rbt_8(), 4, "8 B: a handle of another struct rebinds too");
-assert_eq(c_rbt_h(), 4, "16 B: a handle of another struct rebinds too");
+assert_eq(c_rbt_8(), 4, "8 B: the word of another struct's handle, by an untyped name, rebinds too");
+assert_eq(c_rbt_h(), 4, "16 B: the word of another struct's handle, by an untyped name, rebinds too");
 assert_eq(c_decl_8(), 9, "8 B: `var c: S8 = G;` binds");
 assert_eq(c_decl_h(), 9, "16 B: `var c: H = G;` binds");
 assert_eq(c_call_8(), 6, "8 B: G = mk() copies into the object");
