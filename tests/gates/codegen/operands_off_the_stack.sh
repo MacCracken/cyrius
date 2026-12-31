@@ -133,8 +133,8 @@ skip() { skips=$((skips + 1)); echo "  SKIP: $1"; }
 # value's. Every fn takes the same four parameters, so their frames are the same.
 cat > "$T/table" <<'EOT'
 return a + b;|3|3
-return a - g;|5|4
-return g - a;|5|4
+return a - g;|4|4
+return g - a;|4|4
 return a - 7;|2|2
 return a + 4000;|2|4
 return a & 255;|2|2
@@ -163,7 +163,7 @@ return load16(a + b * 2);|3|5
 return load64(a + b * 8 + 16);|4|5
 return f(a, b);|4|6
 return f3(a + b, i * v, b - v);|11|13
-return f3(f(a, b), g, i);|9|10
+return f3(f(a, b), g, i);|8|10
 return f3(a, f(b, i), v);|10|14
 return f6(a, b, i, v, a, b);|8|10
 b8[i] = v;|6|6

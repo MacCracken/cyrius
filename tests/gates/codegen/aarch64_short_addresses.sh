@@ -1,6 +1,7 @@
 #!/bin/sh
 # aarch64_short_addresses.sh — 6.8.7: an aarch64 Linux program makes the address of a global, a string and a fn with
-# `adrp; add`, relative to the instruction; a `kernel;` image makes it with `movz; movk; movk`, the address itself.
+# `adrp; add`, relative to the instruction; a `kernel;` image makes it with `movz; movk; movk`, the address itself. 6.8.8:
+# a global that is read or written whole is `adrp; ldr` or `adrp; str`, the low half of its address in the load's own offset.
 #
 # WHY. Three words an address, and the third was 0 in every program: an image is under 2 GiB and starts at 4 MiB. The
 # pair had written arm64 Mach-O and --pie images since 6.1.8. It counts from the 4 KiB page that the adrp stands on, so
@@ -12,6 +13,14 @@
 #                   program all pairs and no three words, in a kernel (`kernel;` on the first line, behind every fn,
 #                   CYRIUS_KERNEL=1) as many threes and no pair, in a --pie kernel pairs. The three words hold 0 until
 #                   FIXUP writes them, and as an operand they were once read as that constant
+#   whole <mode>    a global of each width read whole and written whole, signed and not, on 1,100 places in a row, so that
+#                   the pairs stand on every word of a page and the globals at each offset: two words an access. A read
+#                   of more bytes than the global has (the program's exit value from a `u8`) has its address made first,
+#                   for a load counts its offset in its own size and such a global need not be aligned to that
+#   a53 <image>     no image has the words of Arm's fault 843419 (Cortex-A53, revision 0 to 4), wherever its adrp stands:
+#                   `adrp xN`, a load or a store that leaves xN alone, and then, at once or behind one other word that
+#                   leaves it alone, a load or a store at an offset from xN. Read in those programs and in the native
+#                   compiler (emit.cyr `_a64_gmem` says why there is none)
 #   same            the code of a program is the same with --pie and without
 #   edges <mode>    a program with 700 globals, 1,500 strings of three bytes, 300 fns and 1,100 reads in a row reads each
 #                   of them right. In the image: an adrp on the last and on the last but one word of a page and on the
@@ -26,6 +35,11 @@
 # mutant: kernel_short src/backend/aarch64/emit.cyr _a64_pcrel "if (L64(S + 0x18FCA0) == 0 || _pie_mode == 1) { return 1; }\n    return 0;" => "return 1;" -> "form kernel first"
 # mutant: program_long src/backend/aarch64/emit.cyr _a64_pcrel "L64(S + 0x18FCA0) == 0 || _pie_mode == 1" => "_pie_mode == 1" -> "form CYRIUS_DCE=0"
 # mutant: pie_kernel_long src/backend/aarch64/emit.cyr _a64_pcrel "L64(S + 0x18FCA0) == 0 || _pie_mode == 1" => "L64(S + 0x18FCA0) == 0" -> "form kernel pie"
+# mutant: loads_long src/backend/aarch64/emit.cyr _a64_gmem "if (_a64_pcrel(S) == 1 && _a64_galigned(idx, sz) == 1) {" => "if (S == 0) {" -> "whole CYRIUS_DCE=0"
+# mutant: over_wide_short src/backend/aarch64/emit.cyr _a64_galigned "if (n < (1 << sz)) { return 0; }" => "" -> "whole CYRIUS_DCE=0"
+# mutant: offset_in_bytes src/backend/aarch64/fixup.cyr FIXUP_ADRP_LDR "    var sz = ldr_insn >> 30;\n" => "    var sz = 0;\n" -> "whole CYRIUS_DCE=0"
+# mutant: sign_lost src/backend/aarch64/emit.cyr EVLOAD_W "{ op = 2; width = 0 - width; }" => "{ width = 0 - width; }" -> "whole CYRIUS_DCE=0"
+# mutant: page_read_twice src/backend/aarch64/emit.cyr _a64_gmem "    return EW(S, 0x39000000 | (sz << 30) | (op << 22) | (r << 5));" => "    EW(S, 0x39000000 | (sz << 30) | (op << 22) | (r << 5));\n    if (op == 0) { return EW(S, 0xB9400029 & 0xFFFFFFFF); }\n    return 0;" -> "a53"
 # mutant: page_of_the_add src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc_page = pc >> 12;" => "var pc_page = (pc + 4) >> 12;" -> "edges CYRIUS_DCE=0"
 # mutant: page_of_the_word_before src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc_page = pc >> 12;" => "var pc_page = (pc - 4) >> 12;" -> "edges CYRIUS_DCE=0"
 # mutant: low_half_of_words src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var low12 = addr & 0xFFF;" => "var low12 = addr & 0xFFC;" -> "edges CYRIUS_DCE=0"
@@ -34,7 +48,7 @@
 # mutant: moved_fns_left src/backend/common/dce_words.cyr _dce_word_compact "    _dcw_addrs(S);\n" => "" -> "edges CYRIUS_DCE=1"
 # mutant: address_is_0 src/backend/common/operand_words.cyr _ow_k "    if (f >= 0) { if (L64(_fixup_base + f * 16) >= _ow_ks) { return 0; } }\n" => "" -> "form kernel first"
 # mutant: adrp_unread src/backend/aarch64/emit.cyr _a64fr_xuse " || (w & 0x9F000000) == 0x90000000" => "" -> "float CYRIUS_DCE=0"
-# CHANGELOG [6.8.7]
+# CHANGELOG [6.8.7] [6.8.8]
 set -u
 ulimit -c 0
 G=aarch64_short_addresses
@@ -56,7 +70,7 @@ X="$T/$D"
 RUNS=1; drv_runs "$D" || RUNS=0; CANT=$DRV_WHY
 u() { od -An -v -tu8 -j"$2" -N8 "$1" | tr -d ' '; }
 
-# addrs <image>: "<pairs> <threes> <facts>", read from .text, the first section. The facts: `last` an adrp on the last word
+# addrs <image>: "<pairs> <threes> <of the pairs, those that end in a load or a store> <facts>", read from .text, the first section. The facts: `last` an adrp on the last word
 # of its page, `last2` on the last but one, `first` on the first; `gend` / `gtop` an address of the data at the last 8
 # bytes of a page, at the first one; `str` two of them that lie within 3 bytes on either side of an edge; `back` / `fwd`
 # an address in front of its adrp, and one behind it; `far` one more than 1.7 GB behind.
@@ -65,8 +79,11 @@ addrs() {
     od -An -v -tu4 -w4 -j"$off" -N"$z" "$1" | awk -v va="$va" -v z="$z" '
         function f(x) { if (!(x in had)) { had[x] = 1; facts = facts " " x } }
         { w = $1 + 0; pc = va + (NR - 1) * 4; r = w % 32 }
-        a >= 0 && int(w / 4194304) == 580 && int(w / 32) % 32 == a {                  # add xD, xR, #n behind adrp xR
-            n++; t = page + int(w / 1024) % 4096; p = pc - 4
+        { y = int(w / 16777216) % 64; b = int(w / 32) % 32 }
+        a >= 0 && b == a && (int(w / 4194304) == 580 || y == 57 || y == 61) {         # add xD, xR, #n behind adrp xR, ldr, str
+            n++; t = int(w / 1024) % 4096; p = pc - 4
+            if (y == 57 || y == 61) { l++; t *= 2 ^ int(w / 1073741824) }
+            t += page
             if (p % 4096 == 4092) f("last"); if (p % 4096 == 4088) f("last2"); if (p % 4096 == 0) f("first")
             if (t < p) f("back"); else f("fwd")
             if (t - p > 1700000000) f("far")
@@ -85,7 +102,7 @@ addrs() {
             if (op == 1684 || op == 1172) { m = 1; mr = r }
             else m = (m > 0 && op == 1940 + m && r == mr) ? m + 1 : 0
         }
-        END { if (m == 3) k++; if (hi && lo) f("str"); print n + 0, k + 0, facts " " }'
+        END { if (m == 3) k++; if (hi && lo) f("str"); print n + 0, k + 0, l + 0, facts " " }'
 }
 build() {   # build <row> <source> <out> [VAR=value]...
     bm=$1; bs=$2; bo=$3; shift 3; rc=0
@@ -114,24 +131,82 @@ EOT
 NP=0
 for m in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_WX=0 CYRIUS_PIE=1; do
     build "form $m" "$T/user.cyr" "$T/p" "$m" || continue
-    read -r n k _ <<EOR
+    read -r n k l _ <<EOR
 $(addrs "$T/p")
 EOR
     [ "$m" = CYRIUS_DCE=0 ] && NP=$n
-    if [ "$n" -ge 10 ] && [ "$k" = 0 ] && [ "$n" = "$NP" ]; then ok "form $m: $n addresses, each adrp; add"
-    else bad "form $m: $n addresses of two words (want $NP, 10 or more) and $k of three (want 0)"; fi
+    if [ "$n" -ge 10 ] && [ "$k" = 0 ] && [ "$n" = "$NP" ] && [ "$l" -ge 2 ]; then ok "form $m: $n addresses, each of two words, $l of them a load's or a store's"
+    else bad "form $m: $n addresses of two words (want $NP, 10 or more), $l of them a load's or a store's (want 2), and $k of three (want 0)"; fi
 done
 for m in "first X_=1 first" "last X_=1 last" "env CYRIUS_KERNEL=1 body" "dce CYRIUS_DCE=1 first" "pie CYRIUS_PIE=1 first"; do
     # shellcheck disable=SC2086 # three words
     set -- $m; f=$T/$3; [ -f "$f" ] || f=$f.cyr
     build "form kernel $1" "$f" "$T/p" "$2" || continue
-    read -r n k _ <<EOR
+    read -r n k l _ <<EOR
 $(addrs "$T/p")
 EOR
     if [ "$1" = pie ]; then w="$NP 1"; else w="0 $((NP + 1))"; fi   # the one more is the stack's, the image's first words
     if [ "$n $k" = "$w" ]; then ok "form kernel $1: $n addresses of two words, $k of three"
     else bad "form kernel $1: '$n $k' addresses of two words and of three, want '$w'"; fi
 done
+
+# ── whole ──
+# a53s <image>: how often it has the words of the fault, its adrp on any word
+a53s() {
+    h=$(u "$1" 40); off=$(u "$1" $((h + 88))); z=$(u "$1" $((h + 96)))
+    od -An -v -tu4 -w4 -j"$off" -N"$z" "$1" | awk '
+        function mem(w) { return int(w / 134217728) % 2 == 1 && int(w / 33554432) % 2 == 0 }   # bits 27 and 25: 1, 0
+        function at(w, r,  y) { y = int(w / 16777216) % 64; return (y == 57 || y == 61) && int(w / 32) % 32 == r }
+        function wr(w, r) { return w % 32 == r && !(mem(w) && int(w / 4194304) % 4 == 0) }      # it may write xR
+        function go(w,  g) { g = int(w / 67108864) % 8; return g == 5 }                          # a branch, a call
+        { w = $1 + 0; if (NR > 3) look(); q[NR % 4] = w }
+        END { for (i = 0; i < 3; i++) { NR++; w = 0; look(); q[NR % 4] = 0 } print n + 0 }
+        function look(  p, x, y1, z1, r) {
+            p = q[(NR - 3) % 4]; x = q[(NR - 2) % 4]; y1 = q[(NR - 1) % 4]; z1 = w
+            if (p < 2415919104 || int(p / 16777216) % 32 != 16) return
+            r = p % 32
+            if (!mem(x) || wr(x, r)) return
+            if (at(y1, r) || (!go(y1) && !wr(y1, r) && at(z1, r))) n++
+        }'
+}
+{
+    echo 'struct B5 { a: i32; b: u8; }'
+    for i in 1 2 3; do
+        echo "var a$i: u8 = $((200 + i)); var b$i: i8 = 0 - $i; var c$i: u16 = $((60000 + i)); var d$i: i16 = 0 - $((300 + i));"
+        echo "var e$i: u32 = $((4000000000 + i)); var f$i: i32 = 0 - $((70000 + i)); var g$i = $((i * 1000003)); var h$i: f64 = $i.5; var s$i: B5 = B5 { $i, $i };"
+    done
+    echo 'fn sum(): i64 { return a1 + a2 + a3 + b1 + b2 + b3 + c1 + c2 + c3 + d1 + d2 + d3 + e1 + e2 + e3 + f1 + f2 + f3 + g1 + g2 + g3 + f64_to(h1 + h2 + h3) + s1.a + s2.b; }'
+    echo 'fn put(v): i64 { a1 = v; b1 = 0 - v; c1 = v * 300; d1 = 0 - v * 300; e1 = v * 70000; f1 = 0 - v * 70000; g1 = v; h1 = h2; return 0; }'
+    echo 'fn many(): i64 { var t = 0;'
+    awk 'BEGIN { split("a b c d e f g", v, " "); for (i = 0; i < 1100; i++) printf "t = t + %s%d;\n", v[i % 7 + 1], i % 3 + 1 }'
+    echo 'return t; }'
+    echo 'fn go(): i64 {'
+    # 606 - 6 + 180006 - 906 + 12000000006 - 210006 + 6000018 + 7 + 1 + 2
+    echo "if (sum() != $((606 - 6 + 180006 - 906 + 12000000006 - 210006 + 6000018 + 7 + 3))) { return 1; }"
+    echo "if (many() != $(awk 'BEGIN { split("200 0 60000 -300 4000000000 -70000 0", b, " "); split("1 -1 1 -1 1 -1 1000003", m, " "); for (i = 0; i < 1100; i++) { j = i % 7 + 1; t += b[j] + m[j] * (i % 3 + 1) } printf "%d", t }')) { return 2; }"
+    echo 'put(9); if (a1 != 9 || b1 != 0 - 9 || c1 != 2700 || d1 != 0 - 2700 || e1 != 630000 || f1 != 0 - 630000 || g1 != 9 || h1 != 2.5) { return 3; }'
+    echo 'if (a2 != 202 || b2 != 0 - 2 || c2 != 60002 || d2 != 0 - 302 || e2 != 4000000002 || f2 != 0 - 70002 || g2 != 2000006 || s1.a != 1) { return 4; }'
+    echo 'return 0; }'
+    echo 'var q: u8 = go(); var r: u8 = q;'   # r, the last one, is the exit value: eight bytes read where one is, at an odd place
+} > "$T/whole.cyr"
+for m in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_PIE=1; do
+    build "whole $m" "$T/whole.cyr" "$T/p" "$m" || continue
+    read -r n k l _ <<EOR
+$(addrs "$T/p")
+EOR
+    if [ "$l" -lt 1140 ] || [ $((n - l)) -gt 6 ]; then bad "whole $m: $l of $n addresses in a load or a store, want 1,140 and all but 6"; continue; fi
+    x=$(a53s "$T/p"); if [ "$x" = 0 ]; then ok "a53 whole $m"; else bad "a53 whole $m: $x times the words of the fault"; fi
+    runs "whole $m" "$T/p" "$l of $n addresses in the load or the store"
+done
+rc=0; CYRIUS_DCE=1 "$X" < src/main_aarch64_native.cyr > "$T/n" 2> "$T/e" || rc=$?
+if [ $rc -ne 0 ] || [ ! -s "$T/n" ]; then bad "a53 the native compiler: does not compile, rc $rc"; else
+    read -r n k l _ <<EOR
+$(addrs "$T/n")
+EOR
+    x=$(a53s "$T/n")
+    if [ "$x" = 0 ] && [ "$l" -ge 5000 ]; then ok "a53 the native compiler: $l loads and stores behind an adrp"
+    else bad "a53 the native compiler: $x times the words of the fault, in $l loads and stores behind an adrp (want 5,000)"; fi
+fi
 
 # ── edges ──
 awk 'BEGIN {
@@ -152,7 +227,7 @@ for m in CYRIUS_DCE=0 CYRIUS_DCE=1 "CYRIUS_WX=0" "CYRIUS_PIE=1" "CYRIUS_DCE=1 CY
     # shellcheck disable=SC2086 # the assignments
     build "edges $m" "$T/edges.cyr" "$T/p" $m || continue
     case $m in *" "*) ;; *) cp "$T/p" "$T/edges.$m" ;; esac
-    read -r n k facts <<EOR
+    read -r n k l facts <<EOR
 $(addrs "$T/p")
 EOR
     miss=
@@ -182,7 +257,7 @@ var r = main(); syscall(60, r);
 EOT
 for m in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_PIE=1; do
     build "far $m" "$T/far.cyr" "$T/p" "$m" || continue
-    read -r n k facts <<EOR
+    read -r n k l facts <<EOR
 $(addrs "$T/p")
 EOR
     case " $facts " in *" far "*) ;; *) bad "far $m: no address is more than 1.7 GB from its adrp ($n addresses)"; continue ;; esac

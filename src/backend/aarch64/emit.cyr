@@ -789,6 +789,29 @@ fn _a64_addr(S, r): i64 {
     EW(S, 0xF2C00000 | r);      # movk xR, #0, lsl 32
     return 0;
 }
+# A global read or written whole, its 1 << `sz` bytes (`op` 1 zero-extended, 2 sign-extended, 0 the store of x0): `adrp x0,
+# <page>; ldr x0, [x0, #<lo12>]`, for a load or a store at an offset holds the low half of the address as well as an `add`
+# does. It counts the offset in its own size, so the global has to be aligned to that (`_GV_ALIGN`, common/util.cyr); one
+# that is not, and a kernel, whose addresses are three words, has its address made first.
+# ⛔ NO ADDRESS OF A PAGE IS READ TWICE. A Cortex-A53 of revision 0 to 4 can send a load or a store to a wrong address
+# (Arm's fault 843419) where an `adrp xN` stands in the last two words of a 4 KiB page, a load or a store that leaves xN
+# alone follows, and then, at once or one instruction on, a load or a store at an offset from xN. Here the only word that
+# reads what an adrp made is the one right behind it, so that third one does not exist: nothing may put a word between
+# the two, and nothing may go on from xN (EADDIMM_X1 behind a store takes no page's address: EVSTORE's callers do not
+# ask). codegen/aarch64_short_addresses.sh reads the native compiler's own image for the sequence. CHANGELOG [6.8.8]
+fn _a64_gmem(S, idx, sz, op): i64 {
+    var r = 0;
+    if (op == 0) { r = 1; }
+    RECFIX(S, idx);
+    if (_a64_pcrel(S) == 1 && _a64_galigned(idx, sz) == 1) { EADRP(S, r); }
+    else { _a64_addr(S, r); }
+    return EW(S, 0x39000000 | (sz << 30) | (op << 22) | (r << 5));
+}
+fn _a64_galigned(idx, sz): i64 {
+    var n = L64(_vars_base + idx * 8);
+    if (n == 1 || n == 2 || n == 4) { if (n < (1 << sz)) { return 0; } }
+    return 1;
+}
 # ADRP xN, #0 — placeholder, page-diff patched by FIXUP_ADRP_ADD.
 # Encoding: 0x90000000 | Rd (bits 4:0). immlo/immhi fields start at 0.
 fn EADRP(S, reg): i64 {
@@ -835,14 +858,7 @@ fn EADDIMM_X1(S, val): i64 {
     return 0;
 }
 
-# Store: mov x1, <addr>; str x0, [x1]
-fn EVSTORE(S, idx): i64 {
-    # RECFIX before the address sequence so fixup patches the right instructions
-    RECFIX(S, idx);
-    _a64_addr(S, 1);
-    EW(S, 0xF9000020);  # str x0, [x1]
-    return 0;
-}
+fn EVSTORE(S, idx): i64 { return _a64_gmem(S, idx, 3, 0); }
 
 # 6.7.21: Linux argv / envp — the entry sp ([sp]=argc, argv, NULL, envp) stored into the stdlib
 # anchor `_args_sp0` (lib/syscalls_linux_common.cyr) as a Linux executable's FIRST landing code, so
@@ -914,13 +930,7 @@ fn ESECURE_STD_FDS(S): i64 {
     return 0;
 }
 
-# Load: mov x1, <addr>; ldr x0, [x1]
-fn EVLOAD(S, idx): i64 {
-    RECFIX(S, idx);
-    _a64_addr(S, 1);
-    EW(S, 0xF9400020);  # ldr x0, [x1]
-    return 0;
-}
+fn EVLOAD(S, idx): i64 { return _a64_gmem(S, idx, 3, 1); }
 
 # Address: mov x0, <addr>
 fn EVADDR(S, idx): i64 {
@@ -3677,36 +3687,24 @@ fn EFLSTORE_W(S, idx, width): i64 {
     return 0;
 }
 
-# Width-aware positive-width load from [x1] → w0/x0 (R4, v6.4.15): ldrb/ldrh/ldr w0 for 1/2/4, ldr x0 for 8. The
-# signed arms are EVLOAD_W's own.
-fn _EMIT_NLOAD_X1_POS(S, width): i64 {
-    if (width == 1) { EW(S, 0x39400020); return 0; }   # ldrb w0, [x1]
-    if (width == 2) { EW(S, 0x79400020); return 0; }   # ldrh w0, [x1]
-    if (width == 4) { EW(S, 0xB9400020); return 0; }   # ldr  w0, [x1]
-    EW(S, 0xF9400020); return 0;                       # ldr  x0, [x1]
-}
 
 # Width-aware global load: ldr from [x1] with width
+# A negative width is a signed type's: the load extends the sign (6.4.23).
 fn EVLOAD_W(S, idx, width): i64 {
-    EVADDR_X1(S, idx);
-    # v6.4.23: negative width = SIGNED sub-i64 global → sign-extending load from [x1]
-    # (same encodings as EFIELD_LOAD_W; the global-load caller now passes a negated
-    # width for signed iN globals per parse/expr/factor.cyr's GVSGN check).
-    if (width < 0 - 2) { EW(S, 0xB9800020); return 0; }  # -4: ldrsw x0, [x1]
-    if (width == 0 - 2) { EW(S, 0x79800020); return 0; } # ldrsh x0, [x1]
-    if (width == 0 - 1) { EW(S, 0x39800020); return 0; } # ldrsb x0, [x1]
-    _EMIT_NLOAD_X1_POS(S, width);
-    return 0;
+    var op = 1;
+    if (width < 0) { op = 2; width = 0 - width; }
+    var sz = _a64_wsz(width);
+    if (op == 2 && sz == 3) { sz = 2; }
+    return _a64_gmem(S, idx, sz, op);
 }
 
 # Width-aware global store: str to [x1] with width
 fn EVSTORE_W(S, idx, width): i64 {
-    EVADDR_X1(S, idx);
-    if (width == 1) { EW(S, 0x39000020); return 0; }
-    if (width == 2) { EW(S, 0x79000020); return 0; }
-    if (width == 4) { EW(S, 0xB9000020); return 0; }
-    if (width > 0) { if (width < 8) { _ESTORE_ODD_X1(S, width); return 0; } }
-    EW(S, 0xF9000020); return 0;
+    if (width > 0 && width < 8 && width != 1 && width != 2 && width != 4) {
+        EVADDR_X1(S, idx);
+        return _ESTORE_ODD_X1(S, width);
+    }
+    return _a64_gmem(S, idx, _a64_wsz(width), 0);
 }
 # The low `w` bytes of x0 to [x1], for a width of 3 / 5 / 6 / 7 — the x86 `_ESTORE_ODD_RCX`'s
 # reason (a packed struct global is exactly its size). Pieces of 4, 2, 1 at rising offsets; a later
