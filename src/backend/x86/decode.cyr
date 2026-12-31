@@ -577,7 +577,7 @@ fn _ra_ref(b): i64 {
 #
 # Follows every way on from `at`, right behind a store of the slot at displacement `d32`, until it reads the slot, stores it again or
 # leaves the fn (`leave`, `pop rbp`, `hi`). `k` 1, a constant's store: 1 when one way leaves without having read it, or no way reads it.
-# `k` 0: 1 when no way reads it. `tb` is `_wz_tb`.
+# `k` 0: 1 when no way reads it. `k` 2, a constant's: past the reads, 1 when no way assigns another value (`_wz_other`). `tb` is `_wz_tb`.
 fn _wz_ways(base, hi, at, d32, tb, k): i64 {
     store64(tb, at);
     var n = 1;      # the places to go on from
@@ -625,10 +625,13 @@ fn _wz_ways(base, hi, at, d32, tb, k): i64 {
                     if (load32(base + p + 3) == d32 || load32(base + p + 4) == d32) {
                         var o = _ra_ref(base + p);
                         if (o != 0 && load32(base + p + o) == d32) {
-                            lim = p;
-                            if (load8(base + p + 1) != 0x89) {
+                            if (load8(base + p + 1) == 0x89) {
+                                if (k == 2) { if (_wz_other(p, at) == 1) { return 0; } }
+                                lim = p;
+                            } elif (k != 2) {
                                 if (k == 0) { return 0; }
                                 rd = 1;
+                                lim = p;
                             }
                         }
                     }
@@ -642,6 +645,31 @@ fn _wz_ways(base, hi, at, d32, tb, k): i64 {
         }
     }
     return 1 - rd;
+}
+# 1 = the store at `p` assigns another value to the local whose wipe ends at `at`: one that was noted, with no end of a replay between the
+# two that gave the slot to another local (a struct without an initial value begins with an assignment).
+fn _wz_other(p, at): i64 {
+    var i = _wz_n;
+    var li = 0 - 1;
+    var m = 0;
+    while (i > 0 && li < 0) {
+        i = i - 1;
+        m = load64(_wz_nt + i * 8);
+        if ((m >> 10) == p + 7 && (m & 3) != 0) {
+            if ((m & 1) == 1) { return 0; }
+            li = (m >> 2) & 255;
+        }
+    }
+    if (li < 0) { return 0; }
+    if (_wz_any != 3) { return 1; }
+    if (p < at) { i = at - 7; at = p + 7; p = i; }   # from the end of the first, `at`, to the start of the second
+    i = _wz_n;
+    while (i > 0) {
+        i = i - 1;
+        m = load64(_wz_nt + i * 8);
+        if ((m & 3) == 0 && (m >> 10) >= at && (m >> 10) <= p && ((m >> 2) & 255) <= li) { return 0; }
+    }
+    return 1;
 }
 # The cases of the jump table at `t` (`_dw_begin` has the fn's), each once in a row, put behind the `n` places of `tb`: how many there are
 # now, or -1 when there is no table or no room.

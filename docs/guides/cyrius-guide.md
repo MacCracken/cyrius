@@ -3749,15 +3749,17 @@ fn tag(key, msg, n): i64 {
   that this function, or one it called, left behind. The compiler keeps the store, and it keeps such a local out of the
   registers that the functions it calls would save (6.8.8, x86_64: before, a called function's frame could hold the word).
 
-What counts as such a wipe is a constant (`0`, `1`, `-1`, a `const`'s name, `k ^= k`, `k = k - k`) that is
+What counts as such a wipe is a constant (`0`, `1`, `-1`, `0.0`, a `const`'s name, `k ^= k`, `k = k - k`, `k &= 0`, `k *= 0`)
 
-- on some way out of the function the last thing done with k: before an early `return`, before a `break`, at the end of a
-  loop's round; or
-- the last assignment to k in the function, outside any loop, even when k is read behind it (`if (k != 0) { .. }`, `j = k;`);
+- that is, on some way out of the function, the last thing done with k: before an early `return`, before a `break`, at the
+  end of a loop's round; or
+- behind which k is assigned no other value, even when k is read there: `k = 0; if (k != 0) { .. }`,
+  `while (k != 0) { ..; k = 0; }`. A `var k` in a loop is a new k in each round;
 
-and any other assignment, `k = z;` or `k &= 0;`, that is the last mention of k when no way on reads it. An ordinary
-`i = 0;`, a counter that is set back and counts again, is no wipe and costs nothing. So give a key a local of its own: one
-that is set to 0, read, and then used for something else counts as a counter.
+and any other assignment, `k = z;` or `k = if (c) { 0 } else { 1 };`, that is the last mention of k when no way on reads it.
+An ordinary `i = 0;`, a counter that is set back and counts again, is no wipe and costs nothing. So give a key a local of its
+own: one that is set to 0, read on every way on, and then assigned another value counts as a counter, in the next round of a
+loop too.
 
 What no assignment reaches:
 

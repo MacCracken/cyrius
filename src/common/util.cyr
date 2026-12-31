@@ -745,6 +745,10 @@ var _ll_st = 0 - 1;
 var _lx_st = 0 - 1;
 var _po_end = 0 - 1;
 var _po_p = 0;
+# ... where a load was left out behind the store of its slot (`_ll_el`, EFLLOAD), and just past a float literal's load (`_fk_end`,
+# EMIT_FLOAT_LIT): what a wiped local asks beside `_ll_st` (x86/emit.cyr `_wz_konst`). A landing clears both.
+var _ll_el = 0 - 1;
+var _fk_end = 0 - 1;
 # ... just past the last `xor rax, rax`, the value of a store (EXORAA).
 var _xz_end = 0 - 1;
 var _fx_box = 0 - 1;   # 6.8.0, x86 only: the CP of a `: f64` box left out after `movq rax, xmm0` (x86/float.cyr EMOVQ_X0_A)
@@ -757,7 +761,7 @@ var _vr_cp = 0 - 1;
 var _vr_li = 0 - 1;
 var _vr_n = 0;
 fn _kfold_reset(): i64 {
-    _kmv_st = 0 - 1; _kfold_st = 0 - 1; _fx_cp = 0 - 1; _fx_box = 0 - 1; _vr_cp = 0 - 1;
+    _kmv_st = 0 - 1; _kfold_st = 0 - 1; _fx_cp = 0 - 1; _fx_box = 0 - 1; _vr_cp = 0 - 1; _ll_el = 0 - 1; _fk_end = 0 - 1;
     _opnd_reset();
     return 0;
 }

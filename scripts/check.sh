@@ -3893,7 +3893,7 @@ _chk_gate "$ROOT/tests/gates/codegen/fn_nodes.sh"
 # left alone, by its name; the flags where two ways meet; the registers of a system call.
 _chk_gate "$ROOT/tests/gates/codegen/fn_nodes_share.sh"
 # 6.8.8 — `k = 0;` takes a key out of memory (the user's E7): x86_64 kept k in a register that each fn it called saved in its own
-# frame. 37 wipes on every target this box can run, what an ordinary `i = 0;` keeps, and how many locals of the compiler it is.
+# frame. 48 wipes on every target this box can run, what an ordinary `i = 0;` keeps, and how many locals of the compiler it is.
 _chk_gate "$ROOT/tests/gates/codegen/wiped_local_leaves_no_word.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.

@@ -264,6 +264,40 @@ fn w10(p): i64 {
     if (k != 0) { return 1; }
     return r;
 }
+# Read behind the wipe, and in a loop: the loop ends by it, and a sum takes it.
+fn w11(p): i64 {
+    var k = load64(p);
+    var r = 0;
+    while (k != 0) {
+        r = r + (k & 255) + w_sv(r);
+        r = r + (k & 7);
+        k = 0;
+    }
+    return r;
+}
+fn w12(p): i64 {
+    var r = 0;
+    for (var i = 0; i < 3; i += 1) {
+        var k = load64(p);
+        r = r + (k & 255) + w_sv(r);
+        k = k ^ r;
+        r = r + (k & 7);
+        k = 0;
+        r = r + k;
+    }
+    return r;
+}
+# Masked with 0, a field too, on one way out.
+fn w13(p, m): i64 {
+    var k = load64(p);
+    var s: WKey;
+    s.a = k;
+    s.b = 1;
+    s.n = 3;
+    var r = (k & 255) + w_sv(s.n) + (s.a & 7);
+    if (m == 0) { k &= 0; s.a ^= s.a; return r; }
+    return r + (k & 7) + (s.a & 7) + s.b;
+}
 
 # Every secret word into an array of its own frame, which nobody clears.
 fn leave_all(): i64 {
@@ -304,6 +338,9 @@ fn after(op): i64 {
     if (op == 18) { w8(_sw); }
     if (op == 19) { w9(_sw); }
     if (op == 20) { w10(_sw); }
+    if (op == 21) { w11(_sw); }
+    if (op == 22) { w12(_sw); }
+    if (op == 23) { w13(_sw, 0); }
     base = &mark - DS_SCAN;
     i = 0;
     while (i < DS_SCAN) {
@@ -375,6 +412,9 @@ assert_eq(w_row(17), 0, "W7 in a replayed #inline body");
 assert_eq(w_row(18), 0, "W8 in a generic's instance");
 assert_eq(w_row(19), 0, "W9 another local copied over it");
 assert_eq(w_row(20), 0, "W10 a wipe that is asked for behind it");
+assert_eq(w_row(21), 0, "W11 ... by the loop that ends with it");
+assert_eq(w_row(22), 0, "W12 ... at the end of each round");
+assert_eq(w_row(23), 0, "W13 k &= 0 and s.a ^= s.a on one way out");
 
 _nsw = 0;
 key_words(g_key);

@@ -225,6 +225,7 @@ fn _fld_st_slot(S, s): i64 {
     _ir_enabled = 0;
     EFLSTORE(S, s);
     _ir_enabled = m;
+    _wz_note(S, s, 1);   # 6.8.8: `s.k = 0;`, `s.k ^= s.k;` (parse/fn/wipe.cyr)
     return 0;
 }
 
@@ -2692,7 +2693,6 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
         var fs = _fld_slot(S, idx, off, fst_sz);
         if (fs >= 0) {
             _fld_st_slot(S, fs);
-            _wz_note(S, fs, 1);   # 6.8.8: `s.k = 0;` (parse/fn/wipe.cyr)
             return _fst_end(S, term);
         }
     }

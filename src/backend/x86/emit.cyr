@@ -1022,21 +1022,26 @@ fn _kmv_at(c): i64 {
 # 1 when EMOVI's form of `v` stands at `st`.
 fn _kmv_is(st, v): i64 { return _kimm_is(_codebuf_base + st, v, 0); }
 # 1 = the code that ends at `at`, right before a store of rax, leaves a constant there: EMOVI's move (`_kmv_at`; its `movabs` alone by
-# where the code in rax began, `_ll_st`), or a slot xored with or taken from itself (`k ^= k`, `k = k - k`). A landing clears both marks.
-# Asked for a wiped local (parse/fn/wipe.cyr `_wz_note`). CHANGELOG [6.8.8]
+# where the code in rax began, `_ll_st`), a float literal's load (`_fk_end`), a slot xored with or taken from itself (`k ^= k`,
+# `k = k - k`), or a slot and 0, times 0, modulo 1 (`k &= 0`, `k *= 0`). A landing clears the marks. Asked for a wiped local
+# (parse/fn/wipe.cyr `_wz_note`). CHANGELOG [6.8.8]
 fn _wz_konst(at): i64 {
-    if (_kmv_at(at) == 1) { return 1; }
+    if (_kmv_st >= at - 7) { if (_kmv_at(at) == 1) { return 1; } }
+    if (_fk_end == at) { return 1; }
+    var st = _ll_st;
+    var c = 0x858B48;                                               # mov rax, [s]
+    if (_ll_el > st && _ll_el < at) { st = _ll_el - 7; c = 0x858948; }   # ... or the store of s that it was left out behind
+    var n = at - st;
+    if (n > 14 || n < 9 || st < 0) { return 0; }
     var e = _codebuf_base + at;
-    if (_ll_st == at - 10) {
-        if (_ll_st >= 0 && (load32(e - 10) & 0xFFFF) == 0xB848) { return 1; }
-        return 0;
-    }
-    if (_ll_st != at - 14 || _ll_st < 0) { return 0; }
-    if ((load32(e - 14) & 0xFFFFFF) != 0x858B48) { return 0; }      # mov rax, [s]
+    if (n == 10) { return (load32(e - 10) & 0xFFFF) == 0xB848; }
+    if ((load32(e - n) & 0xFFFFFF) != c) { return 0; }
+    if (n == 9) { return load16(e - 2) == 0xC031; }                 # xor eax, eax
+    if (n == 11) { return load32(e - 4) == 0x00E08348; }            # and rax, 0
+    if (n != 14) { return 0; }
     var o = load32(e - 7) & 0xFFFFFF;
     if (o != 0x853348 && o != 0x852B48) { return 0; }               # xor / sub rax, [s]
-    if (load32(e - 11) != load32(e - 4)) { return 0; }
-    return 1;
+    return load32(e - 11) == load32(e - 4);
 }
 # v5.8.56: ESHRIMM removed — sibling of ESHLIMM (heavily used at
 # parse/expr/intrin.cyr) that never got a call site. Re-add when a
@@ -6840,6 +6845,7 @@ fn EFLLOAD(S, idx): i64 {
     # _efl_store_cp so a reachable-via-jump reload is never skipped.
     if (_RELOADELIM_OK == 1) {
         if (GCP(S) == _efl_store_cp) { if (idx == _efl_store_idx) {
+                _ll_el = _efl_store_cp;
                 return 0;
             } }
     }

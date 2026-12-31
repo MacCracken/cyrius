@@ -667,7 +667,7 @@ fn _ra_uns_pair(uns, li): i64 {
 # picker). tests/gates/codegen/simd_intrinsic_operand_slots.sh axis F pins that census. Since 6.8.0 an aggregate's
 # 8-byte field is a move at its own slot, which this scan counts; a lea of any of its words flags that slot, and the
 # aggregate bar then bars the whole span (`_agg_bar`). CHANGELOG [6.5.57] [6.8.0]
-# `st` (6.8.8), not 0 in a fn that assigns a constant: each slot's last store and how many it has (`_wz_stores`, parse/fn/wipe.cyr).
+# `st` (6.8.8), not 0 in a fn that assigns a constant: how many stores each slot has (`_wz_stores`, parse/fn/wipe.cyr).
 fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns, st): i64 {
     _ra_plain_all = 0;
     var p = lo;
@@ -694,8 +694,7 @@ fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns, st): i64 {
                             if (load64(fst + li * 8) == (0 - 1)) { store64(fst + li * 8, r); }
                             store64(lst + li * 8, r);
                             if (st != 0) { if (load8(_codebuf_base + r + 1) == 0x89) {
-                                    store64(st + li * 8, r);
-                                    store64(st + 2048 + li * 8, load64(st + 2048 + li * 8) + 1);
+                                    store64(st + li * 8, load64(st + li * 8) + 1);
                                 } }
                         } }
                 } else {
