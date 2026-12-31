@@ -5740,7 +5740,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # 6.8.0 — Win64: the float class's callee saves, in a save area below the locals (parse/fn/body_pass.cyr
     # `_fr_saves_fix`): the frame grows by their bytes. CHANGELOG [6.8.0]
     var fr_save = _fr_saves_fix(S, _fn_frame_bytes(S));
-    if (nodes == 0) { _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86); }
+    if (nodes == 0) { _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86); _fz_tail(S); }
     # Patch frame size
     var fsz = _fn_frame_bytes(S) + fr_save;
     # v6.2.27: #naked emitted no ESUBRSP (frame_patch stayed 0) → nothing to patch.

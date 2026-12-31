@@ -667,6 +667,55 @@ fn _fe_clear(k, v, two): i64 {
     if (_fz_handson(k, v) == 1) { set = 0xEC2; }
     return _fe_zregs(set, 0);
 }
+# ⛔ A fn that was LEFT ALONE and may be there to burn the dead stack, for it has a `secret var` (which is what a burn is
+# written with: _keccak_burn, _sha1_burn) or a local of 1 KB or more, misses the same words, and its callers have the
+# same registers. The code that the emitters left does not write either: that nothing lies there is only so where every
+# fn is theirs. So it clears them at its end, behind its restores: the save slots, up to 16 locals above a large one (a
+# local in a register leaves its slot as it was), and the registers. rdx and r8 only where nothing can be a second or a
+# third result: no call, and no note of one. The answer: 0 for another fn, else those registers.
+fn _fz_burnt(S, fn_start): i64 {
+    if (_coro_was != 0 || _cur_fn_naked != 0) { return 0; }
+    var set = 0xFC6;                                                 # rcx, rdx, rsi, rdi, r8 - r11
+    var is = 0;
+    if (_fz_big(S) >= 0) { is = 1; }
+    var i = _z(Z_NN);
+    while (i > 0 && _fz_npos(i - 1) >= fn_start) {
+        i = i - 1;
+        var v = _fz_nval(i);
+        if (v == 0 - 4) { is = 1; }
+        elif (v == 0 - 1 || v == 0 - 2) { set = 0xEC2; }
+    }
+    if (is == 0) { return 0; }
+    var p = fn_start;
+    while (p < GCP(S) && set == 0xFC6) {
+        var q = p;
+        if ((load8(_codebuf_base + q) & 0xF0) == 0x40) { q = q + 1; }
+        var o = load16(_codebuf_base + q);
+        var n = DECODE_LEN(_codebuf_base, p);
+        if (n <= 0 || (o & 0xFF) == 0xE8 || (o & 0x38FF) == 0x10FF) { set = 0xEC2; }      # call rel32, call r/m
+        p = p + n;
+    }
+    return set;
+}
+fn _fz_tail(S): i64 {
+    if (_z(Z_ON) == 0) { return 0; }
+    var set = _z(Z_TAIL);
+    store64(_fzs + Z_TAIL, 0);
+    var c = GCP(S) - 2;
+    if (set == 0 || load16(_codebuf_base + c) != 0xC3C9) { return 0; }
+    store64(_fzs + Z_O, 0);
+    var i = 1;
+    var a = _fz_big(S);
+    if (a > 16) { a = 16; }
+    if (a < 0) { a = 0; }
+    while (i <= a + 5) { _fe_zero(0 - i * 8); i = i + 1; }
+    _fe_zregs(set, 0);
+    _o2(0xC3C9);
+    while (_codebuf_cap != 0 && c + _z(Z_O) + 64 >= _codebuf_cap - 64) { _codebuf_grow(S); }
+    _wcopy(_codebuf_base + c, _fzs + Z_OUT, _z(Z_O));
+    SCP(S, c + _z(Z_O));
+    return 0;
+}
 # The return. With two results rdx goes first, and the one that is in rdx already waits in r11.
 fn _fe_ret(p): i64 {
     var k = load64(p + N_AK);

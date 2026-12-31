@@ -992,6 +992,7 @@ fn _stmt_secret_var(S): i64 {
     S64(S + 0x1AC028 + sdci * 24 + 16, sflag);
     S64(S + 0x1AC020, sdci + 1);
     EPATCH(S, sjmp);
+    _fz_cnote(S, 0 - 4);   # 6.8.8: this fn has a `secret var` (common/fn_nodes.cyr, the notes)
     return 0;
 }
 

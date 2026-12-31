@@ -2679,6 +2679,7 @@ fn _fz_hook(S, fi, save_cp, fn_start): i64 {
         var size = GCP(S) - fn_start;
         store64(_fzs + Z_WHY, 0);
         r = _fz_run(S, save_cp, fn_start);
+        if (r == 0) { store64(_fzs + Z_TAIL, _fz_burnt(S, fn_start)); }
         _fz_count(size);
         if (_z(Z_WHY) != 0 && _z(Z_REP) == 1) {
             _ew("fz: left alone: ", 16); PRSTR(name);
