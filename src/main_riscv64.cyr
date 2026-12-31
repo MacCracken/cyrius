@@ -125,6 +125,7 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_RISCV64");
 # A knob that names another image format is refused before the compile: rc 1, no output.
 if (_rv_format_refused(_env_var_is_1("CYRIUS_MACHO_ARM"), _env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS")) == 1) { syscall(SYS_EXIT, 1); }
 if (_fae_needs_agnos(0) == 1) { syscall(SYS_EXIT, 1); }   # 6.8.6 (src/backend/common/env.cyr)
+if (_ir_env_refused() == 1) { syscall(SYS_EXIT, 1); }     # 6.8.8 (src/backend/common/env.cyr)
 if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
 # A kernel image without a `kernel;` line; where it is linked (`_rv_k_base_refused` judges the text, fixup.cyr); and the
 # image with no ELF round it, for a loader that reads none. CHANGELOG [6.8.4]
