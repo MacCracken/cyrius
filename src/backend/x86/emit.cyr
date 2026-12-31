@@ -1353,6 +1353,7 @@ fn ESCPOPS(S, n, lit): i64 {   # lit: the syscall number when it is a compile-ti
     if (n >= 2) { EPOPRDI(S); }
     if (n >= 1) { EPOPR(S); }
     if (n < 5) { if (_TARGET_AGNOS == 1) { E3(S, 0xD23145); } }   # xor r10d, r10d
+    _fz_cnote(S, 2048 + n); # 6.8.8: n registers are set for a system call (common/fn_nodes.cyr, the notes)
     _msx_argc = n;          # EMACHO_SYSXLAT's pointer-carrying rows key on it (see _msx_short)
     _msx_lit = lit;         # x86 Mach-O folds a compile-time number (_msx_syscall). CHANGELOG [6.7.12]
     ESYSCALL(S);
@@ -1596,6 +1597,7 @@ fn EEXIT(S): i64 {
     if (_TARGET_MACHO == 1) { EMOVI(S, 0x2000001); _msx_lit = 0x2000001; }
     elif (_TARGET_AGNOS == 1) { EMOVI(S, 0); }   # agnos exit = syscall 0 (not Linux 60)
     else { EMOVI(S, 60); }
+    _fz_cnote(S, 2050);     # 6.8.8: the number and the code (ESCPOPS)
     ESYSCALL(S);
     _msx_lit = 0 - 1;
     return 0;
