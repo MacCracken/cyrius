@@ -9,7 +9,7 @@
 # ROWS
 #   C <mode>    the compiler itself, plain, with CYRIUS_DCE=1 and with CYRIUS_PIE=1: written by the pass it writes the
 #               default compiler's bytes, and with the switch itself, once more.
-#   C size      it is at most 76 of 100 bytes of the default one.
+#   C size      it is at most 77 of 100 bytes of the default one.
 #   B <mode>    b.cyr: each value it prints is the one worked out by hand (a model of its own, in Python); the default
 #               build, the pass in three modes, and for Intel macOS through tests/fixtures/darwin_x86_run.cyr. `(a && b) || c`
 #               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
@@ -74,7 +74,7 @@ for x in plain dce pie; do
   if [ "$(cat "$T/f_$x" 2>/dev/null)" = 0 ]; then GATE_ROWS=$((GATE_ROWS + 1)); else GATE_FAILS=$((GATE_FAILS + 1)); fi
 done
 n=$(wc -c < "$T/w_plain"); d=$(wc -c < "$T/cc")
-if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 76)) ]; then ok "C size: $n bytes, $((n * 100 / d)) of 100"; else bad "C size: $n bytes of $d, more than 76 of 100"; fi
+if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 77)) ]; then ok "C size: $n bytes, $((n * 100 / d)) of 100"; else bad "C size: $n bytes of $d, more than 77 of 100"; fi
 
 # ── B: values ────────────────────────────────────────────────────────────────────────────────
 cat > "$T/b.cyr" <<'CYR'

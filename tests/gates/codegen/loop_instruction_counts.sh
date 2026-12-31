@@ -60,5 +60,5 @@ else ok "lines: 8 loops on each of $ts targets"; fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: loop_instruction_counts: $GATE_FAILS row(s) red"; exit 1; fi
 if [ $crc -eq 77 ]; then echo "SKIP: loop_instruction_counts: $GATE_ROWS rows green, but: $(tr '\n' ' ' < "$T/err")"; exit 77; fi
-echo "PASS: loop_instruction_counts: $GATE_ROWS rows: eight loops, four targets, no instruction more"
+echo "PASS: loop_instruction_counts: $GATE_ROWS rows: eight loops, five targets, no instruction more"
 exit 0
