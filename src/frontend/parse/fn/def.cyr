@@ -5679,6 +5679,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     if (_gen_base == 1) { _tp_clear(S); }
     _fn_body_close(S);   # 6.7.16: its `}`, or a refused `;` body's latch released
     _fo_end(S, bo);   # 6.8.7: read by the record of a replay too
+    _qh_end(S);       # 6.8.8: its `?`s against what it gives
     _inl_decide(S, fi, pc, _is_async, _inl_rec, _fn_inline_req, _async_noff_f);
     if (_b3_skip == 1) { _fo_k = 0; }   # a stub is its own 0
     STI(S, GTI(S) + 1);

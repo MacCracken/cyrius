@@ -834,6 +834,78 @@ fn _q_fnm(S, fi): i64 {
     PRSTR("'");
     return 0;
 }
+# ⛔ 6.8.8 (AGENT DEFAULT b14) — `?` HANDS NO `None` OUT OF A FN THAT GIVES ANOTHER ENUM, nor another enum's failing case out of one
+# that gives an `Option`: tag 0 is the `None` there and the `Ok` here. `fn g(n) { var v = half(n)?; return Ok(v); }` handed half's `None`
+# out, and g's caller read an `Ok`, its payload set by nobody; an `Err` read as a `Some` the other way round. Refused by name at the `?`,
+# at the end of the body, when every `return` in it has said what the fn gives: a variant, or what a call hands on. Where none says it,
+# the declared type does (`: Option`, `: Result`), and without one the first `?` in the body. Each fn, closure and generic's instance is
+# judged by itself. An enum of the program's own beside a `Result` is as before: in both tag 0 goes on. CHANGELOG [6.8.8]
+#
+# Two words each, of the bodies that are open, the innermost last: the token of a `?`, or -1 for a `return`; the fn and the enum's kind.
+var _qh_v = 0;
+fn _qh_note(S, ti, ek): i64 {
+    ek = ek & 0xE000000;
+    if (_qk_opt == 0 || ek == 0) { return 0; }
+    if (_qh_v == 0) { _qh_v = vec_new(); }
+    vec_push(_qh_v, ti);
+    vec_push(_qh_v, (_cur_fn_ix << 32) | ek);
+    return 0;
+}
+# At the body's end.
+fn _qh_end(S): i64 {
+    if (_qh_v == 0) { return 0; }
+    var n = vec_len(_qh_v);
+    var b = n;
+    var g = 0;   # what the fn gives
+    while (b > 0) {
+        var w = vec_get(_qh_v, b - 1);
+        if ((w >> 32) != _cur_fn_ix) { break; }
+        b = b - 2;
+        if (vec_get(_qh_v, b) < 0) { g = g | (w & 0xE000000); }
+    }
+    var by = 0;   # 1 = its declared type says so, 2 = another `?`
+    if (g == 0) {
+        by = 1;
+        if (GFRS(S, _cur_fn_ix) == 0 - 17) { g = 0x2000000; }
+        if (GFRS(S, _cur_fn_ix) == 0 - 16) { g = 0x8000000; }
+    }
+    var i = b;
+    while (i < n) {
+        var ti = vec_get(_qh_v, i);
+        var k = vec_get(_qh_v, i + 1) & 0xE000000;
+        if (ti >= 0) {
+            if (g == 0) { g = k; by = 2; }
+            if (k == 0x2000000) { if ((g & 0xC000000) != 0) { _qh_say(S, ti, k, by); } }
+            elif ((g & 0x2000000) != 0) { _qh_say(S, ti, k, by); }
+        }
+        i = i + 2;
+    }
+    vec_truncate(_qh_v, b);
+    return 0;
+}
+fn _qh_say(S, ti, k, by): i64 {
+    if (_tn_once(S, ti) == 0) { _had_error = 1; return 0; }
+    var sv = GTI(S);
+    STI(S, ti);
+    _ew("error:", 6);
+    _err_head(S);
+    if (k == 0x2000000) { PRSTR(": `?` would hand a `None` out of "); }
+    else { PRSTR(": `?` would hand another enum's failing case out of "); }
+    if (_fn_is_closure(S, _cur_fn_ix) == 1) { PRSTR("a closure"); }
+    else { PRSTR("'"); PRSTR(S + 0xEC00000 + _cur_fn_src(S)); PRSTR("'"); }
+    if (by == 1) { PRSTR(", which is declared `: "); if (k == 0x2000000) { PRSTR("Result`"); } else { PRSTR("Option`"); } }
+    else {
+        if (by == 2) { PRSTR(", which hands on"); } else { PRSTR(", which gives"); }
+        if (k == 0x2000000) { PRSTR(" another enum"); } else { PRSTR(" an Option"); }
+        if (by == 2) { PRSTR(" at a `?` before it"); }
+    }
+    PRSTR(": its caller reads the tag as that enum's - bind both, `var tag, val = f();`, and return one of its cases\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    _err_n = _err_n + 1;
+    STI(S, sv);
+    return 0;
+}
 # `return` hands on what its call gives (the cursor on the value): the flags of the fn being parsed. The pass over the tokens has done
 # it for a fn that the source defines; a generic's instance and a closure are marked here, while their body is parsed.
 fn _ret_mark(S): i64 {
@@ -845,7 +917,19 @@ fn _ret_mark(S): i64 {
         if (b == 0) { return 0; }
         if (_ret_more(S, ti) == 1) { return 0; }
     }
+    _qh_note(S, 0 - 1, b);
     return SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | b);
+}
+# A closure's expression body, the cursor on it, is what it gives.
+fn _qh_expr(S): i64 {
+    if (_qk_opt == 0) { return 0; }
+    var ti = GTI(S);
+    var a = _pair_unwrap(S, ti);
+    if (a < 0) { return 0; }
+    var o = _pair_lead_open(S, a);
+    if (o < 0) { return 0; }
+    if (_call_close(S, o) + 1 + a - ti != _tok_expr_end(S, ti)) { return 0; }
+    return _qh_note(S, 0 - 1, _callee_flags_at(S, ti));
 }
 # v6.6.0 — does a `?` immediately follow the call whose `(` is at token index `ti`? Scans the
 # balanced parens and looks at the token after the closing one.

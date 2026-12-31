@@ -18,6 +18,8 @@
 #   O+a ... one program, with an `Option`, a `Result`, an enum of its own and an `Option` whose `Some` has the tag 0: one answer
 #   P   refused by name: an `Either` (the agent default b5), and what cannot be known: a call through a variable, a fn that hands one on, two
 #       enums from one fn, a fn declared `: Option` that gives none, one declared `: Result` that gives an Option
+#   H   refused by name, at the `?`: a `None` that would leave a fn that gives another enum, whose caller read an `Ok` (the filed one's tag is
+#       0), and another enum's failing case out of a fn that gives an `Option`, which read as a `Some` (the agent default b14)
 #   K   control: a box by name, in a variable, a field, behind `*p` and `load64`; with no Option in the program a call through a variable
 #       is a box as before; an `Either` and an `Option` of the program's own that are none
 #   L   --syntax-only of one file (lint) says nothing of a fn that hands on what a sibling's fn gives, and refuses what it can see
@@ -66,6 +68,17 @@
 # mutant: name_is_an_option src/frontend/parse/pair_check.cyr _q_how "    if (d == 0 - 17 && _qk_opt == 0) { d = 0 - 18; }" => "" -> "K+e (x86"
 # mutant: sibling_is_no_option src/frontend/parse/pair_check.cyr _q_no "    if (_syntax_only == 1) { if (why == 3 || why == 4) { return 0; } }\n" => "" -> "L"
 # mutant: disagreeing_methods_name_one src/frontend/parse/pair_check.cyr _tok_call_flags "    if (ek == 1) { return fl & 768; }\n" => "" -> "K+c (x86"
+# mutant: handed_out_unasked src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "    _qh_end(S);       # 6.8.8: its `?`s against what it gives\n" => "" -> "H (x86"
+# mutant: closure_hands_out_what_it_likes src/frontend/parse/expr/factor.cyr _pf_closure "    _qh_end(S);\n" => "" -> "H+b (x86"
+# mutant: expression_body_gives_nothing src/frontend/parse/expr/factor.cyr _pf_closure "        _qh_expr(S);\n" => "" -> "H+b (x86"
+# mutant: none_leaves_alone src/frontend/parse/pair_check.cyr _qh_end "if ((g & 0xC000000) != 0) {" => "if (g == 0x4000000) {" -> "H (x86"
+# mutant: err_leaves_alone src/frontend/parse/pair_check.cyr _qh_end "elif ((g & 0x2000000) != 0) {" => "elif (g == 0x6000000) {" -> "H+a (x86"
+# mutant: declared_type_says_nothing src/frontend/parse/pair_check.cyr _qh_end "        if (GFRS(S, _cur_fn_ix) == 0 - 16) { g = 0x8000000; }\n" => "" -> "H+c (x86"
+# mutant: declared_type_decides src/frontend/parse/pair_check.cyr _qh_end "    if (g == 0) {\n        by = 1;" => "    if (g == 0 || GFRS(S, _cur_fn_ix) == 0 - 16) {\n        by = 1;" -> "H+k (x86"
+# mutant: question_marks_disagree src/frontend/parse/pair_check.cyr _qh_end "            if (g == 0) { g = k; by = 2; }\n" => "" -> "H+c (x86"
+# mutant: closure_reads_its_fns_returns src/frontend/parse/pair_check.cyr _qh_end "        if ((w >> 32) != _cur_fn_ix) { break; }\n" => "" -> "H+k (x86"
+# mutant: two_of_its_own_kind_disagree src/frontend/parse/pair_check.cyr _qh_end "elif ((g & 0x2000000) != 0) {" => "elif (g != k) {" -> "H+k (x86"
+# mutant: a_return_is_not_noted src/frontend/parse/pair_check.cyr _ret_mark "    _qh_note(S, 0 - 1, b);\n" => "" -> "H (x86"
 set -u
 G=propagation_by_enum
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -534,6 +547,7 @@ no() {   # <id> <what> <the words after "\`?\` "> <the program below $PRE, @@ in
     refused "$1" "$2" "$(for w in $at; do printf '%s: `?` %s\n' "$w" "$3"; done)" < "$T/t"
 }
 EITHER=" gives an Either: neither of its two cases is the one to go on with - bind both: \`var tag, val = f();\`"
+HAND=": its caller reads the tag as that enum's - bind both, \`var tag, val = f();\`, and return one of its cases"
 VIA=' gives an Option or a Result - call the fn by its name or as `&f`, or bind both: `var tag, val = f();`'
 no P "an Either: ei(n)?" "takes a Result or an Option apart, and 'ei'$EITHER" 'fn t(n) { var v = ei(n)@@?; return Left(v); }
 fn u(n) { ei(n)@@?; return Left(1); }
@@ -559,9 +573,13 @@ syscall(60, 0);'
 no P+e "an Option and a Result from one fn" "cannot tell which case goes on: 'two' gives an Option in one place and another enum in another - give one enum on every path" 'fn t(n) { var v = two(n)@@?; return Some(v); }
 fn two(n) { if (n) { return half(n); } return res(n); }
 syscall(60, 0);'
-no P+e2 "a Result's fn whose \`?\` hands a None on" "cannot tell which case goes on: 'two' gives an Option in one place and another enum in another - give one enum on every path" 'fn t(n) { var v = two(n)@@?; return Ok(v); }
+{ printf '%s\n' "$PRE"; cat <<'P'; } > "$T/t"
+fn t(n) { var v = two(n)?; return Ok(v); }
 fn two(n) { var v = half(n)?; return Ok(v); }
-syscall(60, 0);'
+syscall(60, 0);
+P
+refused P+e2 "a Result's fn whose \`?\` hands a None on, called above it" "12:25: \`?\` cannot tell which case goes on: 'two' gives an Option in one place and another enum in another - give one enum on every path
+13:28: \`?\` would hand a \`None\` out of 'two', which gives another enum$HAND" < "$T/t"
 no P+f "declared : Option, a word returned" "finds no Option: 'f' is declared \`: Option\`, and no \`return\` in it gives one - return \`Some(v)\` or \`None()\`" 'fn f(n): Option { return n; }
 fn t(n) { var v = f(n)@@?; return Some(v); }
 syscall(60, 0);'
@@ -580,6 +598,97 @@ no P+h2 "... declared : Option, a default gives a Result" "cannot tell which cas
 impl R for S { }
 fn t(d: dyn R, n) { d.r(n)@@?; return Some(1); }
 syscall(60, 0);'
+
+# ── H ── handed out of a fn that gives another enum (the agent default b14)
+hand() {   # <id> <what> <the program below $PRE; in front of each refused `?`: @N g@ a None out of g, whose returns give another enum, @F g@ another
+    #        enum's failing case out of g, which gives an Option; @Nd g@ @Fd g@ by its declared type, @N2 g@ @F2 g@ by a `?` before>
+    { printf '%s\n' "$PRE"; printf '%s\n' "$3"; } > "$T/marked"
+    sed 's/@[NF][^@]*@//g' "$T/marked" > "$T/t"
+    awk -v tail="$HAND" 'BEGIN {
+            w["N"] = ", which gives another enum"; w["N2"] = ", which hands on another enum at a `?` before it"; w["Nd"] = ", which is declared `: Result`"
+            w["F"] = ", which gives an Option"; w["F2"] = ", which hands on an Option at a `?` before it"; w["Fd"] = ", which is declared `: Option`" }
+        { while (match($0, /@[NF][^@]*@/)) {
+              m = substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, 1, RSTART - 1) substr($0, RSTART + RLENGTH)
+              i = index(m, " "); c = substr(m, 1, i - 1); g = substr(m, i + 1); if (g != "a closure") g = "\047" g "\047"
+              print NR ":" RSTART ": `?` would hand " (c ~ /^N/ ? "a `None`" : "another enum\047s failing case") " out of " g w[c] tail } }' "$T/marked" > "$T/want"
+    refused "$1" "$2" "$(cat "$T/want")" < "$T/t"
+}
+OWN='enum St: stack { Go(v); Stop(e); Halt; }
+fn st(n) { if (n) { return Go(n); } return Stop(4); }
+trait D { fn d(self, n): Option; }
+impl D for S { fn d(self, n): Option { return half(n); } }'
+hand H "a None: the filed program, each spelling of the call and of the enum" "$OWN"'
+fn g(n) { var v = half(n)@N g@?; return Ok(v); }
+fn g1(n) { half(n)@N g1@?; return mk(n); }
+fn g2(n) { var v = 0; v = s.h(n)@N g2@?; return Go(v); }
+fn g3(n) { if (callptr(&half, n)@N g3@? > 1) { return Halt; } return St.Halt; }
+fn g4(n) { return Left(fncall1(&half, n)@N g4@? + 1); }
+fn g5(n) { return Ok(half(half(n)@N g5@?)@N g5@?); }
+fn g6(n): Tagged { var v = (half(n))@N g6@?; return callptr(&mk, v); }
+fn g7(d: dyn D, n) { var v = d.d(n)@N g7@?; return res(v); }
+fn g8(n) { if (n) { return half(n); } var v = half(n)@N g8@?; return Ok(v); }
+fn g9(n) { return Ok(if (n > 1) { half(n)@N g9@? } else { 0 }); }
+fn mk(n) { return Ok(n); }
+syscall(60, 0);'
+hand H+a "another enum's failing case out of a fn that gives an Option" "$OWN"'
+fn g(n) { var v = res(n)@F g@?; return Some(v); }
+fn g1(n) { res(n)@F g1@?; return None(); }
+fn g2(n) { st(n)@F g2@?; return None; }
+fn g3(n) { var v = callptr(&st, n)@F g3@?; return Option.None; }
+fn g4(n) { return half(res(n)@F g4@?); }
+fn g5(n) { var v = res(n)@F g5@?; return s.h(v); }
+syscall(60, 0);'
+hand H+b "a method, a trait's default, a closure's two bodies, each by its own returns" 'trait D { fn dd(self, n): i64 { var v = half(n)@N S.dd@?; return Ok(v); } }
+impl D for S { }
+impl Q { fn m(self, n) { var v = self.h(n)@F Q.m@?; return Some(v); } fn k(self, n) { var v = self.o(n)@N Q.k@?; return self.h(v); } fn o(self, n) { return half(n); } }
+fn t(n) {
+    var a = |x| { var v = half(x)@N a closure@?; return Ok(v); };
+    var b = |x| Ok(half(x)@N a closure@?);
+    var c = |x| (res(half(x)@N a closure@?));
+    var v = half(n)?;
+    return Some(v);
+}
+syscall(60, 0);'
+hand H+c "no \`return\` says it: the declared type does, or the first \`?\`" 'fn g(n): Result { half(n)@Nd g@?; }
+fn g1(n): Option { res(n)@Fd g1@?; }
+fn g2(n) { half(n)?; res(n)@F2 g2@?; half(n)?; }
+fn g3(n): i64 { res(n)?; half(n)@N2 g3@?; }
+syscall(60, 0);'
+hand H+d "a generic at the binding that disagrees" 'fn g<T>(x: *T, n) { var v = x.h(n)@F g<Q>@?; return Some(v); }
+fn g1<T>(x: *T, n) { var v = half(n)@N g1<Q>@?; return x.h(v); }
+fn m(n) { var q = Q { 1 }; var a, b = g(&s, n); var c, d = g(&q, n); a, b = g1(&s, n); c, d = g1(&q, n); return a + c; }
+syscall(60, 0);'
+hand H+e "a trait's default that no impl takes, a generic that nothing calls" 'trait D { fn dd(self, n): i64 { var v = half(n)@N dd@?; return Ok(v); } }
+fn g<T>(x: T, n) { var y = x.a; var v = half(n)@N g@?; return Ok(v); }
+syscall(60, 0);'
+{ printf '%s\n%s\n' "$PRE" "$OWN"; cat <<'P'; } > "$T/t"
+fn g<T>(x: *T, n) { var v = x.h(n)?; return x.h(v * 2); }
+fn g1<T>(x: T, n) { var y = x.a; var v = half(n)?; return Some(v); }
+fn g2(n) { var v = half(n)?; var c = |x| { var v = res(x)?; return Ok(v); }; var t, w = fncall1(c, v); return Some(v + w); }
+fn g3(n) { var v = st(n)?; var w = res(v)?; if (w > 90) { return Halt; } return Go(w); }
+fn g4(n) { var v = res(n)?; return Left(v); }
+fn g5(n): Result { var v = half(n)?; return Some(v); }
+fn g6(n): Tagged { var v = half(n)?; return Some(v); }
+fn g7(n) { if (n < 3) { return Some(n); } var v = g7(n - 1)?; return Some(v + 1); }
+fn g8(n) { var t, v = half(n); if (is_none(t)) { return Err(1); } var w = res(v)?; return Ok(w); }
+fn m(): i64 {
+    var q = Q { 1 };
+    var n = 0;
+    { var t, v = g(&s, 8); n += (t == Some) * v; }
+    { var t, v = g(&q, 8); n += (t == Ok) * v; }
+    { var t, v = g2(8); n += (t == Some) * v; }
+    { var t, v = g3(8); n += (t == Go) * v; }
+    { var t, v = g4(8); n += (t == Left) * v; }
+    { var t, v = g5(8); n += (t == Some) * v; }
+    { var t, v = g6(8); n += (t == Some) * v; }
+    { var t, v = g7(8); n += (t == Some) * v; }
+    { var t, v = g8(8); n += (t == Ok) * v; }
+    { var t, v = g8(7); n += (t == Err) * v; }
+    return n;
+}
+syscall(60, m());
+P
+row H+k 41 "control: one enum in and out, two of the program's own kind, both bound" < "$T/t"
 
 # ── K ── what is no Option
 { sed '/tagged/d' <<'P'; } > "$T/t"
@@ -653,13 +762,14 @@ include "lib/tagged.cyr"
 fn half(n): Option { return a_siblings(n); }
 fn t(n) { var v = half(n)?; return Some(v); }
 fn u(p) { return Some(callptr(p, 1)?); }
+fn w(n) { var v = a_siblings(n)?; return Ok(v); }
 P
 got=$("$CC" --syntax-only < "$T/l" 2>&1 > /dev/null | grep -a '^error' | sed 's/^error:<source>://' || true)
 if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ]; then ok "L: --syntax-only: a sibling's fn may give the Option"
 else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
 
 echo
-floor=316   # 45 programs on 7 targets, one file read alone
+floor=365   # 52 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

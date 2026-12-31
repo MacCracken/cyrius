@@ -6419,8 +6419,11 @@ t, v = quarter(6);               # None(), from the second ?
   another enum than its `return`s. Bind both, or call the fn as `&f`. A box that comes through a variable takes a name first:
   `var r = callptr(p, x); var v = r?;`.
 - **Not on an `Either`**, by name: neither `Left` nor `Right` is the case to go on with. Bind both.
-- ⚠ **Hand an enum on only to a fn that returns the same one.** A `None` that `?` hands on from a fn that returns a `Result` is
-  read as an `Ok`, for its tag is 0, and nothing is said. Turn it into an `Err`: `if (is_none(t)) { return Err(e); }`.
+- **Refused where it would hand an `Option`'s `None` out of a fn that gives another enum, or another enum's failing case out of
+  a fn that gives an `Option`** (6.8.8): tag 0 is the `None` of the one and the `Ok` of the other, so the caller read a `None`
+  as an `Ok`. What a fn gives, its `return`s say; where none does, its return type, or the first `?` in it. Bind both, and
+  return a case of the enum that the fn gives: `var t, v = half(n); if (is_none(t)) { return Err(e); }`. A `Result` and an enum
+  of your own may stand for each other: in both, tag 0 goes on.
 - **On a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does, `?` tests the tag, which
   is all that such a fn gives; one that goes on goes on with 0 (6.8.8). `return None;`, `return Option.None;` and an
   if-expression of such variants are the same. `var t = none();` binds that tag.
