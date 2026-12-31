@@ -1804,22 +1804,28 @@ fn _tok_async_fn(S, i): i64 {
 # The pass itself, in rounds until one marks nothing. 6.8.8: every other round goes from the last fn to the first, and there is no
 # bound on them. There were six, each from the first fn, and a round marks one link of a chain of forwarders that stand above what
 # they forward: with eight of them `f1()?` took the tag for the address of a box (SIGSEGV). CHANGELOG [6.8.8]
-var _pair_fs = 0;   # the top-level fns (`_pair_units`), three words each: the entry, its `fn` token, its body's `{`
+# After the first round only the fns that hand something on are read again (`_pair_dep`): 400 forwarders in a random order among 4,000
+# plain fns took as many rounds over all of them, four times the whole compile.
+var _pair_fs = 0;   # the top-level fns (`_pair_units`), four words each: the entry, its `fn` token, its body's `{`, 1 = it hands something on
 fn _pair_prescan(S): i64 {
     _pair_units(S);
     var n = vec_len(_pair_fs);
     var back = 0;
     var go = 1;
+    var all = 1;
     while (go == 1) {
         go = 0;
         _gpb_rnd = _gpb_rnd + 1;
         var i = 0;
         while (i < n) {
             var u = i;
-            if (back == 1) { u = n - 3 - i; }
-            if (_pair_scan_fn(S, vec_get(_pair_fs, u), vec_get(_pair_fs, u + 1), vec_get(_pair_fs, u + 2)) == 1) { go = 1; }
-            i = i + 3;
+            if (back == 1) { u = n - 4 - i; }
+            if (all == 1 || vec_get(_pair_fs, u + 3) == 1) {
+                if (_pair_scan_fn(S, vec_get(_pair_fs, u), vec_get(_pair_fs, u + 1), vec_get(_pair_fs, u + 2)) == 1) { go = 1; }
+            }
+            i = i + 4;
         }
+        all = 0;
         if (_pair_prescan_impls(S) == 1) { go = 1; }   # 6.7.11: the impl methods
         back = 1 - back;
     }
@@ -1855,9 +1861,21 @@ fn _pair_units(S): i64 {
         if (t0 == 13) { d = d + 1; }
         elif (t0 == 14) { d = d - 1; }
         elif (t0 == 32) { if (d == 0) { _pair_unit(S, i); } }
+        elif (_pair_dep(S, i) == 1) { if (vec_len(_pair_fs) > 0) { vec_set(_pair_fs, vec_len(_pair_fs) - 1, 1); } }
         i = i + 1;
     }
     _mod_rti = sv;
+    return 0;
+}
+# 1 = token i is a `?`, or a `return` whose value may be a call: what the fn around it gives hangs on another fn.
+fn _pair_dep(S, i): i64 {
+    var t = TOKTYP(S, i);
+    if (t == 124) { return 1; }
+    if (t != 33) { return 0; }
+    var j = i + 1;
+    if (TOKTYP(S, j) == 2) { j = i + 2; }   # `return f(`, `g<T>(`, `x.m(`; else `(`, an if-expression, `callptr`
+    t = TOKTYP(S, j);
+    if (t == 10 || t == 19 || t == 41 || t == 15 || t == 137) { return 1; }
     return 0;
 }
 # ... the fn whose `fn` is token i. 6.7.23 (D9): the definition's name is read in its own file, whose `mod` may own it, not in the
@@ -1873,6 +1891,7 @@ fn _pair_unit(S, i): i64 {
     vec_push(_pair_fs, fi);
     vec_push(_pair_fs, i);
     vec_push(_pair_fs, j);
+    vec_push(_pair_fs, 0);
     return 0;
 }
 # ⛔ 6.7.11 — AN impl METHOD IS A DEFINITION THIS PASS VISITS. The walk above looks at depth 0 only,

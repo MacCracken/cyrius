@@ -44,6 +44,7 @@
 # mutant: one_branch_is_enough src/frontend/parse/pair_scan.cyr _ret_tag "            if (r == 0) { return 0; }\n" => "" -> "N+f (x86"
 # mutant: parser_asks_no_local src/frontend/parse/pair_scan.cyr _ret_tagv "    if (a < 0) { if (FINDLOCAL(S, n) >= 0 || _hl_capn(S, n) == 1) { return 0; } }" => "    if (a < 0) { }" -> "N+f (x86"
 # mutant: variant_by_name_names_no_enum src/frontend/parse/types/enum.cyr _enum_vi_kind "    if (_qk_opt == 1)" => "    if (_qk_opt == 2)" -> "N+o (x86"
+# mutant: forwarders_read_once src/frontend/parse/pair_scan.cyr _pair_dep "    if (t == 124) { return 1; }\n" => "" -> "C+d (x86"
 # mutant: tag_handed_on_is_a_word src/frontend/parse/pair_check.cyr _tok_q_flags "    if ((fl & 768) == 0) { return 0; }" => "    if ((fl & 256) == 0) { return 0; }" -> "N+b (x86"
 # mutant: statement_asks_the_template src/frontend/parse/stmt.cyr _stmt_call_pair "    return _q_how(S, GTI(S) - 1);" => "    var ff = FINDFN(S, TOKVAL(S, GTI(S) - 1));\n    if (ff < 0 || (GFLG(S, ff) & 768) == 0) { return 0; }\n    return 1;" -> "N+s (x86"
 # mutant: option_is_a_result src/frontend/parse/pair_check.cyr _q_how "{ return r + 4; }" => "{ return r; }" -> "O (x86"
@@ -177,6 +178,14 @@ chain 0 1 0; row C 205 "forty links, each above the next" < "$T/chain"
 chain 1 0 0; row C+a 205 "forty links, each below the next" < "$T/chain"
 chain 0 1 1; row C+b 205 "... above, every fourth through a method" < "$T/chain"
 chain 0 0 1; row C+c 205 "... below, every fourth through a method, the caller above them all" < "$T/chain"
+awk 'BEGIN {
+    print "enum E: stack { Go(v); No(e); }"
+    for (i = 0; i < 40; i += 2) print "fn f" i "(n) { f" i + 1 "(n)?; }"
+    print "fn f39(n) { if (n % 2 == 0) { return Go(n / 2); } return No(9); }"
+    for (i = 37; i > 0; i -= 2) print "fn f" i "(n) { f" i + 1 "(n)?; }"
+    print "fn m(): i64 { var a, b = f0(7); return a * 100 + b; }\nsyscall(60, m());"
+}' > "$T/chain"
+row C+d 109 "... by \`?\`, above and below in turn" < "$T/chain"
 
 # ── T ── a returned call with something behind it
 PRE='include "lib/syscalls.cyr"
@@ -636,7 +645,7 @@ if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ];
 else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
 
 echo
-floor=288   # 41 programs on 7 targets, one file read alone
+floor=295   # 42 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
