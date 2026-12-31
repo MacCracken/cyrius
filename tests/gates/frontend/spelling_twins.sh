@@ -100,6 +100,7 @@
 # mutant: str_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_pa_amp(S, a + 1, e);" => "_hl_amp_es(S, a + 1);" -> "ADs (x86"
 # mutant: str_through_a_pointer_is_a_word src/frontend/parse/deref_store.cyr _dst_struct "return _dst_stra(S, term, sid);" => "return 0;" -> "ADp (x86"
 # mutant: str_if_through_a_pointer_is_a_word src/frontend/parse/deref_store.cyr _dst_amp_br "    if (TOKTYP(S, a) != 15) { return 0; }" => "    return 0;" -> "ADq (x86"
+# mutant: str_if_asks_its_first_branch src/frontend/parse/deref_store.cyr _dst_amp_br "        if (_dst_amp_br(S, o + 1, c) == 1) { return 1; }" => "        return _dst_amp_br(S, o + 1, c);" -> "ADq (x86"
 # mutant: str_pointer_through_a_pointer_copies src/frontend/parse/deref_store.cyr _dst_stra "    if (_dst_amp_br(S, a, e) == 0) { return 0; }" => "" -> "ADr (x86"
 # mutant: if_of_addresses_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }\n" => "" -> "IE (x86"
 # mutant: branches_step_alike src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    _hl_psamp = 1;" => "    _hl_psamp = 0;" -> "IE+b (x86"
@@ -569,8 +570,9 @@ fn one(c): i64 {
     return t.len * 10 + (t.data == gu.data) + (t.data == gv.data) * 2;
 }
 fn two(c): i64 { var t = Str { "q", 1 }; var p: *Str = &t; *p = if (c) { &gu } else { &gv }; return t.len; }
-fn m(): i64 { return (one(0) == 61) + (one(1) == 32) + (one(2) == 61) + (one(3) == 32) + (two(1) == 6) + (two(0) == 3); }
-syscall(60, m() * 9 + 2);
+fn three(c): i64 { var t = Str { "q", 1 }; var q: *Str = &gv; var p: *Str = &t; *p = if (c) { q } else { &gu }; return t.len; }
+fn m(): i64 { return (one(0) == 61) + (one(1) == 32) + (one(2) == 61) + (one(3) == 32) + (two(1) == 6) + (two(0) == 3) + (three(1) == 3) + (three(0) == 6); }
+syscall(60, m() * 7);
 P
 sth ADr "... and a pointer's own word is stored as before: *p = q; and an if-expression of two *Strs (the user's D73)" <<'P'
 fn m(): i64 {

@@ -39,6 +39,9 @@
 # mutant: taken_out_counts src/frontend/parse/fn/wipe.cyr _wz_there "    if ((load32(b) & 0xFFFFFF) != 0x858948) { return 0; }" => "    return 1;" -> "W x86 twice"
 # mutant: flags_are_keys src/frontend/parse/fn/wipe.cyr _wz_bar "{ store64(a, load64(a) - 1); }" => "{ a = 0; }" -> "O flag"
 # mutant: table_unread src/backend/x86/decode.cyr _wz_table "    if (e < 0) { return 0 - 1; }" => "    return 0 - 1;" -> "O interpreter"
+# mutant: first_case_alone src/backend/x86/decode.cyr _wz_table "            n = n + 1;\n" => "            n = n + 1;\n            return n;\n" -> "W x86 table_way"
+# mutant: every_note_moves src/backend/common/runtime.cyr _wz_shift "        if ((m >> 10) <= p) { return 0; }\n" => "" -> "W x86 way_moved"
+# mutant: call_behind_unseen src/frontend/parse/fn/wipe.cyr _wz_put "        l = _ra_loop_extend(be_t, be_s, be_n, f, l, hi);\n" => "" -> "W x86 after"
 # mutant: calls_unasked src/frontend/parse/fn/wipe.cyr _wz_put "if (_wz_calls(_codebuf_base, f, l) == 0) { return 0; }" => "" -> "O no_call"
 # mutant: table_is_a_call src/backend/x86/decode.cyr _wz_calls "                len = _wz_tblend(p + len) - p;" => "                len = 0;" -> "O no_call_table"
 # mutant: moved_code_forgotten src/backend/common/runtime.cyr _fx_shift "    if (_wz_top > p) { _wz_shift(p, d); }" => "" -> "O moved"
@@ -71,7 +74,7 @@ include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/fnptr.cyr"
 var g = 0;
-var key: i64[4] = { 0x5122334455667788, 0x6abbccddeeff0011, 0x7123456789abcdef, 0x4fedcba987654321 };
+var key: i64[5] = { 0x5122334455667788, 0x6abbccddeeff0011, 0x7123456789abcdef, 0x4fedcba987654321 };
 fn h0(x): i64 { g = g + (x & 7); return g; }
 # takes all five registers that a callee saves
 fn sv(n): i64 {
@@ -133,6 +136,9 @@ key way_used "... the local is used for something else on the other" "$E if (r >
 key arms "in each branch" "$E if (r > 5) { r = r + (k & 7); k = 0; } else { r = r + ((k >> 3) & 7); k = 0; } return r;"
 key cases "in each case of a switch" "$E switch (r & 3) { case 0: k = 0; r = r + 1; case 1: k = 0; r = 5; case 2: r = 6; k = 0; default: k = 0; } return r;"
 key before "before a switch with a table" "$E k = 0; switch (r & 7) { case 0: r = 1; case 1: r = 5; case 2: r = 6; case 3: r = 9; case 4: r = 4; case 5: r = 7; case 6: r = 2; case 7: r = 3; } return r;"
+key table_way "read and used again in the first case of a table, left in another" "$E k = 0; switch (r & 7) { case 0: r = r + k; k = sv(r); r = r + k; case 1: return 1; case 2: return 2; case 3: return 3; case 4: return 4; case 5: return 5; case 6: return 6; case 7: return 7; } return r + k;"
+key way_moved "on one way out, and code behind it that moves" "$E if (r > 5) { k = 0; store8(p + 32 + (r & 3), flg(r)); return r; } return r + (k & 7);"
+key after "in the last round, the call behind the last use" "var k = load64(p); var r = 0; for (var i = 0; i < 3; i += 1) { r = r + (k & 7); if (i == 2) { k = 0; return r; } r = r + sv(r); } return r;"
 key loop "at the end of each round" "var i = 0; var r = 0; while (i < 4) { var k = load64(p + i * 8); r = r + (k & 255) + sv(r); r = r ^ ((k >> 9) & 255); k = 0; i = i + 1; } return r;"
 key gathered "... of a local that the next round reads" "var i = 0; var r = 0; var k = 0; while (i < 4) { k = k ^ load64(p + i * 8); r = r + (k & 255) + sv(r); r = r + (k & 3); k = 0; i = i + 1; } return r;"
 key round "in the last round alone, the call before the key" "var i = 0; var r = 0; while (i < 3) { r = r + sv(r); var k = load64(p + i * 8); r = r + (k & 255); if (i == 2) { k = 0; } i = i + 1; } return r;"
@@ -253,7 +259,7 @@ elif [ "$((n * 40))" -gt "$a" ]; then bad "N: $n of $a locals of the compiler's 
 else ok "N: $n of $a locals of the compiler's own source are barred"; fi
 
 echo
-floor=357   # 48 wipes and the control on 7 legs that run here, 2 that compile, 12 of the picker's
+floor=378   # 51 wipes and the control on 7 legs that run here, 2 that compile, 12 of the picker's
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi

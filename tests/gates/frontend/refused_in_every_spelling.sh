@@ -99,6 +99,7 @@
 # mutant: str_among_the_values_takes_a_literal src/frontend/parse/types/ptr_ann.cyr _ppd_mret "{ if (_strw_err(S, t, GTI(S)) == 1) { return 1; } }" => "{ }" -> "LSr (x86"
 # mutant: method_is_named_by_the_table src/frontend/parse/fn/call_args.cyr _tup_arg_mrc "_fn_src_name(S, _mrc_fi, _mrc_fn), 0);" => "_mrc_fn, 0);" -> "OPw (x86"
 # mutant: small_struct_is_a_strs_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_say "        return _ppd_sval(S, kind, ti, e, ds, dn);" => "        return 0;" -> "PS (x86"
+# mutant: small_struct_in_a_later_branch src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }" => "            return _ppd_sval(S, kind, o + 1, c, ds, dn);" -> "PS (x86"
 # mutant: small_struct_in_a_branch src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }\n" => "" -> "PS (x86"
 # mutant: returned_word_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "        if (kind != 0 && kind != 1 && kind != 3) { return 0; }\n" => "" -> "K23 (x86"
 # mutant: cstring_is_a_str src/frontend/parse/types/ptr_ann.cyr _strw_err "    if (a < 0) { return 0; }" => "    if (a >= 0 || a < 0) { return 0; }" -> "CS (x86"
@@ -1175,7 +1176,7 @@ struct Y { q: Q; n: i64; }
 fn mkq(): Q { var q = Q { 5 }; return q; }
 impl Q { fn me(self): Q { return *self; } }'
 with PS "assigned, in parentheses, in a for step, a branch, a parameter, a capture" "$(PSE "assign 'p: *Str'" u)" "$PSF"'
-fn m(p: *Str): i64 { var u = Q { 5 }; p = @@u; p = (@@u); for (var i = 0; i < 1; p = @@u) { i += 1; } p = if (g.a) { @@u } else { u }; var f = |k| { var p: *Str = 0; p = @@u; return k; }; return p.len + fncall1(f, 1); }
+fn m(p: *Str): i64 { var u = Q { 5 }; p = @@u; p = (@@u); for (var i = 0; i < 1; p = @@u) { i += 1; } p = if (g.a) { @@u } else { u }; p = if (g.a) { p } else { @@u }; var f = |k| { var p: *Str = 0; p = @@u; return k; }; return p.len + fncall1(f, 1); }
 alloc_init();
 syscall(60, m(0));'
 with PSa "declared by a name, in a fn, at top level" "$(PSE "initialise 'p: *Str'" gq)" "$PSF"'

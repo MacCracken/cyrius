@@ -83,6 +83,8 @@
 # mutant: two_of_its_own_kind_disagree src/frontend/parse/pair_check.cyr _qh_end "elif ((g & 0x2000000) != 0) {" => "elif (g != k) {" -> "H+k (x86"
 # mutant: some_of_tag_0_is_an_option src/frontend/parse/types/enum.cyr _enum_q_kind " && _enum_some0(S, j) == 0" => "" -> "H+l Some(v); None(); (x86"
 # mutant: tag_that_is_written_unread src/frontend/parse/types/enum.cyr _enum_some0 "            if (TOKTYP(S, j + 1) == 1) { v = TOKVAL(S, j + 1); }\n" => "" -> "H+l None() = 1, Some(v) = 0 (x86"
+# mutant: closure_takes_the_notes_before_it src/frontend/parse/pair_check.cyr _qh_end "    vec_truncate(_qh_v, b);\n" => "" -> "H+b (x86"
+# mutant: last_return_speaks_alone src/frontend/parse/pair_check.cyr _qh_end "        if (vec_get(_qh_v, b) < 0) { g = g | (w & 0xE000000); }" => "        if (vec_get(_qh_v, b) < 0 && g == 0) { g = w & 0xE000000; }" -> "H (x86"
 # mutant: a_return_is_not_noted src/frontend/parse/pair_check.cyr _ret_mark "    _qh_note(S, 0 - 1, b);\n" => "" -> "H (x86"
 set -u
 G=propagation_by_enum
@@ -636,6 +638,7 @@ fn g6(n): Tagged { var v = (half(n))@N g6@?; return callptr(&mk, v); }
 fn g7(d: dyn D, n) { var v = d.d(n)@N g7@?; return res(v); }
 fn g8(n) { if (n) { return half(n); } var v = half(n)@N g8@?; return Ok(v); }
 fn g9(n) { return Ok(if (n > 1) { half(n)@N g9@? } else { 0 }); }
+fn ga(n) { if (n > 3) { return Ok(1); } var v = half(n)@N ga@?; return Some(v); }
 fn mk(n) { return Ok(n); }
 syscall(60, 0);'
 hand H+a "another enum's failing case out of a fn that gives an Option" "$OWN"'
@@ -656,6 +659,7 @@ fn t(n) {
     var v = half(n)?;
     return Some(v);
 }
+fn u(n) { var v = half(n)@N u@?; var a = |x| { var q = half(x)?; return Some(q); }; var t, w = fncall1(a, v); return res(w); }
 syscall(60, 0);'
 hand H+c "no \`return\` says it: the declared type does, or the first \`?\`" 'fn g(n): Result { half(n)@Nd g@?; }
 fn g1(n): Option { res(n)@Fd g1@?; }
