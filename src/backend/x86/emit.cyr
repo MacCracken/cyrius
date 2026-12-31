@@ -5823,30 +5823,31 @@ fn ECLENV(S): i64 {
 # in CF, and the first cmov swaps the load address to rsp — always mapped, always
 # readable — when the value is a plain pointer, so the load is issued but its
 # result is discarded by the second cmov. `mov`/`cmov` do not write flags, so CF
-# survives the whole sequence. r11 is caller-saved under SysV and volatile under
-# Win64; regalloc only pins to callee-saved registers, so it is free here.
+# survives the whole sequence. r10 and r11 are caller-saved under SysV and volatile under
+# Win64; regalloc only pins to callee-saved registers, so they are free here, and no argument is
+# in them (6.8.8: it runs behind a call's arguments, ECALL_LATE).
 # `idx` (the callee's spill slot) is unused on x86 — the cx backend needs it.
 # In a kernel the flags are those of a `cmp` of the value with its environment: equal = a fn.
 fn ECLNORM(S, idx): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
     if (_cl_flip(S) == 1) { return _ecl_norm_flip(S); }
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);                              # mov rcx, rax
-    EB(S, 0x48); EB(S, 0x0F); EB(S, 0xBA); EB(S, 0xF1); EB(S, 0x3F);    # btr rcx, 63   (CF = was tagged)
-    EB(S, 0x49); EB(S, 0x89); EB(S, 0xE3);                              # mov r11, rsp
-    EB(S, 0x49); EB(S, 0x0F); EB(S, 0x43); EB(S, 0xCB);                 # cmovnc rcx, r11
-    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x09);                              # mov rcx, [rcx]
-    EB(S, 0x48); EB(S, 0x0F); EB(S, 0x42); EB(S, 0xC1);                 # cmovc rax, rcx
+    E3(S, 0xC28949);                                                    # mov r10, rax
+    E3(S, 0xBA0F49); E2(S, 0x3FF2);                                     # btr r10, 63   (CF = was tagged)
+    E3(S, 0xE38949);                                                    # mov r11, rsp
+    E3(S, 0x430F4D); EB(S, 0xD3);                                       # cmovnc r10, r11
+    E3(S, 0x128B4D);                                                    # mov r10, [r10]
+    E3(S, 0x420F49); EB(S, 0xC2);                                       # cmovc rax, r10
     _flags_reflect_rax = 0;
     return 0;
 }
 fn _ecl_norm_flip(S): i64 {
-    E3(S, 0xC18948);                                                    # mov rcx, rax
-    E3(S, 0xE1D148);                                                    # shl rcx, 1
-    E3(S, 0xF9D148);                                                    # sar rcx, 1    (the environment)
-    E3(S, 0xC13948);                                                    # cmp rcx, rax  (ZF = a fn's address)
-    EB(S, 0x48); EB(S, 0x0F); EB(S, 0x44); EB(S, 0xCC);                 # cmove rcx, rsp
-    E3(S, 0x098B48);                                                    # mov rcx, [rcx]
-    EB(S, 0x48); EB(S, 0x0F); EB(S, 0x45); EB(S, 0xC1);                 # cmovne rax, rcx
+    E3(S, 0xC28949);                                                    # mov r10, rax
+    E3(S, 0xE2D149);                                                    # shl r10, 1
+    E3(S, 0xFAD149);                                                    # sar r10, 1    (the environment)
+    E3(S, 0xC23949);                                                    # cmp r10, rax  (ZF = a fn's address)
+    E3(S, 0x440F4C); EB(S, 0xD4);                                       # cmove r10, rsp
+    E3(S, 0x128B4D);                                                    # mov r10, [r10]
+    E3(S, 0x450F49); EB(S, 0xC2);                                       # cmovne rax, r10
     _flags_reflect_rax = 0;
     return 0;
 }
@@ -5879,6 +5880,21 @@ fn ECALLIND(S, idx): i64 {
     EB(S, 0xFF); EB(S, 0x95);     # call [rbp + disp32]
     EDISP32(S, disp);
     _flags_reflect_rax = 0;       # callee clobbers flags; rax = return value
+    return 0;
+}
+
+# 6.8.8 — THE CALLEE LAST. Stored in a slot of its own between the last argument and ECALLPOPS, it stood in the way of every
+# argument (`_ag_fold`). It is worked out behind them, by rax, r10 and r11 alone (ECLNORM), and called in rax: 1 when the
+# `n` arguments are all in registers. Not on Windows, which has a call of its own for this (ECALLPTR_PE).
+fn ECALL_LATE(n): i64 {
+    if (_TARGET_PE == 0 && n <= _ARG_REG_COUNT()) { return 1; }
+    return 0;
+}
+# call rax. `idx`: the slot the callee came from.
+fn ECALLRAX(S, idx): i64 {
+    if (_IR_REC1(S, IR_CALL_INDIRECT, idx) == 1) { return 0; }
+    E2(S, 0xD0FF);
+    _flags_reflect_rax = 0;
     return 0;
 }
 

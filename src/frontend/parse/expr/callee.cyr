@@ -632,6 +632,7 @@ fn _PINDIRECT_CALL_IN(S): i64 {
     var cp_ce = GTI(S);                     # 6.7.17 (D109): the callee's end, for `_arr_iarg`
     var cp_v = _icall_slot(S);
     EFLSTORE(S, cp_v);                      # spill the callee VALUE
+    var cp_lo = GCP(S);                     # where the first argument's code begins (6.8.8)
     var cp_idx = 0;
     var cp_argc = 0;
     # v6.0.86: on PE the callee goes on the STACK (pushed FIRST, below the args),
@@ -717,6 +718,14 @@ fn _PINDIRECT_CALL_IN(S): i64 {
         # cp_argc counts the user args PLUS the trailing env, and the already-
         # normalized code address was pushed as the callee (deepest).
         ECALLPTR_PE(S, cp_argc);            # pop args + pop callee (rax) + call rax
+    } elif (ECALL_LATE(cp_argc) == 1) {     # 6.8.8: x86_64, the callee after its arguments
+        _ag_lo = cp_lo;
+        ECALLPOPS(S, cp_argc);
+        _simd_arg_second_pass(S, &tbl, load64(&st + 8));
+        EFLLOAD(S, cp_v);
+        ECLNORM(S, cp_v);
+        ECALLRAX(S, cp_v);
+        ECALLCLEAN(S, cp_argc);
     } else {
         EFLLOAD(S, cp_v);
         ECLNORM(S, cp_v);                   # rax = real code address

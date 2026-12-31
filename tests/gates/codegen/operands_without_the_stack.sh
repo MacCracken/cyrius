@@ -31,7 +31,8 @@
 #   N <fn>       a call: no push and no pop, and no more copies of rax than named: arguments that are slots, sums, loads and
 #                constants, one that is a call and stands first, six of them (the last two are made in rax), a tail call. One
 #                that is a call and stands second leaves the first on the stack, and the pad for it: they are seen.
-#                (6.8.8) A system call, whose number is loaded last. One with a call in an argument is seen as well.
+#                (6.8.8) A call through a fn's address, whose callee is worked out behind its arguments (two copies of it are its
+#                own), and a system call, whose number is loaded last. One with a call in an argument is seen as well.
 #   S <fn>       `p[i] OP= v` leaves the stack alone: v a slot, a sum of products, a quotient; one with a call in v leaves the
 #                address there: it is seen.
 #   L <fn>       a float goes from memory to its operation and back without rax: a product of two elements, a compare, a
@@ -65,6 +66,8 @@
 # mutant: offset_waits_with_the_address src/backend/x86/opnd.cyr _rx_park "if (load64(_ps_r + 16) == 1 && load64(_ps_r + 40) != 0) {" => "if (load64(_ps_r + 16) == 9) {" -> "W fadd1"
 # mutant: syscall_arguments_on_the_stack src/backend/x86/opnd.cyr _ag_syscall "    if (n < 1 || _ps_tb == 0) { return n + 1; }" => "    return n + 1;" -> "N scall"
 # mutant: number_taken_from_under_a_call src/backend/x86/opnd.cyr _ag_syscall "    if (_ag_all == 0 || p < 1" => "    if (left > 0 || p < 1" -> "X a system call"
+# mutant: callee_before_its_arguments src/backend/x86/emit.cyr ECALL_LATE "if (_TARGET_PE == 0 && n <= _ARG_REG_COUNT()) {" => "if (n < 0) {" -> "N viaptr"
+# mutant: environment_on_the_stack src/backend/x86/opnd.cyr _rx_ins "        if (o != 0xBA || i == 0) { return 0; }" => "        return 0;" -> "N viaptr"
 # mutant: chain_start_forgotten src/backend/x86/opnd.cyr _rx_void "    if (ll < lo) { _ll_st = ll; }" => "" -> "W elem1"
 # mutant: right_side_on_the_stack src/backend/x86/opnd.cyr _rx_pop "if (p < 0 || cp != _last_emovca_cp) { return 0; }" => "return 0;" -> "P sub"
 # mutant: left_side_on_the_stack src/backend/x86/opnd.cyr _rx_popc "if (p < 0) { return 0; }" => "return 0;" -> "A elem8"
@@ -112,6 +115,7 @@ trap 'rm -rf "$T"' EXIT
 unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_TARGET_WIN CYRIUS_MACHO 2> /dev/null || :
 
 cat > "$T/shape.cyr" <<'PROBE'
+include "lib/fnptr.cyr"
 var g = 5;
 var arr: i64[8];
 struct S { a: i64; b: i32; n: *S; }
@@ -234,6 +238,8 @@ fn calls(n): i64 {
     while (i != 50) { s = s + id3(k, i + 1, s); k = id2(s - k, i); i = i + 1; }
     return s;
 }
+fn viaptr(f, a, b): i64 { return fncall2(f, a + 1, load64(b + a * 8)) + 1; }
+fn viaptr5(f, a, b): i64 { return callptr(f, a, b, 3, a - b, b) + 1; }
 fn scall(a, b): i64 { return syscall(1000, a + 8, b - (a ^ 1), 3, a, b); }
 fn scall1(a, b): i64 { return syscall(1000, a, id1(b)); }
 fn last(): i64 { return 0; }
@@ -311,7 +317,7 @@ for f in is0 isnt0 both0; do
     n=$(grep -cE '^(a8|a9|48 85) ' "$T/b" || :); s=$(grep -cE '^48 (99|01|29|c1|83|89 c2)' "$T/b" || :)
     if [ "$n" -ge 1 ] && [ "$s" = 0 ]; then ok "T $f"; else bad "T $f: $s instructions that work the remainder out (want 0), $n tests"; fi
 done
-for f in slots:0:0 sums:0:0 pairs:0:0 six:0:2 first:0:1 tail:0:0 second:4:1 scall:0:2 scall1:4:1; do
+for f in slots:0:0 sums:0:0 pairs:0:0 six:0:2 first:0:1 tail:0:0 second:4:1 viaptr:0:2 viaptr5:0:4 scall:0:2 scall1:4:1; do
     w=${f#*:}; f=${f%%:*}; c=${w#*:}; w=${w%:*}
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :); m=$(grep -cE '^4[89] 89 c[0-9a-f] ' "$T/b" || :)

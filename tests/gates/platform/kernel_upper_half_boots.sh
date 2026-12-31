@@ -386,7 +386,7 @@ bytes() {
     if [ -z "$miss" ]; then ok "program: $r the closure's bit is set, and asked for alone"; else bad "program: $r$miss"; fi
 }
 HEAD='#'
-X_SET="480fbae83f 480fbaf03f 480fbaf13f"; X_FLIP="480fbaf83f 48d1e048d1f8 48d1e148d1f9"
+X_SET="480fbae83f 480fbaf[0-7]3f 490fbaf23f"; X_FLIP="480fbaf83f 48d1e048d1f8 49d1e249d1fa"
 bytes "x86_64 ELF:" "$CC" "$X_SET" "$X_FLIP"
 bytes "x86_64 --pie:" "$CC" "$X_SET" "$X_FLIP" CYRIUS_PIE=1
 bytes "x86_64 PE:" "$CC" "$X_SET" "$X_FLIP" CYRIUS_TARGET_WIN=1

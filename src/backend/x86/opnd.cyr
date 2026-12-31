@@ -55,7 +55,14 @@ fn _rx_ins(S, q): i64 {
         o = load8(b + i + 1);
         if ((o & 0xF6) == 0xB6) { return _rx_ld(S, q, i + 2); }       # movzx / movsx r, [m]
         if (o == 0xAF && i == 1) { return _rx_rr(S, q, 3, 0); }       # imul r, r/m
-        return 0;
+        if (o != 0xBA || i == 0) { return 0; }                        # btr r, imm8: a closure's mark taken off (ECLENV)
+        o = load8(b + 3);
+        if (o < 0xF0 || o > 0xF2) { return 0; }
+        _rx_m = 3;
+        _rx_r = 0;
+        _rx_rd = 1 << (o & 7);
+        _rx_wr = _rx_rd;
+        return 5;
     }
     if (i == 1) { return _rx_ins_w(S, q, o); }
     if (o == 0x31) {                                                  # xor r32, r32 of one register
