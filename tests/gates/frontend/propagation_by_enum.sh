@@ -8,10 +8,13 @@
 #
 # ROWS: each program, its exit status, on every target this box runs what it writes
 #   B   the enum declared below the functions that use it: `f(..)?` SIGSEGV, `var v = f(..);` kept the tag in silence
+#   C   a chain of forwarders, each above what it forwards: SIGSEGV from the eighth link on. Each below it too, and methods between them
 #
 # On real machines too: tests/tcyr/crossos/option_propagation.tcyr.
 #
 # mutant: constructor_marked_late src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "                    if (is_stack_enum == 1) { _enum_ctor_class(S, rfi, ctor_arity); }\n" => "" -> "B (x86"
+# mutant: six_rounds src/frontend/parse/pair_scan.cyr _pair_prescan "        back = 1 - back;" => "        back = back + 2;\n        if (back >= 12) { go = 0; }" -> "C (x86"
+# mutant: units_in_one_direction src/frontend/parse/pair_scan.cyr _pair_prescan "        back = 1 - back;" => "        go = 0;" -> "C (x86"
 set -u
 G=propagation_by_enum
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -86,8 +89,29 @@ enum E: stack { Go(v); No(e); }
 syscall(60, m());
 P
 
+# ── C ── a long chain of forwarders
+chain() {   # <where the caller stands> <1: each forwarder above what it forwards, 0: below> <1: every fourth one a method>: 205
+    awk -v below="$1" -v up="$2" -v me="$3" 'BEGIN {
+        print "enum E: stack { Go(v); No(e); }\nstruct S { a: i64; }\nvar s: S = S { 1 };"
+        t = "fn t(n): i64 { var v = f0(n)?; return Go(v + 200); }"
+        if (!below) print t
+        for (i = 0; i <= 40; i++) {
+            k = up ? i : 40 - i
+            if (k == 40) print "fn f40(n) { if (n % 2 == 0) { return Go(n / 2); } return No(9); }"
+            else if (me && k % 4 == 3) print "impl S { fn g" k "(self, n) { return f" k + 1 "(n); } }\nfn f" k "(n) { return s.g" k "(n); }"
+            else print "fn f" k "(n) { return f" k + 1 "(n); }"
+        }
+        if (below) print t
+        print "fn m(): i64 { var a, b = t(10); var c, d = t(7); return a * 100 + b + (c - 1) * 100 + d - 9; }\nsyscall(60, m());"
+    }' > "$T/chain"
+}
+chain 0 1 0; row C 205 "forty links, each above the next" < "$T/chain"
+chain 1 0 0; row C+a 205 "forty links, each below the next" < "$T/chain"
+chain 0 1 1; row C+b 205 "... above, every fourth through a method" < "$T/chain"
+chain 0 0 1; row C+c 205 "... below, every fourth through a method, the caller above them all" < "$T/chain"
+
 echo
-floor=14   # 2 programs on 7 targets
+floor=42   # 6 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

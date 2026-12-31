@@ -169,7 +169,7 @@
 # mutant: const_runs_on src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "                d = vec_len(br);\n" => "" -> "U25 "
 # mutant: same_line_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (bd == 0) { if (t != 5) { return 0; } }" => "" -> "U35 "
 # mutant: stub_runs_on src/frontend/parse/fn/def.cyr _fn_b3_stub "if (GTI(S) == _b3_n - 1) { break; }" => "" -> "U26 "
-# mutant: pair_scan_stays_in src/frontend/parse/pair_scan.cyr _pair_prescan "d = d - _br_left(S, i, br);" => "" -> "U27 "
+# mutant: pair_scan_stays_in src/frontend/parse/pair_scan.cyr _pair_units "d = d - _br_left(S, i, br);" => "" -> "U27 "
 # mutant: mod_skip_runs_on src/frontend/parse/fn/def.cyr _dl_skip_at "if (k == 13) {   # 6.8.2" => "if (k == 0 - 1) {   # 6.8.2" -> "U28 "
 # mutant: late_impl_names src/frontend/parse/fn/def.cyr _dl_quiet "d = d - _br_left(S, i, br);" => "" -> "U34 "
 # mutant: generic_pointers src/frontend/parse/fn/generic.cyr _gtd_ptr "_blk_n(S, o)" => "GTCNT(S)" -> "U38 "

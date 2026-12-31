@@ -1783,72 +1783,76 @@ fn _tok_async_fn(S, i): i64 {
     if (TOKTYP(S, i - 1) != 134) { return 0; }
     return 1;
 }
+# The pass itself, in rounds until one marks nothing. 6.8.8: every other round goes from the last fn to the first, and there is no
+# bound on them. There were six, each from the first fn, and a round marks one link of a chain of forwarders that stand above what
+# they forward: with eight of them `f1()?` took the tag for the address of a box (SIGSEGV). CHANGELOG [6.8.8]
+var _pair_fs = 0;   # the top-level fns (`_pair_units`), three words each: the entry, its `fn` token, its body's `{`
 fn _pair_prescan(S): i64 {
-    var n = GTCNT(S);
-    var round = 0;
-    while (round < 6) {
-        var changed = 0;
+    _pair_units(S);
+    var n = vec_len(_pair_fs);
+    var back = 0;
+    var go = 1;
+    while (go == 1) {
+        go = 0;
         _gpb_rnd = _gpb_rnd + 1;
-        var d = 0;
         var i = 0;
-        var br = _br_new();
         while (i < n) {
-            var t0 = TOKTYP(S, i);
-            if (br != 0) { d = d - _br_left(S, i, br); }   # 6.8.2: a fn below a literal with no `}` is at depth 0 too
-            if (t0 == 13) { d = d + 1; }
-            elif (t0 == 14) { d = d - 1; }
-            elif (t0 == 32) {
-                # Only TOP-LEVEL definitions. Depth > 0 is a nested/closure fn or an `impl`
-                # method (whose registered name is mangled), and registering a bare name for
-                # either would mint a spurious fn-table entry.
-                if (d == 0) {
-                    if (TOKTYP(S, i + 1) == 2 && _tok_async_fn(S, i) == 0) {
-                        # ⛔ THIS PASS MUST NEVER REGISTER A FN, and an earlier cut of it did.
-                        # `REGFN` here mints a fn-table entry that no definition ever fills in
-                        # (a fn defined AFTER a top-level expression statement is registered by a
-                        # different path), and the undefined-call check then reports it: bayan's
-                        # zero-warning CI gate went red with 17 `undefined function` warnings for
-                        # helpers that were defined right there in the file. Measured: 17 with the
-                        # REGFN, 0 without, and every axis of the lossy-context gate — including
-                        # the forward-reference ones this pass exists for — passes without it.
-                        # The registration was never what made forward references work; the
-                        # invalidation on each new `: stack` ctor is. Skip what is not registered:
-                        # a fn nothing has referenced yet cannot be the subject of a pending query.
-                        var pnoff = TOKVAL(S, i + 1);
-                        # 6.7.23 (D9): the definition's name and its body's calls are read in its own file, whose
-                        # `mod` may own them, not in the one the parser stands in (a short `f(..)?` of a module's
-                        # own pair was taken for a box and its tag dereferenced: rc 139)
-                        _mod_rti = i + 1;
-                        var pfi = FINDFN(S, pnoff);
-                        if (pfi >= 0) {
-                            if ((GFLG(S, pfi) & 256) == 0) {
-                                var j = i + 2;
-                                var lim = i + 512;
-                                while (j < n) {
-                                    if (TOKTYP(S, j) == 13) { break; }
-                                    if (TOKTYP(S, j) == 5) { break; }   # `;` — declaration only
-                                    if (j > lim) { break; }
-                                    j = j + 1;
-                                }
-                                if (j < n) {
-                                    if (TOKTYP(S, j) == 13) {
-                                        if (_pair_body_scan(S, i, j) == 1) {
-                                            SFLG(S, pfi, GFLG(S, pfi) | 256);
-                                            changed = 1;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        _mod_rti = 0 - 1;
-                    }
-                }
-            }
-            i = i + 1;
+            var u = i;
+            if (back == 1) { u = n - 3 - i; }
+            if (_pair_scan_fn(S, vec_get(_pair_fs, u), vec_get(_pair_fs, u + 1), vec_get(_pair_fs, u + 2)) == 1) { go = 1; }
+            i = i + 3;
         }
-        if (_pair_prescan_impls(S) == 1) { changed = 1; }   # 6.7.11: the impl methods
-        if (changed == 0) { round = 6; } else { round = round + 1; }
+        if (_pair_prescan_impls(S) == 1) { go = 1; }   # 6.7.11: the impl methods
+        back = 1 - back;
     }
+    return 0;
+}
+# Fn `fi`, whose `fn` is token a and whose body opens at token j: 1 when it is newly flagged 256.
+fn _pair_scan_fn(S, fi, a, j): i64 {
+    if ((GFLG(S, fi) & 256) != 0) { return 0; }
+    if (_pair_body_scan(S, a, j) == 0) { return 0; }
+    SFLG(S, fi, GFLG(S, fi) | 256);
+    return 1;
+}
+# The top-level fns with a body, into `_pair_fs`. Only TOP-LEVEL definitions: depth > 0 is a nested / closure fn or an `impl`
+# method (whose registered name is mangled), and registering a bare name for either would mint a spurious fn-table entry.
+# ⛔ THIS PASS MUST NEVER REGISTER A FN, and an earlier cut of it did. `REGFN` here mints a fn-table entry that no definition ever
+# fills in (a fn defined AFTER a top-level expression statement is registered by a different path), and the undefined-call check
+# then reports it: bayan's zero-warning CI gate went red with 17 `undefined function` warnings for helpers that were defined
+# right there in the file. The registration was never what made forward references work. Skip what is not registered: a fn nothing
+# has referenced yet cannot be the subject of a pending query.
+fn _pair_units(S): i64 {
+    if (_pair_fs == 0) { _pair_fs = vec_new(); }
+    vec_truncate(_pair_fs, 0);
+    var n = GTCNT(S);
+    var sv = _mod_rti;
+    var d = 0;
+    var i = 0;
+    var br = _br_new();
+    while (i < n) {
+        var t0 = TOKTYP(S, i);
+        if (br != 0) { d = d - _br_left(S, i, br); }   # 6.8.2: a fn below a literal with no `}` is at depth 0 too
+        if (t0 == 13) { d = d + 1; }
+        elif (t0 == 14) { d = d - 1; }
+        elif (t0 == 32) { if (d == 0) { _pair_unit(S, i); } }
+        i = i + 1;
+    }
+    _mod_rti = sv;
+    return 0;
+}
+# ... the fn whose `fn` is token i. 6.7.23 (D9): the definition's name is read in its own file, whose `mod` may own it, not in the
+# one the parser stands in (a short `f(..)?` of a module's own pair was taken for a box and its tag dereferenced: rc 139).
+fn _pair_unit(S, i): i64 {
+    if (TOKTYP(S, i + 1) != 2) { return 0; }
+    if (_tok_async_fn(S, i) == 1) { return 0; }
+    _mod_rti = i + 1;
+    var fi = FINDFN(S, TOKVAL(S, i + 1));
+    if (fi < 0) { return 0; }
+    var j = _tok_body_open(S, i + 2);
+    if (j < 0) { return 0; }
+    vec_push(_pair_fs, fi);
+    vec_push(_pair_fs, i);
+    vec_push(_pair_fs, j);
     return 0;
 }
 # ⛔ 6.7.11 — AN impl METHOD IS A DEFINITION THIS PASS VISITS. The walk above looks at depth 0 only,
