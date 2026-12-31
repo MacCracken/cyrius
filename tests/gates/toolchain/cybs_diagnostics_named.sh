@@ -60,6 +60,8 @@
 #      (16 open loops in one fn) and the break list (320 pending `break`s). Neither was checked: the 17th loop wrote
 #      the outermost loop's break base, whose break then fell through (the row's program exited 141), and a 321st
 #      break's patch was overwritten by the next nested `for` (SIGSEGV). 16 loops and 320 breaks compile and run (42).
+#   M  cybs's list of enum members holds 4,096 and refuses one more by name (6.8.8). It held 256 and checked nothing: a
+#      program with 257 compiled, and its first member had another value.
 #   V  ANTI-VACUOUS: a valid program using every neighbour of the refused shapes (`0 - a`, `>>`,
 #      `while`, an if statement, a top-level var, a forward call) compiles and runs (exit 42)
 #
@@ -101,6 +103,8 @@
 #                                                                                         rc 0)
 #   emit_break's 320-break check dropped (the 6.7.17 cybs)                                 -> F RED (321 breaks
 #                                                                                         compile: rc 0)
+# mutant: enum_list_unchecked bootstrap/cybs.cyr - "    cmp rcx, 4096\n" => "    cmp rcx, 9999\n" -> "M: 4,097"
+# mutant: enum_values_into_names bootstrap/cybs.cyr - "    add rsi, 0x1208000\n" => "    add rsi, 0x1200800\n" -> "M: 257"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: cybs_diagnostics_named: cannot cd to $ROOT"; exit 1; }
@@ -318,6 +322,17 @@ fnest 16 > "$D/n16.cyr"; runs F n16.cyr '16 nested loops'
 fnest 17 > "$D/n17.cyr"; says F n17.cyr '17 nested loops' 'cybs: loops nest more than 16 deep in one fn, the depth of the loop stack'
 fbrk 320 > "$D/b320.cyr"; runs F b320.cyr '320 pending breaks, then a nested for'
 fbrk 321 > "$D/b321.cyr"; says F b321.cyr '321 pending breaks' 'cybs: more than 320 `break`s wait in the open loops of one fn, the size of the break list'
+
+# M — cybs's list of enum members (6.8.8): 4,096 names and as many values. It had room for 256, unchecked: a 257th name was
+# stored over the first value, and the seed chain's gen1 read a wrong constant (its first system call was no brk: SIGSEGV).
+fenum() { # <members> — members of <n / 100> enums, the first, the 257th and the last of them read back
+  awk -v n="$1" 'BEGIN { for (i = 1; i <= n; i++) { if (i % 100 == 1) print "enum G" i " {"; print "    EM" i " = " i ";"; if (i % 100 == 0 || i == n) print "}" }
+      print "fn main() {"; print "    if (EM1 != 1) { return 1; }"; if (n > 256) print "    if (EM257 != 257) { return 2; }"
+      print "    if (EM" n " != " n ") { return 3; }"; print "    return EM42;"; print "}"; print "var r = main();"; print "syscall(60, r);" }'
+}
+fenum 257 > "$D/e257.cyr"; runs M e257.cyr '257 enum members'
+fenum 4096 > "$D/e4096.cyr"; runs M e4096.cyr '4,096 enum members'
+fenum 4097 > "$D/e4097.cyr"; says M e4097.cyr '4,097 enum members' 'cybs: more than 4096 enum members, the size of the list of constants'
 
 # V — anti-vacuous
 cat > "$D/ok.cyr" <<'EOF'

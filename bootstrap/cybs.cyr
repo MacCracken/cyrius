@@ -4008,8 +4008,17 @@ parse_enum_member:
     inc r11
     push rcx
     mov rsi, r15
-    add rsi, 0x1201000
+    add rsi, 0x1210000
     mov rcx, [rsi]       # const_count
+# The names (r15 + 0x1200000) and the values (r15 + 0x1208000) have 4096 entries of 8 bytes each. They had 256, unchecked:
+# a 257th name was stored over the first value, and gen1 read a wrong constant. CHANGELOG [6.8.8]
+    push rdi
+    mov rsi, err_cap
+    add rsi, 643
+    mov rdi, 69
+    cmp rcx, 4096
+    jge pp_cap_err
+    pop rdi
     push rcx
     shl rcx, 3
     mov rsi, r15
@@ -4020,13 +4029,13 @@ parse_enum_member:
     push rcx
     shl rcx, 3
     mov rsi, r15
-    add rsi, 0x1200800
+    add rsi, 0x1208000
     add rsi, rcx
     mov [rsi], r9
     pop rcx
     inc rcx
     mov rsi, r15
-    add rsi, 0x1201000
+    add rsi, 0x1210000
     mov [rsi], rcx       # const_count++
     pop rcx
     jmp parse_enum_member
@@ -4043,7 +4052,7 @@ find_const_index:
     xor r9, r9
 find_const_loop:
     mov rsi, r15
-    add rsi, 0x1201000
+    add rsi, 0x1210000
     mov rax, [rsi]       # const_count
     cmp r9, rax
     jge find_const_undef
@@ -4134,7 +4143,7 @@ parse_factor_ident:
     mov rcx, rax
     shl rcx, 3
     mov rsi, r15
-    add rsi, 0x1200800     # const_values[idx]
+    add rsi, 0x1208000     # const_values[idx]
     add rsi, rcx
     mov rax, [rsi]
     call emit_mov_rax_imm64
@@ -5726,7 +5735,7 @@ err_bang:
 err_char:
     db "cybs: the bootstrap compiler cannot lex this byte outside a string or comment: "
 err_cap:
-    db "cybs: an included file is over 2 MB, the size of the preprocessor's include slot\ncybs: includes nest more than 8 deep, the preprocessor's 8 include slots\ncybs: the input is over 15 MB, the size of the input buffer\ncybs: the input with its includes spliced in is over 16 MB, the size of the expansion buffer\ncybs: more than 256 distinct includes, the size of the preprocessor's include-once list\ncybs: an include path of 256 or more characters, the width of an include-once entry\ncybs: loops nest more than 16 deep in one fn, the depth of the loop stack\ncybs: more than 320 `break`s wait in the open loops of one fn, the size of the break list\n"
+    db "cybs: an included file is over 2 MB, the size of the preprocessor's include slot\ncybs: includes nest more than 8 deep, the preprocessor's 8 include slots\ncybs: the input is over 15 MB, the size of the input buffer\ncybs: the input with its includes spliced in is over 16 MB, the size of the expansion buffer\ncybs: more than 256 distinct includes, the size of the preprocessor's include-once list\ncybs: an include path of 256 or more characters, the width of an include-once entry\ncybs: loops nest more than 16 deep in one fn, the depth of the loop stack\ncybs: more than 320 `break`s wait in the open loops of one fn, the size of the break list\ncybs: more than 4096 enum members, the size of the list of constants\n"
 pp_pat_include:
     db "include "
 pp_pat_ifdef:
