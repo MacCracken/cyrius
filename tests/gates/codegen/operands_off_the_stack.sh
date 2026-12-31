@@ -59,7 +59,7 @@
 # mutant: rv_twelve_bits src/backend/riscv64/emit.cyr _rv_kop "    if (_rv_imm12(v) == 0) { return 0; }\n" => "    if (v > 4095) { return 0; }\n    if (v > 2047) { v = v - 4096; }\n" -> "R riscv64 DCE=0"
 # mutant: rv_subtracts_wrong src/backend/riscv64/emit.cyr _rv_kop "    if (neg == 1) { v = 0 - v; }\n" => "" -> "R riscv64 DCE=0"
 # mutant: rv_any_constant_is_0 src/backend/riscv64/jump.cyr ECMPR "if (_kfold_v == 0) {" => "if (_kfold_v < 2) {" -> "R riscv64 DCE=0"
-# mutant: rv_zero_loaded src/backend/riscv64/jump.cyr ECMPR "if (_kfold_v == 0) {" => "if (_kfold_v < 0 - 9) {" -> "W riscv64 if (a == 0) { return 1; }"
+# mutant: rv_zero_loaded src/backend/riscv64/jump.cyr ECMPR "if (_kfold_v == 0) {" => "if (S == 0) {" -> "W riscv64 switch (a) { case 0: return 1; }"
 # mutant: outer_push_not_found src/backend/common/operand_words.cyr _ow_at "load64(_ow_ps + (d & 63) * 8)" => "_last_push_cp" -> "W riscv64 load16(a + b * 2)"
 # mutant: leaf_reads_a0 src/backend/riscv64/emit.cyr _bow_use "return 5; }         # an immediate operand; a load" => "return 1; }" -> "R riscv64 DCE=0"
 # mutant: leaf_reads_x0 src/backend/aarch64/emit.cyr _bow_use_mem "    var r = 4;\n" => "    var r = 0;\n" -> "R aarch64 DCE=0"
@@ -68,7 +68,7 @@
 # mutant: address_waits_for_the_stack src/backend/common/operand_words.cyr _ow_pop_at "    if (p < 0 || p >= c) { return 0; }\n" => "    return 0;\n" -> "W riscv64 s.y = v"
 # mutant: a64_wipe_stands_still src/backend/aarch64/emit.cyr EADDIMM_X1 "    val = val + _a64_behind(S);\n" => "" -> "R aarch64 DCE=0"
 # mutant: rv_wipe_stands_still src/backend/riscv64/emit.cyr EADDIMM_X1 "val + _rv_behind(S)" => "val" -> "R riscv64 DCE=0"
-# mutant: a64_low_half_taken src/backend/aarch64/emit.cyr _a64_lo12 "    return 1;\n" => "    return 0;\n" -> "R aarch64 PIE=1"
+# mutant: a64_low_half_taken src/backend/aarch64/emit.cyr _a64_lo12 "    return 1;\n" => "    return 0;\n" -> "U aarch64 read through"
 # mutant: a64_index_not_scaled src/backend/aarch64/emit.cyr _a64_load "else { w = 0x38217800; }" => "else { w = 0x38216800; }" -> "R aarch64 DCE=0"
 # mutant: a64_other_scale src/backend/aarch64/emit.cyr _a64_load "w == (0x8B010000 | (sz << 10))" => "(w & 0xFFFFE3FF) == 0x8B010000" -> "R aarch64 DCE=0"
 # mutant: a64_address_kept src/backend/aarch64/emit.cyr _a64_load "if (c >= 8 && c != _fx_lbl) {" => "if (c < 0) {" -> "W aarch64 load64(a + 8)"
@@ -158,6 +158,9 @@ return a < b;|4|3
 return q[i];|3|5
 return q[3];|2|2
 return e[2];|3|3
+return e[0];|2|2
+return gs.x;|2|2
+return load8("ab");|2|2
 e[5] = v;|4|4
 return e[i] - a;|6|8
 return s.y;|2|2
@@ -195,6 +198,7 @@ if (a == b) { return 1; }|6|7
 if (a < 100) { return 1; }|5|7
 if (a == 0) { return 1; }|5|6
 if (a == 0 - 1) { return 1; }|5|7
+switch (a) { case 0: return 1; }|7|9
 if (a < 8192) { return 1; }|5|7
 return a / b;|3|5
 return a % b;|4|3
@@ -224,7 +228,7 @@ EOT
     echo 'syscall(60, end(0));'
 } > "$T/shapes.cyr"
 NSHAPE=$(grep -c . "$T/table")
-[ "$NSHAPE" -ge 68 ] || bad "W: the table has lost rows ($NSHAPE)"
+[ "$NSHAPE" -ge 72 ] || bad "W: the table has lost rows ($NSHAPE)"
 
 # sizes <driver>: "<fn> <instructions>" for each fn of the program, from the addresses CYRIUS_SYMS writes, in address order
 sizes() {

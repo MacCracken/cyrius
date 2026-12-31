@@ -16,7 +16,8 @@
 #   whole <mode>    a global of each width read whole and written whole, signed and not, on 1,100 places in a row, so that
 #                   the pairs stand on every word of a page and the globals at each offset: two words an access. A read
 #                   of more bytes than the global has (the program's exit value from a `u8`) has its address made first,
-#                   for a load counts its offset in its own size and such a global need not be aligned to that
+#                   for a load counts its offset in its own size and such a global need not be aligned to that. So has a
+#                   load through the address of one (`load32(&b)`, b an `i8`)
 #   a53 <image>     no image has the words of Arm's fault 843419 (Cortex-A53, revision 0 to 4), wherever its adrp stands:
 #                   `adrp xN`, a load or a store that leaves xN alone, and then, at once or behind one other word that
 #                   leaves it alone, a load or a store at an offset from xN. Read in those programs and in the native
@@ -37,8 +38,9 @@
 # mutant: pie_kernel_long src/backend/aarch64/emit.cyr _a64_pcrel "L64(S + 0x18FCA0) == 0 || _pie_mode == 1" => "L64(S + 0x18FCA0) == 0" -> "form kernel pie"
 # mutant: loads_long src/backend/aarch64/emit.cyr _a64_gmem "if (_a64_pcrel(S) == 1 && _a64_galigned(idx, sz) == 1) {" => "if (S == 0) {" -> "whole CYRIUS_DCE=0"
 # mutant: over_wide_short src/backend/aarch64/emit.cyr _a64_galigned "if (n < (1 << sz)) { return 0; }" => "" -> "whole CYRIUS_DCE=0"
-# mutant: offset_in_bytes src/backend/aarch64/fixup.cyr FIXUP_ADRP_LDR "    var sz = ldr_insn >> 30;\n" => "    var sz = 0;\n" -> "whole CYRIUS_DCE=0"
+# mutant: offset_in_bytes src/backend/aarch64/fixup.cyr FIXUP_ADRP_LDR "    var sz = ldr_insn >> 30;\n" => "    var sz = 3;\n" -> "whole CYRIUS_DCE=0"
 # mutant: sign_lost src/backend/aarch64/emit.cyr EVLOAD_W "{ op = 2; width = 0 - width; }" => "{ width = 0 - width; }" -> "whole CYRIUS_DCE=0"
+# mutant: half_of_an_odd_address src/backend/aarch64/emit.cyr _a64_half "    return _a64_galigned(r, sz);" => "    return 1;" -> "whole CYRIUS_DCE=0"
 # mutant: page_read_twice src/backend/aarch64/emit.cyr _a64_gmem "    return EW(S, 0x39000000 | (sz << 30) | (op << 22) | (r << 5));" => "    EW(S, 0x39000000 | (sz << 30) | (op << 22) | (r << 5));\n    if (op == 0) { return EW(S, 0xB9400029 & 0xFFFFFFFF); }\n    return 0;" -> "a53"
 # mutant: page_of_the_add src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc_page = pc >> 12;" => "var pc_page = (pc + 4) >> 12;" -> "edges CYRIUS_DCE=0"
 # mutant: page_of_the_word_before src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc_page = pc >> 12;" => "var pc_page = (pc - 4) >> 12;" -> "edges CYRIUS_DCE=0"
@@ -186,6 +188,7 @@ a53s() {
     echo "if (many() != $(awk 'BEGIN { split("200 0 60000 -300 4000000000 -70000 0", b, " "); split("1 -1 1 -1 1 -1 1000003", m, " "); for (i = 0; i < 1100; i++) { j = i % 7 + 1; t += b[j] + m[j] * (i % 3 + 1) } printf "%d", t }')) { return 2; }"
     echo 'put(9); if (a1 != 9 || b1 != 0 - 9 || c1 != 2700 || d1 != 0 - 2700 || e1 != 630000 || f1 != 0 - 630000 || g1 != 9 || h1 != 2.5) { return 3; }'
     echo 'if (a2 != 202 || b2 != 0 - 2 || c2 != 60002 || d2 != 0 - 302 || e2 != 4000000002 || f2 != 0 - 70002 || g2 != 2000006 || s1.a != 1) { return 4; }'
+    echo 'if (s2.a != 2 || load8(&c2) != (60002 & 255) || (load32(&b2) & 255) != 254 || (load64(&a3) & 255) != 203 || load8("xyz") != 120) { return 5; }'
     echo 'return 0; }'
     echo 'var q: u8 = go(); var r: u8 = q;'   # r, the last one, is the exit value: eight bytes read where one is, at an odd place
 } > "$T/whole.cyr"

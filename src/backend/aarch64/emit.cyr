@@ -348,7 +348,10 @@ fn EADDR(S): i64 {
             if (_ow_lift(S) == 1) { EW(S, 0x8B010000 | (k << 10)); return 0; }   # add x0, x0, x1, lsl #k
         }
     } elif ((w & 0xFFE0001F) == 0xD2800001 && ((w >> 5) & 0xFFFF) <= 4095) {   # x1 is a constant: `a[3]`
-        if (_ow_drop(S) == 1) { EW(S, 0x91000000 | (((w >> 5) & 4095) << 10)); return 0; }     # add x0, x0, #k
+        if (_ow_drop(S) == 1) {
+            if (((w >> 5) & 4095) != 0) { EW(S, 0x91000000 | (((w >> 5) & 4095) << 10)); }     # add x0, x0, #k
+            return 0;
+        }
     } elif (GCP(S) == _kfold_st) {                     # the right operand, made in x1, ends in a shift: lsl x1, x1, #k
         w = load32(_codebuf_base + GCP(S) - 4);
         var n = 63 - ((w >> 10) & 63);
@@ -525,14 +528,14 @@ fn ELOAD16(S): i64 { return _a64_load(S, 1, 1, 0); }   # ldrh w0, [x0]
 fn ELOAD32(S): i64 { return _a64_load(S, 2, 1, 0); }   # ldr w0, [x0]
 fn ELOAD64(S): i64 { return _a64_load(S, 3, 1, 0); }   # ldr x0, [x0]
 # x0 = the 1 << `sz` bytes at [x<rn>], rn 0 or 1, zero-extended (`op` 1) or sign-extended (2). The address's last step,
-# when it is the last word and nothing landed behind it, is the load's own: a constant added or taken off (not the low
-# half of an adrp's address, which FIXUP writes), or x1 added as it is or shifted by the size. CHANGELOG [6.8.7]
+# when it is the last word and nothing landed behind it, is the load's own: a constant added or taken off, or x1 added as
+# it is or shifted by the size, or the low half of a global's or a string's address (`_a64_half`). CHANGELOG [6.8.7] [6.8.8]
 fn _a64_load(S, sz, op, rn): i64 {
     var c = GCP(S);
     var w = 0;
     if (c >= 8 && c != _fx_lbl) { w = load32(_codebuf_base + c - 4); }
     var k = _a64_stepk(w, rn, rn);
-    if (_a64_mem(sz, op, rn, k) != 0 && _a64_lo12(c - 4) == 0) {
+    if (_a64_mem(sz, op, rn, k) != 0 && (_a64_lo12(c - 4) == 0 || _a64_half(S, c - 8, sz) == 1)) {
         _a64_unstep(S, c);
         if (rn == 1) { rn = 1 - _a64_acc(S); }
         EW(S, _a64_mem(sz, op, rn, k));
@@ -584,6 +587,18 @@ fn _a64_lo12(at): i64 {
     if ((w & 0x9F000000) != 0x90000000) { return 0; }
     if ((w & 31) != ((load32(_codebuf_base + at) >> 5) & 31)) { return 0; }
     return 1;
+}
+# 1 = the address whose adrp is at `at` is one that a load of 1 << `sz` bytes may hold the low half of, as `_a64_gmem`'s
+# do: a global's that is aligned to the size, or a string's for a byte. A fn's may be made 0. Not for a store: the next
+# one goes on from the address it left (`_a64_behind`).
+fn _a64_half(S, at, sz): i64 {
+    var f = GFCNT(S) - 1;
+    if (f < 0) { return 0; }
+    if (L64(_fixup_base + f * 16) != at) { return 0; }
+    var r = L64(_fixup_base + f * 16 + 8);
+    if (r >> 56 == 1 && sz == 0) { return 1; }
+    if (r >> 56 != 0) { return 0; }
+    return _a64_galigned(r, sz);
 }
 
 # === Store: [x1] = x0 (various widths) ===
