@@ -41,6 +41,7 @@
 # mutant: offset_in_bytes src/backend/aarch64/fixup.cyr FIXUP_ADRP_LDR "    var sz = ldr_insn >> 30;\n" => "    var sz = 3;\n" -> "whole CYRIUS_DCE=0"
 # mutant: sign_lost src/backend/aarch64/emit.cyr EVLOAD_W "{ op = 2; width = 0 - width; }" => "{ width = 0 - width; }" -> "whole CYRIUS_DCE=0"
 # mutant: half_of_an_odd_address src/backend/aarch64/emit.cyr _a64_half "    return _a64_galigned(r, sz);" => "    return 1;" -> "whole CYRIUS_DCE=0"
+# mutant: half_of_any_string src/backend/aarch64/emit.cyr _a64_half "if (r >> 56 == 1 && sz == 0) {" => "if (r >> 56 == 1) {" -> "edges CYRIUS_DCE=0"
 # mutant: page_read_twice src/backend/aarch64/emit.cyr _a64_gmem "    return EW(S, 0x39000000 | (sz << 30) | (op << 22) | (r << 5));" => "    EW(S, 0x39000000 | (sz << 30) | (op << 22) | (r << 5));\n    if (op == 0) { return EW(S, 0xB9400029 & 0xFFFFFFFF); }\n    return 0;" -> "a53"
 # mutant: page_of_the_add src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc_page = pc >> 12;" => "var pc_page = (pc + 4) >> 12;" -> "edges CYRIUS_DCE=0"
 # mutant: page_of_the_word_before src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc_page = pc >> 12;" => "var pc_page = (pc - 4) >> 12;" -> "edges CYRIUS_DCE=0"

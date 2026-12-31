@@ -24,6 +24,8 @@
 #                        programs hold the shapes, and the check can see.
 #   U <target> <mode>    the address of a fn that has no body (--allow-undef) is 0 in the register the operand is in, and
 #                        a load through it stops the program
+#   N <target>           a store to an address that is a number of two words (a device's, in a kernel): the second word
+#                        alone is not made to write another register
 #   R <target> <mode>    tests/tcyr/crossos/operands_off_the_stack.tcyr
 #   D <target>           tests/tcyr/crossos/divide_by_constant_power_of_two.tcyr
 #   P <target>           the word that pads the code to 8 bytes is a nop: a word of the code that a fold took back stood there
@@ -112,6 +114,9 @@
 # mutant: argument_in_the_next_register src/backend/common/operand_words.cyr _ow_args "        if (at >= 4 && _fx_lbl < at) { r = _ow_ret(S, at - 4, _BOW_R0 + j); }\n" => "        if (at >= 4 && _fx_lbl < at) { r = _ow_ret(S, at - 4, _BOW_R0 + j - 1); }\n" -> "R riscv64 DCE=0"
 # mutant: argument_behind_a_branch src/backend/common/operand_words.cyr _ow_args "        if (at >= 4 && _fx_lbl < at) {" => "        if (at >= 4) {" -> "K aarch64"
 # mutant: half_an_address src/backend/common/operand_words.cyr _ow_ret "(_bow_use(w) & 67) != 1" => "(_bow_use(w) & 3) != 1" -> "R aarch64 DCE=0"
+# mutant: spare_given_twice src/backend/common/operand_words.cyr _ow_args_clear "            k = k | (1 << f);\n" => "" -> "R riscv64 DCE=0"
+# mutant: a64_second_word_alone src/backend/aarch64/emit.cyr _bow_use_imm "{ return 3; }" => "{ return 1; }" -> "N aarch64"
+# mutant: a64_half_of_a_fn src/backend/aarch64/emit.cyr _a64_half "    if (r >> 56 != 0) { return 0; }\n" => "    if (r >> 56 == 3) { return 1; }\n    if (r >> 56 != 0) { return 0; }\n" -> "U aarch64 read through"
 # CHANGELOG [6.8.7] [6.8.8]
 set -u
 ulimit -c 0
@@ -393,6 +398,17 @@ for d in $(drv_distinct backend); do
     if [ $rc -ne 0 ] || [ ! -s "$T/u" ]; then bad "U $t read through: does not compile"; else
         chmod +x "$T/u"; (drv_run "$d" "$T" "$T/u") > /dev/null 2>&1 || rc=$?
         if [ $rc -ge 128 ]; then ok "U $t read through"; else bad "U $t read through: exit $rc, and not by a signal"; fi
+    fi
+    cat > "$T/number.cyr" <<'EOT'
+fn put(v): i64 { store64(0x20010008, v * 3); return load64(0x20010008); }
+fn narrow(v, i): i64 { store8(0x20010018 + i, v - 1); store32(0x20012344, v - (i - 5)); return load8(0x2001001B) * 1000 + load32(0x20012344); }
+if (syscall(9, 0x20010000, 12288, 3, 0x32, 0 - 1, 0) != 0x20010000) { syscall(60, 9); }   # mmap: private, at that address
+syscall(60, (put(14) != 42) + (narrow(100, 3) != 99102) * 2);
+EOT
+    rc=0; "$T/$d" < "$T/number.cyr" > "$T/u" 2> "$T/u.err" || rc=$?
+    if [ $rc -ne 0 ] || [ ! -s "$T/u" ]; then bad "N $t: does not compile"; else
+        chmod +x "$T/u"; (drv_run "$d" "$T" "$T/u") > /dev/null 2>&1 || rc=$?
+        if [ $rc -eq 0 ]; then ok "N $t"; else bad "N $t: exit $rc (9: no memory at that address)"; fi
     fi
     for e in DCE=0 PIE=1 BOUNDS=1 COVERAGE=1; do   # a coverage build counts with `push; load what it points at; add; pop`
         rc=0; env "CYRIUS_$e" "$T/$d" < "$TEST" > "$T/r" 2> "$T/r.err" || rc=$?
