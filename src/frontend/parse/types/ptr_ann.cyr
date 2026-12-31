@@ -152,6 +152,7 @@ fn _ppd_ie(S, b, be, ds, dd): i64 {
 # whose destination is spelled by the tokens [`_ppd_ds`, `_ppd_de`) (`dn` the name when they have no spelling). In a
 # generic's base an error T may be the cause of is held (fn/held.cyr): `var r: *Bx<T> = b;` with `b: *Bx<P>` is right at
 # P. Another depth is wrong at every T. 1 = refused.
+# 6.8.8: `kind` 4 = 2 into a handle of `ds`, a `Str`: its word is one star (`dd` 1), and it is spelled with none.
 var _ppd_ds = 0;
 var _ppd_de = 0;
 fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
@@ -172,14 +173,14 @@ fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     _ew("error:", 6);
     _err_head(S);
     if (kind == 0) { PRSTR(": cannot initialise '"); }
-    elif (kind == 2) { PRSTR(": cannot return '"); }
+    elif (kind == 2 || kind == 4) { PRSTR(": cannot return '"); }
     else { PRSTR(": cannot assign '"); }
     if (kind == 3) { dn = _src_span_nm(S, _ppd_ds, _ppd_de, dn); }
-    if (kind != 2) { _ppd_to(S, dn, ds, dd); }
+    if (kind != 2 && kind != 4) { _ppd_to(S, dn, ds, dd); }
     PRSTR(S + 0xEC00000 + _src_span_nm(S, b, pe, TOKVAL(S, pe - 1)));
     if (h == 1) { PRSTR("', a handle of '"); d = 0; } else { PRSTR("', a '"); }
     _pa_tyname(S, sa, d);
-    if (kind == 2) { _ppd_from(S, dn, ds, dd); }
+    if (kind == 2 || kind == 4) { _ppd_from(S, dn, ds, dd - (kind >> 2)); }
     _ppd_tail(S, d + h, dd);
     if (d + h == dd) { _tps_adv_at(S, b, pe); }
     PRSTR("\n");
@@ -326,9 +327,23 @@ fn _ppd_mret(S, k, t): i64 {
     if (_syntax_only == 1) { return 0; }
     var c = _vsc_rt_at(S);
     if (c < 0) { return 0; }
-    var ds = _ppd_ann(S, _ppd_el(S, c + 1, k));
+    var ds = _ppd_eann(S, _ppd_el(S, c + 1, k));
     if (ds <= 0) { return 0; }
-    return _ppd_say(S, 2, t, GTI(S), ds, _ppd_d, k + 1);
+    return _ppd_say(S, 2 + 2 * _ppd_h, t, GTI(S), ds, _ppd_d, k + 1);
+}
+# ... an element's annotation at token `ann` (0: none): `_ppd_ann`'s, or (6.8.8) `Str`, by its name or as a generic's T: a handle, `_ppd_h` 1
+# and `_ppd_d` 1.
+fn _ppd_eann(S, ann): i64 {
+    _ppd_h = 0;
+    var s = _ppd_ann(S, ann);
+    if (s > 0 || ann <= 0) { return s; }
+    if (TOKTYP(S, ann) != 2 || TOKTYP(S, ann + 1) == 19) { return 0; }
+    s = _tp_resolve(S, TOKVAL(S, ann));
+    if (s == 0) { s = FINDSTRUCT(S, TOKVAL(S, ann)); }
+    if (s <= 0 || s != _STR_SID(S)) { return 0; }
+    _ppd_h = 1;
+    _ppd_d = 1;
+    return s;
 }
 # The first token of element `k` of the return type at token a, `(T1, T2[, T3])`; a single type is its own element 0.
 # 0 = none.
@@ -346,8 +361,8 @@ fn _ppd_el(S, a, k): i64 {
     }
     return a;
 }
-# The struct value `k` of a call to multi-value fn `fi` points through to, by its declaration, `_ppd_d` its stars; else
-# 0 (`fi` -1: unknown). An instance's T is its own.
+# The struct value `k` of a call to multi-value fn `fi` points through to, by its declaration, `_ppd_d` its stars, `_ppd_h` 1 a `Str`, a
+# handle (6.8.8); else 0 (`fi` -1: unknown). An instance's T is its own.
 fn _ppd_cel(S, fi, k): i64 {
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
@@ -355,7 +370,7 @@ fn _ppd_cel(S, fi, k): i64 {
     if (o < 0) { return 0; }
     var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;
     _bind_inl_generic(S, fi, 0 - 8, 0 - 8);
-    var s = _ppd_ann(S, _ppd_el(S, _call_close(S, o) + 2, k));
+    var s = _ppd_eann(S, _ppd_el(S, _call_close(S, o) + 2, k));
     _tp_n0 = sv_n0; _tp_c0 = sv_c0; _tp_n1 = sv_n1; _tp_c1 = sv_c1;
     return s;
 }
@@ -365,22 +380,24 @@ fn _ppd_rfwd(S, st, a): i64 {
     var k = 0;
     var fi = 0 - 2;
     while (k < 3) {
-        var ds = _ppd_ann(S, _ppd_el(S, a, k));
+        var ds = _ppd_eann(S, _ppd_el(S, a, k));
         var dd = _ppd_d;
+        var dh = _ppd_h;
         if (ds > 0) {
             if (fi == 0 - 2) { fi = _ret_whole_call(S, st, _pw_lead(S, st)); }
-            if (_ppd_csay(S, st, fi, k, ds, dd, 0 - 1) == 1) { return 1; }
+            if (_ppd_csay(S, st, fi, k, ds, dd, dh, 0 - 1) == 1) { return 1; }
         }
         k = k + 1;
     }
     return 0;
 }
-# ... value `k` of the call to `fi` against a slot of `dd` stars to `ds`: the fn's own value k (`nm` -1), or the
-# variable `nm` of `a, b = g();`. Refused at token `at`, once: 1.
-fn _ppd_csay(S, at, fi, k, ds, dd, nm): i64 {
+# ... value `k` of the call to `fi` against a slot of `dd` stars to `ds` (`dh` 1: a handle's, one star that is not spelled): the fn's own
+# value k (`nm` -1), or the variable `nm` of `a, b = g();`. Refused at token `at`, once: 1.
+fn _ppd_csay(S, at, fi, k, ds, dd, dh, nm): i64 {
     if (_panic == 1) { return 0; }
     var sa = _ppd_cel(S, fi, k);
     var d = _ppd_d;
+    var h = _ppd_h;
     if (sa <= 0) { return 0; }
     if (sa == ds) { if (d == dd) { return 0; } }
     var w = 0;
@@ -395,16 +412,16 @@ fn _ppd_csay(S, at, fi, k, ds, dd, nm): i64 {
         PRSTR(": cannot assign '");
         PRSTR(S + 0xEC00000 + nm);
         PRSTR(": ");
-        _pa_tyname(S, ds, dd);
+        _pa_tyname(S, ds, dd - dh);
         PRSTR("' from ");
     }
     PRSTR("value ");
     PRNUM(k + 1);
     PRSTR(" of '");
     PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
-    PRSTR("', a '");
-    _pa_tyname(S, sa, d);
-    if (nm < 0) { _ppd_from(S, k + 1, ds, dd); }
+    if (h == 1) { PRSTR("', a handle of '"); } else { PRSTR("', a '"); }
+    _pa_tyname(S, sa, d - h);
+    if (nm < 0) { _ppd_from(S, k + 1, ds, dd - dh); }
     _ppd_tail(S, d, dd);
     PRSTR("\n");
     _err_excerpt(S);
@@ -415,6 +432,9 @@ fn _ppd_csay(S, at, fi, k, ds, dd, nm): i64 {
 }
 # ⛔ 6.8.6 (D1) — `a, b = g();` WITH `b: *Z` AND g DECLARED `(i64, *P)`: value 2 is a `*P`. The `n` targets from token
 # t0, one token between two, resolved (`_masg_ix`); the call's fn `fi`. 0. CHANGELOG [6.8.6]
+# ⛔ 6.8.8 (the user's D3) — AND INTO A HANDLE: `a, h = f();` with `h: S` and f declared `(i64, *Z)` bound h to the Z, in silence, where `h = pz;`
+# and a `q: *S` in its place are refused; a `Str` handle, a value declared `Str`, and what a fn returns as its `Str` value
+# (`_ppd_eann`) alike. CHANGELOG [6.8.8]
 fn _ppd_masg(S, t0, n, fi): i64 {
     if (_syntax_only == 1) { return 0; }
     var k = 0;
@@ -422,7 +442,13 @@ fn _ppd_masg(S, t0, n, fi): i64 {
         var t = t0 + k * 2;
         if (load64(&_masg_ix + k * 8) != 0 - 1) {
             var ds = _pa_sid(S, t, t + 1);
-            if (ds > 0) { if (ds < 2048) { _ppd_csay(S, t, fi, k, ds, _pa_d, TOKVAL(S, t)); } }
+            var dh = 0;
+            if (ds <= 0) {
+                ds = _hl_hdl(S, t, t + 1);
+                _pa_d = 1;
+                dh = 1;
+            }
+            if (ds > 0) { if (ds < 2048) { _ppd_csay(S, t, fi, k, ds, _pa_d, dh, TOKVAL(S, t)); } }
         }
         k = k + 1;
     }

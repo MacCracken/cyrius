@@ -43,6 +43,8 @@
 #   SF        a `Str` place that takes another struct (6.8.8): a field, an element of a literal, `*ps`, what a fn returns, one of its several
 #             values, an inline `Str`. The address of any struct, a pointer to one, a handle of one, a pointer of another depth went in as
 #             the header, data and length (8 for the filed program). A struct's field and a `Str` variable refuse them
+#   DM        a handle, a `Str`'s too, bound by `a, h = f();` to a pointer to another struct (34 for the filed program), and a `Str` among
+#             f's values bound to a pointer or a handle of another struct. `var h: *S` in its place, and `h = pz;`, are refused
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
@@ -76,6 +78,8 @@
 # mutant: str_place_takes_any_pointer src/frontend/parse/decl/struct_copy.cyr _istr_vsid "    return _istr_vpt(S, st, e);" => "    return 0;" -> "SF (x86"
 # mutant: nested_str_leaf_takes_any_pointer src/frontend/parse/decl/struct_lit.cyr _spi_expr "    if (_spi_first_str(S, ft) == 1) { _istr_vptr(S, st, GTI(S), GETFNAME(S, _spi_first_si, _spi_first_fi)); }" => "" -> "SFa (x86"
 # mutant: inline_str_is_not_judged src/frontend/parse/assign.cyr _asg_dplain "    if (sid == _STR_SID(S)) { return 1; }" => "" -> "SFi (x86"
+# mutant: str_among_the_values_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_eann "    _ppd_h = 1;\n    _ppd_d = 1;\n    return s;" => "    return 0;" -> "SFm (x86"
+# mutant: destructure_binds_any_handle src/frontend/parse/types/ptr_ann.cyr _ppd_masg "                ds = _hl_hdl(S, t, t + 1);" => "                ds = 0;" -> "DM (x86"
 # mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
 # mutant: known_callee_is_the_wrapper src/frontend/parse/fn/call_args.cyr _mv_open_fi "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "MVq (x86"
 # mutant: known_callee_has_no_name src/frontend/parse/fn/call_args.cyr _mv_nm "    return TOKVAL(S, f);" => "    return noff;" -> "MVr (x86"
@@ -930,6 +934,9 @@ fn m(): i64 { return a() == b(1) + c(1); }
 syscall(60, m());'
 with SFs "... a handle, and a **P" "$(SFR gh '*P')" 'fn a(): Str { return @@gh; }
 syscall(60, a() == 0);'
+with SFm "one of the several values of a fn: (Str, i64)" "cannot return '&g', a '*P', as value 1 of 'f', a 'Str' - a pointer to a different struct type" 'fn f(): (Str, i64) { return (@@&g, 1); }
+fn m(): i64 { var a, b = f(); return b; }
+syscall(60, m());'
 with SFz "in the declaration zone" "$(SFE '&g')" 'var x = W { @@&g, 1 };
 var y: N = N { 1, @@&g, 2, 3 };
 syscall(60, x.n + y.k);'
@@ -961,8 +968,68 @@ fn m(): i64 {
 alloc_init();
 syscall(60, m());'
 
+# ── DM ── a handle bound by a destructure
+row DM no "a, h = f(); the filed program" "5:66: cannot assign 'h: S' from value 2 of 'f', a '*Z' - a pointer to a different struct type" <<'P'
+struct S { a: i64; b: i64; }
+struct Z { z: i64; y: i64; }
+var gz: Z = Z { 3, 4 };
+fn f(): (i64, *Z) { return (1, &gz); }
+fn m(): i64 { var a = 0; var o2 = S { 1, 2 }; var h: S = &o2; a, h = f(); return h.a * 10 + h.b; }
+syscall(60, m());
+P
+DMF='fn f(): (i64, *Z) { return (1, &gz); }
+fn e(): (i64, **P) { return (1, &gp); }
+fn d(): (Str, i64) { return (mks(), 1); }
+fn v(): (i64, *P) { return (1, &g); }'
+DME() { echo "cannot assign '$1' from value 2 of 'f', a '*Z' - a pointer to a different struct type"; }
+with DMa "a parameter's handle, in parentheses, through &f, in a for step" "$(DME 'h: P')" "$DMF"'
+fn m(h: P): i64 { var a = 0; { var h: P = &g; a, @@h = f(); a, @@h = (f()); a, @@h = callptr(&f); for (var i = 0; i < 1; a, @@h = f()) { i += 1; } } return a; }
+syscall(60, m(g));'
+with DMn "a *P in its place, its twin" "$(DME 'h: *P')" "$DMF"'
+fn m(): i64 { var a = 0; var h: *P = &g; a, @@h = f(); return a; }
+syscall(60, m());'
+with DMg "a global handle, in a fn and at top level" "$(DME 'gh: P')" "$DMF"'
+var a = 0;
+fn m(): i64 { a, @@gh = f(); return a; }
+a, @@gh = f();
+syscall(60, m());'
+with DMs "a Str handle" "$(DME 's: Str')" "$DMF"'
+fn m(): i64 { var a = 0; var s = mks(); a, @@s = f(); return a; }
+syscall(60, m());'
+with DMd "of another depth" "cannot assign 'h: P' from value 2 of 'e', a '**P' - a pointer of another depth" "$DMF"'
+fn m(): i64 { var a = 0; var h: P = &g; a, @@h = e(); return a; }
+syscall(60, m());'
+with DMh "a Str among the values" "cannot assign 'h: P' from value 1 of 'd', a handle of 'Str' - a pointer to a different struct type" "$DMF"'
+fn m(): i64 { var a = 0; var h: P = &g; @@h, a = d(); return a; }
+syscall(60, m());'
+with DMp "... into a *P" "cannot assign 'p: *P' from value 1 of 'd', a handle of 'Str' - a pointer to a different struct type" "$DMF"'
+fn m(): i64 { var a = 0; var p: *P = &g; @@p, a = d(); return a; }
+syscall(60, m());'
+with DMr "... forwarded from a fn that returns a *P" "cannot return value 1 of 'd', a handle of 'Str', as value 1 of 'c', a '*P' - a pointer to a different struct type" "$DMF"'
+fn c(): (*P, i64) { return @@d(); }
+fn m(): i64 { var a, b = c(); return b; }
+syscall(60, m());'
+with DMl "in a closure" "$(DME 'h: P')" "$DMF"'
+fn m(): i64 { var c = |n| { var a = 0; var h: P = &g; a, @@h = f(); return a + n; }; return fncall1(c, 1); }
+syscall(60, m());'
+with DMt "in a generic, called or not" "$(DME 'h: P')" "$DMF"'
+fn k<T>(t: T): i64 { var a = 0; var h: P = &g; a, @@h = f(); return a; }
+fn u<T>(t: T): i64 { var a = 0; var h: P = &g; a, @@h = f(); return a; }
+fn m(): i64 { return k(1); }
+syscall(60, m());'
+with K17 "control: a pointer to the handle's own struct, a Str into its handle and a *Str, a word, an undeclared fn's values" 36 "$DMF"'
+fn u(k) { return (k, &g); }
+fn w(): (i64, i64) { return (1, &g); }
+fn m(): i64 {
+    var a = 0; var h: P = 0; var r = 0; var s = mks(); var ps: *Str = s;
+    a, h = v(); r += h.b; a, h = u(1); r += h.b; a, h = w(); r += h.b; s, a = d(); r += str_len(s); ps, a = d(); r += str_len(ps);
+    a, gh = v(); return r + gh.b * 10 + a * 4;
+}
+alloc_init();
+syscall(60, m());'
+
 echo
-floor=1330   # 190 programs on 7 targets
+floor=1421   # 203 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
