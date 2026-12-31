@@ -4572,6 +4572,10 @@ it. One written before an `impl` marks no method: write it on the method, inside
 itself, with `ret` or, in an interrupt handler, `iretq` (aarch64 `eret`, riscv64 `sret`). It has to: nothing ends it for
 you, and the fn written after it may not be in the program (*Dead code*).
 
+A handler of interrupts or traps gives every register back as it found it, those that a call may change too: the code it
+stops may hold a value in any of them. (Since 6.8.8 an expression keeps operands in `x10` to `x15` on aarch64, and in `t3`
+to `t6` and `a6` on riscv64.)
+
 ```
 #naked
 fn first(x): i64 { asm { 0x48; 0x89; 0xF8; 0xC3; } }            # x86_64: mov rax, rdi; ret

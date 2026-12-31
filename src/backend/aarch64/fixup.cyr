@@ -129,8 +129,9 @@ fn _backend_rel_trap(at): i64 { return store32(_codebuf_base + at, 0); }   # udf
 # The address `v` in the words at `coff`, in the form they were written in (emit.cyr _a64_pcrel). `entry` is
 # _entry_base's, taken once: it reads the environment.
 fn _a64_addr_patch(S, coff, entry, v): i64 {
-    if (_a64_pcrel(S) == 1) { return FIXUP_ADRP_ADD(coff, entry, v); }
-    return FIXUP_MOV(S, coff, v);
+    if (_a64_pcrel(S) == 0) { return FIXUP_MOV(S, coff, v); }
+    if ((load32(_codebuf_base + coff + 4) & 0x3B000000) == 0x39000000) { return FIXUP_ADRP_LDR(coff, entry, v); }
+    return FIXUP_ADRP_ADD(coff, entry, v);
 }
 # A fn's address, 0 for one that is gone or that nothing defines. An adrp does not reach address 0 from an arm64 Mach-O
 # or a PIE, so a movz makes it, in the register the pair's second word names (common/operand_words.cyr); a pair written
@@ -453,16 +454,16 @@ fn FIXUP_ADRP_ADD(coff, entry, addr): i64 {
     return 0;
 }
 
-# Patch ADRP + LDR (unsigned offset, 64-bit) pair for a PC-relative load.
+# Patch ADRP + LDR / STR (unsigned offset) pair for a PC-relative load or store.
 # Same adrp page-diff patch as FIXUP_ADRP_ADD, but the second instruction
-# is `ldr xN, [xN, #imm12]` where imm12 is SCALED by 8 for the 64-bit
-# variant. So the encoded imm12 field = (low 12 bits of target) >> 3.
+# is `ldr xN, [xN, #imm12]`, whose imm12 counts in its own size, 1 << (its bits 31:30):
+# the encoded field = (low 12 bits of target) >> 3 for the 64-bit variant.
 # v5.5.14 uses this for non-zero __got slots; slot 0 still reuses
 # FIXUP_ADRP_ADD because its low 12 bits are 0, and 0 in the ADD's
-# imm12 field coincides with 0 in the LDR's imm12 field.
+# imm12 field coincides with 0 in the LDR's imm12 field. 6.8.8: and a global that is read or
+# written whole (emit.cyr _a64_gmem). What no field holds is a fault of the compiler, said here.
 fn FIXUP_ADRP_LDR(coff, entry, addr): i64 {
-    # v6.1.8: pc base via _entry_base (see FIXUP_ADRP_ADD). Mach-O-only path
-    # today (__got, ftype 5) so byte-identical there.
+    # v6.1.8: pc base via _entry_base (see FIXUP_ADRP_ADD).
     var pc = entry + coff;
     var pc_page = pc >> 12;
     var target_page = addr >> 12;
@@ -475,7 +476,12 @@ fn FIXUP_ADRP_LDR(coff, entry, addr): i64 {
     S64(adrp_base, (L64(adrp_base) >> 32 << 32) | (adrp_insn & 0xFFFFFFFF));
     var ldr_base = _codebuf_base + coff + 4;
     var ldr_insn = L64(ldr_base) & 0xFFFFFFFF;
-    var scaled = (addr & 0xFFF) >> 3;
+    var sz = ldr_insn >> 30;
+    var scaled = (addr & 0xFFF) >> sz;
+    if ((scaled << sz) != (addr & 0xFFF)) {
+        _ew("error: internal: aarch64: a global that is loaded whole is not aligned to its size\n", 83);
+        _die(1);
+    }
     ldr_insn = (ldr_insn & 0xFFC003FF) | (scaled << 10);
     S64(ldr_base, (L64(ldr_base) >> 32 << 32) | (ldr_insn & 0xFFFFFFFF));
     return 0;

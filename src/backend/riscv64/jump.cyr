@@ -94,20 +94,66 @@ fn _rv_set2(op): i64 {
 fn ESETCC(S, op): i64 {
     if (op < 17 || op > 22) { _rv_field(op, 0, "a comparison's operator, 17 to 22"); }
     if (op == 17 || op == 18) { _ow_modz(S); }
-    EW(S, _rv_set1(op));
-    if (_rv_set2(op) != 0) { EW(S, _rv_set2(op)); }
+    if (_rv_setk(S, op) == 0) {
+        EW(S, _rv_set1(op));
+        if (_rv_set2(op) != 0) { EW(S, _rv_set2(op)); }
+    }
     _setcc_end = GCP(S);
     _setcc_op = op;
+    return 0;
+}
+# ... with a constant K that the instruction holds itself: `a0 < K` is slti, `a0 <= K` is `a0 < K + 1`, and `==` and
+# `!=` ask whether a0 - K is 0. 1 = written, and then `_rv_sk_w` is its first word, `_rv_sk` K. `a0 > K` has no form that
+# is shorter than K in a register, but for 0, which is in x0. CHANGELOG [6.8.8]
+var _rv_sk_w = 0;         # 0: the last comparison was of two registers
+var _rv_sk = 0;
+fn _rv_setk(S, op): i64 {
+    _rv_sk_w = 0;
+    if (_ow_k(S) == 0) { return 0; }
+    var k = _kfold_v;
+    var i = k;
+    var w = 0x00002513;                                    # slti a0, a0, i
+    if (op == 17 || op == 18) { i = 0 - k; w = 0x00000513; }                                # addi a0, a0, i
+    if (op == 21) { i = k + 1; }
+    if (op == 20) { if (k != 0) { return 0; } }
+    if (_rv_imm12(k) == 0 || _rv_imm12(i) == 0) { return 0; }
+    _ow_ktake(S);
+    w = w | ((i & 0xFFF) << 20) | (10 << 15);
+    if (op == 20) { w = 0x00A02533; }                      # sgtz a0, a0
+    if (k == 0 && (op == 17 || op == 18)) { w = _rv_set2(op); }                             # seqz, snez alone
+    EW(S, w);
+    _rv_sk = k;
+    _rv_sk_w = w;
+    if (_rv_setk_two(op) == 1) { EW(S, _rv_set2(op)); }
+    return 1;
+}
+fn _rv_setk_two(op): i64 {
+    if (op == 22) { return 1; }
+    if ((op == 17 || op == 18) && _rv_sk != 0) { return 1; }
     return 0;
 }
 # A condition that ends in a comparison branches on it: ESETCC's instructions are taken back while they are the last
 # written and nothing lands behind them (EPATCH and a loop's top forget `_setcc_end`), a0 and a1 are what they were, and
 # the comparison is left to the branch. Its operator, or 0: the condition's value is to be tested. No caller reads a0
-# after the branch (x86/emit.cyr's has the why). CHANGELOG [6.7.20] [6.8.1]
+# after the branch (x86/emit.cyr's has the why). A constant goes back into a1: `li; blt` is as short as `slti; bnez`, and
+# leaves a0 alone. CHANGELOG [6.7.20] [6.8.1] [6.8.8]
 fn ESETCC_FUSE(S): i64 {
     if (_setcc_end < 0 || GCP(S) != _setcc_end) { return 0; }
     var op = _setcc_op;
     var at = _setcc_end - 4;
+    if (_rv_sk_w != 0) {
+        if (_rv_setk_two(op) == 1) {
+            if (load32(_codebuf_base + at) != _rv_set2(op)) { return 0; }
+            at = at - 4;
+        }
+        if (load32(_codebuf_base + at) != _rv_sk_w) { return 0; }
+        SCP(S, at);
+        _setcc_end = 0 - 1;
+        if (_rv_sk == 0) { ETESTAZ(S); return op; }
+        _rv_addi(S, 11, 0, _rv_sk);                        # li a1, K
+        ECMPR(S);
+        return op;
+    }
     if (_rv_set2(op) != 0) { at = at - 4; }
     if (load32(_codebuf_base + at) != _rv_set1(op)) { return 0; }
     if (_rv_set2(op) != 0) { if (load32(_codebuf_base + at + 4) != _rv_set2(op)) { return 0; } }

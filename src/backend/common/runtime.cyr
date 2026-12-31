@@ -1475,34 +1475,30 @@ fn _dce_in_any_fn(S, coff, fnc): i64 {
 # root inside it, so `(a * b > (c - d * e) - (c - d * e) * f64_sqrt(f)) * 2` multiplied floats. Every stamp inside the
 # rewritten code [lo, hi] is dropped, and so is a constant fold armed there (`_cfp`). ONE list for both backends: row A5 of
 # tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh keeps it whole against the frontend's `= GCP(S)` stamps.
-# CHANGELOG [6.7.20], [6.7.23]
+# Two compares a stamp, and mostly one: every fold calls this, 237,000 times in a compile of the compiler. A call for each
+# stamp was 2.6 % of that compile. CHANGELOG [6.7.20], [6.7.23], [6.8.8]
 fn _cg_stamps_void(lo, hi): i64 {
-    if (_cg_in(_bxr_cp, lo, hi) == 1) { _bxr_cp = 0 - 1; }
-    if (_cg_in(_pk_cp, lo, hi) == 1) { _pk_cp = 0 - 1; }
-    if (_cg_in(_w128_cp, lo, hi) == 1) { _w128_cp = 0 - 1; }
-    if (_cg_in(_fbr_cp, lo, hi) == 1) { _fbr_cp = 0 - 1; }
-    if (_cg_in(_ifm_cp, lo, hi) == 1) { _ifm_cp = 0 - 1; }
-    if (_cg_in(_flk_cp, lo, hi) == 1) { _flk_cp = 0 - 1; }
-    if (_cg_in(_iel_cp, lo, hi) == 1) { _iel_cp = 0 - 1; }
-    if (_cg_in(_iep_cp, lo, hi) == 1) { _iep_cp = 0 - 1; }
-    if (_cg_in(_lsc_cp, lo, hi) == 1) { _lsc_cp = 0 - 1; }
-    if (_cg_in(_flo_cp, lo, hi) == 1) { _flo_cp = 0 - 1; }
-    if (_cg_in(_dlo_cp, lo, hi) == 1) { _dlo_cp = 0 - 1; }
-    if (_cg_in(_dvd_cp, lo, hi) == 1) { _dvd_cp = 0 - 1; }
-    if (_cg_in(_ppd_cp, lo, hi) == 1) { _ppd_cp = 0 - 1; }
-    if (_cg_in(_fnc_lcp, lo, hi) == 1) { _fnc_lcp = 0 - 1; }
-    if (_cg_in(_lb_cp, lo, hi) == 1) { _lb_cp = 0 - 1; }
-    if (_cg_in(_esl_cp, lo, hi) == 1) { _esl_cp = 0 - 1; }
-    if (_cg_in(_slv_cp, lo, hi) == 1) { _slv_cp = 0 - 1; }
-    if (_cg_in(_slz_cp, lo, hi) == 1) { _slz_cp = 0 - 1; }
-    if (_cg_in(_cfp, lo, hi) == 1) { _cfo = 0; }
-    if (_cg_in(_fx_box, lo, hi) == 1) { _fx_box = 0 - 1; }   # 6.8.0 (x86 EMOVQ_X0_A)
+    if (_bxr_cp >= lo) { if (_bxr_cp <= hi) { _bxr_cp = 0 - 1; } }
+    if (_pk_cp >= lo) { if (_pk_cp <= hi) { _pk_cp = 0 - 1; } }
+    if (_w128_cp >= lo) { if (_w128_cp <= hi) { _w128_cp = 0 - 1; } }
+    if (_fbr_cp >= lo) { if (_fbr_cp <= hi) { _fbr_cp = 0 - 1; } }
+    if (_ifm_cp >= lo) { if (_ifm_cp <= hi) { _ifm_cp = 0 - 1; } }
+    if (_flk_cp >= lo) { if (_flk_cp <= hi) { _flk_cp = 0 - 1; } }
+    if (_iel_cp >= lo) { if (_iel_cp <= hi) { _iel_cp = 0 - 1; } }
+    if (_iep_cp >= lo) { if (_iep_cp <= hi) { _iep_cp = 0 - 1; } }
+    if (_lsc_cp >= lo) { if (_lsc_cp <= hi) { _lsc_cp = 0 - 1; } }
+    if (_flo_cp >= lo) { if (_flo_cp <= hi) { _flo_cp = 0 - 1; } }
+    if (_dlo_cp >= lo) { if (_dlo_cp <= hi) { _dlo_cp = 0 - 1; } }
+    if (_dvd_cp >= lo) { if (_dvd_cp <= hi) { _dvd_cp = 0 - 1; } }
+    if (_ppd_cp >= lo) { if (_ppd_cp <= hi) { _ppd_cp = 0 - 1; } }
+    if (_fnc_lcp >= lo) { if (_fnc_lcp <= hi) { _fnc_lcp = 0 - 1; } }
+    if (_lb_cp >= lo) { if (_lb_cp <= hi) { _lb_cp = 0 - 1; } }
+    if (_esl_cp >= lo) { if (_esl_cp <= hi) { _esl_cp = 0 - 1; } }
+    if (_slv_cp >= lo) { if (_slv_cp <= hi) { _slv_cp = 0 - 1; } }
+    if (_slz_cp >= lo) { if (_slz_cp <= hi) { _slz_cp = 0 - 1; } }
+    if (_cfp >= lo) { if (_cfp <= hi) { _cfo = 0; } }
+    if (_fx_box >= lo) { if (_fx_box <= hi) { _fx_box = 0 - 1; } }   # 6.8.0 (x86 EMOVQ_X0_A)
     return 0;
-}
-fn _cg_in(v, lo, hi): i64 {
-    if (v < lo) { return 0; }
-    if (v > hi) { return 0; }
-    return 1;
 }
 
 # ================================================================

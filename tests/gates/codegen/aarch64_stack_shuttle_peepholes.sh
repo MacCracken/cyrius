@@ -13,7 +13,8 @@
 #       comparison's own flags: `cmp; cset; b.<!c>`; since 6.8.7 `cmp; b.<!c>`, the cset gone (no caller reads x0
 #       after the branch).
 #   (c) the last argument of a 2..6-argument call, pushed and popped back to back (`str x0, [sp,
-#       #-16]!; ldr xN, [sp], #16`), is `mov xN, x0`.
+#       #-16]!; ldr xN, [sp], #16`), is `mov xN, x0`. 6.8.8: every argument from the last one back whose code is
+#       straight is made in its own register, so a call whose arguments all are has no push, no pop and no move.
 #
 # riscv64's rows are that gate's.
 #
@@ -42,8 +43,8 @@
 #       arrives with its own flags (EPATCH clears `_setcc_end`)
 #   B3  run, qemu-aarch64: the probe exits 42 (the join rows included) and tests/tcyr/crossos/
 #       branch_on_comparison.tcyr prints `N passed, 0 failed`
-#   C1  static: the call `wK(1, .., K)` of a K-argument fn (K = 2..6) is `movz x0, #K; mov x(K-1), x0;
-#       ldr x(K-2), [sp], #16`, derived here; no push / `ldr xN` pair (N > 0) is left in the probe
+#   C1  static: the call `wK(1, .., K)` of a K-argument fn (K = 2..6) is `movz x0, #1; .. movz x(K-1), #K`, derived
+#       here; no push / `ldr xN` pair (N > 0) is left in the probe
 #   C2  run, qemu-aarch64: the probe exits 42 and tests/tcyr/crossos/call_last_argument_register.tcyr
 #       prints `N passed, 0 failed`
 #
@@ -55,16 +56,15 @@
 #   M5 a condition tests its boolean again                 -> B1 RED, B2 RED (30 tests left)
 #   M6 EPATCH no longer clears the comparison's position    -> B2 RED (0 tests kept), B3 RED (the join)
 #   M7 JE branches on c, not !c                             -> B1 RED, B3 RED
-#   M8 EPOPARG emits `mov x0, xN` (operands swapped)          -> C1, C2, A3, B3 RED (every call)
-#   M9 EPOPARG back to the n == 0 cancel only                 -> C1 RED (5 pairs left)
 #   M10 (6.7.23) x86 `_fx_opnds` without its `_cg_stamps_void` call -> A5 RED
 # M1, M2, M4, M5 and M6 of the folds as they are since 6.8.7:
 # mutant: boolean_tested src/backend/aarch64/emit.cyr ESETCC_FUSE "if (_setcc_end < 8 || GCP(S) != _setcc_end) { return 0; }" => "return 0;" -> "B1"
 # mutant: join_forgotten src/backend/aarch64/jump.cyr EPATCH "    _setcc_end = 0 - 1;\n" => "" -> "B2"
 # mutant: operand_not_folded src/backend/aarch64/emit.cyr EPOPR "        if (_ow_pop(S) == 1) { return 0; }\n" => "" -> "A2"
 # mutant: stamps_kept src/backend/common/operand_words.cyr _ow_done "    _cg_stamps_void(lo, hi);\n" => "" -> "A4"
-# mutant: register_kept src/backend/aarch64/emit.cyr _bow_to1 "return _bow_ren(p, c, 0, 1);" => "return 0;" -> "A1"
-# mutant: last_word_alone src/backend/aarch64/emit.cyr _bow_to1 "return _bow_ren(p, c, 0, 1);" => "return _bow_ren(c - 4, c, 0, 1);" -> "A1"
+# mutant: register_kept src/backend/common/operand_words.cyr _ow_pop "    _ow_ren(p, c - 4, _BOW_R0, _BOW_R1);\n" => "" -> "A1"
+# mutant: last_word_alone src/backend/common/operand_words.cyr _ow_pop "    _ow_ren(p, c - 4, _BOW_R0, _BOW_R1);" => "    _ow_ren(c - 8, c - 4, _BOW_R0, _BOW_R1);" -> "A1"
+# mutant: arguments_swapped src/backend/common/operand_words.cyr _ow_args "        _ow_ren(q, h, _BOW_R0, _BOW_R0 + j);" => "        _ow_ren(q, h, _BOW_R0, _BOW_R0 + n - j);" -> "C1"
 set -euf   # -f: the operator list holds `*`
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -253,7 +253,7 @@ if [ -n "$QBIN" ]; then
     fi
 fi
 
-# ---- C1 / C2: the last argument ----
+# ---- C1 / C2: the arguments ----
 TL=tests/tcyr/crossos/call_last_argument_register.tcyr
 [ -f "$TL" ] || { echo "FAIL: $G: $TL missing"; exit 1; }
 : > "$T/cf"; : > "$T/cm"
@@ -282,8 +282,8 @@ if [ "$rc" = 0 ] && [ -s "$T/c" ]; then
     _words "$T/c" > "$T/cw"
     k=2
     while [ "$k" -le 6 ]; do
-        sq="$(hx $(( 0xD2800000 | (k << 5) ))) $(hx $(( 0xAA0003E0 | (k - 1) ))) $(hx $(( 0xF84107E0 | (k - 2) )))"
-        if has_seq "$T/cw" "$sq"; then NC1=$((NC1 + 1)); else bad "C1: no \`movz x0, #$k; mov x$((k - 1)), x0; ldr x$((k - 2)), [sp], #16\` at the $k-argument call"; fi
+        sq=$(j=1; while [ "$j" -le "$k" ]; do printf '%s ' "$(hx $(( 0xD2800000 | (j << 5) | (j - 1) )))"; j=$((j + 1)); done)
+        if has_seq "$T/cw" "${sq% }"; then NC1=$((NC1 + 1)); else bad "C1: no \`movz x0, #1; .. movz x$((k - 1)), #$k\` at the $k-argument call"; fi
         k=$((k + 1))
     done
     NCP=$(awk '{ w[NR] = strtonum("0x" $1) }
@@ -337,7 +337,7 @@ NA5=0; NA5W=0
 while read -r s; do
     [ "$s" = _coro_entry_cp ] && continue
     NA5W=$((NA5W + 1))
-    if grep -q "_cg_in($s, lo, hi)" "$SV"; then NA5=$((NA5 + 1)); else bad "A5: frontend stamp $s is not voided by _cg_stamps_void"; fi
+    if grep -q "if ($s >= lo) { if ($s <= hi) {" "$SV"; then NA5=$((NA5 + 1)); else bad "A5: frontend stamp $s is not voided by _cg_stamps_void"; fi
 done < "$T/stamps"
 
 echo "  A1: $NA1 of $((NK + 2)) derived word sequences (one-word literals, a local, a two-word literal)"
@@ -351,7 +351,7 @@ echo "  B1: $NB1 of $NCMP comparisons branch on their own flags"
 echo "  B2: $NB2 comparison test kept (the if-expression join)"
 if [ -n "$QBIN" ]; then echo "  B3: $NB3 of 2 runs under $QBIN"; [ "$NB3" = 2 ] || fail=1
 else echo "  B3: NOT RUN (no qemu-aarch64) - pi and ecb run $TB"; fi
-echo "  C1: $NC1 of 5 last arguments moved, $NCP push / pop pairs left"
+echo "  C1: $NC1 of 5 calls with each argument in its register, $NCP push / pop pairs left"
 if [ -n "$QBIN" ]; then echo "  C2: $NC2 of 2 runs under $QBIN"; [ "$NC2" = 2 ] || fail=1
 else echo "  C2: NOT RUN (no qemu-aarch64) - pi and ecb run $TL"; fi
 if [ "$fail" != 0 ]; then echo "FAIL $G"; exit 1; fi

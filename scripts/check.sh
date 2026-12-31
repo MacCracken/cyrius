@@ -2343,7 +2343,8 @@ _chk_gate "$ROOT/tests/gates/codegen/wide_call_stack_unwind.sh"
 # the fold voided (`x + ok` read as a bool otherwise) — rows A1-A5. (b) A comparison used as a
 # condition branches on its own flags, `cmp; cset; b.<!c>` (the `cmp x0, #0` after the cset goes),
 # with EPATCH clearing `_flags_cp` so a label's other path keeps its test — rows B1-B3. (c) A call's
-# last argument is `mov xN, x0`, not a back-to-back push / `ldr xN` — rows C1-C2. Words derived in
+# arguments, from the last one back, are made in their registers (6.8.8; before, the last one alone was
+# `mov xN, x0`, not a back-to-back push / `ldr xN`) — rows C1-C2. Words derived in
 # the shell, censuses, qemu runs (exit 77 without qemu), the bool refusals against x86, the stamp
 # list against the frontend's `= GCP(S)`. Hardware: tests/tcyr/crossos/binop_one_word_operand.tcyr,
 # branch_on_comparison.tcyr and call_last_argument_register.tcyr.
@@ -3877,6 +3878,7 @@ _chk_gate "$ROOT/tests/gates/codegen/pointer_step_is_a_shift.sh"
 _chk_gate "$ROOT/tests/gates/codegen/loop_instruction_counts.sh"
 # 6.8.7: on aarch64 and riscv64 an operand that is a slot, a global or a constant does not go round the stack (each shape
 # counted in instructions), and no word that a branch skips is made to write another register: `bytes[a / b] = v` did.
+# 6.8.8: nor does one of several steps, nor a call's argument.
 _chk_gate "$ROOT/tests/gates/codegen/operands_off_the_stack.sh"
 # 6.8.7: an aarch64 program makes an address with `adrp; add`, right at every edge of a 4 KiB page and 1.9 GB away; a
 # kernel keeps the linked address in three words, for its start may run elsewhere.

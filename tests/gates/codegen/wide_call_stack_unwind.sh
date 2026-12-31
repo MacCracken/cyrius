@@ -202,7 +202,7 @@ for n in $WIDTHS; do
         d=$(( 8 * n ))
         if [ "$d" -gt 256 ]; then
             has_seq "$n" "$(fpaddr 10 "$d") f9000149" || bad "n=$n: no \`x10 = x29 - $d; str x9, [x10]\` ($(fpaddr 10 "$d")) homing parameter $n"
-            has_seq "$n" "$(fpaddr 9 "$d") f9400120" || bad "n=$n: no \`x9 = x29 - $d; ldr x0, [x9]\` ($(fpaddr 9 "$d")) reading parameter $n"
+            has_seq "$n" "$(fpaddr 9 "$d") f94001[23][0-9a-f]" || bad "n=$n: no \`x9 = x29 - $d; ldr xN, [x9]\` ($(fpaddr 9 "$d")) reading parameter $n"
         fi
     fi
     if [ "$n" -gt 2048 ]; then

@@ -225,7 +225,7 @@ fn EPUSHR(S): i64 {
     _rv_addi(S, 2, 2, 0 - 16);
     _rv_sd(S, 10, 2, 0);
     _last_push_cp = GCP(S);
-    return 0;
+    return _ow_note(S);
 }
 # ld a0, 0(sp); addi sp, sp, 16 - or nothing, where nothing followed the push, and where what followed can be made in a1
 # (common/operand_words.cyr).
@@ -258,10 +258,20 @@ fn _rv_swap(S): i64 {
     return _rv_pop(S, 11);
 }
 
-# What common/operand_words.cyr asks. CHANGELOG [6.8.7]
+# What common/operand_words.cyr asks. t0, t1 and t2 are the emitters' scratch: a run may write them, and none is given
+# out. CHANGELOG [6.8.7] [6.8.8]
 var _BOW_PUSH = 8;
 var _BOW_MOV1 = 0x00050593;      # mv a1, a0
+var _BOW_MOV0 = 0x00050513;
+var _BOW_R0 = 10;
 var _BOW_R1 = 11;
+var _BOW_SD = 7;
+var _BOW_SN = 15;
+var _BOW_SM = 20;
+var _BOW_SA = 0;                 # none has a fourth
+var _BOW_ANY = 0x101;            # s0, zero
+var _BOW_MAY = 0xF003FCE0;       # a0-a7, t0-t6
+var _BOW_SPARE = 0xF0010000;     # t3-t6, a6
 fn _bow_rd(w): i64 { return (w >> 7) & 31; }
 fn _bow_step(w): i64 { if ((w & 0xFFFFF) == 0x58593) { return 1; } return 0; }        # addi a1, a1, k
 fn _bow_push_at(at): i64 {
@@ -270,61 +280,24 @@ fn _bow_push_at(at): i64 {
     if (load32(_codebuf_base + at + 4) != 0x00A13023) { return 0; }   # sd a0, 0(sp)
     return 1;
 }
-# A leaf's words: lui, auipc (its fixup moves with it), an operation with an immediate, a load, and the sum of a base
-# and an offset made in t0. Each starts from s0, from x0, from nothing, or from what the leaf has written: a0, t0, t1 (a
-# coroutine's frame), or a1 (a global's address), which is not read any more once a0 holds a value. t0 takes a1's place
-# where the push is popped into a1 (`_bow_scr`), so a leaf that uses both is none.
-fn _bow_leaf(p, c): i64 {
-    var have = 0x101;
-    var k = 1;
-    var rd = 0;
-    while (p < c) {
-        var w = load32(_codebuf_base + p);
-        var op = w & 0x7F;
-        var rs = (w >> 15) & 31;
-        rd = (w >> 7) & 31;
-        if (rd != 10 && rd != 11 && rd != 5 && rd != 6) { return 0; }
-        if (op == 0x37 || op == 0x17) { rs = 0; }
-        elif (op == 0x33) {
-            if (rd != 5) { return 0; }
-            if (((have >> ((w >> 20) & 31)) & 1) == 0) { return 0; }
-        }
-        elif (op != 0x13 && op != 0x1B && op != 0x03) { return 0; }
-        if (((have >> rs) & 1) == 0) { return 0; }
-        if (rd == 11) {
-            if ((have & 0x420) != 0) { return 0; }                    # a0 or t0 holds a value
-            k = 2;
-        }
-        if (rd == 5 && k == 2) { return 0; }
-        have = have | (1 << rd);
-        if (rd == 10) { have = have & 0xFFFFF7FF; }
-        p = p + 4;
-    }
-    if (rd == 10) { return k; }
-    if (rd == 11) { return 3; }      # a0 is not written: rd 11 above
-    return 0;
-}
-# Those words with register b in place of a.
-fn _bow_ren(p, c, a, b): i64 {
-    while (p < c) {
-        var w = load32(_codebuf_base + p);
-        var op = w & 0x7F;
-        if (((w >> 7) & 31) == a) { w = w - (a << 7) + (b << 7); }
-        if (op != 0x37 && op != 0x17) { if (((w >> 15) & 31) == a) { w = w - (a << 15) + (b << 15); } }
-        store32(_codebuf_base + p, w);
-        p = p + 4;
-    }
-    return 0;
-}
-fn _bow_to1(p, c): i64 { return _bow_ren(p, c, 10, 11); }
-fn _bow_scr(p, c): i64 { return _bow_ren(p, c, 11, 5); }
-fn _bow_ret(at): i64 {
-    var w = load32(_codebuf_base + at);
-    if (((w >> 7) & 31) != 10) { return 0; }
+# sp and x0 are no register a run writes, and sp none it reads (`_BOW_MAY`, `_BOW_ANY`). The NaN's branch that ends a
+# float operation makes it none of a run's.
+fn _bow_use(w): i64 {
     var op = w & 0x7F;
-    if (op != 0x03 && op != 0x13 && op != 0x1B && op != 0x33 && op != 0x3B && op != 0x37) { return 0; }
-    store32(_codebuf_base + at, w + 128);
-    return 1;
+    if (op == 0x13 || op == 0x1B || op == 0x03) { return 5; }         # an immediate operand; a load
+    if (op == 0x33 || op == 0x3B) { return 13; }                      # register operands
+    if (op == 0x23) { return 12; }                                    # a store
+    if (op == 0x37) { return 1; }                                     # lui
+    if (op == 0x17) { return 65; }                                    # auipc (its fixup moves with it)
+    if (op == 0x07 || op == 0x27) {                                   # a float's load or store, no vector's
+        if (((w >> 12) & 7) == 2 || ((w >> 12) & 7) == 3) { return 4; }
+        return 0;
+    }
+    if (op != 0x53) { return 0; }
+    op = w >> 28;
+    if (op == 0xA || op == 0xC || op == 0xE) { return 1; }            # feq, flt, fle; fcvt.l.d; fmv.x.d
+    if (op == 0xD || op == 0xF) { return 4; }                         # fcvt.d.l; fmv.d.x
+    return 32;
 }
 fn _bow_keval(w): i64 {
     var v = _rv_sext(w >> 20, 12);
@@ -643,7 +616,7 @@ fn _rv_to(S, f3): i64 {
         }
     }
     w = _ow_w(S);
-    if ((w & 0xFFFFF) == 0x50593) {      # addi a1, a0, k (behind an auipc nothing is lifted: `_bow_ret`)
+    if ((w & 0xFFFFF) == 0x50593) {      # addi a1, a0, k (behind an auipc nothing is lifted: `_ow_ret`)
         if (_ow_lift(S) == 1) { off = _rv_sext(w >> 20, 12); }
     }
     return EW(S, _rv_s(f3, 10, 11, off));
@@ -919,17 +892,13 @@ fn ESTOREPARM(S, pidx, lidx, pc): i64 {
 }
 # The `n` pushed arguments, the last at sp, into their registers. Past six, the first six are read out from under the
 # others and those move up over the room they leave, from the highest down, so none is overwritten before it is read.
-# Up to six, the last one is in a0 still when its push is the last thing written, and does not go round the stack.
+# Up to six, the last ones are made in their registers (common/operand_words.cyr `_ow_args`), and only those before them
+# are read from the stack.
 fn ECALLPOPS(S, n): i64 {
     if (n == 0) { return 0; }
-    if (n <= 6 && _ow_pushed(S) == 1) {
-        _xdepth = _xdepth - n;
-        _ow_unpush(S);
-        if (n == 1) { return 0; }
-        _rv_mv(S, 9 + n, 10);
-        var j = n - 2;
-        while (j >= 0) { _rv_ld(S, 10 + j, 2, (n - 2 - j) * 16); j = j - 1; }
-        return _rv_add(S, 2, 2, (n - 1) * 16);
+    if (n <= 6) {
+        n = _ow_args(S, n);
+        if (n == 0) { return 0; }
     }
     var regs = n;
     if (n > 6) { regs = 6; }

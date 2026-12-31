@@ -3,26 +3,30 @@
 # ================================================================
 # aarch64 and riscv64 include it, right behind their emit.cyr. An operator evaluates its left side, pushes it, evaluates
 # the right one into the accumulator, then `mov second, acc; pop acc; OP`. An address or an index is pushed, and popped
-# into the second register. When what lies between the push and its pop is a LEAF - straight code that makes its value
-# from the frame, a global, a constant or an address already made there, and touches nothing the push protects - the
-# push goes, and one of the two values is made in the second register. Every word is read, never assumed: the
-# trackers are code positions, code is taken back and written again, and two different words can end at one position.
+# into the second register. When what lies between the push and its pop is a RUN - straight code of instructions whose
+# registers are all known, which leaves the stack pointer alone - the push goes, and what the two values are made in is
+# chosen so that neither runs over the other: `a - (b - i)` makes b in the second register and i in a spare one. Every
+# word is read, never assumed: the trackers are code positions, code is taken back and written again, and two different
+# words can end at one position. CHANGELOG [6.8.7] [6.8.8]
 #
 # What a backend says (`_BOW_` / `_bow_`):
 #   _BOW_PUSH            the bytes of its push
 #   _bow_push_at(at)     1 when a push is at code offset `at`
 #   _BOW_MOV1            the word `mov second, acc`
-#   _bow_leaf(p, c)      [p, c) is a leaf: 1, or 2 when it makes an address in the second register on the way; 3 when an
-#                        address in the second register is all it makes; else 0
-#   _bow_to1(p, c)       that leaf rewritten to leave its value in the second register
-#   _bow_scr(p, c)       a kind-2 leaf rewritten to make its address in a scratch register instead
-#   _bow_ret(at)         the word at `at` writes the accumulator, from anything, and nothing else: it is made to write
-#                        the second register; 0 when it is not such a word
+#   _BOW_R0, _BOW_R1     the numbers of the accumulator and of the second register. A call's six arguments are in the
+#                        accumulator and the five registers behind it
+#   _BOW_MOV0            the word `mov acc, acc`: a move out of it, with the number of steps added at _BOW_SD
+#   _bow_use(w)          what the word `w` does with its register fields: 1 writes the one at bit _BOW_SD, 2 reads it,
+#                        4, 8 and 16 read those at _BOW_SN, _BOW_SM and _BOW_SA; 32 for a word with none of them, 64 the
+#                        high half of an address, which stays with the low one; 0 for one that no run holds: a branch, a
+#                        call, a word that names sp, any that is not known
+#   _BOW_ANY             the registers a run may read without having written them, a bit each: the frame's, and zero
+#   _BOW_MAY             the registers it may write: the caller's to keep, and none that holds a value between emitters
+#   _BOW_SPARE           those of them that no emitter leaves a value in for the next one, not even for a while
 #   _bow_keval(w)        1 when the word `w` leaves a constant in the second register, made of nothing or of the one
 #                        that `_kfold_v` says is there; that is the new one then
 #   _bow_rd(w)           the register that the word `w` writes, if it writes one
 #   _bow_step(w)         1 when the word `w` adds a constant to the second register
-#   _BOW_R1              the number of the second register
 #   _bow_div(S), _bow_mod(S)       acc = acc / second and acc % second, toward zero; by 0 they are 0 and acc
 #   EDIVPOW2(S, k), EMODPOW2(S, k) the same by 2^k, 1 <= k <= 62, and EANDPOW2(S, k) acc & (2^k - 1)
 #   _BOW_MODEND, _bow_modbeg(w)    the last word of EMODPOW2's, and 1 for its first
@@ -31,8 +35,8 @@
 # li a0, 0`: with the li made to write a1, the way past it kept the old a1, and `bytes[a / b] = v` stored at a wrong
 # address. So every emitter that ends in such a word says that a branch lands behind it, `_fx_lbl = GCP(S)`, as EPATCH
 # does for the jumps it patches. A new one must too: tests/gates/codegen/operands_off_the_stack.sh reads each word that
-# is changed here against the branches before it. A landing between the push and its pop clears `_last_push_cp`
-# (EPATCH, an if-expression's join, a replay's end). CHANGELOG [6.8.7]
+# is changed here against the branches before it. Nothing lands inside a run: a branch to there would be in it, or would
+# come with another stack. CHANGELOG [6.8.7]
 
 # 1 when the last thing written is a push, with nothing landed behind it: a pop of it needs no memory.
 fn _ow_pushed(S): i64 {
@@ -45,34 +49,140 @@ fn _ow_unpush(S): i64 {
     _last_push_cp = 0 - 1;
     return 0;
 }
-# The code position behind the push that a pop at `c` undoes, when at most 16 words stand between, or -1. The tracker
-# has it, but for a push behind which another one came and went: `p + i * 8` pushes p, and then i, whose push the shift
-# took back. Then it is the nearest push before `c`: a leaf has no push and no pop, so with a leaf between, that one is
-# it. A landing behind it needs a branch in between, which is no leaf's either; `_fx_lbl` says so first.
-fn _ow_open(S, c): i64 {
-    var p = _last_push_cp;
-    if (p > c - 65 && p <= c && p > _fx_lbl) { if (_bow_push_at(p - _BOW_PUSH) == 1) { return p; } }
-    p = c;
-    while (p > c - 65 && p > _fx_lbl) {
-        if (_bow_push_at(p - _BOW_PUSH) == 1) { return p; }
-        p = p - 4;
+# The code position behind each push that is open, by its depth (`_xdepth`, 64 of them; a deeper one takes the place of
+# another, whose pop then goes to memory). EPUSHR notes it. alloc()'d at the first push.
+var _ow_ps = 0;
+fn _ow_note(S): i64 {
+    if (_ow_ps == 0) {
+        _ow_ps = alloc(512);
+        var i = 0;
+        while (i < 64) { store64(_ow_ps + i * 8, 0); i = i + 1; }
     }
-    return 0 - 1;
+    store64(_ow_ps + (_xdepth & 63) * 8, GCP(S));
+    return 0;
 }
-# EPOPR's, right after EMOVCA: `push; leaf; mov second, acc; pop acc` is the leaf, into the second register.
+# That of the push at depth `d`, or -1. ⛔ The note only says where to look: the push has to stand there, and that it is
+# the one to be popped follows from the run behind it, which has no word that moves sp.
+fn _ow_at(S, d): i64 {
+    if (_ow_ps == 0) { return 0 - 1; }
+    var p = load64(_ow_ps + (d & 63) * 8);
+    if (p < _BOW_PUSH || p > GCP(S) || p <= _fx_lbl) { return 0 - 1; }
+    if (_bow_push_at(p - _BOW_PUSH) == 0) { return 0 - 1; }
+    return p;
+}
+
+# [p, c) is a run, of at most 64 words: the registers it writes, a bit each, or -1. It reads what it wrote itself, the
+# frame's register, and the accumulator: `_ow_in` is 1 when it begins with what the push put by (`a[i] += v` loads
+# through the address that was pushed).
+var _ow_in = 0;
+fn _ow_run(S, p, c): i64 {
+    _ow_in = 0;
+    if (p > c || c - p > 256) { return 0 - 1; }
+    var have = _BOW_ANY;
+    while (p < c) {
+        var w = load32(_codebuf_base + p);
+        var u = _bow_use(w);
+        if (u == 0) { return 0 - 1; }
+        var r = 0;
+        if ((u & 4) != 0) { r = 1 << ((w >> _BOW_SN) & 31); }
+        if ((u & 8) != 0) { r = r | (1 << ((w >> _BOW_SM) & 31)); }
+        if ((u & 16) != 0) { r = r | (1 << ((w >> _BOW_SA) & 31)); }
+        var d = 1 << ((w >> _BOW_SD) & 31);
+        if ((u & 2) != 0) { r = r | d; }
+        if ((r & have) != r) {
+            if ((r & (have | (1 << _BOW_R0))) != r || (u & 3) == 3) { return 0 - 1; }
+            _ow_in = 1;
+        }
+        if ((u & 1) != 0) {
+            if ((d & _BOW_MAY) == 0) { return 0 - 1; }
+            have = have | d;
+        }
+        p = p + 4;
+    }
+    return have & (0 - 1 - _BOW_ANY);
+}
+# In the run [p, c): register b in place of a, from the first word on that writes it. What reads a before that reads
+# what was there when the run began, and is left as it is.
+fn _ow_ren(p, c, a, b): i64 {
+    var on = 0;
+    var n = b - a;
+    while (p < c) {
+        var w = load32(_codebuf_base + p);
+        var u = _bow_use(w);
+        var x = w;
+        if (on == 1) { x = _ow_rd(w, u, a, n); }
+        if ((u & 1) != 0) {
+            if (((w >> _BOW_SD) & 31) == a) {
+                if ((u & 2) == 0) { x = x + (n << _BOW_SD); }
+                on = 1;
+            }
+        }
+        store32(_codebuf_base + p, x);
+        p = p + 4;
+    }
+    return 0;
+}
+# ... and in what it reads before the first word that writes a: that is what was pushed.
+fn _ow_ren_in(p, c, a, b): i64 {
+    while (p < c) {
+        var w = load32(_codebuf_base + p);
+        var u = _bow_use(w);
+        store32(_codebuf_base + p, _ow_rd(w, u, a, b - a));
+        if ((u & 1) != 0) { if (((w >> _BOW_SD) & 31) == a) { return 0; } }
+        p = p + 4;
+    }
+    return 0;
+}
+# The word `w`, `n` added to each register field that reads register a.
+fn _ow_rd(w, u, a, n): i64 {
+    var x = w;
+    if ((u & 2) != 0) { if (((w >> _BOW_SD) & 31) == a) { x = x + (n << _BOW_SD); } }
+    if ((u & 4) != 0) { if (((w >> _BOW_SN) & 31) == a) { x = x + (n << _BOW_SN); } }
+    if ((u & 8) != 0) { if (((w >> _BOW_SM) & 31) == a) { x = x + (n << _BOW_SM); } }
+    if ((u & 16) != 0) { if (((w >> _BOW_SA) & 31) == a) { x = x + (n << _BOW_SA); } }
+    return x;
+}
+# A spare register that the run which writes `k` does not touch, or -1.
+fn _ow_free(k): i64 {
+    k = _BOW_SPARE & (0 - 1 - k);
+    if (k == 0) { return 0 - 1; }
+    var r = 0;
+    while (((k >> r) & 1) == 0) { r = r + 1; }
+    return r;
+}
+# Register r out of the run [p, c), which writes `k`: a spare one takes its place. 0 when there is none left.
+fn _ow_clear(p, c, k, r): i64 {
+    if (((k >> r) & 1) == 0) { return 1; }
+    var f = _ow_free(k);
+    if (f < 0) { return 0; }
+    _ow_ren(p, c, r, f);
+    return 1;
+}
+# The word at `at` writes the accumulator and does not read it as its own: it is made to write r. 0 when it is not such
+# a word: a constant's movk, the half of an address, a branch.
+fn _ow_ret(S, at, r): i64 {
+    var w = load32(_codebuf_base + at);
+    if (((w >> _BOW_SD) & 31) != _BOW_R0 || (_bow_use(w) & 67) != 1) { return 0; }
+    store32(_codebuf_base + at, w + ((r - _BOW_R0) << _BOW_SD));
+    return 1;
+}
+# EPOPR's, right after EMOVCA: `push; run; mov second, acc; pop acc` is the run, made in the second register, and the
+# left side stays where it is.
 fn _ow_pop(S): i64 {
     var c = GCP(S);
     if (load32(_codebuf_base + c - 4) != _BOW_MOV1) { return 0; }
-    var p = _ow_open(S, c);
+    var p = _ow_at(S, _xdepth + 1);
     if (p < 0 || p >= c - 4) { return 0; }
-    var k = _bow_leaf(p, c - 4);
-    if (k != 1 && k != 2) { return 0; }
-    _bow_to1(p, c - 4);
+    var k = _ow_run(S, p, c - 4);
+    if (k < 0 || ((k >> _BOW_R0) & 1) == 0) { return 0; }
+    if (_ow_clear(p, c - 4, k, _BOW_R1) == 0) { return 0; }
+    _ow_ren(p, c - 4, _BOW_R0, _BOW_R1);
     SCP(S, c - 4);
     _fx_shift(S, p, 0 - _BOW_PUSH);
+    _ow_done(p - _BOW_PUSH, c);
     _ow_ks = p - _BOW_PUSH;
     _kfold_st = GCP(S);
-    return _ow_done(_ow_ks, c);
+    return 1;
 }
 # A CONSTANT RIGHT OPERAND IS THE OPERATOR'S OWN. 1 while the last words, from `_ow_ks` to `_kfold_st`, are the ones
 # with which `_ow_pop` made the second register a constant, and nothing landed since (common/util.cyr: x86's
@@ -97,11 +207,11 @@ fn _ow_ktake(S): i64 {
     _kfold_st = 0 - 1;
     return 0;
 }
-# EPOPC's: `W; push; leaf; pop second` is `W into second; leaf`, or `W; mov second, acc; leaf` where W has no such form,
+# EPOPC's: `W; push; run; pop second` is `W into second; run`, or `W; mov second, acc; run` where W has no such form,
 # more than one word (a constant's movk) or a branch behind it.
 fn _ow_popc(S): i64 {
     var c = GCP(S);
-    var p = _ow_open(S, c);
+    var p = _ow_at(S, _xdepth + 1);
     if (p < 0) { return 0; }
     var h = p - _BOW_PUSH;
     if (p == c) {
@@ -109,41 +219,101 @@ fn _ow_popc(S): i64 {
         EW(S, _BOW_MOV1);
         return _ow_done(h, c);
     }
-    var k = _bow_leaf(p, c);
-    if (k != 1 && k != 2) { return 0; }
-    if (k == 2) { _bow_scr(p, c); }
+    var k = _ow_run(S, p, c);
+    if (k < 0) { return 0; }
+    var li = _ow_in;
+    if (_ow_clear(p, c, k, _BOW_R1) == 0) { return 0; }
+    if (li == 1) { _ow_ren_in(p, c, _BOW_R0, _BOW_R1); }
     if (h >= 4 && _fx_lbl < h) {
-        if (_bow_ret(h - 4) == 1) {
+        if (_ow_ret(S, h - 4, _BOW_R1) == 1) {
             _fx_shift(S, p, 0 - _BOW_PUSH);
-            _ow_ix = GCP(S);
-            _ow_ixw = h - 4;
-            return _ow_done(h - 4, c);
+            _ow_done(h - 4, c);
+            if (li == 0) {
+                _ow_ix = GCP(S);
+                _ow_ixw = h - 4;
+            }
+            return 1;
         }
     }
     store32(_codebuf_base + h, _BOW_MOV1);
     if (_BOW_PUSH > 4) { _fx_shift(S, p, 4 - _BOW_PUSH); }
     return _ow_done(h, c);
 }
-# EPOPR's, behind anything else: `push; an address into second; pop acc`, a value and where it is stored (`p.f = v`).
-# What makes the address leaves the accumulator alone, or is a leaf and `mov second, acc`, which is the leaf into the
-# second register; a constant may be added behind the mov.
+# EPOPR's, behind anything else: `push; run; pop acc`. The run makes an address in the second register (`p.f = v`, the
+# value first), or something else that is not in the accumulator. A `mov second, acc` that ends it, but for constants
+# added behind, goes: the run is made in the second register. Any other run that writes the accumulator has a spare one.
 fn _ow_pop_at(S): i64 {
     var c = GCP(S);
-    var p = _ow_open(S, c);
+    var p = _ow_at(S, _xdepth + 1);
     if (p < 0 || p >= c) { return 0; }
-    var m = p;
-    while (m < c && load32(_codebuf_base + m) != _BOW_MOV1) { m = m + 4; }
-    if (m == c) { if (_bow_leaf(p, c) != 3) { return 0; } }
-    else {
-        var q = m + 4;
-        while (q < c) { if (_bow_step(load32(_codebuf_base + q)) == 0) { return 0; } q = q + 4; }
-        var k = _bow_leaf(p, m);
-        if (k != 1 && k != 2) { return 0; }
-        _bow_to1(p, m);
-        _fx_shift(S, m + 4, 0 - 4);
+    var m = c - 4;
+    while (m > p && _bow_step(load32(_codebuf_base + m)) == 1) { m = m - 4; }
+    if (m == p || load32(_codebuf_base + m) != _BOW_MOV1) { m = c; }
+    var k = _ow_run(S, p, m);
+    if (k < 0) { return 0; }
+    if (((k >> _BOW_R0) & 1) != 0) {
+        if (m == c) { if (_ow_clear(p, c, k, _BOW_R0) == 0) { return 0; } }
+        else {
+            if (_ow_clear(p, m, k, _BOW_R1) == 0) { return 0; }
+            _ow_ren(p, m, _BOW_R0, _BOW_R1);
+            _fx_shift(S, m + 4, 0 - 4);
+        }
     }
     _fx_shift(S, p, 0 - _BOW_PUSH);
     return _ow_done(p - _BOW_PUSH, c);
+}
+# A CALL'S ARGUMENTS IN THEIR REGISTERS, ECALLPOPS's, for `n` of them, all in registers and all pushed: how many are
+# left to pop. The parser evaluates each into the accumulator, left to right, and pushes it. From the last one back,
+# each whose code is a run is made in its own register, with no push and no pop. The one before those is in the
+# accumulator when they begin: it goes to its register there, and the first argument of all is in it already. The rest
+# wait on the stack and are popped as before: `f(g(a), b, c + 1)` pops nothing, `f(a, g(b), c)` pops one. No argument's
+# code writes a register that holds an earlier one: a spare one takes its place. CHANGELOG [6.8.8]
+fn _ow_args(S, n): i64 {
+    var c = GCP(S);
+    var e = c;                         # behind the push of argument j
+    if (_ow_at(S, _xdepth) != c) { return n; }
+    var j = n - 1;
+    while (j > 0) {
+        var q = _ow_at(S, _xdepth - n + j);
+        if (q < 0 || q >= e) { break; }
+        var h = e - _BOW_PUSH;
+        var k = _ow_run(S, q, h);
+        if (k < 0 || _ow_in == 1 || ((k >> _BOW_R0) & 1) == 0) { break; }
+        if (_ow_args_clear(q, h, k, j) == 0) { break; }
+        _ow_ren(q, h, _BOW_R0, _BOW_R0 + j);
+        if (e == GCP(S)) { SCP(S, h); } else { _fx_shift(S, e, 0 - _BOW_PUSH); }
+        e = q;
+        j = j - 1;
+    }
+    var at = e - _BOW_PUSH;
+    var d = 0 - _BOW_PUSH;
+    if (j > 0) {
+        var r = 0;
+        if (at >= 4 && _fx_lbl < at) { r = _ow_ret(S, at - 4, _BOW_R0 + j); }
+        if (r == 0) {
+            store32(_codebuf_base + at, _BOW_MOV0 + (j << _BOW_SD));
+            d = d + 4;
+        }
+    }
+    if (d != 0) { if (e == GCP(S)) { SCP(S, e + d); } else { _fx_shift(S, e, d); } }
+    _xdepth = _xdepth - (n - j);
+    _ow_done(at - 4, c);
+    return j;
+}
+# The registers of arguments 0 to j but the accumulator, out of the run [p, c) of argument j. 0 when no spare one is
+# left: then the run is right still, and goes over the stack.
+fn _ow_args_clear(p, c, k, j): i64 {
+    var i = 1;
+    while (i <= j) {
+        if (((k >> (_BOW_R0 + i)) & 1) != 0) {
+            var f = _ow_free(k);
+            if (f < 0) { return 0; }
+            _ow_ren(p, c, _BOW_R0 + i, f);
+            k = k | (1 << f);
+        }
+        i = i + 1;
+    }
+    return 1;
 }
 # AN ADDRESS'S LAST STEP IS THE NEXT INSTRUCTION'S OWN. `_ow_popc` left `X into acc; W into second; leaf` (`_ow_ix` the
 # code position behind it, `_ow_ixw` where W is), and W adds a constant to X or shifts it. An instruction that can do so
@@ -159,7 +329,7 @@ fn _ow_lift(S): i64 {
     var at = _ow_ixw;
     var c = GCP(S);
     if (at < 4 || _fx_lbl >= at || _ow_w_only(at, c) == 0) { return 0; }
-    if (_bow_ret(at - 4) == 0) { return 0; }
+    if (_ow_ret(S, at - 4, _BOW_R1) == 0) { return 0; }
     return _ow_w_goes(S, at, c);
 }
 # W is a constant that the next instruction holds itself: it goes, and what stood before it stays as it is. 1 = done.
@@ -183,11 +353,19 @@ fn _ow_w_goes(S, at, c): i64 {
     _cg_stamps_void(at - 4, c);
     return 1;
 }
-# The trackers and the frontend's stamps inside what was rewritten. 1, the answer of the two above.
+# The code [lo, hi) was rewritten: every tracker and every stamp of a position behind `lo` goes. One at `lo` stands. 1,
+# the answer of those above.
 fn _ow_done(lo, hi): i64 {
     _last_push_cp = 0 - 1;
     _last_emovca_cp = 0 - 1;
     _last_movca_popr_cp = 0 - 1;
+    _efl_store_cp = 0 - 1;
+    _setcc_end = 0 - 1;
+    _ow_ix = 0 - 1;
+    if (_kfold_st > lo) { _kfold_st = 0 - 1; }
+    if (_fx_cp > lo) { _fx_cp = 0 - 1; }
+    if (_vr_cp > lo) { _vr_cp = 0 - 1; }
+    if (_dm_end > lo) { _dm_end = 0 - 1; }
     _cg_stamps_void(lo, hi);
     return 1;
 }

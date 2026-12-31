@@ -140,7 +140,7 @@ fn EMOVI(S, v): i64 {
 # 6.8.4: every push and pop of an expression's value counts in `_xdepth` (common/util.cyr), one whatever its 16 bytes:
 # an `await` in the middle of an expression saves what is pending in the coroutine's frame. CHANGELOG [6.8.4]
 # push x0: STR x0, [sp, #-16]! (pre-decrement)
-fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; EW(S, 0xF81F0FE0); _last_push_cp = GCP(S); return 0; }
+fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; EW(S, 0xF81F0FE0); _last_push_cp = GCP(S); return _ow_note(S); }
 # pop x1 (into scratch): LDR x1, [sp], #16 (post-increment)
 fn EPOPC(S): i64 {
     _xdepth = _xdepth - 1;
@@ -195,10 +195,20 @@ fn EPOPR(S): i64 {
 fn EMOVCA(S): i64 { EW(S, 0xAA0003E1); _last_emovca_cp = GCP(S); return 0; }
 
 # What common/operand_words.cyr asks (6.7.20 folded an operand of one word here, 30,217 literals and 2,397 locals in the
-# native compiler). CHANGELOG [6.7.20] [6.8.7]
+# native compiler). x9 (a far slot's address), x16 and x17 are the emitters' scratch: a run may write them, and none is
+# given out. CHANGELOG [6.7.20] [6.8.7] [6.8.8]
 var _BOW_PUSH = 4;
 var _BOW_MOV1 = 0xAA0003E1;      # mov x1, x0
+var _BOW_MOV0 = 0xAA0003E0;
+var _BOW_R0 = 0;
 var _BOW_R1 = 1;
+var _BOW_SD = 0;
+var _BOW_SN = 5;
+var _BOW_SM = 16;
+var _BOW_SA = 10;
+var _BOW_ANY = 0xA0000000;       # x29, and 31, which is xzr wherever `_bow_use` knows the word
+var _BOW_MAY = 0x3FEFF;          # x0-x17 but x8, a call's hidden result pointer
+var _BOW_SPARE = 0xFC00;         # x10-x15
 fn _bow_rd(w): i64 { return w & 31; }
 fn _bow_step(w): i64 { if ((w & 0xFF8003FF) == 0x91000021) { return 1; } return 0; }   # add x1, x1, #k{, lsl #12}
 fn _bow_push_at(at): i64 {
@@ -206,73 +216,66 @@ fn _bow_push_at(at): i64 {
     if (load32(_codebuf_base + at) == 0xF81F0FE0) { return 1; }   # str x0, [sp, #-16]!
     return 0;
 }
-# A leaf's words: movz / movn / movk, add / sub of an immediate, a bitfield move, adrp (its fixup moves with it), and an
-# integer's load at an immediate offset. Each starts from x29, from nothing, or from what the leaf has written: x0, x9
-# (a far slot's address), or x1 (a global's), which is not read any more once x0 holds a value.
-fn _bow_leaf(p, c): i64 {
-    var have = 1 << 29;
-    var k = 1;
-    var w = 0;
-    while (p < c) {
-        w = load32(_codebuf_base + p);
-        var rd = w & 31;
-        var rn = (w >> 5) & 31;
-        if (rd != 0 && rd != 1 && rd != 9) { return 0; }
-        var ok = 0;
-        if ((w & 0x9F000000) == 0x90000000) { rn = 29; ok = 1; }                       # adrp
-        elif ((w & 0x1F800000) == 0x12800000) {
-            ok = 1;
-            if ((w & 0x60000000) == 0x60000000) { rn = rd; } else { rn = 29; }         # movk keeps what rd held
+# By the architecture's own groups, bits 28 to 25. Register 31 is sp in an address and in the sums and masks of an
+# immediate, but for the ones that set flags: such a word is not known here.
+fn _bow_use(w): i64 {
+    var g = (w >> 25) & 15;
+    if ((g & 5) == 4) { return _bow_use_mem(w); }                                      # loads and stores
+    if ((g & 14) == 8) { return _bow_use_imm(w); }                                     # an immediate operand
+    if ((g & 7) == 5) {                                                                # register operands
+        g = (w >> 24) & 31;
+        if (g == 11) { if ((w & 0x200000) != 0) { return 0; } g = 10; }                # add, sub; extended: sp
+        if (g == 10) {                                                                 # and, orr, eor; bic, orn (mvn)
+            if ((w & 31) == 31) { return 12; }                                         # cmp, tst
+            return 13;
         }
-        elif ((w & 0x3F000000) == 0x11000000) { ok = 1; }                              # add / sub, no flags
-        elif ((w & 0x1F800000) == 0x13000000) { if ((w & 0x60000000) != 0x20000000) { ok = 1; } }   # sbfm / ubfm
-        elif ((w & 0x3F000000) == 0x39000000 || (w & 0x3F200C00) == 0x38000000) {      # ldr / ldur
-            if (((w >> 22) & 3) != 0) { ok = 1; }
-        }
-        if (ok == 0) { return 0; }
-        if (((have >> rn) & 1) == 0) { return 0; }
-        if (rd == 1) {
-            if ((have & 1) != 0) { return 0; }
-            k = 2;
-        }
-        have = have | (1 << rd);
-        if (rd == 0) { have = have & 0xFFFFFFFD; }
-        p = p + 4;
+        if (g == 27) { return 29; }                                                    # madd, msub, umulh
+        if (g != 26) { return 0; }
+        g = (w >> 21) & 7;
+        if (g == 0 || g == 4) { return 13; }                                           # adc, sbc; csel, csinc (cset)
+        if (g != 6) { return 0; }
+        if ((w & 0x40000000) != 0) { return 5; }                                       # clz, rbit, rev
+        return 13;                                                                     # sdiv, udiv, lslv, lsrv
     }
-    if ((w & 31) == 0) { return k; }
-    if ((w & 31) == 1) { return 3; }                                                   # x0 is not written: rd 1 above
+    if ((w & 0x5F000000) == 0x1F000000) { return 32; }                                 # fmadd
+    if ((w & 0x5F200000) != 0x1E200000) { return 0; }                                  # a vector
+    if ((w & 0xFC00) != 0) { return 32; }                                              # a float operation
+    g = (w >> 16) & 7;
+    if (g == 2 || g == 3 || g == 7) { return 4; }                                      # scvtf, fmov d0, x0
+    return 1;                                                                          # fcvtzs, fmov x0, d0
+}
+fn _bow_use_imm(w): i64 {
+    var g = (w >> 23) & 7;
+    if (g < 2) { return ((w >> 31) & 1) * 65; }                                        # adrp (its fixup moves with it)
+    if (g == 5) {
+        if ((w & 0x60000000) == 0x60000000) { return 3; }                              # movk keeps what rd held
+        return 1;                                                                      # movz, movn
+    }
+    if (g == 6) {
+        if ((w & 0x60000000) == 0x20000000) { return 7; }                              # bfm keeps the rest of rd
+        return 5;                                                                      # sbfm, ubfm: a shift, an extension
+    }
+    if (g == 2) {                                                                      # add, sub
+        if (((w >> 5) & 31) == 31) { return 0; }
+        if ((w & 31) != 31) { return 5; }
+        if ((w & 0x20000000) != 0) { return 4; }                                       # cmp
+        return 0;
+    }
+    if (g != 4) { return 0; }
+    if ((w & 31) != 31) { return 5; }                                                  # and, orr, eor
+    if ((w & 0x60000000) == 0x60000000) { return 4; }                                  # tst
     return 0;
 }
-# Those words with register b in place of a.
-fn _bow_ren(p, c, a, b): i64 {
-    while (p < c) {
-        var w = load32(_codebuf_base + p);
-        if ((w & 31) == a) { w = w - a + b; }
-        if ((w & 0x1F800000) != 0x12800000 && (w & 0x1F000000) != 0x10000000) {        # movz and adrp have no Rn
-            if (((w >> 5) & 31) == a) { w = w - (a << 5) + (b << 5); }
-        }
-        store32(_codebuf_base + p, w);
-        p = p + 4;
-    }
-    return 0;
-}
-fn _bow_to1(p, c): i64 { return _bow_ren(p, c, 0, 1); }
-fn _bow_scr(p, c): i64 { return _bow_ren(p, c, 1, 16); }
-fn _bow_ret(at): i64 {
-    var w = load32(_codebuf_base + at);
-    if ((w & 31) != 0) { return 0; }
-    var ok = 0;
-    if ((w & 0x3F000000) == 0x39000000 || (w & 0x3F200C00) == 0x38000000 || (w & 0x3F200C00) == 0x38200800) {
-        if (((w >> 22) & 3) != 0) { ok = 1; }                                          # a load of an integer
-    }
-    elif ((w & 0x0E000000) == 0x0A000000) { ok = 1; }                                  # register operands
-    elif ((w & 0x1F000000) == 0x11000000) { ok = 1; }                                  # add / sub immediate
-    elif ((w & 0x1F800000) == 0x12000000) { ok = 1; }                                  # logical immediate
-    elif ((w & 0x1F800000) == 0x12800000 || (w & 0x1F800000) == 0x13000000) {          # movz / movn; sbfm / ubfm
-        if ((w & 0x60000000) == 0 || (w & 0x60000000) == 0x40000000) { ok = 1; }
-    }
-    if (ok == 1) { store32(_codebuf_base + at, w | 1); }
-    return ok;
+# At an immediate offset or that of a register; a pair, an atomic and one that moves its base are not known.
+fn _bow_use_mem(w): i64 {
+    var r = 4;
+    if (((w >> 5) & 31) == 31) { return 0; }
+    if ((w & 0x3B200C00) == 0x38200800) { r = 12; }
+    elif ((w & 0x3B000000) != 0x39000000 && (w & 0x3B200C00) != 0x38000000) { return 0; }
+    if ((w & 0x4000000) != 0) { return r; }                                            # of a float's register
+    if ((w & 0xC00000) == 0) { return r | 2; }                                         # a store
+    if ((w & 0x800000) != 0 && (w >> 31) == 1) { if ((w & 0x40400000) != 0) { return 0; } }   # prfm, or none
+    return r | 1;
 }
 fn _bow_keval(w): i64 {
     var v = ((w >> 5) & 0xFFFF) << (((w >> 21) & 3) * 16);
@@ -345,7 +348,10 @@ fn EADDR(S): i64 {
             if (_ow_lift(S) == 1) { EW(S, 0x8B010000 | (k << 10)); return 0; }   # add x0, x0, x1, lsl #k
         }
     } elif ((w & 0xFFE0001F) == 0xD2800001 && ((w >> 5) & 0xFFFF) <= 4095) {   # x1 is a constant: `a[3]`
-        if (_ow_drop(S) == 1) { EW(S, 0x91000000 | (((w >> 5) & 4095) << 10)); return 0; }     # add x0, x0, #k
+        if (_ow_drop(S) == 1) {
+            if (((w >> 5) & 4095) != 0) { EW(S, 0x91000000 | (((w >> 5) & 4095) << 10)); }     # add x0, x0, #k
+            return 0;
+        }
     } elif (GCP(S) == _kfold_st) {                     # the right operand, made in x1, ends in a shift: lsl x1, x1, #k
         w = load32(_codebuf_base + GCP(S) - 4);
         var n = 63 - ((w >> 10) & 63);
@@ -522,14 +528,14 @@ fn ELOAD16(S): i64 { return _a64_load(S, 1, 1, 0); }   # ldrh w0, [x0]
 fn ELOAD32(S): i64 { return _a64_load(S, 2, 1, 0); }   # ldr w0, [x0]
 fn ELOAD64(S): i64 { return _a64_load(S, 3, 1, 0); }   # ldr x0, [x0]
 # x0 = the 1 << `sz` bytes at [x<rn>], rn 0 or 1, zero-extended (`op` 1) or sign-extended (2). The address's last step,
-# when it is the last word and nothing landed behind it, is the load's own: a constant added or taken off (not the low
-# half of an adrp's address, which FIXUP writes), or x1 added as it is or shifted by the size. CHANGELOG [6.8.7]
+# when it is the last word and nothing landed behind it, is the load's own: a constant added or taken off, or x1 added as
+# it is or shifted by the size, or the low half of a global's or a string's address (`_a64_half`). CHANGELOG [6.8.7] [6.8.8]
 fn _a64_load(S, sz, op, rn): i64 {
     var c = GCP(S);
     var w = 0;
     if (c >= 8 && c != _fx_lbl) { w = load32(_codebuf_base + c - 4); }
     var k = _a64_stepk(w, rn, rn);
-    if (_a64_mem(sz, op, rn, k) != 0 && _a64_lo12(c - 4) == 0) {
+    if (_a64_mem(sz, op, rn, k) != 0 && (_a64_lo12(c - 4) == 0 || _a64_half(S, c - 8, sz) == 1)) {
         _a64_unstep(S, c);
         if (rn == 1) { rn = 1 - _a64_acc(S); }
         EW(S, _a64_mem(sz, op, rn, k));
@@ -582,6 +588,18 @@ fn _a64_lo12(at): i64 {
     if ((w & 31) != ((load32(_codebuf_base + at) >> 5) & 31)) { return 0; }
     return 1;
 }
+# 1 = the address whose adrp is at `at` is one that a load of 1 << `sz` bytes may hold the low half of, as `_a64_gmem`'s
+# do: a global's that is aligned to the size, or a string's for a byte. A fn's may be made 0. Not for a store: the next
+# one goes on from the address it left (`_a64_behind`).
+fn _a64_half(S, at, sz): i64 {
+    var f = GFCNT(S) - 1;
+    if (f < 0) { return 0; }
+    if (L64(_fixup_base + f * 16) != at) { return 0; }
+    var r = L64(_fixup_base + f * 16 + 8);
+    if (r >> 56 == 1 && sz == 0) { return 1; }
+    if (r >> 56 != 0) { return 0; }
+    return _a64_galigned(r, sz);
+}
 
 # === Store: [x1] = x0 (various widths) ===
 fn ESTORE8(S): i64 { return _a64_store(S, 0); }    # strb w0, [x1]
@@ -611,7 +629,7 @@ fn _a64_store(S, sz): i64 {
         EW(S, _a64_mem(sz, 0, 1, k));
         return 0;
     }
-    k = _a64_stepk(_ow_w(S), 1, 0);      # add x1, x0, #k (behind an adrp nothing is lifted: `_bow_ret`)
+    k = _a64_stepk(_ow_w(S), 1, 0);      # add x1, x0, #k (behind an adrp nothing is lifted: `_ow_ret`)
     if (_a64_mem(sz, 0, 1, k) == 0) { k = 0; }
     elif (_ow_lift(S) == 0) { k = 0; }
     EW(S, _a64_mem(sz, 0, 1, k));
@@ -786,6 +804,29 @@ fn _a64_addr(S, r): i64 {
     EW(S, 0xF2C00000 | r);      # movk xR, #0, lsl 32
     return 0;
 }
+# A global read or written whole, its 1 << `sz` bytes (`op` 1 zero-extended, 2 sign-extended, 0 the store of x0): `adrp x0,
+# <page>; ldr x0, [x0, #<lo12>]`, for a load or a store at an offset holds the low half of the address as well as an `add`
+# does. It counts the offset in its own size, so the global has to be aligned to that (`_GV_ALIGN`, common/util.cyr); one
+# that is not, and a kernel, whose addresses are three words, has its address made first.
+# ⛔ NO ADDRESS OF A PAGE IS READ TWICE. A Cortex-A53 of revision 0 to 4 can send a load or a store to a wrong address
+# (Arm's fault 843419) where an `adrp xN` stands in the last two words of a 4 KiB page, a load or a store that leaves xN
+# alone follows, and then, at once or one instruction on, a load or a store at an offset from xN. Here the only word that
+# reads what an adrp made is the one right behind it, so that third one does not exist: nothing may put a word between
+# the two, and nothing may go on from xN (EADDIMM_X1 behind a store takes no page's address: EVSTORE's callers do not
+# ask). codegen/aarch64_short_addresses.sh reads the native compiler's own image for the sequence. CHANGELOG [6.8.8]
+fn _a64_gmem(S, idx, sz, op): i64 {
+    var r = 0;
+    if (op == 0) { r = 1; }
+    RECFIX(S, idx);
+    if (_a64_pcrel(S) == 1 && _a64_galigned(idx, sz) == 1) { EADRP(S, r); }
+    else { _a64_addr(S, r); }
+    return EW(S, 0x39000000 | (sz << 30) | (op << 22) | (r << 5));
+}
+fn _a64_galigned(idx, sz): i64 {
+    var n = L64(_vars_base + idx * 8);
+    if (n == 1 || n == 2 || n == 4) { if (n < (1 << sz)) { return 0; } }
+    return 1;
+}
 # ADRP xN, #0 — placeholder, page-diff patched by FIXUP_ADRP_ADD.
 # Encoding: 0x90000000 | Rd (bits 4:0). immlo/immhi fields start at 0.
 fn EADRP(S, reg): i64 {
@@ -832,14 +873,7 @@ fn EADDIMM_X1(S, val): i64 {
     return 0;
 }
 
-# Store: mov x1, <addr>; str x0, [x1]
-fn EVSTORE(S, idx): i64 {
-    # RECFIX before the address sequence so fixup patches the right instructions
-    RECFIX(S, idx);
-    _a64_addr(S, 1);
-    EW(S, 0xF9000020);  # str x0, [x1]
-    return 0;
-}
+fn EVSTORE(S, idx): i64 { return _a64_gmem(S, idx, 3, 0); }
 
 # 6.7.21: Linux argv / envp — the entry sp ([sp]=argc, argv, NULL, envp) stored into the stdlib
 # anchor `_args_sp0` (lib/syscalls_linux_common.cyr) as a Linux executable's FIRST landing code, so
@@ -911,13 +945,7 @@ fn ESECURE_STD_FDS(S): i64 {
     return 0;
 }
 
-# Load: mov x1, <addr>; ldr x0, [x1]
-fn EVLOAD(S, idx): i64 {
-    RECFIX(S, idx);
-    _a64_addr(S, 1);
-    EW(S, 0xF9400020);  # ldr x0, [x1]
-    return 0;
-}
+fn EVLOAD(S, idx): i64 { return _a64_gmem(S, idx, 3, 1); }
 
 # Address: mov x0, <addr>
 fn EVADDR(S, idx): i64 {
@@ -2952,7 +2980,8 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
 # `mov xN, x0`, or nothing at all for x0 (v5.6.25: 1-argument calls). That is the LAST argument of
 # every 2..6-argument call — `str x0, [sp, #-16]!; ldr xN, [sp], #16` (15,395 into x1 alone in the
 # native compiler, 8 B) becomes one 4-byte `mov`. x0 itself is unchanged either way, and the pops
-# after it (into x(N-1) .. x0) read the stack below as before. CHANGELOG [6.7.20]
+# after it (into x(N-1) .. x0) read the stack below as before. 6.8.8: a call's last arguments do not come here
+# (ECALLPOPS); arm64 macOS's own emitters do. CHANGELOG [6.7.20] [6.8.8]
 fn EPOPARG(S, n): i64 {
     _xdepth = _xdepth - 1;
     if (_ow_pushed(S) == 1) {
@@ -3001,7 +3030,8 @@ fn ESTR_SP(S, reg, imm): i64 {
 
 fn ECALLPOPS(S, n): i64 {
     if (n <= 6) {
-        var i = n - 1;
+        if (n == 0) { return 0; }
+        var i = _ow_args(S, n) - 1;   # 6.8.8: the last ones are made in their registers (common/operand_words.cyr)
         while (i >= 0) { EPOPARG(S, i); i = i - 1; }
         return 0;
     }
@@ -3672,36 +3702,22 @@ fn EFLSTORE_W(S, idx, width): i64 {
     return 0;
 }
 
-# Width-aware positive-width load from [x1] → w0/x0 (R4, v6.4.15): ldrb/ldrh/ldr w0 for 1/2/4, ldr x0 for 8. The
-# signed arms are EVLOAD_W's own.
-fn _EMIT_NLOAD_X1_POS(S, width): i64 {
-    if (width == 1) { EW(S, 0x39400020); return 0; }   # ldrb w0, [x1]
-    if (width == 2) { EW(S, 0x79400020); return 0; }   # ldrh w0, [x1]
-    if (width == 4) { EW(S, 0xB9400020); return 0; }   # ldr  w0, [x1]
-    EW(S, 0xF9400020); return 0;                       # ldr  x0, [x1]
-}
-
-# Width-aware global load: ldr from [x1] with width
+# A global loaded by its width. A negative one is a signed type's: the load extends the sign (6.4.23).
 fn EVLOAD_W(S, idx, width): i64 {
-    EVADDR_X1(S, idx);
-    # v6.4.23: negative width = SIGNED sub-i64 global → sign-extending load from [x1]
-    # (same encodings as EFIELD_LOAD_W; the global-load caller now passes a negated
-    # width for signed iN globals per parse/expr/factor.cyr's GVSGN check).
-    if (width < 0 - 2) { EW(S, 0xB9800020); return 0; }  # -4: ldrsw x0, [x1]
-    if (width == 0 - 2) { EW(S, 0x79800020); return 0; } # ldrsh x0, [x1]
-    if (width == 0 - 1) { EW(S, 0x39800020); return 0; } # ldrsb x0, [x1]
-    _EMIT_NLOAD_X1_POS(S, width);
-    return 0;
+    var op = 1;
+    if (width < 0) { op = 2; width = 0 - width; }
+    var sz = _a64_wsz(width);
+    if (op == 2 && sz == 3) { sz = 2; }
+    return _a64_gmem(S, idx, sz, op);
 }
 
-# Width-aware global store: str to [x1] with width
+# A global stored by its width.
 fn EVSTORE_W(S, idx, width): i64 {
-    EVADDR_X1(S, idx);
-    if (width == 1) { EW(S, 0x39000020); return 0; }
-    if (width == 2) { EW(S, 0x79000020); return 0; }
-    if (width == 4) { EW(S, 0xB9000020); return 0; }
-    if (width > 0) { if (width < 8) { _ESTORE_ODD_X1(S, width); return 0; } }
-    EW(S, 0xF9000020); return 0;
+    if (width > 0 && width < 8 && width != 1 && width != 2 && width != 4) {
+        EVADDR_X1(S, idx);
+        return _ESTORE_ODD_X1(S, width);
+    }
+    return _a64_gmem(S, idx, _a64_wsz(width), 0);
 }
 # The low `w` bytes of x0 to [x1], for a width of 3 / 5 / 6 / 7 — the x86 `_ESTORE_ODD_RCX`'s
 # reason (a packed struct global is exactly its size). Pieces of 4, 2, 1 at rising offsets; a later
