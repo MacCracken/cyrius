@@ -16,6 +16,11 @@ fn _fz_callr(k): i64 {
     if (k < 3) { return k; }
     return k + 3;
 }
+# 1 when a call's second or third result is in register r.
+fn _fz_resr(r): i64 {
+    if (r == 2 || r == 8) { return 1; }
+    return 0;
+}
 # Callee-saved register k, 0 - 4.
 fn _fz_csr(k): i64 { if (k == 0) { return 3; } return 11 + k; }
 fn _fz_saved(r): i64 {

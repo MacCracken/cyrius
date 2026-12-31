@@ -13,7 +13,8 @@
 #   B <mode>    b.cyr: each value it prints is the one worked out by hand (a model of its own, in Python); the default
 #               build, the pass in three modes, and for Intel macOS through tests/fixtures/darwin_x86_run.cyr. `(a && b) || c`
 #               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
-#               structs, divisions, shifts, globals of each width, more locals than registers, 300 slots, floats.
+#               structs, divisions, shifts, globals of each width, more locals than registers, 300 slots, floats, an f64 result
+#               that the caller takes from rax, three results handed on.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0.
@@ -29,6 +30,8 @@
 # mutant: naked_callee_unknown src/backend/x86/fn_read.cyr _fz_note "        if (v == 0 - 3) { nk = 4096; }\n" => "" -> "A "
 # mutant: unread_load_goes src/common/fn_nodes.cyr _fz_deadld "    if (k == 4) { return 1; }" => "    if (k > 0) { return 1; }" -> "X a load"
 # mutant: unread_remainder_goes src/common/fn_nodes.cyr _fz_pure "    if (op >= FZ_MOV && op <= FZ_NEG) { return 1; }" => "    if (op >= FZ_MOV && op <= FZ_MOD) { return 1; }" -> "X a "
+# mutant: f64_result_not_in_rax src/backend/x86/fn_read.cyr _fz_movq " && _fz_isret(_z(Z_P) + 5) == 0) {" => ") {" -> "B plain"
+# mutant: third_result_lost src/common/fn_nodes.cyr _fz_gloc "if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }" => "if (_fz_try(h, s, e) == 1) { r = h; }" -> "B plain"
 # mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "
 # mutant: fixups_filled_too_soon src/backend/x86/fn_write.cyr _o_fix "{ return _o_wait(0 - 2, fx); }" => "{ store64(_fixup_base + fx * 16, 0 - 1); return _o_wait(0 - 2, fx); }" -> "R "
 # mutant: absolute_globals src/backend/x86/fn_write.cyr _fe_ea "{ b = 16; }" => "{ b = 5; }" -> "C size"
@@ -145,6 +148,24 @@ fn b_float(x: f64, n): i64 { var s: f64 = 0.5; var i = 0; while (i < n) { s = s 
 # code behind an `if` with a `return` in both arms; a value pushed over a call
 fn b_arms(a): i64 { if (a > 3) { return a * 2; } else { return a - 1; } return 703; }
 fn b_over(a): i64 { return a * 3 + (o(a) - (o(2) + a * (o(4) - a))); }
+# a `: f64` fn has its value in rax too: handed on by a call that is no jump, for a frame address was taken, and read there
+struct Rec { n: i64; d: f64; }
+var g_f: f64[2] = { 6.25, 0.5 };
+fn half(p: *Rec): f64 { return p.d; }
+fn at(p): f64 { return f64_from(load64(p)); }
+fn item(i): f64 { return g_f[i]; }
+fn back(x): f64 { var r = Rec { x, 2.5 }; if (at(&r) > 5.0) { return half(&r); } return item(0); }
+fn b_back(x): i64 { var r = Rec { x, 0.75 }; var fp = &half; return f64_to((back(x) + back(9)) * 100.0) + (callptr(fp, &r) >> 52); }
+# a call's three results handed on, where rsi and rdi are taken and a value crosses a division
+fn three(a, b): (i64, i64, i64) { return (a, b, a + b); }
+fn thirds(a, b, c, d): (i64, i64, i64) {
+    if (a == 1) { return (three(b, c)); }
+    var i = 0; var t = 0;
+    while (i < d) { t = t + i * c; i = i + 1; }
+    var m = (if (c > 4) { c } else { d }) + (t / d);
+    return three(m, t);
+}
+fn b_third(x): i64 { var a, b, c = thirds(1, x, 30, 4); var d, e, f = thirds(2, x, 30, 4); return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -152,7 +173,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -183,6 +204,8 @@ sys 68
 float 7590
 arms 141
 over 23
+back 1897
+third 27380320
 calls 25
 WANT
 values() {      # <row> <out> <program...>

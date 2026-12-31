@@ -1140,7 +1140,8 @@ fn _fz_byweight(): i64 {
     }
     return n;
 }
-# A place for global g.
+# A place for global g. ⛔ A has no register of a call's second or third result: `return (f(x));` hands all of them on,
+# nothing in this fn loads the others, and between that call and the return A is what is written.
 fn _fz_gloc(g): i64 {
     var p = _zv(g);
     var s = load64(p + V_FROM);
@@ -1152,7 +1153,8 @@ fn _fz_gloc(g): i64 {
             var h = load64(p + V_HINT);
             if (h >= 0) { if (_fz_try(h, s, e) == 1) { r = h; } }
             while (r < 0 && k < 7) {
-                if (_fz_try(_fz_callr(k), s, e) == 1) { r = _fz_callr(k); }
+                h = _fz_callr(k);
+                if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }
                 k = k + 1;
             }
         }

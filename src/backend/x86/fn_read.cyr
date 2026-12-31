@@ -493,7 +493,8 @@ fn _fz_macro(p): i64 {
     return q + 3;
 }
 # `movq xmmN, rax` (0x6E) and `movq rax, xmmN` (0x7E): a node each, that takes its general register from the pass. A
-# load that nothing else reads goes straight into the xmm register.
+# load that nothing else reads goes straight into the xmm register. ⛔ Not where the fn ends behind it: a `: f64` fn has
+# its value in rax too, and there `return f(x);`, `fncall1(fp, x)` and the caller of a `T` read it.
 fn _fz_movq(o, x): i64 {
     if (o == 0x7E) {
         var t = _fz_tmp();
@@ -505,7 +506,7 @@ fn _fz_movq(o, x): i64 {
     var v = _sv(0);
     if (k == 0) { return _fz_bail(19); }
     var d = _fz_def(k, v, FZ_LD);
-    if (d >= _z(Z_BF) && d == _z(Z_N) - 1) {
+    if (d >= _z(Z_BF) && d == _z(Z_N) - 1 && _fz_isret(_z(Z_P) + 5) == 0) {
         if (load64(_zn(d) + N_X) == 8 && load64(_zv(v) + V_USES) == 0) {
             store64(_zn(d) + N_OP, FZ_XLD);
             store64(_zn(d) + N_DST, 0 - 1);
