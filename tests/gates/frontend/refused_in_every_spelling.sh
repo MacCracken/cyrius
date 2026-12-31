@@ -54,7 +54,7 @@
 #             the filed program), or was the argument's address. `o = mks();` and `take(u)` are refused. And a dereferenced `*Str` where
 #             a pointer to another struct is wanted (97, the string's first byte, for the filed program)
 #   OP        an operator's right operand: a call of several values (SIGSEGV for the filed program), a dereference of another struct, and a
-#             constant for a tuple. `S_add(o, two())` is refused
+#             constant for a tuple (a name exempts it, as in the call: it may be an address). `S_add(o, two())` is refused
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
@@ -105,6 +105,7 @@
 # mutant: operand_is_no_argument src/frontend/parse/fn/call_agg.cyr _op_rhs "    _op_mv_arg(S, fi, rb);" => "" -> "OP (x86"
 # mutant: tuple_operand_is_a_word src/frontend/parse/fn/call_args.cyr _op_mv_arg "    if (_tup_is(S, ps) == 1) { return _op_mv_tup(S, fi, ps, rb); }" => "    if (_tup_is(S, ps) == 1) { return 0; }" -> "OPt (x86"
 # mutant: constant_operand_is_a_tuple src/frontend/parse/fn/call_args.cyr _op_mv_tup "    if (lk == 0) { return 0; }" => "    return 0;" -> "OPk (x86"
+# mutant: named_constant_is_no_address src/frontend/parse/fn/call_args.cyr _op_mv_tup "        while (a < e) { if (TOKTYP(S, a) == 2) { lk = 0; } a = a + 1; }" => "" -> "K19 (x86"
 # mutant: dereferenced_operand_is_a_word src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (fi >= 0) { _sarg_dx(S, fi, 1, rb); }" => "" -> "OPd (x86"
 # mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
 # mutant: known_callee_is_the_wrapper src/frontend/parse/fn/call_args.cyr _mv_open_fi "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "MVq (x86"
@@ -1300,9 +1301,10 @@ fn k<T>(t: T): i64 { var r = g + @@two(); return r.a; }
 fn u<T>(t: T): i64 { var r = g + @@two(); return r.a; }
 fn m(): i64 { return k(1); }
 syscall(60, m());'
-with K19 "control: a struct, its pointer and its dereference, a call of one value, a tuple's address" 48 "$OPF"'
+with K19 "control: a struct, its pointer and its dereference, a call of one value, a tuple's address, a const's name for one" 48 "$OPF"'
+const AT = 0x1000;
 fn mk(): P { var r = P { 3, 4 }; return r; }
-fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var q = Q { 5 }; var pq: *Q = &q; var t = (3, 4); var r = o + mk() + *p + p + &g; var s = q + *pq + pq + &q; return r.a * 2 + r.b + s.a + o * &t + (q - mks()) - 10 + two() * 1; }
+fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var q = Q { 5 }; var pq: *Q = &q; var t = (3, 4); var r = o + mk() + *p + p + &g; var s = q + *pq + pq + &q; if (r.a < 0) { return P_mul(o, AT) + o * AT + o * (AT + 8); } return r.a * 2 + r.b + s.a + o * &t + (q - mks()) - 10 + two() * 1; }
 alloc_init();
 syscall(60, m());'
 

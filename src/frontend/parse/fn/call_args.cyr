@@ -1870,6 +1870,7 @@ fn _op_mv_tup(S, fi, ps, rb): i64 {
     elif (_sfs_const(S, rb, GTI(S)) == 1) {
         lk = 1;
         if (_BX_IS(S) == 1) { lk = 2; }
+        while (a < e) { if (TOKTYP(S, a) == 2) { lk = 0; } a = a + 1; }   # a name exempts it, a const's too, as in the call (6.7.15's D36)
     }
     if (lk == 0) { return 0; }
     return _tup_arg_lerr(S, fi, 1, ps, lk, rb);
