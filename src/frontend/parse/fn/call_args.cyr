@@ -1284,7 +1284,11 @@ fn _tup_arg_lit(S, fi, argc): i64 {
     if (o > 0) { if (TOKTYP(S, o - 1) != 2) { return 0; } }   # `fn g<T>(`: its tuple parameter is refused there (R4)
     lk = _tal_kind(S, lk);
     if (lk == 0) { return 0; }   # 6.7.16: no single expression — the parse's own error, alone
-    if (_dyn_ebeg(S, GTI(S)) == 0) { return 1; }
+    return _tup_arg_lerr(S, fi, argc, ps, lk, GTI(S));
+}
+# ... that refusal at token `at`: `lk` 1 an integer, 2 a bool, 3 an f64, for the tuple `ps`. 1.
+fn _tup_arg_lerr(S, fi, argc, ps, lk, at): i64 {
+    if (_dyn_ebeg(S, at) == 0) { return 1; }
     if (lk == 2) { PRSTR("cannot pass a bool to tuple parameter "); }
     elif (lk == 3) { PRSTR("cannot pass an f64 to tuple parameter "); }
     else { PRSTR("cannot pass an integer to tuple parameter "); }
@@ -1641,9 +1645,9 @@ fn _mrc_note(S, fi, noff, beg): i64 {
     _mrc_fi = fi;
     return 0;
 }
-fn _tup_arg_mrc(S, fi, argc, st): i64 {
+fn _tup_arg_mrc(S, fi, argc, st, e): i64 {
     if (_mrc_beg != st) { return 0; }
-    if (_mrc_end != GTI(S)) { return 0; }
+    if (_mrc_end != e) { return 0; }
     if (_mv_callee_any(S, _mrc_fi) == 0) { return 0; }   # declared or counted (6.7.13); a counted `: i64` too (6.7.14)
     var ps = GFPSID(S, fi, argc);
     if (_tup_is(S, ps) == 0) { return 0; }
@@ -1839,6 +1843,36 @@ fn _mv_small_arg(S, fi, argc, st): i64 {
     var ps = GFPSID(S, fi, argc);
     if (_mv_named(S, ps) == 0 || _mv_pstr(S, fi, argc) == 1) { return 0; }   # 6.7.17 (D99): a `*Str` takes a word
     return _mv_span(S, st, GTI(S), ps, 0);
+}
+# ⛔ 6.8.8 (the user's D3) — AND THE RIGHT OPERAND [rb, cursor) OF OPERATOR FN `fi`, just parsed, IS ITS ARGUMENT 1: `o + two()`,
+# `o + callptr(&two)`, `o + x.tw()` passed the first value as the struct's address (SIGSEGV; at 8 bytes or less, as the struct), where
+# `S_add(o, two())` is refused. Into a tuple parameter alike, and a constant there: `o * 5` passed 5 as the tuple's address.
+# CHANGELOG [6.8.8]
+fn _op_mv_arg(S, fi, rb): i64 {
+    if (fi < 0) { return 0; }
+    var ps = GFPSID(S, fi, 1);
+    if (ps <= 0) { return 0; }
+    if (_tup_is(S, ps) == 1) { return _op_mv_tup(S, fi, ps, rb); }
+    if (_pm_struct(fi, 1) == 1) { return _mv_arg_mrc(S, fi, 1, rb); }
+    return _mv_small_arg(S, fi, 1, rb);
+}
+fn _op_mv_tup(S, fi, ps, rb): i64 {
+    var a = _ie_unparen(S, rb, GTI(S));
+    var e = _ie_pe;
+    if (_tup_arg_mrc(S, fi, 1, a, e) == 1) { return 1; }
+    var o = _mv_open(S, a);
+    if (o >= 0) { if (_call_close(S, o) + 1 == e) {
+            if (_mv_callee_any(S, _mv_open_fi(S, a)) == 0) { return 0; }
+            return _tup_arg_mv_err(S, a, ps, TOKVAL(S, a), "(..)");
+        } }
+    var lk = 0;
+    if (_FBR_ST(S) == F64_TYID) { lk = 3; }
+    elif (_sfs_const(S, rb, GTI(S)) == 1) {
+        lk = 1;
+        if (_BX_IS(S) == 1) { lk = 2; }
+    }
+    if (lk == 0) { return 0; }
+    return _tup_arg_lerr(S, fi, 1, ps, lk, rb);
 }
 # A struct-typed declaration (`pscale` = `0 - sid`; a local or a global in either zone) whose initialiser
 # [start, cursor), just parsed, is a whole multi-value call (PARSE_VAR's `_var_rhs_post`, the zone's

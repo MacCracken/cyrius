@@ -1924,6 +1924,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
 | `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, `mks` returns a `Str`, `s` is one, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
+| `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |
 | `var a, b, c = callptr(&two);`, `return callptr(&one);` in a fn declared `: (i64, i64)` | `= two()`, `return one();` |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `two` returns two values | `= two()`, `take(two())` |
 

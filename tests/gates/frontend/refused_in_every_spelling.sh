@@ -47,6 +47,8 @@
 #             f's values bound to a pointer or a handle of another struct. `var h: *S` in its place, and `h = pz;`, are refused
 #   SW        a `Str` that a call through `&f` or a dereference gives, in another struct's place: its word went into the first field (2 for
 #             the filed program), or was the argument's address. `o = mks();` and `take(u)` are refused
+#   OP        an operator's right operand: a call of several values (SIGSEGV for the filed program), a dereference of another struct, and a
+#             constant for a tuple. `S_add(o, two())` is refused
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
@@ -87,6 +89,10 @@
 # mutant: dereferenced_str_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_dstar "if (ps != _STR_SID(S) || _dx_plain(S, ft) == 0) { return 0; }" => "return 0;" -> "SWe (x86"
 # mutant: dereferenced_str_is_an_address src/frontend/parse/fn/call_agg.cyr _push_struct_expr_arg "        if (fl == 0) { _sarg_dx(S, fi, argc, st); }\n" => "" -> "SWp (x86"
 # mutant: small_struct_returns_any_word src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "    return _ret_sid_refuse(S, _pa_b, _istr_vpnm(S), 0 - 1, u, 4);" => "    return 0;" -> "SWr (x86"
+# mutant: operand_is_no_argument src/frontend/parse/fn/call_agg.cyr _op_rhs "    _op_mv_arg(S, fi, rb);" => "" -> "OP (x86"
+# mutant: tuple_operand_is_a_word src/frontend/parse/fn/call_args.cyr _op_mv_arg "    if (_tup_is(S, ps) == 1) { return _op_mv_tup(S, fi, ps, rb); }" => "    if (_tup_is(S, ps) == 1) { return 0; }" -> "OPt (x86"
+# mutant: constant_operand_is_a_tuple src/frontend/parse/fn/call_args.cyr _op_mv_tup "    if (lk == 0) { return 0; }" => "    return 0;" -> "OPk (x86"
+# mutant: dereferenced_operand_is_a_word src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (fi >= 0) { _sarg_dx(S, fi, 1, rb); }" => "" -> "OPd (x86"
 # mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
 # mutant: known_callee_is_the_wrapper src/frontend/parse/fn/call_args.cyr _mv_open_fi "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "MVq (x86"
 # mutant: known_callee_has_no_name src/frontend/parse/fn/call_args.cyr _mv_nm "    return TOKVAL(S, f);" => "    return noff;" -> "MVr (x86"
@@ -1081,8 +1087,71 @@ fn m(): i64 { var p = &two; var v: V; v.s.b = 9; v.s = callptr(p); var s = mks()
 alloc_init();
 syscall(60, m());'
 
+# ── OP ── the right operand of a struct's operator is its fn's argument
+row OP no "o + two(); the filed program" "4:50: a multi-value call 'two' is not a struct 'S' argument - bind it first: \`var a, b = two(..);\`" <<'P'
+struct S { a: i64; b: i64; }
+fn S_add(x: S, y: S): S { var r = S { x.a + y.a, x.b + y.b }; return r; }
+fn two(): (i64, i64) { return (3, 4); }
+fn m(): i64 { var o = S { 1, 2 }; var r: S = o + two(); return r.a * 10 + r.b; }
+syscall(60, m());
+P
+OPF='fn P_add(x: P, y: P): P { var r = P { x.a + y.a, x.b + y.b }; return r; }
+fn P_sub(x: P, y: Str): i64 { return x.a; }
+fn P_mul(x: P, y: (i64, i64)): i64 { return y.1; }
+fn Q_add(x: Q, y: Q): Q { var r = Q { x.a + y.a }; return r; }
+fn Q_sub(x: Q, y: Str): i64 { return x.a; }
+fn Q_mul(x: Q, y: (i64, i64)): i64 { return y.1; }
+impl P { fn tw(self): (i64, i64) { return (3, 4); } }'
+OPE() { echo "a multi-value call '$1' is not a $2 argument - bind it first: \`var a, b = $1(..);\`"; }
+OPD() { echo "cannot pass '$1' to a parameter of a different struct type in a call to '$2'"; }
+with OPa "through &f, in parentheses, as P_add(o, two())" "$(OPE two "struct 'P'")" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; var r = P_add(o, @@two()); r = o + @@callptr(&two); r = o + (@@fncall0(&two)); r = o + o + @@two(); return r.a; }
+syscall(60, m());'
+with OPc "a fn that declares no type" "$(OPE und "struct 'P'")" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; var r = o + @@und(3); r = o + @@callptr(&und, 3); return r.a; }
+syscall(60, m());'
+with OPm "a method" "a multi-value call 'tw' is not a struct 'P' argument - bind it first: \`var a, b = o.tw(..);\`" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; var r = o + @@o.tw(); return r.a; }
+syscall(60, m());'
+with OPq "a struct of 8 bytes, by its operator" "$(OPE two "struct 'Q'")" "$OPF"'
+fn m(): i64 { var o = Q { 1 }; var r = Q_add(o, @@two()); r = o + @@two(); r = o + @@callptr(&two); return r.a; }
+syscall(60, m());'
+with OPs "a Str operand" "$(OPE two "struct 'Str'")" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; var q = Q { 1 }; return (o - @@two()) + (q - @@callptr(&two)); }
+syscall(60, m());'
+with OPt "a tuple operand" "a multi-value call 'two' is not a tuple argument - bind it first: \`var t: (i64, i64) = two(..);\`, then pass \`t\`" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; var q = Q { 1 }; return P_mul(o, @@two()) + o * @@two() + q * @@callptr(&two); }
+syscall(60, m());'
+with OPk "a constant for a tuple" "cannot pass an integer to tuple parameter 'y' (i64, i64) of 'P_mul' - it takes a tuple" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; return P_mul(o, @@5) + o * @@5 + o * @@(0 - 5); }
+syscall(60, m());'
+with OPd "a dereference of another struct" "$(OPD '*pz' Q_add)" "$OPF"'
+fn m(pz: *Z): i64 { var q = Q { 1 }; var r = Q_add(q, @@*pz); r = q + @@*pz; return r.a; }
+syscall(60, m(&gz));'
+with OPu "... of a Str, over 8 bytes" "$(OPD '*u' P_add)" "$OPF"'
+fn m(u: Str): i64 { var o = P { 1, 2 }; var r = P_add(o, @@*u); r = o + @@*u; return r.a; }
+syscall(60, m(0));'
+with OPz "at top level" "$(OPE two "struct 'Q'")" "$OPF"'
+var r = gq + @@two();
+gq.a = 1;
+r = gq + @@callptr(&two);
+syscall(60, r.a);'
+with OPl "in a closure" "$(OPE two "struct 'P'")" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; var f = |n| { var r = o + @@two(); return r.a + n; }; return fncall1(f, 1); }
+syscall(60, m());'
+with OPg "in a generic, called or not" "$(OPE two "struct 'P'")" "$OPF"'
+fn k<T>(t: T): i64 { var r = g + @@two(); return r.a; }
+fn u<T>(t: T): i64 { var r = g + @@two(); return r.a; }
+fn m(): i64 { return k(1); }
+syscall(60, m());'
+with K19 "control: a struct, its pointer and its dereference, a call of one value, a tuple's address" 48 "$OPF"'
+fn mk(): P { var r = P { 3, 4 }; return r; }
+fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var q = Q { 5 }; var pq: *Q = &q; var t = (3, 4); var r = o + mk() + *p + p + &g; var s = q + *pq + pq + &q; return r.a * 2 + r.b + s.a + o * &t + (q - mks()) - 10 + two() * 1; }
+alloc_init();
+syscall(60, m());'
+
 echo
-floor=1512   # 216 programs on 7 targets
+floor=1610   # 230 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

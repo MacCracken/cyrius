@@ -753,7 +753,7 @@ fn _push_struct_expr_arg(S, fi, argc, tail): i64 {
             EPUSHR(S);
             return 1;
         } }
-    _tup_arg_mrc(S, fi, argc, st);   # 6.7.7 (B4): `g(x.f())`, f multi-value
+    _tup_arg_mrc(S, fi, argc, st, GTI(S));   # 6.7.7 (B4): `g(x.f())`, f multi-value
     _mv_arg_mrc(S, fi, argc, st);    # 6.7.11: ... into a named struct
     var t = _sc_whole(S, st);
     var fl = 0;
@@ -776,7 +776,8 @@ fn _push_struct_expr_arg(S, fi, argc, tail): i64 {
 
 # ⛔ 6.8.8 (the user's D3) — `take(*u)` OF A `Str` u (OR A `*Str`) INTO ANOTHER STRUCT'S PARAMETER over 8 B, by value or `*S`, passed the header's
 # data word as the struct's address, with no message, where `take(u)` is refused: a `Str` is no struct that a dereference is parked for
-# (`_dro_take`). The argument [st, cursor), just parsed. 1 = refused. CHANGELOG [6.8.8]
+# (`_dro_take`). And `t + *pz`, an operator's right operand of 8 B or less or a `Str`, passed the first word of any struct, where
+# `T_add(t, *pz)` is refused. The argument [st, cursor), just parsed. 1 = refused. CHANGELOG [6.8.8]
 fn _sarg_dx(S, fi, argc, st): i64 {
     if (GFPSID(S, fi, argc) <= 0) { return 0; }
     var sid = _ess_deref(S, st);
@@ -953,6 +954,8 @@ fn _op_rhs(S, fi): i64 {
     var sv = 1;
     if (GTI(S) != ce) { sv = _op_is_sval(S, rb, GTI(S)); }
     _op_arg_check(S, fi, rb);   # 6.7.3
+    _op_mv_arg(S, fi, rb);   # 6.8.8: a call of several values
+    if (fi >= 0) { _sarg_dx(S, fi, 1, rb); }   # ... and a dereference of another struct
     # 6.8.2 (a7, AGENT DEFAULT beside D4): a struct over 8 B into an integer or float parameter, as `P3_add(q, q)` refuses
     # it: `q + q` with `fn P3_add(a: P3, n: i64)` passed the operand's ADDRESS, another number on each run. CHANGELOG [6.8.2]
     if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }
