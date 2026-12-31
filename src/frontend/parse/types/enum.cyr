@@ -74,7 +74,7 @@ fn _enum_ctor_noff(S, vnoff): i64 {
 }
 
 # 6.7.23 — a variant's constructor, by its constant's index: 0 none (a plain member), 1 one that takes nothing, 2
-# one with a payload; + 4 in a `: stack` enum, + 8 in a `: union` one. Set in pass 1, so a `match` above the declaration reads it (the
+# one with a payload; + 4 in a `: stack` enum (4: a member without parentheses there, 6.8.8), + 8 in a `: union` one. Set in pass 1, so a `match` above the declaration reads it (the
 # constructor's own fn flags are complete in pass 2). alloc()'d at the first, as large as the var table. CHANGELOG
 # [6.7.23]
 var _var_ctor = 0;
@@ -150,6 +150,7 @@ var _qk_on = 0;       # 1 = the program declares an Option or an Either
 var _qk_mask = 0x10000300;   # the flags that `return` hands on: 256, 512 and `_q_unk`'s; with `_qk_on` the enum's too
 var _qk_some = 0;     # the tag of `Some`
 var _qk_opt = 0;      # 1 = the enum that `: Option` names is an Option
+var _qk_eit = 0;      # 1 = there is an Either
 # The kind of the enum `enoff` whose first member is token j.
 fn _enum_q_kind(S, enoff, j): i64 {
     var k = 0x8000000;
@@ -159,7 +160,15 @@ fn _enum_q_kind(S, enoff, j): i64 {
     }
     if (k != 0x8000000) { _qk_on = 1; _qk_mask = 0x1E000300; }
     if (k == 0x2000000) { _qk_opt = 1; }
+    if (k == 0x4000000) { _qk_eit = 1; }
     return k;
+}
+# ... of the enum of the variant whose constant is `vi`.
+fn _enum_vi_kind(S, vi): i64 {
+    var n = GENUMNM(S, GVENUMID(S, vi) - 1);
+    if (_qk_opt == 1) { if (_noff_is(S, n, "Option", 6) == 1) { return 0x2000000; } }
+    if (_qk_eit == 1) { if (_noff_is(S, n, "Either", 6) == 1) { return 0x4000000; } }
+    return 0x8000000;
 }
 # The kind that fn `fi`'s declared return type names: an `Option`, or another enum.
 fn _enum_ann_kind(S, fi): i64 {
@@ -442,6 +451,9 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     var ck = 2;
                     if (ctor_arity == 0) { ck = 1; }
                     _var_ctor_set(vcnt, ck + is_stack_enum * 4);
+                } elif (is_stack_enum == 1) {   # 6.8.8: `enum E: stack { V(x), None }`: the name is its tag, as `None()` is
+                    _enum_stk = 1;
+                    _var_ctor_set(vcnt, 4);
                 }
             } else {
                 # Pass 2 enum init (emit_code == 1): just set constant values

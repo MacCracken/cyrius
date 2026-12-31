@@ -474,7 +474,7 @@ fn _mva_err(S, vi): i64 {
     _err_head(S);
     PRSTR(": a match arm names a variant, and `");
     PRSTR(S + 0xEC00000 + _src_span_nm(S, _mva_q, _mva_c + 1, TOKVAL(S, _mva_v)));
-    if (ctor == 0) { PRSTR("` is a call - write `"); } else { PRSTR("` calls its constructor - write `"); }
+    if (ctor == 0 || ctor == 4) { PRSTR("` is a call - write `"); } else { PRSTR("` calls its constructor - write `"); }
     if (_mva_q == _mva_v) { if (_findvar_core(S, TOKVAL(S, _mva_v)) != vi) {   # 6.8.2: V alone is a later definition's
             PRSTR(S + 0xEC00000 + GENUMNM(S, GVENUMID(S, vi) - 1));
             PRSTR(".");

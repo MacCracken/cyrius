@@ -55,6 +55,7 @@ var _mixed_warned = 0;
 # anything but a name is plain. CHANGELOG [6.7.13]
 fn _ret_is_variant(S, a, t): i64 {
     if (_ret_q_plain(S, t) == 1) { return 1; }   # 6.7.17: `return f(x)?;` is the unwrapped value
+    if (_ret_bare(S, a, t) != 0) { return 0; }
     if (_ret_more(S, t) == 1) { return 1; }   # 6.8.8: so is `return f(x) == 0;`
     t = _pair_unwrap(S, t);
     if (t < 0) { return 1; }
@@ -76,7 +77,6 @@ fn _ret_is_variant(S, a, t): i64 {
         if ((fl & 256) != 0) { return 0; }
         if ((fl & 512) != 0) { return 0; }
     }
-    if (_ret_bare(S, a, t) >= 0) { return 0; }
     return 1;
 }
 # ⛔ 6.7.17 (met reviewing D26) — `return f(x)?;` RETURNS THE UNWRAPPED VALUE, ONE WORD: 1 = the return value starting
@@ -835,11 +835,8 @@ fn _q_fnm(S, fi): i64 {
 fn _ret_mark(S): i64 {
     if (_cur_fn_ix < 0 || GIDEP(S) != 0) { return 0; }
     var ti = GTI(S);
-    var b = 0;
-    var f = 0 - 1;
-    if (_enum_stk == 1) { f = _ret_bare(S, 0 - 1, ti); }
-    if (f >= 0) { b = GFLG(S, f) & _qk_mask; }
-    else {
+    var b = _ret_bare(S, 0 - 1, ti);
+    if (b == 0) {
         b = _callee_flags_at(S, ti);
         if (b == 0) { return 0; }
         if (_ret_more(S, ti) == 1) { return 0; }

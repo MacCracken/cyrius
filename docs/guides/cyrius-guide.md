@@ -6417,7 +6417,8 @@ t, v = quarter(6);               # None(), from the second ?
 - ⚠ **Hand an enum on only to a fn that returns the same one.** A `None` that `?` hands on from a fn that returns a `Result` is
   read as an `Ok`, for its tag is 0, and nothing is said. Turn it into an `Err`: `if (is_none(t)) { return Err(e); }`.
 - **On a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does, `?` tests the tag, which
-  is all that such a fn gives; one that goes on goes on with 0 (6.8.8). `var t = none();` binds that tag.
+  is all that such a fn gives; one that goes on goes on with 0 (6.8.8). `return None;`, `return Option.None;` and an
+  if-expression of such variants are the same. `var t = none();` binds that tag.
 - **`expr?;` is a statement**, and drops the payload. Its operand ends in a call: `f(x)?;`, `s.m(x)?;`, `mk().chk(x)?;`. One
   that ends in a field is refused, as a field read is no statement: `s.a?;` (*expected '=', got '?'*), `mk().a?;` (*expected
   ';', got '?'*). As a value it may be a field: `var y = s.a?;`.

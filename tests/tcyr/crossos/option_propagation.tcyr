@@ -75,6 +75,10 @@ fn n1() { var v = op_none()?; return Some(v + 1); }
 fn n2() { op_none2()?; return Some(1); }
 fn n3() { var v = callptr(&op_no)?; return OpGo(v); }
 fn n4() { var v = op_fine()?; return OpNot(v + op_three(7, 8, 9)? + 5); }
+enum OpG: stack { OpIn(v), OpOut, OpOff }
+fn op_out() { return OpG.OpOut; }
+fn op_off(n) { return if (n) { (OpOff) } else { op_out() }; }
+fn n7(n) { op_off(n)?; op_out()?; return OpIn(4); }
 fn n5(n) { if (n) { return Some(n); } return op_none(); }
 
 # C: ten forwarders
@@ -120,6 +124,7 @@ test_group("N the tag alone");
 { var t, v = n5(4); var a, b = n5(0); assert_eq(op_of(t, v) + op_of(a, b), 1054, "N5 returned beside a Some"); }
 var op_x = op_none();
 assert_eq(op_x, None, "N6 one name takes it");
+{ var t, v = n7(1); var a, b = n7(0); assert_eq(t * 10 + a, 21, "N7 members without parentheses, OpG.OpOut, an if-expression of them"); }
 
 test_group("C a chain of forwarders");
 { var t, v = c0(10); var a, b = c0(7); assert_eq(op_of(t, v) + op_of(a, b), 1155, "C1 ten of them"); }

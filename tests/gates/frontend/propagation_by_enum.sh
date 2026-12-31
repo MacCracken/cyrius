@@ -36,8 +36,14 @@
 # mutant: tag_has_a_payload src/frontend/parse/expr/term.cyr _q_split "    if ((how & 2) != 0) { EMOVI(S, 0); }\n    else { EMOVRA_RDX(S); }" => "    EMOVRA_RDX(S);" -> "N+v (x86"
 # mutant: tag_is_not_forwarded src/frontend/parse/pair_scan.cyr _pair_body_walk "fl = fl | _tok_ret_flags(S, a, k + 1);" => "fl = fl | (_tok_ret_flags(S, a, k + 1) & (0 - 513));" -> "N+a (x86"
 # mutant: tag_of_an_instance_unmarked src/frontend/parse/pair_check.cyr _ret_mark "    return SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | b);" => "    if (b == 512) { return 0; }\n    return SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | b);" -> "N+a (x86"
-# mutant: bare_variant_is_a_word src/frontend/parse/pair_scan.cyr _tok_ret_flags "    if (f >= 0) { return GFLG(S, f) & _qk_mask; }\n" => "" -> "N+a (x86"
-# mutant: local_is_the_variant src/frontend/parse/pair_scan.cyr _ret_bare "    elif (_tok_name_decl(S, a, t, TOKVAL(S, t)) >= 0) { return 0 - 1; }\n" => "" -> "N+k (x86"
+# mutant: bare_variant_is_a_word src/frontend/parse/pair_scan.cyr _tok_ret_flags "    if (b != 0) { return b; }\n" => "" -> "N+a (x86"
+# mutant: local_is_the_variant src/frontend/parse/pair_scan.cyr _ret_tagv "    elif (_tok_name_decl(S, a, q, n) >= 0) { return 0; }\n" => "" -> "N+k (x86"
+# mutant: member_without_parentheses_is_a_word src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "                    _var_ctor_set(vcnt, 4);\n" => "" -> "N+n (x86"
+# mutant: qualified_variant_is_a_word src/frontend/parse/pair_scan.cyr _ret_tag "    if (e == b + 3 && TOKTYP(S, b + 1) == 41) { return _ret_tagv(S, a, b, b + 2); }\n" => "" -> "N+n (x86"
+# mutant: field_is_the_variant src/frontend/parse/pair_scan.cyr _ret_tagv "        if (vi >= 0) { return 0; }\n" => "" -> "N+f (x86"
+# mutant: one_branch_is_enough src/frontend/parse/pair_scan.cyr _ret_tag "            if (r == 0) { return 0; }\n" => "" -> "N+f (x86"
+# mutant: parser_asks_no_local src/frontend/parse/pair_scan.cyr _ret_tagv "    if (a < 0) { if (FINDLOCAL(S, n) >= 0 || _hl_capn(S, n) == 1) { return 0; } }" => "    if (a < 0) { }" -> "N+f (x86"
+# mutant: variant_by_name_names_no_enum src/frontend/parse/types/enum.cyr _enum_vi_kind "    if (_qk_opt == 1)" => "    if (_qk_opt == 2)" -> "N+o (x86"
 # mutant: tag_handed_on_is_a_word src/frontend/parse/pair_check.cyr _tok_q_flags "    if ((fl & 768) == 0) { return 0; }" => "    if ((fl & 256) == 0) { return 0; }" -> "N+b (x86"
 # mutant: statement_asks_the_template src/frontend/parse/stmt.cyr _stmt_call_pair "    return _q_how(S, GTI(S) - 1);" => "    var ff = FINDFN(S, TOKVAL(S, GTI(S) - 1));\n    if (ff < 0 || (GFLG(S, ff) & 768) == 0) { return 0; }\n    return 1;" -> "N+s (x86"
 # mutant: option_is_a_result src/frontend/parse/pair_check.cyr _q_how "{ return r + 4; }" => "{ return r; }" -> "O (x86"
@@ -334,6 +340,95 @@ syscall(60, m());
 P
 row N+k 155 "control: \`return no();\` beside a pair with no warning, one name for it, a local and a parameter of a variant's name, a box in one" < "$T/t"
 
+{ printf 'include "lib/syscalls.cyr"\ninclude "lib/fnptr.cyr"\nenum E: stack { Go(v); No; Fine(); Off; }\n'; cat <<'P'; } > "$T/t"
+fn a1() { b1()?; return Go(1); }
+fn a2() { b2()?; return Go(1); }
+fn a3() { b3()?; return Go(1); }
+fn a4(n) { b4(n)?; return Go(1); }
+fn a5(n) { b5(n)?; return Go(1); }
+fn a6(n) { b6(n)?; return Go(1); }
+fn a7() { var i: i32 = 1; b7(i)?; return Go(1); }
+fn a8() { b8()?; return Go(1); }
+fn b1() { return No; }
+fn b2() { return E.No; }
+fn b3() { return ((E.Fine)); }
+fn b4(n) { return if (n == 1) { No } elif (n == 2) { (E.Fine) } elif (n == 3) { b1() } else { if (n == 4) { Off } else { Fine() } }; }
+fn b5(n) { if (n == 1) { return Go(n); } return No; }
+fn b6(n) { if (n == 1) { return Go(n); } if (n == 2) { return (E.Off); } return if (n == 3) { No } else { Off }; }
+fn b7<T>(x: T) { return (E.No); }
+fn b8() { return (No); }
+fn m(): i64 {
+    var n = 0;
+    { var t, v = a1(); n += (t == 1); }
+    { var t, v = a2(); n += (t == 1); }
+    { var t, v = a3(); n += (t == 2); }
+    { var t, v = a4(1); n += (t == 1); }
+    { var t, v = a4(2); n += (t == 2); }
+    { var t, v = a4(3); n += (t == 1); }
+    { var t, v = a4(4); n += (t == 3); }
+    { var t, v = a4(5); n += (t == 2); }
+    { var t, v = a5(1); n += (t == 0 && v == 1); }
+    { var t, v = a5(2); n += (t == 1); }
+    { var t, v = a6(1); n += (t == 0 && v == 1); }
+    { var t, v = a6(2); n += (t == 3); }
+    { var t, v = a6(3); n += (t == 1); }
+    { var t, v = a6(4); n += (t == 3); }
+    { var t, v = a7(); n += (t == 1); }
+    { var t, v = a8(); n += (t == 1); }
+    var t = b1();
+    var u = b4(4);
+    return n * 10 + t + u;
+}
+syscall(60, m());
+P
+row N+n 164 "by its name: a member without parentheses, E.No, in parentheses, in each branch of an if-expression, beside a pair" < "$T/t"
+{ printf 'include "lib/syscalls.cyr"\ninclude "lib/fnptr.cyr"\nenum E: stack { Go(v); No; Fine(); }\n'; cat <<'P'; } > "$T/t"
+struct Q { a: i64; No: i64; }
+var box: i64[2];
+var q: Q = Q { 1, 2 };
+var E: Q = Q { 1, 2 };
+fn f1(E: *Q) { return E.No; }
+fn f4() { return E.No; }
+fn f2(n) { return if (n) { No } else { &box }; }
+fn f3<T>(x: T) { var No = &box; return No; }
+fn t1() { var v = f1(&q)?; return Go(v); }
+fn t2() { var v = f2(0)?; return Go(v); }
+fn t3() { var v = f3(4)?; return Go(v); }
+fn t4() { var v = f4()?; return Go(v); }
+fn m(): i64 {
+    q.No = &box;
+    E.No = &box;
+    box[1] = 7;
+    var No = &box;
+    var c = |x| { return No; };
+    var a, b = t1();
+    var d, e = t2();
+    var f, g = t3();
+    var h, i = t4();
+    return b + e * 10 + g * 2 + i * 3 + (fncall1(c, 1) == &box);
+}
+syscall(60, m());
+P
+row N+f 113 "control: a field of a parameter and of a global that are called like the enum, a branch that is a box, a local in a generic" < "$T/t"
+row N+o 217 "an Option whose None has no parentheses" <<'P'
+include "lib/syscalls.cyr"
+enum Option: stack { None, Some(v) }
+fn a1() { b1()?; return Some(4); }
+fn a2() { b2()?; return Some(4); }
+fn b1(): Option { return None; }
+fn b2() { return (Option.None); }
+fn half(n) { if (n % 2 == 0) { return Some(n / 2); } return None; }
+fn a3(n) { var v = half(n)?; return Some(v + 11); }
+fn m(): i64 {
+    var a, b = a1();
+    var c, d = a2();
+    var e, f = a3(10);
+    var g, h = a3(7);
+    return a * 100 + c * 50 + e * 200 + f + g * 20 + 1;
+}
+syscall(60, m());
+P
+
 # ── O ── an Option
 row O 205 "half(n)? with an Option, the filed program" <<'P'
 include "lib/syscalls.cyr"
@@ -541,7 +636,7 @@ if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ];
 else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
 
 echo
-floor=267   # 38 programs on 7 targets, one file read alone
+floor=288   # 41 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

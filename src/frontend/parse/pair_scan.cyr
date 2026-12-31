@@ -2017,9 +2017,9 @@ fn _pair_body_walk(S, a, j): i64 {
 # What the return value that starts at token t hands on, in the unit starting at token a (`_tok_fn_flags`): 0 for a value that is no
 # whole call. `return None;`, the variant's bare name, is its tag as `return None();` is.
 fn _tok_ret_flags(S, a, t): i64 {
-    var f = _ret_bare(S, a, t);
-    if (f >= 0) { return GFLG(S, f) & _qk_mask; }
-    var b = _tok_call_flags(S, a, t);
+    var b = _ret_bare(S, a, t);
+    if (b != 0) { return b; }
+    b = _tok_call_flags(S, a, t);
     if (b != 0) { if (_ret_more(S, t) == 1) { return 0; } }
     return b;
 }
@@ -2030,16 +2030,66 @@ fn _q_unk(S, t): i64 {
     if (_pc_shape(S, t) >= 0) { return 0; }   # a method of what it gives
     return 0x10000000;
 }
-# The constructor of a `: stack` variant without a field that `return NAME;` names at token t, no local or parameter of the unit
-# starting at token a (-1: the parser asks, by its own scope); else -1.
+# The flags (`_tok_fn_flags`) of a `return` value at token t that is a variant without a field, by its name and not by a call of it: `None;`,
+# and, as each reached `h()?` as a word that was read as the address of a box (SIGSEGV), `Option.None;`, a member that is declared without
+# parentheses, any of them in parentheses, and an if-expression whose every branch gives such a variant. 512 and the enum's; else 0. `a` is
+# the first token of the unit that the names are read in (-1: the parser asks, by its own scope). CHANGELOG [6.8.8]
 fn _ret_bare(S, a, t): i64 {
-    if (TOKTYP(S, t) != 2 || TOKTYP(S, t + 1) != 5) { return 0 - 1; }
-    var f = _findfn_at(S, TOKVAL(S, t), t);
-    if (f < 0) { return 0 - 1; }
-    if ((GFLG(S, f) & 512) == 0 || (GFLG(S, f) & 4194304) == 0) { return 0 - 1; }
-    if (a < 0) { if (FINDLOCAL(S, TOKVAL(S, t)) >= 0) { return 0 - 1; } }
-    elif (_tok_name_decl(S, a, t, TOKVAL(S, t)) >= 0) { return 0 - 1; }
-    return f;
+    if (_enum_stk == 0) { return 0; }
+    var b = t;
+    while (TOKTYP(S, b) == 10) { b = b + 1; }
+    var e = 0 - 1;
+    if (TOKTYP(S, b) == 15) { e = _pa_iend(S, b); }
+    elif (TOKTYP(S, b) == 2) {
+        e = b + 1;
+        if (TOKTYP(S, e) == 41) { e = b + 3; }
+    }
+    if (e <= 0 || _pair_unwrap_k(S, e, b - t, b) < 0) { return 0; }
+    if (TOKTYP(S, e + b - t) != 5) { return 0; }
+    return _ret_tag(S, a, b, e);
+}
+# ... of the value [b, e), a call that gives the tag alone among them (a branch's).
+fn _ret_tag(S, a, b, e): i64 {
+    b = _ie_unparen(S, b, e);
+    e = _ie_pe;
+    if (TOKTYP(S, b) == 15) {
+        if (_pa_iend(S, b) != e) { return 0; }
+        var fl = 0;
+        while (b < e) {
+            var o = _pa_iopen(S, b);
+            var c = _pa_brace(S, o);
+            var r = _ret_tag(S, a, o + 1, c);
+            if (r == 0) { return 0; }
+            fl = fl | r;
+            b = c + 1;
+        }
+        return fl;
+    }
+    if (TOKTYP(S, b) != 2) { return 0; }
+    if (e == b + 1) { return _ret_tagv(S, a, b, b); }
+    if (e == b + 3 && TOKTYP(S, b + 1) == 41) { return _ret_tagv(S, a, b, b + 2); }
+    var co = _pair_lead_open(S, b);
+    if (co < 0) { return 0; }
+    if (_call_close(S, co) + 1 != e) { return 0; }
+    var cf = 0;
+    if (a < 0) { cf = _callee_flags_at(S, b); } else { cf = _tok_call_flags(S, a, b); }
+    if (_fl_regs(cf) != 2) { return 0; }
+    return cf;
+}
+# ... the name at token v, after the enum's at token q (q == v: alone), that no variable hides.
+fn _ret_tagv(S, a, q, v): i64 {
+    var n = TOKVAL(S, q);
+    if (a < 0) { if (FINDLOCAL(S, n) >= 0 || _hl_capn(S, n) == 1) { return 0; } }
+    elif (_tok_name_decl(S, a, q, n) >= 0) { return 0; }
+    var vi = _findvar_at(S, n, q);
+    if (q != v) {
+        if (vi >= 0) { return 0; }
+        vi = _enum_variant_in(S, n, TOKVAL(S, v));
+    }
+    if (vi < 0) { return 0; }
+    var k = _var_ctor_get(vi);
+    if (k != 4 && k != 5) { return 0; }
+    return (512 | _enum_vi_kind(S, vi)) & _qk_mask;
 }
 # The token that ends the EXPRESSION body of the closure literal whose `|` / `||` is token k (its depth-0 `;`
 # `,` or unmatched closer, `_tok_expr_end`), or -1: k opens no literal (`_cl_lit_pos`, `_cl_lit_end`: a bitwise
