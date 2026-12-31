@@ -22,7 +22,8 @@
 #   S*  (6.8.8) a `Str` whose header is wanted: `t = &u;` of two inline ones, an operator's operand `o - *u`, one of the values that a fn
 #       returns, `return (tw_t, 1);`: each gave the address or the data word. And `return if (c) { &a } else { p };` of an 8-byte struct
 #   F*  C3: a forwarder of a `: stack` pair, below its caller, on a receiver in parentheses: `(*gpf()).rg(3)`, `(gp + 0).rg(3)`.
-#       SIGSEGV, for the caller's `?` took the call for a boxed Result
+#       SIGSEGV, for the caller's `?` took the call for a boxed Result. (6.8.8) and on what a generic gives back by value of a
+#       dereference, `tw_idv(*(gp + 0)).rg(3)`
 #
 # CROSS-HOST: the readers are the front end's, but a pair's two registers, an f64's and a struct's result are each
 # backend's. Run on ecb / ach (Mach-O), cass (PE), pi (aarch64) and rv (riscv64) by the release gate. CHANGELOG [6.8.7]
@@ -68,6 +69,7 @@ var tw_gop: *TwO = &tw_go;
 fn tw_gpf(): *TwS { return &tw_g; }
 fn tw_gppf(): **TwS { return &tw_gp; }
 fn tw_id<T>(p: *T): *T { return p; }
+fn tw_idv<T>(x: T): T { return x; }
 var tw_n1: TwN = TwN { 1, 1.5, 0 };
 var tw_np: *TwN = &tw_n1;
 fn tw_npf(): *TwN { return &tw_n1; }
@@ -270,6 +272,9 @@ fn f21q() { var v = f21(&tw_g)?; return TwOk(v); }
 fn f22q() { var v = tw_go.f22()?; return TwOk(v); }
 fn f23q() { var v = tw_go.f23()?; return TwOk(v); }
 fn f24q() { var v = tw_go.f24()?; return TwOk(v); }
+fn f31q() { var v = f31()?; return TwOk(v); }
+fn f32q() { var v = f32()?; return TwOk(v); }
+fn f33q() { var v = f33()?; return TwOk(v); }
 fn f25() { var c = || { var t, v = f2(); return t * 100 + v; }; return fncall0(c); }
 fn f26() { var c = || { var t, v = f12(); return t * 100 + v; }; return fncall0(c); }
 fn f27() { var t, v = f2(); return t * 100 + v; }
@@ -299,6 +304,9 @@ impl TwO {
     fn f23(self) { return (*self.mp()).rg(3); }
     fn f24(self) { return (*self.pp).rg(3); }
 }
+fn f31() { return tw_idv(*(tw_gp + 0)).rg(3); }
+fn f32() { return tw_idv(*(*tw_go.pp)).rg(3); }
+fn f33() { var l: TwS = tw_g; var h: TwS = &l; return tw_idv(*h).rg(3); }
 fn f28() { return (*tw_gop).rg(3); }   # TwO's own `rg`, no pair
 fn f29() { return (tw_gop + 0).rg(3); }
 
@@ -328,6 +336,9 @@ fn tw_f_rows(): i64 {
     { var t, v = f22q(); assert_eq(t * 100 + v, 4, "F22 (self.p + 0).rg(3)"); }
     { var t, v = f23q(); assert_eq(t * 100 + v, 4, "F23 (*self.mp()).rg(3)"); }
     { var t, v = f24q(); assert_eq(t * 100 + v, 4, "F24 (*self.pp).rg(3)"); }
+    { var t, v = f31q(); assert_eq(t * 100 + v, 4, "F31 tw_idv(*(tw_gp + 0)).rg(3)"); }
+    { var t, v = f32q(); assert_eq(t * 100 + v, 4, "F32 tw_idv(*(*tw_go.pp)).rg(3)"); }
+    { var t, v = f33q(); assert_eq(t * 100 + v, 4, "F33 tw_idv(*h).rg(3), h a handle"); }
     return 0;
 }
 

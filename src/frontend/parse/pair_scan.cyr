@@ -1061,12 +1061,13 @@ fn _tok_ta_pderef(S, a, i, at): i64 {
     if (GSTP(S, r - 1) != 0) { return 0; }
     return r;
 }
-# `*name` (token at on the name, the whole operand) through `x: T`: the struct a name declared `*S` points at.
+# `*E` (token at on E, the whole operand) through `x: T`: the struct a name declared `*S`, or a struct handle's name, points at.
+# 6.8.8: ... or any other E that is a pointer to one, as `p: *T` reads it: `*(p + 0)`, `**pp`, `*w.p`, `*gpf()`, `*(&g)`. `return
+# idv(*(p + 0)).rg(3);` below its caller was no pair, so the `?` above it took the tag for a box (SIGSEGV). CHANGELOG [6.8.8]
 fn _tok_ta_deref(S, a, i, at): i64 {
-    if (_gsc_name_end(S, at) == 0) { return 0; }
-    var r = _tok_ta_decl(S, a, i, TOKVAL(S, at));
-    if (_ttd_ptr == 0) { return 0; }
-    return r;
+    if (_gsc_name_end(S, at) == 1) { return _tok_ta_decl(S, a, i, TOKVAL(S, at)); }
+    if (_gz_split(S, at - 1, _arg_next(S, at - 1)) != 0 - 1) { return 0; }
+    return _tok_ta_arg(S, a, i, at, 1);
 }
 # A whole field chain `x.f .. .p` at token at through `p: *T`: what its LEAF field declared `*S` points at, each hop
 # through an inline struct field or a `*T` field (`_gs_fld_sid`) from the head's struct, as `_gsc_chain` walks it.

@@ -14,6 +14,7 @@
 #   C2+ ... and not filed: no call of the generic at all; a method behind a call's result
 #   C3  a forwarder of a `: stack` pair below its caller, on `(*gpf())`: SIGSEGV before
 #   C3+ ... and not filed: on a pointer plus or minus n that is no bare name, on `*pp` where pp is one, through `callptr(&f)`
+#       ... on what a generic gives back by value, `idv(*(gp + 0)).rg(3)` (6.8.8): SIGSEGV but for `*name`
 #   D1  a step on what a generic method returns, `width(o.m(pn) + 1)`: it ran at an i64 before (84), its list written or not
 #   D4  a dereferenced call with a block closure among its arguments: refused before, *a field is read only from a struct value ..*
 #   D4+ ... and not filed: `o.s = (*mk(..));`, which stored the address with no message, and an element of a literal
@@ -110,6 +111,8 @@
 # mutant: known_callee_of_two_stars_unread src/frontend/parse/pair_scan.cyr _tpl_call "        return _gu_okc(_ic_pp_deep(S, _fn_ret_ps(kf), d));\n" => "        return 0;\n" -> "C3+c2 (x86"
 # mutant: double_pointer_operand_is_a_name src/frontend/parse/pair_scan.cyr _tok_pp_arith "    return _tok_pp_opnd(S, a, i, b, e, d);" => "    return 0;" -> "C3+c (x86"
 # mutant: address_of_a_pointer_unread src/frontend/parse/pair_scan.cyr _tok_pp_opnd "        return _tpl_name(S, a, i, TOKVAL(S, b + 1), 1, d);" => "        return 0;" -> "C3+d (x86"
+# mutant: dereference_given_by_value_unread src/frontend/parse/pair_scan.cyr _tok_ta_deref "    return _tok_ta_arg(S, a, i, at, 1);" => "    return 0;" -> "C3+e (x86"
+# mutant: handle_given_by_value_unread src/frontend/parse/pair_scan.cyr _tok_ta_deref "{ return _tok_ta_decl(S, a, i, TOKVAL(S, at)); }" => "{ var r = _tok_ta_decl(S, a, i, TOKVAL(S, at)); if (_ttd_ptr == 0) { return 0; } return r; }" -> "C3+e4 (x86"
 set -u
 G=spelling_twins
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -252,6 +255,8 @@ impl O {
 var g: S = S { 1, 2 };
 var gp: *S = &g;
 var o: O = O { 1, 0, 0 };
+var gh: S = &g;
+fn idv<T>(x: T): T { return x; }
 fn gpf(): *S { return &g; }
 fn gppf(): **S { return &gp; }
 fn q() { var v = f()?; return OK(v); }
@@ -267,6 +272,10 @@ fwd C3+b "(callptr(&gpf) + 0)" "(callptr(&gpf) + 0)"
 fwd C3+c "(*(self.mpp() + 0))" "(*(self.mpp() + 0))"
 fwd C3+c2 "(*callptr(&gppf))" "(*callptr(&gppf))"
 fwd C3+d "(*(&gp) + 0)" "(*(&gp) + 0)"
+fwd C3+e "idv(*(gp + 0))" "idv(*(gp + 0))"
+fwd C3+e2 "idv(*self.p)" "idv(*self.p)"
+fwd C3+e3 "idv(*(*self.pp))" "idv(*(*self.pp))"
+fwd C3+e4 "idv(*gh), a handle" "idv(*gh)"
 
 row D1 44 "width(o.m(pn) + 1) * 10 + width(o.m(pn))" <<'P'
 struct S { a: i64; b: i64; }
@@ -736,7 +745,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=516   # 73 programs on 7 targets, 5 compiles in seconds
+floor=544   # 77 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
