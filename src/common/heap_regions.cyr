@@ -57,3 +57,6 @@ _venid_base = S + 0x204000;
 _var_cap = 8192;
 _vsgn_base = alloc(1048576 * 8);   # v6.4.23 signed-global sign-ext: max-sized (var-grow cap) so it never grows → NO cybs-fragile grow-chain change; 8MB lazy-mapped
 _codebuf_cap = 8388608;
+#ifndef BACKEND_NOT_X86
+_fzs = S + 0x2080000;   # 6.8.8: a fn as nodes, its state and its tables (common/fn_nodes.cyr)
+#endif

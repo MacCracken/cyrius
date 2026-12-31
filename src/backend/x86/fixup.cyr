@@ -2530,7 +2530,154 @@ fn _x86_pe_pie_refused(pe, win, efi, pie, pie_env): i64 {
 fn _x86_regalloc_knobs(): i64 {
     _ra_knobs();
     _ra_auto_cap = _env_decimal("CYRIUS_REGALLOC_AUTO_CAP", _ra_auto_cap);
+    _fz_knobs();
     return 0;
+}
+
+# ⭐ 6.8.8 — A FN AS NODES, the hook: parse/fn/def.cyr calls `_fz_hook` when a fn's code is complete, before the passes
+# over its bytes. 0: the fn has the code that the emitters wrote, and those passes run; 1: the fn is written again
+# behind its old prologue, whose frame needs `_fz_more` more bytes; 2: with its own prologue too. After 1 and 2 the
+# passes over the bytes do not run. What this is, and its three files: src/common/fn_nodes.cyr.
+#   CYRIUS_FZ=1       reads every fn and leaves it as it was; 3 prints the nodes too
+#   CYRIUS_FZ_OFF=N   without a part of it (FzOff), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named),
+#                     CYRIUS_FZ_FROM=N not the first N: to find the fn, and the part, that a wrong program comes from
+enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; FZO_FRAME = 16; }
+fn _fz_knobs(): i64 {
+    var e = _read_env("CYRIUS_FZ");
+    if (e == 0) { return 0; }
+    e = load8(e);
+    if (e == 0 || e == 48) { return 0; }
+    store64(_fzs + Z_ON, 1);
+    if (e == 51) { store64(_fzs + Z_DUMP, 1); }
+    store64(_fzs + Z_OFF, _env_decimal("CYRIUS_FZ_OFF", 0));
+    store64(_fzs + Z_CAP, _env_decimal("CYRIUS_FZ_CAP", 0 - 1));
+    store64(_fzs + Z_FROM, _env_decimal("CYRIUS_FZ_FROM", 0));
+    return 0;
+}
+# The reason why a fn like this one is not read at all, 0 for none. n: the bytes of its code.
+fn _fz_unlike(S, n): i64 {
+    if (_cur_fn_regalloc <= 0 || _cur_fn_naked != 0 || _cur_fn_asm != 0 || _cur_fn_has_closure != 0) { return 60; }
+    if (_cur_fn_ret_stash > 0) { return 61; }
+    if (_coro_was != 0) { return 62; }
+    if (L64(S + 0x1AC800) != 0) { return 63; }
+    if (n > 262000) { return 64; }
+    if (_z(Z_LOST) != 0) { return 68; }
+    var i = _z(Z_FX0) + 1;
+    while (i < _z(Z_FXN)) {
+        if (load64(_fixup_base + i * 16) <= load64(_fixup_base + i * 16 - 16)) { return 66; }
+        i = i + 1;
+    }
+    return 0;
+}
+# The pass follows 240 slots. An aggregate based past them reaches down, and those slots stay in memory. 0 with a
+# reason when what a replay registered past them is not kept.
+fn _fz_past(S): i64 {
+    var ns = _z(Z_NS);
+    var e = _ra_slots(S);
+    var i = ns;
+    while (i < e) {
+        var w = 0;
+        if (i < 256) { w = _agg_w(S, i); }
+        elif (_inl_any == 1) { _fz_bail(65); return 0; }
+        elif (GLTYPE(S, i) < 0) {
+            w = 1;
+            if (GLAGG(S, i) == 1) { w = AGG_NSLOTS(S, GLTYPE(S, i)); }
+        }
+        if (w > i + 1) { w = i + 1; }
+        while (w > 0) {
+            w = w - 1;
+            if (i - w < ns) { store8(_fzs + Z_MEMNOW + i - w, 1); }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+# The fn read until the slots that stay in memory are the ones it was read with: 1, or 0 with a reason.
+fn _fz_settle(S): i64 {
+    _wzero(_fzs + Z_MEMWAS, 256);
+    var go = 4;
+    while (go > 0) {
+        if (_fz_lift(S) == 0) { return 0; }
+        _agg_bar(S, _z(Z_NS), _fzs + Z_MEMNOW, _fzs + Z_MEMNOW);
+        if (_fz_past(S) == 0) { return 0; }
+        var ch = 0;
+        var i = 0;
+        while (i < 256) {
+            if (load64(_fzs + Z_MEMNOW + i) != load64(_fzs + Z_MEMWAS + i)) { ch = 1; }
+            i = i + 8;
+        }
+        if (ch == 0) { return 1; }
+        _wcopy(_fzs + Z_MEMWAS, _fzs + Z_MEMNOW, 256);
+        go = go - 1;
+    }
+    return _fz_bail(67);
+}
+# The fn: its prologue ends at save_cp, where it saves the callee-saved registers, and what is read begins at
+# fn_start, behind them. Its vregs get registers, and it is written again when the switch goes that far (Z_ON 2, which
+# no value of it gives yet). The answer is `_fz_hook`'s.
+fn _fz_run(S, save_cp, fn_start): i64 {
+    store64(_fzs + Z_WHY, 0);
+    # Windows, kernel; object; shared;
+    if (_TARGET_PE == 1 || L64(S + 0x18FCA0) != 0 || _ir_enabled != 0) { return 0; }
+    store64(_fzs + Z_S, S);
+    store64(_fzs + Z_LO, fn_start);
+    store64(_fzs + Z_HI, GCP(S));
+    store64(_fzs + Z_FXN, GFCNT(S));
+    store64(_fzs + Z_FX0, L64(S + 0x1A6010));
+    store64(_fzs + Z_WHY, _fz_unlike(S, GCP(S) - fn_start));
+    if (_z(Z_WHY) != 0) { return 0; }
+    var n = _ra_slots(S);
+    if (n > 240) { n = 240; }
+    store64(_fzs + Z_NS, n);
+    store64(_fzs + Z_A, n);
+    store64(_fzs + Z_NG, n + 23);
+    if (_fz_settle(S) == 0) { return 0; }
+    if (_fz_blocks() == 0) { return 0; }
+    if (_fz_live() == 0) { return 0; }
+    _fz_back();
+    store64(_fzs + Z_XB, _fn_frame_bytes(S));
+    _fz_alloc();
+    if (_z(Z_WHY) != 0) { return 0; }
+    if (_z(Z_DUMP) == 1) { _fz_dump(); }
+    if (_z(Z_ON) < 2) { return 0; }
+    # Who writes the prologue: the pass, where the old one is the ordinary `push rbp; mov rbp, rsp; sub rsp, imm32`.
+    var at = save_cp;
+    store64(_fzs + Z_OWN, 0);
+    if ((_z(Z_OFF) & FZO_FRAME) == 0 && load32(_codebuf_base + at - 11) == 0xE5894855) {
+        if ((load32(_codebuf_base + at - 7) & 0xFFFFFF) == 0xEC8148) {
+            at = at - 11;
+            store64(_fzs + Z_OWN, 2);
+            if (_fz_memuse() == 1) { store64(_fzs + Z_OWN, 1); }
+            store64(_fzs + Z_FSZ, (_z(Z_XB) + _z(Z_XS) * 8 + 15) & (0 - 16));
+        }
+    }
+    if (_fz_emit(at) == 0) { _ew("error: a fn does not fit what CYRIUS_FZ writes\n", 47); _die(1); }
+    _fz_place(S);
+    if (_z(Z_OWN) != 0) { return 2; }
+    return 1;
+}
+# The bytes that the frame needs beyond the old one, where the old prologue stays.
+fn _fz_more(): i64 { return _z(Z_XS) * 8; }
+fn _fz_hook(S, fi, save_cp, fn_start): i64 {
+    if (_z(Z_ON) == 0) { return 0; }
+    var r = 0;
+    var n = _z(Z_SEEN) + 1;
+    store64(_fzs + Z_SEEN, n);
+    var last = _z(Z_CAP);
+    if (last < 0) { last = n; }
+    if (n > _z(Z_FROM) && n <= last) {
+        if (n == _z(Z_CAP) || _z(Z_DUMP) == 1) {
+            _ew("fz: fn ", 7);
+            PRNUM(n);
+            _ew(" is ", 4);
+            PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+            _ew("\n", 1);
+        }
+        r = _fz_run(S, save_cp, fn_start);
+        if (_z(Z_WHY) != 0 && _z(Z_DUMP) == 1) { _ew("fz: left alone, reason ", 23); PRNUM(_z(Z_WHY)); _ew("\n", 1); }
+    }
+    _fz_cut(fn_start);
+    return r;
 }
 
 # CYRIUS_IR=1|2|3 — the IR mode, read before pass 2: the value's first character (0 when unset);

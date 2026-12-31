@@ -1,0 +1,1157 @@
+# ================================================================
+# x86-64: THE READER, a fn's code into nodes (6.8.8; the nodes, the state and the reasons: src/common/fn_nodes.cyr)
+# ================================================================
+# One walk over the code that the emitters left, in order (`_fz_lift`). What a register or a pushed value holds is an
+# operand, not an instruction: `mov`, `push` and `pop` between registers and the stack make no node, and that is where
+# the stack shuttle of the emitters goes away. An operation makes a node when it is read, with what its operands are
+# then.
+#
+# ⭐ An instruction is read by its fields: a prefix, REX, the opcode, and the ModR/M operand (`_fz_modrm`), which every
+# form shares. Whole byte patterns would each know one form of one emitter: a first version that had them read 98 of
+# 100 fns of one release and 1 of 100 of the next.
+#
+# A block ends at a jump and where one lands. What is still wanted then goes to globals (`_fz_bend`): rax to A, the
+# pushed values to theirs, the argument registers when a note says that their call is still to come.
+
+# ---- the machine's registers: 0 rax, 1 rcx, 2 rdx, 3 rbx, 4 rsp, 5 rbp, 6 rsi, 7 rdi, 8 - 15 ----
+# The register of a call's argument i (System V).
+#inline
+fn _fz_areg(i): i64 { return (0x981267 >> (i * 4)) & 15; }
+# The register of argument i of node p: a call's, or a system call's, whose first one is the number.
+fn _fz_argr(p, i): i64 {
+    if (load64(p + N_OP) != FZ_SYSC) { return _fz_areg(i); }
+    if (i == 0) { return 0; }
+    if (i == 1) { return 7; }
+    if (i == 2) { return 6; }
+    if (i == 3) { return 2; }
+    if (i == 4) { return 10; }
+    return i + 3;
+}
+# 1 when the reader follows register r: not rsp, rbp and the callee-saved ones, that no emitter works in.
+fn _fz_rok(r): i64 {
+    if (r == 4 || r == 5 || r > 11) { return 0; }
+    return 1;
+}
+
+# ---- what the registers and the stack hold ----
+# rdx after a division or a wide multiply is a value that mostly nobody wants, and a node for it would count one use
+# too many of its operands, so that nothing folds. So the register says only that there is one (kind 5), and `_pd_get`
+# makes it when it is first read. Its node has the division's code position.
+fn _pd_set(op, ak, av, bk, bv, sg): i64 {
+    store64(_fzs + Z_PD_OP, op);
+    store64(_fzs + Z_PD_AK, ak);
+    store64(_fzs + Z_PD_AV, av);
+    store64(_fzs + Z_PD_BK, bk);
+    store64(_fzs + Z_PD_BV, bv);
+    store64(_fzs + Z_PD_SG, sg);
+    store64(_fzs + Z_PD_AT, _z(Z_N));
+    store64(_fzs + Z_PD_P, _z(Z_P));
+    store64(_fzs + Z_REGS + 32, 5);
+    return 0;
+}
+fn _pd_get(): i64 {
+    store64(_fzs + Z_REGS + 32, 0);
+    var ak = _z(Z_PD_AK);
+    var av = _z(Z_PD_AV);
+    var bk = _z(Z_PD_BK);
+    var bv = _z(Z_PD_BV);
+    if (_fz_same(ak, av, _z(Z_PD_AT)) == 0 || _fz_same(bk, bv, _z(Z_PD_AT)) == 0) { return _fz_bail(78); }
+    var rk = _rk();
+    var rv = _rv();
+    var at = _z(Z_P);
+    store64(_fzs + Z_P, _z(Z_PD_P));
+    if (_z(Z_PD_OP) == FZ_MOD) { _fz_div(1, ak, av, bk, bv); }
+    else {
+        if (ak != 1) { _fz_mat(ak, av); av = _rv(); }
+        if (bk != 1) { _fz_mat(bk, bv); bv = _rv(); }
+        var t = _fz_tmp();
+        var i = _fz_nd(FZ_MULH, t, 1, av, 1, bv);
+        store64(_zn(i) + N_X, _z(Z_PD_SG));
+        _rset(1, t);
+    }
+    store64(_fzs + Z_P, at);
+    _ss(2, _rk(), _rv());
+    _rset(rk, rv);
+    return 0;
+}
+# The kind and the value of what register r holds, and how to set them.
+fn _sk(r): i64 {
+    if (r == 2) { if (load64(_fzs + Z_REGS + 32) == 5) { _pd_get(); } }
+    return load64(_fzs + Z_REGS + r * 16);
+}
+#inline
+fn _sv(r): i64 { return load64(_fzs + Z_REGS + r * 16 + 8); }
+#inline
+fn _ss(r, k, v): i64 { store64(_fzs + Z_REGS + r * 16, k); store64(_fzs + Z_REGS + r * 16 + 8, v); return 0; }
+# Global g is written now. Who holds its old value gets a copy of it, but not r11: the emitters bring a store's
+# address there and are done with it, so it is forgotten. (Read again, it is reason 72.)
+fn _fz_loose(g): i64 {
+    if (_sk(11) == 1 && _sv(11) == g) { _ss(11, 0, 0); }
+    return 0;
+}
+
+# ---- where a block ends, and where the next starts ----
+# What the register of argument i holds goes to that register's global.
+fn _fz_bendr(i): i64 {
+    var r = _fz_areg(i);
+    if (_sk(r) == 0) { return 0; }
+    return _fz_wg(_z(Z_A) + 17 + i, _sk(r), _sv(r));
+}
+# The block being read ends here: what the next one may want goes to its globals.
+fn _fz_bend(): i64 {
+    # The argument registers, for a call that is made in another block: a tail call in a loop has its arguments in
+    # place before the jump that chooses between it and an ordinary call. The notes say so: arguments, and no call
+    # yet.
+    var pn = 0;
+    var i = _z(Z_CI);
+    while (i < _z(Z_NN) && _fz_npos(i) <= _z(Z_P)) {
+        if (_fz_nval(i) >= 0) { if ((_fz_nval(i) & 4095) < 7) { pn = _fz_nval(i) & 4095; } }
+        i = i + 1;
+    }
+    if (_z(Z_NB) == 1) { pn = 6; }
+    i = 0;
+    while (i < pn) { _fz_bendr(i); i = i + 1; }
+    if (pn < 3 && _z(Z_TWO) != 0) { _fz_bendr(2); }
+    if (_z(Z_SD) > 16) { return _fz_bail(10); }
+    i = 0;
+    while (i < _z(Z_SD)) {
+        var k = load64(_fzs + Z_PUSHED + i * 16);
+        if (k != 0) { _fz_wg(_z(Z_A) + 1 + i, k, load64(_fzs + Z_PUSHED + i * 16 + 8)); }
+        i = i + 1;
+    }
+    var a = _z(Z_A);
+    if (_sk(0) == 0) { return 0; }
+    if (_sk(0) == 1 && _sv(0) == a) { return 0; }
+    _fz_loose(a);
+    if (_fz_repl(a, 0 - 1, 0) > 0) {
+        var t = _fz_tmp();
+        _fz_nd(FZ_MOV, t, 1, a, 0, 0);
+        _fz_repl(a, 1, t);
+    }
+    var m = _fz_nd(FZ_AMOV, a, _sk(0), _sv(0), 0, 0);
+    var f = _zb(_z(Z_NB) - 1) + B_RAX;
+    store64(f, (load64(f) & 1) | 2 | (m << 8));
+    return 0;
+}
+# A block starts that more than one other may come from: every register holds its global, or nothing known.
+fn _fz_fresh(): i64 {
+    var i = 0;
+    while (i < FZ_NREG) { _ss(i, 0, 0); i = i + 1; }
+    _ss(0, 1, _z(Z_A));
+    i = 0;
+    while (i < 6) { _ss(_fz_areg(i), 1, _z(Z_A) + 17 + i); i = i + 1; }
+    i = 0;
+    while (i < _z(Z_SD)) {
+        store64(_fzs + Z_PUSHED + i * 16, 1);
+        store64(_fzs + Z_PUSHED + i * 16 + 8, _z(Z_A) + 1 + i);
+        i = i + 1;
+    }
+    store64(_fzs + Z_RSET, 0);
+    store64(_fzs + Z_FK, 0);
+    return 0;
+}
+
+# ---- flags ----
+# The condition cc for b, a where it was for a, b.
+fn _fz_ccswap(c): i64 {
+    if (c == 0x82) { return 0x87; }
+    if (c == 0x87) { return 0x82; }
+    if (c == 0x83) { return 0x86; }
+    if (c == 0x86) { return 0x83; }
+    if (c == 0x8C) { return 0x8F; }
+    if (c == 0x8F) { return 0x8C; }
+    if (c == 0x8D) { return 0x8E; }
+    if (c == 0x8E) { return 0x8D; }
+    return c;
+}
+# The flags as a comparison: a in Z_FAK, Z_FAV, which is a vreg then, b in Z_FBK, Z_FBV, a vreg or a constant of 32
+# bits. The condition that says the same of them, 0 when the flags are not known.
+fn _fz_cmpops(cc): i64 {
+    var fk = _z(Z_FK);
+    if (fk == 0) { return _fz_bail(13); }
+    if (fk == 3 && cc != 0x84 && cc != 0x85) { return _fz_bail(77); }
+    var ak = _z(Z_FAK);
+    var av = _z(Z_FAV);
+    var bk = 2;
+    var bv = 0;
+    if (fk == 1) { bk = _z(Z_FBK); bv = _z(Z_FBV); }
+    if (ak == 2 && bk == 1) {
+        ak = 1;
+        bk = av;
+        av = bv;
+        bv = bk;
+        bk = 2;
+        cc = _fz_ccswap(cc);
+    }
+    if (ak != 1) { _fz_mat(ak, av); av = _rv(); }
+    var mat = 0;
+    if (bk > 2) { mat = 1; } elif (bk == 2) { mat = 1 - _fz_s32(bv); }
+    if (mat == 1) { _fz_mat(bk, bv); bk = 1; bv = _rv(); }
+    store64(_fzs + Z_FAK, 1);
+    store64(_fzs + Z_FAV, av);
+    store64(_fzs + Z_FBK, bk);
+    store64(_fzs + Z_FBV, bv);
+    return cc;
+}
+# A jump to code position tcp on condition cc; `next` is behind it.
+fn _fz_jcc(cc, tcp, next): i64 {
+    _fz_bend();
+    _fz_to(tcp);
+    cc = _fz_cmpops(cc);
+    if (_z(Z_WHY) != 0) { return 0; }
+    var op = FZ_CBR;
+    var av = _z(Z_FAV);
+    var bk = _z(Z_FBK);
+    var bv = _z(Z_FBV);
+    if (bk == 2 && bv == 0 && (cc & 0xFE) == 0x84) {
+        # Against 0: a remainder by 2^k is asked for the dividend's low bits, and an `and` is a test.
+        var d = _fz_def(1, av, FZ_SUB);
+        if (d >= 0) {
+            var x = load64(_zn(d) + N_Y);
+            var m = load64(_zn(d) + N_X);
+            if (m > 0) { if (_fz_same(1, x, d) == 1) { op = FZ_TBR; av = x; bv = m - 1; } }
+        }
+        d = _fz_def(1, av, FZ_AND);
+        if (op == FZ_CBR && d >= 0) {
+            var q = _zn(d);
+            if (_fz_same(1, load64(q + N_AV), d) == 1 && _fz_same(load64(q + N_BK), load64(q + N_BV), d) == 1) {
+                op = FZ_TBR;
+                av = load64(q + N_AV);
+                bk = load64(q + N_BK);
+                bv = load64(q + N_BV);
+            }
+        }
+    }
+    store64(_zn(_fz_nd(op, 0 - 1, 1, av, bk, bv)) + N_X, cc);
+    _fz_close(_z(Z_NB), tcp);
+    store64(_fzs + Z_FK, 0);
+    # The block behind has this one entry, unless a jump lands there: what the registers hold stands in it.
+    if (load32(_fz_mark(next)) == 0) { _fz_open(next); }
+    return 0;
+}
+
+# ---- pops, pushes and calls ----
+# The fixup at code position cp, or -1. They are in order, so the walk goes over them once.
+fn _fz_fxat(cp): i64 {
+    while (_z(Z_FX) < _z(Z_FXN)) {
+        var c = load64(_fixup_base + _z(Z_FX) * 16);
+        if (c == cp) { return _z(Z_FX); }
+        if (c > cp) { return 0 - 1; }
+        store64(_fzs + Z_FX, _z(Z_FX) + 1);
+    }
+    return 0 - 1;
+}
+# A pop to register r, and a push of (k, v).
+fn _fz_popreg(r): i64 {
+    if (_z(Z_SD) <= 0) { return _fz_bail(14); }
+    store64(_fzs + Z_SD, _z(Z_SD) - 1);
+    var p = _fzs + Z_PUSHED + _z(Z_SD) * 16;
+    _ss(r, load64(p), load64(p + 8));
+    store64(_fzs + Z_RSET, _z(Z_RSET) | (1 << r));
+    return 0;
+}
+fn _fz_push(k, v): i64 {
+    if (_z(Z_SD) >= 120) { return _fz_bail(15); }
+    var p = _fzs + Z_PUSHED + _z(Z_SD) * 16;
+    store64(p, k);
+    store64(p + 8, v);
+    store64(_fzs + Z_SD, _z(Z_SD) + 1);
+    return 0;
+}
+# (k, v) into argument place a of node nd, for register r (-1: the stack).
+fn _fz_arg(a, k, v, nd, r): i64 {
+    if (k == 0) { _fz_bail(16); }
+    store64(a, k);
+    store64(a + 8, v);
+    if (k == 1) {
+        _fz_use(v, nd);
+        if (r >= 0 && v >= _z(Z_NG)) { store64(_zv(v) + V_HINT, r); }
+    }
+    return 0;
+}
+# How many arguments the call at p has, before its node is made. Its note says so, and every call has one.
+fn _fz_nargs(p): i64 {
+    var n = 0 - 1;
+    while (_z(Z_CI) < _z(Z_NN) && _fz_npos(_z(Z_CI)) <= p) {
+        if (_fz_nval(_z(Z_CI)) >= 0) { n = _fz_nval(_z(Z_CI)) & 4095; }
+        store64(_fzs + Z_CI, _z(Z_CI) + 1);
+    }
+    if (n < 0) { return _fz_bail(35); }
+    if (n > 2 && n < 7) { _sk(2); }      # a remainder in rdx is made now, not behind the call
+    return n;
+}
+# The n arguments of the call that is node nd.
+fn _fz_args(n, nd): i64 {
+    var a = _fzs + Z_ARGS + _z(Z_NP) * 96;
+    store64(_zn(nd) + N_Y, _z(Z_NP));
+    store64(_zn(nd) + N_X, n);
+    if (_z(Z_NP) + n / 6 + 1 >= 16300) { return _fz_bail(18); }
+    var i = 0;
+    # they are the last n values pushed: the shuffle between was stepped over, the `add rsp` after the call goes
+    if (n > 6) {
+        if (_z(Z_SD) < n) { return _fz_bail(14); }
+        store64(_fzs + Z_SD, _z(Z_SD) - n);
+        var q = _fzs + Z_PUSHED + _z(Z_SD) * 16;
+        while (i < n) {
+            var r = 0 - 1;
+            if (i < 6) { r = _fz_areg(i); }
+            _fz_arg(a + i * 16, load64(q + i * 16), load64(q + i * 16 + 8), nd, r);
+            i = i + 1;
+        }
+        store64(_fzs + Z_WIDE, 1);
+        store64(_fzs + Z_NP, _z(Z_NP) + (n + 5) / 6);
+    } else {
+        while (i < 6) {
+            var g = _fz_areg(i);
+            if (i < n) { _fz_arg(a + i * 16, _sk(g), _sv(g), nd, g); }
+            elif (g > 5 && (_z(Z_RSET) & (1 << g)) != 0) { _fz_bail(17); }
+            i = i + 1;
+        }
+        store64(_fzs + Z_NP, _z(Z_NP) + 1);
+    }
+    store64(_fzs + Z_RSET, 0);
+    return 0;
+}
+# A call has been made: rax is its result t, nothing else is known.
+fn _fz_spent(t): i64 {
+    store64(_zv(t) + V_HINT, 0);
+    var r = 1;
+    while (r < FZ_NREG) { _ss(r, 0, 0); r = r + 1; }
+    _ss(0, 1, t);
+    store64(_fzs + Z_RSET, 0);
+    store64(_fzs + Z_FK, 0);
+    return 0;
+}
+# A system call: rax, and as many of the others as were set for it.
+fn _fz_sysc(): i64 {
+    if ((_z(Z_RSET) & 4) != 0) { _sk(2); }
+    var t = _fz_tmp();
+    var nd = _fz_nd(FZ_SYSC, t, 0, 0, 0, 0);
+    var q = _zn(nd);
+    var n = 1;
+    while (n < 7 && (_z(Z_RSET) & (1 << _fz_argr(q, n))) != 0) { n = n + 1; }
+    store64(q + N_Y, _z(Z_NP));
+    store64(q + N_X, n);
+    if (_z(Z_NP) >= 16300) { return _fz_bail(18); }
+    var i = 0;
+    while (i < n) {
+        var r = _fz_argr(q, i);
+        var h = r;
+        if (r == 10) { h = 0 - 1; }      # no vreg has r10
+        _fz_arg(_fzs + Z_ARGS + _z(Z_NP) * 96 + i * 16, _sk(r), _sv(r), nd, h);
+        i = i + 1;
+    }
+    store64(_fzs + Z_NP, _z(Z_NP) + 2);
+    return _fz_spent(t);
+}
+# A call: tk 3 with the fixup tv, 6 to the code position tv, 1 through the vreg tv. What the registers held is spent.
+fn _fz_call(p, tk, tv): i64 {
+    var n = _fz_nargs(p);
+    var t = _fz_tmp();
+    var nd = _fz_nd(FZ_CALL, t, 0, 0, tk, tv);
+    if (tk == 1) { store64(_zn(nd) + N_OP, FZ_CALLI); }
+    _fz_args(n, nd);
+    _fz_spent(t);
+    t = _fz_tmp();
+    _fz_nd(FZ_GDX, t, 0, 0, 0, 0);
+    store64(_zv(t) + V_HINT, 2);
+    _ss(2, 1, t);
+    return 0;
+}
+
+# ---- float code ----
+# An SSE instruction that does nothing but change xmm registers, memory it names, rax, rcx or rdx: its length, else 0.
+# Z_BL_R and Z_BL_W say which of the three it reads and writes, Z_BL_M whether it names memory.
+fn _fz_blob(p): i64 {
+    store64(_fzs + Z_BL_R, 0);
+    store64(_fzs + Z_BL_W, 0);
+    store64(_fzs + Z_BL_M, 0);
+    var b = _codebuf_base + p;
+    var pre = 0;
+    if (load8(b) == 0x66 || load8(b) == 0xF2 || load8(b) == 0xF3) { pre = load8(b); b = b + 1; }
+    if ((load8(b) & 0xF0) == 0x40) { if ((load8(b) & 1) != 0) { return 0; } b = b + 1; }
+    if (load8(b) != 0x0F) { return 0; }
+    var op = load8(b + 1);
+    var m = load8(b + 2);
+    if (op == 0x3A) {                                                # roundss, roundsd between registers
+        if (load8(b + 3) < 0xC0 || (m & 0xFE) != 0x0A) { return 0; }
+        return DECODE_LEN(_codebuf_base, p);
+    }
+    # moves; from and to an integer; 51 - 7F; shufp; movq
+    var ok = 0;
+    if (op >= 0x10 && op < 0x18) { ok = 1; }
+    if (op == 0x28 || op == 0x29 || op == 0x2A || op == 0x2C || op == 0x2D) { ok = 1; }
+    if (op > 0x50 && op < 0x80) { ok = 1; }
+    if (op == 0xC6 || op == 0xD6) { ok = 1; }
+    if (ok == 0) { return 0; }
+    var rm = m & 7;
+    if (m > 0xBF) {
+        if (op == 0x6E || op == 0x2A) { store64(_fzs + Z_BL_R, 1 << rm); }
+        elif (op == 0x7E && pre == 0x66) { store64(_fzs + Z_BL_W, 1 << rm); }
+        elif (op == 0x2C || op == 0x2D) { store64(_fzs + Z_BL_W, 1 << ((m >> 3) & 7)); }
+    } else {
+        if (op == 0x2C || op == 0x2D || op == 0x2A || rm == 4) { return 0; }
+        store64(_fzs + Z_BL_M, 1);
+        if (rm != 5) { store64(_fzs + Z_BL_R, 1 << rm); }
+        else {                                                       # the frame, with 32 bits of displacement
+            if (m < 0x80) { return 0; }
+            _fz_taint(_fz_sx(load32(b + 3)), 32);
+            store64(_fzs + Z_BL_M, 2);
+        }
+    }
+    if ((_z(Z_BL_R) | _z(Z_BL_W)) > 7) { return 0; }
+    return DECODE_LEN(_codebuf_base, p);
+}
+# A fixed run of instructions that is one operation: f64 to i64 with its range rule (EF2I), a float comparison as 0 or
+# 1 (`_fx_cmp`), a callee's tag bit (ECLTAG, ECLENV). It leaves its result in rax and spends rcx. Its length, else 0.
+fn _fz_macro(p): i64 {
+    var b = _codebuf_base + p;
+    # cvttsd2si rax, xmm0; xorpd xmm1, xmm1; ..
+    if (load32(b) == 0x2C0F48F2 && load8(b + 4) == 0xC0) {
+        if (load64(b + 5) != 0xC12E0F66C9570F66) { return 0; }
+        # .. sub rax, rcx
+        if (load8(b + 34) != 0x48 || load8(b + 35) != 0x29 || load8(b + 36) != 0xC8) { return 0; }
+        return 37;
+    }
+    if (load32(b) == 0xF1BA0F48) {      # btr rcx, 63; .. rax = the bit was set ? [rcx] : rax
+        if (load32(b + 4) != 0xE389493F || load32(b + 8) != 0xCB430F49) { return 0; }
+        if (load32(b + 12) != 0x48098B48 || (load32(b + 16) & 0xFFFFFF) != 0xC1420F) { return 0; }
+        store64(_fzs + Z_BL_R, 3);
+        return 19;
+    }
+    # ucomisd or ucomiss xmm, xmm; mov eax, 0; setCC al; [and / or al with the parity;] movzx
+    var q = 0;
+    if (load8(b) == 0x66) { q = 1; }
+    if (load16(b + q) != 0x2E0F || load8(b + q + 2) < 0xC0) { return 0; }
+    q = q + 3;
+    if (load32(b + q) != 0xB8 || load16(b + q + 4) != 0x0F00) { return 0; }
+    q = q + 8;
+    if (load32(b + q) == 0x20C19B0F || load32(b + q) == 0x08C19A0F) { q = q + 5; }
+    if (load16(b + q) != 0xB60F || load8(b + q + 2) != 0xC0) { return 0; }
+    return q + 3;
+}
+# `movq xmmN, rax` (0x6E) and `movq rax, xmmN` (0x7E): a node each, that takes its general register from the pass. A
+# load that nothing else reads goes straight into the xmm register.
+fn _fz_movq(o, x): i64 {
+    if (o == 0x7E) {
+        var t = _fz_tmp();
+        store64(_zn(_fz_nd(FZ_GX, t, 0, 0, 0, 0)) + N_X, x);
+        _ss(0, 1, t);
+        return 5;
+    }
+    var k = _sk(0);
+    var v = _sv(0);
+    if (k == 0) { return _fz_bail(19); }
+    var d = _fz_def(k, v, FZ_LD);
+    if (d >= _z(Z_BF) && d == _z(Z_N) - 1) {
+        if (load64(_zn(d) + N_X) == 8 && load64(_zv(v) + V_USES) == 0) {
+            store64(_zn(d) + N_OP, FZ_XLD);
+            store64(_zn(d) + N_DST, 0 - 1);
+            store64(_zn(d) + N_X, x);
+            _ss(0, 0, 0);
+            return 5;
+        }
+    }
+    if (k > 2) { _fz_mat(k, v); k = 1; v = _rv(); }
+    store64(_zn(_fz_nd(FZ_XG, 0 - 1, k, v, 0, 0)) + N_X, x);
+    return 5;
+}
+# Float code at p: one instruction, or one of those runs, is a node. Its length, else 0.
+fn _fz_blobrun(p): i64 {
+    var b = _codebuf_base + p;
+    if (load16(b) == 0x4866 && load8(b + 2) == 0x0F && (load8(b + 4) & 0xC7) == 0xC0) {
+        if (load8(b + 3) == 0x6E || load8(b + 3) == 0x7E) { return _fz_movq(load8(b + 3), (load8(b + 4) >> 3) & 7); }
+    }
+    store64(_fzs + Z_BL_R, 0);
+    store64(_fzs + Z_BL_W, 1);
+    store64(_fzs + Z_BL_M, 0);
+    var n = _fz_macro(p);
+    var whole = n;
+    if (n == 0) { n = _fz_blob(p); }
+    var r = _z(Z_BL_R);
+    if (n == 0 || (r & 4) != 0 || (_z(Z_BL_W) & 6) != 0) { return 0; }
+    var ak = 0;
+    var av = 0;
+    var bk = 0;
+    var bv = 0;
+    if ((r & 1) != 0) { ak = _sk(0); av = _sv(0); if (ak == 0) { return _fz_bail(20); } }
+    if ((r & 2) != 0) { bk = _sk(1); bv = _sv(1); if (bk == 0) { return _fz_bail(21); } }
+    var dst = 0 - 1;
+    if (_z(Z_BL_W) == 1) { dst = _fz_tmp(); }
+    var q = _zn(_fz_nd(FZ_BLOB, dst, ak, av, bk, bv));
+    store64(q + N_Y, n);
+    store64(q + N_X, r | _z(Z_BL_W));
+    if (_z(Z_BL_M) == 2) { store64(q + N_SC, 1); }
+    if (whole != 0) {      # a run spends rcx and the flags
+        store64(q + N_X, 3);
+        _ss(1, 0, 0);
+        store64(_fzs + Z_FK, 0);
+    }
+    if (dst >= 0) { _ss(0, 1, dst); store64(_zv(dst) + V_HINT, 0); }
+    if (ak == 1 && av >= _z(Z_NG)) { store64(_zv(av) + V_HINT, 0); }
+    return n;
+}
+# setCC to register r.
+fn _fz_setccr(cc, r): i64 {
+    cc = _fz_cmpops(cc);
+    if (_z(Z_WHY) != 0) { return 0; }
+    var t = _fz_tmp();
+    store64(_zn(_fz_nd(FZ_SETC, t, 1, _z(Z_FAV), _z(Z_FBK), _z(Z_FBV))) + N_X, cc);
+    return _wr(r, 1, t);
+}
+# The operation of group 1's digit d3: -1 for cmp, 0 for the ones that no emitter writes (adc, sbb).
+fn _fz_op8(d3): i64 {
+    if (d3 == 0) { return FZ_ADD; }
+    if (d3 == 1) { return FZ_OR; }
+    if (d3 == 4) { return FZ_AND; }
+    if (d3 == 5) { return FZ_SUB; }
+    if (d3 == 6) { return FZ_XOR; }
+    if (d3 == 7) { return 0 - 1; }
+    return 0;
+}
+
+# ---- one instruction, by its fields ----
+# The ModR/M operand at q: Z_G_K is 1 for a register (Z_G_RM), 2 for [base + index << scale + displacement], 3 for the
+# frame [rbp + displacement], 4 for [rip + what fixup Z_G_FX is for]; Z_G_RG is the reg field. Its length with SIB and
+# displacement, 0 when it is none of these.
+fn _fz_modrm(q, rex): i64 {
+    var b = _codebuf_base + q;
+    var m = load8(b);
+    var k = 2;
+    var rm = m & 7;
+    var ix = 0 - 1;
+    var dp = 0;
+    var n = 1;
+    store64(_fzs + Z_G_RG, ((m >> 3) & 7) | ((rex & 4) << 1));
+    if (m > 0xBF) { k = 1; }
+    # a SIB byte; no emitter writes one without a base
+    elif (rm == 4) {
+        var x = load8(b + 1);
+        n = 2;
+        rm = x & 7;
+        ix = ((x >> 3) & 7) | ((rex & 2) << 2);
+        if (ix == 4) { ix = 0 - 1; }
+        store64(_fzs + Z_G_SC, x >> 6);
+        if (rm == 5) { return 0; }
+        if (rm == 4 && (rex & 1) == 0) { return 0; }
+    } elif (rm == 5) {
+        if (m < 0x40) {                                              # [rip + ..]: a fixup fills it in
+            store64(_fzs + Z_G_K, 4);
+            store64(_fzs + Z_G_FX, _fz_fxat(q + 1));
+            if (_z(Z_G_FX) < 0) { return 0; }
+            return 5;
+        }
+        if ((rex & 1) != 0) { return 0; }
+        k = 3;
+    }
+    if (k != 1) {
+        if ((m & 0xC0) == 0x40) { dp = _fz_i8(q + n); n = n + 1; }
+        if ((m & 0xC0) == 0x80) { dp = _fz_i32(q + n); n = n + 4; }
+    }
+    store64(_fzs + Z_G_K, k);
+    store64(_fzs + Z_G_RM, rm | ((rex & 1) << 3));
+    store64(_fzs + Z_G_IX, ix);
+    store64(_fzs + Z_G_DP, dp);
+    return n;
+}
+# Register r = (k, v).
+fn _wr(r, k, v): i64 {
+    if (_fz_rok(r) == 0) { return _fz_bail(70); }
+    _ss(r, k, v);
+    if (r > 5 || r == 2) { store64(_fzs + Z_RSET, _z(Z_RSET) | (1 << r)); }
+    return 0;
+}
+# 1 when register r is followed and holds something known.
+fn _fz_known(r): i64 {
+    if (_fz_rok(r) == 0) { return _fz_bail(71); }
+    if (_sk(r) == 0) { return _fz_bail(72); }
+    return 1;
+}
+# The memory operand's address as a value, in `_rk`, `_rv`.
+fn _fz_gaddr(): i64 {
+    var k = _z(Z_G_K);
+    var dp = _z(Z_G_DP);
+    if (k == 3) {
+        if (dp < 0) { _fz_taint(dp, 8); }
+        return _rset(4, dp);
+    }
+    if (k == 4) { return _rset(3, _z(Z_G_FX)); }
+    var r = _z(Z_G_RM);
+    if (_fz_known(r) == 0) { return 0; }
+    _rset(_sk(r), _sv(r));
+    r = _z(Z_G_IX);
+    if (r >= 0) {
+        if (_fz_known(r) == 0) { return 0; }
+        var bk = _rk();
+        var bv = _rv();
+        _rset(_sk(r), _sv(r));
+        if (_z(Z_G_SC) > 0) { _fz_alu(FZ_SHL, _rk(), _rv(), 2, _z(Z_G_SC)); }
+        _fz_alu(FZ_ADD, bk, bv, _rk(), _rv());
+    }
+    if (dp == 0) { return 0; }
+    if (_rk() == 4) { return _rset(4, _rv() + dp); }
+    return _fz_alu(FZ_ADD, _rk(), _rv(), 2, dp);
+}
+# The operand's value, w bytes of it (negative: with its sign), in `_rk`, `_rv`.
+fn _fz_gget(w): i64 {
+    var k = _z(Z_G_K);
+    var dp = _z(Z_G_DP);
+    if (k == 1) {
+        var r = _z(Z_G_RM);
+        if (_fz_known(r) == 0) { return 0; }
+        _rset(_sk(r), _sv(r));
+        if (w == 8) { return 0; }
+        if (w == 1) { if (_fz_def(_rk(), _rv(), FZ_SETC) >= 0) { return 0; } }
+        if (w > 0) { return _fz_alu(FZ_AND, _rk(), _rv(), 2, (1 << (w * 8)) - 1); }
+        _fz_alu(FZ_SHL, _rk(), _rv(), 2, 64 + w * 8);
+        return _fz_alu(FZ_SAR, _rk(), _rv(), 2, 64 + w * 8);
+    }
+    if (k == 3) {
+        if (w == 8 && dp < 0) {
+            var s = _fz_slot(dp);
+            if (s < 0) { return _fz_bail(7); }
+            if (s < _z(Z_NS)) { if (load8(_fzs + Z_MEMWAS + s) == 0) { return _rset(1, s); } }
+        } elif (dp < 0) { _fz_taint(dp, 8); }
+        return _fz_ld(4, dp, w);
+    }
+    _fz_gaddr();
+    if (_z(Z_WHY) != 0) { return 0; }
+    return _fz_ld(_rk(), _rv(), w);
+}
+# w bytes of (k, v) to the operand.
+fn _fz_gput(w, k, v): i64 {
+    var dp = _z(Z_G_DP);
+    if (k == 0) { return _fz_bail(73); }
+    if (_z(Z_G_K) == 1) {
+        if (w != 8) { return _fz_bail(74); }
+        return _wr(_z(Z_G_RM), k, v);
+    }
+    if (_z(Z_G_K) == 3) {
+        if (w == 8) { return _fz_slput(dp, k, v); }
+        if (dp < 0) { _fz_taint(dp, 8); }
+        return _fz_st(4, dp, w, k, v);
+    }
+    _fz_gaddr();
+    if (_z(Z_WHY) != 0) { return 0; }
+    return _fz_st(_rk(), _rv(), w, k, v);
+}
+# The flags are `kind` (Z_FK), of `_rk`, `_rv` and of (k, v) for a compare.
+fn _fz_fl(kind, k, v): i64 {
+    store64(_fzs + Z_FK, kind);
+    store64(_fzs + Z_FAK, _rk());
+    store64(_fzs + Z_FAV, _rv());
+    store64(_fzs + Z_FBK, k);
+    store64(_fzs + Z_FBV, v);
+    return 0;
+}
+# ... after `op` gave `_rk`, `_rv`: they say everything about it (and, or, xor), or only whether it is 0. ⚠ After add
+# and sub a signed condition is not the comparison with 0: they may have overflowed.
+fn _fz_gflags(op): i64 {
+    if (op == FZ_AND || op == FZ_OR || op == FZ_XOR) { return _fz_fl(2, 0, 0); }
+    return _fz_fl(3, 0, 0);
+}
+# Group 1's digit d3 with the operand on the left and (k, v) on the right. The result goes back to the operand, a
+# cmp's goes nowhere.
+fn _fz_g1op(d3, k, v): i64 {
+    var op = _fz_op8(d3);
+    if (op == 0 || k == 0) { return _fz_bail(75); }
+    _fz_gget(8);
+    if (_z(Z_WHY) != 0) { return 0; }
+    if (op == 0 - 1) { return _fz_fl(1, k, v); }
+    _fz_alu(op, _rk(), _rv(), k, v);
+    if (_z(Z_WHY) != 0) { return 0; }
+    _fz_gflags(op);
+    return _fz_gput(8, _rk(), _rv());
+}
+# The signed 32 bits and the signed byte at code position p.
+fn _fz_i32(p): i64 { return _fz_sx(load32(_codebuf_base + p)); }
+fn _fz_i8(p): i64 { var v = load8(_codebuf_base + p); if (v > 127) { return v - 256; } return v; }
+# idiv by the operand just read, whose code ends at e: the quotient to rax, the remainder to rdx.
+fn _fz_idiv(e): i64 {
+    var bk = _rk();
+    var bv = _rv();
+    var ak = _sk(0);
+    var av = _sv(0);
+    # rdx is rax's sign: a `cqo` before it, which of a constant is a constant.
+    if (ak == 2) { if (_sk(2) != 2) { return _fz_bail(76); } }
+    elif (_fz_def(_sk(2), _sv(2), FZ_SAR) < 0) { return _fz_bail(76); }
+    if (ak == 0 || bk == 0) { return _fz_bail(6); }
+    store64(_fzs + Z_FK, 0);
+    # `mov rax, rdx` is next
+    if ((load32(_codebuf_base + e) & 0xFFFFFF) == 0xD08948 && load32(_fz_mark(e)) == 0) {
+        _fz_div(1, ak, av, bk, bv);
+        _ss(0, 0, 0);
+        return _ss(2, _rk(), _rv());
+    }
+    _fz_div(0, ak, av, bk, bv);
+    _ss(0, _rk(), _rv());
+    return _pd_set(FZ_MOD, ak, av, bk, bv, 0);
+}
+# rdx:rax = rax * the operand just read (sg 1: signed).
+fn _fz_mulh(sg): i64 {
+    var bk = _rk();
+    var bv = _rv();
+    var ak = _sk(0);
+    var av = _sv(0);
+    if (ak == 0 || bk == 0) { return _fz_bail(6); }
+    store64(_fzs + Z_FK, 0);
+    _fz_alu(FZ_MUL, ak, av, bk, bv);
+    _ss(0, _rk(), _rv());
+    return _pd_set(FZ_MULH, ak, av, bk, bv, sg);
+}
+# FF: inc, dec, call and push of the operand.
+fn _fz_oneff(p, g, e, W): i64 {
+    if (g < 2 && W != 8) { return 0; }
+    if (g > 1 && g != 2 && g != 6) { return 0; }
+    _fz_gget(8);
+    if (_z(Z_WHY) != 0) { return e; }
+    if (g == 6) { _fz_push(_rk(), _rv()); return e; }
+    if (g == 2) {
+        if (_rk() != 1) { _fz_mat(_rk(), _rv()); }
+        _fz_call(p, 1, _rv());
+        return e;
+    }
+    _fz_alu(FZ_ADD, _rk(), _rv(), 2, 1 - g * 2);
+    _fz_gflags(FZ_ADD);
+    _fz_gput(8, _rk(), _rv());
+    return e;
+}
+# C1, D1, D3: a shift by a constant, by 1, by cl.
+fn _fz_onesh(o, g, e): i64 {
+    var op = 0;
+    if (g == 4) { op = FZ_SHL; } elif (g == 5) { op = FZ_SHR; } elif (g == 7) { op = FZ_SAR; }
+    if (op == 0) { return 0; }
+    var k = 2;
+    var v = 1;
+    if (o == 0xC1) { v = load8(_codebuf_base + e) & 63; e = e + 1; }
+    if (o == 0xD3) {
+        if (_fz_known(1) == 0) { return e; }
+        k = _sk(1);
+        v = _sv(1);
+    }
+    _fz_gget(8);
+    if (_z(Z_WHY) != 0) { return e; }
+    _fz_alu(op, _rk(), _rv(), k, v);
+    if (_z(Z_WHY) != 0) { return e; }
+    store64(_fzs + Z_FK, 0);
+    if (k == 2 && v != 0) { _fz_gflags(FZ_ADD); }
+    _fz_gput(8, _rk(), _rv());
+    return e;
+}
+# F7: test with a constant, not, neg, mul, imul, idiv (div has no emitter).
+fn _fz_onef7(g, e): i64 {
+    _fz_gget(8);
+    if (_z(Z_WHY) != 0) { return e; }
+    if (g == 0) {
+        _fz_alu(FZ_AND, _rk(), _rv(), 2, _fz_i32(e));
+        _fz_gflags(FZ_AND);
+        return e + 4;
+    }
+    if (g == 2) {
+        _fz_alu(FZ_XOR, _rk(), _rv(), 2, 0 - 1);
+        if (_z(Z_WHY) == 0) { _fz_gput(8, _rk(), _rv()); }
+        return e;
+    }
+    if (g == 3) {
+        if (_rk() != 1) { _fz_mat(_rk(), _rv()); }
+        var t = _fz_tmp();
+        _fz_nd(FZ_NEG, t, 1, _rv(), 0, 0);
+        _rset(1, t);
+        _fz_gflags(FZ_ADD);
+        _fz_gput(8, 1, t);
+        return e;
+    }
+    if (g == 4) { _fz_mulh(0); return e; }
+    if (g == 5) { _fz_mulh(1); return e; }
+    if (g == 7) { _fz_idiv(e); return e; }
+    return 0;
+}
+# ... one whose ModR/M operand is read; e is the code behind that. Where the instruction ends, 0 when it is not known.
+# (Once there is a reason, any other answer will do: the walk ends.)
+fn _fz_onem(p, o, e, rex, W): i64 {
+    var g = _z(Z_G_RG);
+    if (o < 0x40) {                                                  # OP r/m, r and OP r, r/m
+        var d3 = o >> 3;
+        if (W == 2 || (o & 5) != 1) { return 0; }
+        if (_z(Z_G_K) == 1 && g == _z(Z_G_RM) && d3 == 6) {          # xor r, r
+            _wr(g, 2, 0);
+            _rset(2, 0);
+            _fz_gflags(FZ_XOR);
+            return e;
+        }
+        if (W != 8) { return 0; }
+        if (_fz_known(g) == 0) { return e; }
+        if ((o & 2) == 0) { _fz_g1op(d3, _sk(g), _sv(g)); return e; }
+        _fz_gget(8);
+        if (_z(Z_WHY) != 0) { return e; }
+        var ek = _rk();
+        var ev = _rv();
+        store64(_fzs + Z_G_K, 1);
+        store64(_fzs + Z_G_RM, g);
+        _fz_g1op(d3, ek, ev);
+        return e;
+    }
+    if (o == 0x8B || o == 0x63) {                                    # mov r, r/m; movsxd
+        var lw = W;
+        if (o == 0x63) { if (W != 8) { return 0; } lw = 0 - 4; }
+        if (W == 2) { return 0; }
+        _fz_gget(lw);
+        if (_z(Z_WHY) == 0) { _wr(g, _rk(), _rv()); }
+        return e;
+    }
+    if (o == 0x89 || o == 0x88) {                                    # mov r/m, r
+        if (o == 0x88) { W = 1; if (g > 3 && rex == 0) { return 0; } }
+        if (_z(Z_G_K) == 1 && W != 8) { return 0; }
+        if (_fz_known(g) == 0) { return e; }
+        # A call's second word is half of a struct whose first word is read by its address: both stay in memory.
+        if (_z(Z_G_K) == 3 && g == 2) { if (_fz_def(_sk(2), _sv(2), FZ_GDX) >= 0) { _fz_taint(_z(Z_G_DP), 8); } }
+        _fz_gput(W, _sk(g), _sv(g));
+        return e;
+    }
+    if (o == 0xC7 || o == 0xC6) {                                    # mov r/m, imm
+        if ((g & 7) != 0) { return 0; }
+        var cv = _fz_i32(e);
+        if (o == 0xC6) { W = 1; cv = load8(_codebuf_base + e); e = e + 1; }
+        elif (W == 2) { cv = load16(_codebuf_base + e); e = e + 2; }
+        else { e = e + 4; }
+        if (W != 8 && _z(Z_G_K) == 1) { return 0; }
+        _fz_gput(W, 2, cv);
+        return e;
+    }
+    if (o == 0xFF) { return _fz_oneff(p, g & 7, e, W); }
+    if (W != 8) { return 0; }
+    if (o == 0x8D) {                                                 # lea
+        if (_z(Z_G_K) == 1) { return 0; }
+        _fz_gaddr();
+        if (_z(Z_WHY) == 0) { _wr(g, _rk(), _rv()); }
+        return e;
+    }
+    if (o == 0x85) {                                                 # test r/m, r
+        _fz_gget(8);
+        if (_z(Z_WHY) != 0) { return e; }
+        if (_z(Z_G_K) != 1 || _z(Z_G_RM) != g) {
+            if (_fz_known(g) == 0) { return e; }
+            _fz_alu(FZ_AND, _rk(), _rv(), _sk(g), _sv(g));
+        }
+        _fz_gflags(FZ_AND);
+        return e;
+    }
+    if (o == 0x81) { _fz_g1op(g & 7, 2, _fz_i32(e)); return e + 4; }      # OP r/m, imm
+    if (o == 0x83) { _fz_g1op(g & 7, 2, _fz_i8(e)); return e + 1; }
+    if (o == 0xC1 || o == 0xD1 || o == 0xD3) { return _fz_onesh(o, g & 7, e); }
+    if (o == 0xF7) { return _fz_onef7(g & 7, e); }
+    if (o == 0x69 || o == 0x6B) {                                    # imul r, r/m, imm
+        var mv = _fz_i32(e);
+        if (o == 0x6B) { mv = _fz_i8(e); e = e + 1; } else { e = e + 4; }
+        _fz_gget(8);
+        if (_z(Z_WHY) != 0) { return e; }
+        _fz_alu(FZ_MUL, _rk(), _rv(), 2, mv);
+        _wr(g, _rk(), _rv());
+        store64(_fzs + Z_FK, 0);
+        return e;
+    }
+    return 0;
+}
+# ... an instruction whose opcode is 0F and the byte at q.
+fn _fz_one0f(p, q, rex, W, pre): i64 {
+    var c = load8(_codebuf_base + q);
+    if (pre != 0) { return _fz_blobrun(p); }
+    if (c == 0x05) { _fz_sysc(); return 2; }
+    if (c == 0x1F) { return DECODE_LEN(_codebuf_base, p); }          # a long nop
+    var n = 0;
+    if (c == 0xBA && load32(_codebuf_base + p) == 0xF1BA0F48) {      # a callee's tag bit, or `btr rcx, 63` alone
+        n = _fz_blobrun(p);
+        if (n > 0 || _z(Z_WHY) != 0) { return n; }
+    }
+    var ext = 0;
+    if (c == 0xB6 || c == 0xB7 || c == 0xBE || c == 0xBF) { ext = 1 + (c & 1); }
+    if (ext == 0 && (c & 0xF0) != 0x90) {
+        if (W != 8) { return _fz_blobrun(p); }
+        if (c != 0xBA && c != 0xAF) { return _fz_blobrun(p); }
+    }
+    n = _fz_modrm(q + 1, rex);
+    if (n == 0) { return 0; }
+    n = q + 1 + n - p;
+    var g = _z(Z_G_RG);
+    if (ext != 0) {                                                  # movzx, movsx
+        if (c > 0xBD) { if (W != 8) { return 0; } ext = 0 - ext; }
+        if (_z(Z_G_K) == 1 && _z(Z_G_RM) > 3 && rex == 0) { return 0; }
+        _fz_gget(ext);
+        if (_z(Z_WHY) == 0) { _wr(g, _rk(), _rv()); }
+        return n;
+    }
+    if (c == 0xAF) {                                                 # imul r, r/m
+        _fz_gget(8);
+        if (_z(Z_WHY) != 0) { return n; }
+        if (_fz_known(g) == 0) { return n; }
+        _fz_alu(FZ_MUL, _sk(g), _sv(g), _rk(), _rv());
+        _wr(g, _rk(), _rv());
+        store64(_fzs + Z_FK, 0);
+        return n;
+    }
+    if (_z(Z_G_K) != 1) { return 0; }
+    if (c != 0xBA) {                                                 # setCC
+        if (_z(Z_G_RM) > 3 && rex == 0) { return 0; }
+        _fz_setccr(c - 16, _z(Z_G_RM));
+        return n;
+    }
+    var bit = 1 << (load8(_codebuf_base + p + n) & 63);              # bts, btr, btc with a constant
+    var op = FZ_OR;
+    g = g & 7;
+    if (g < 5) { return 0; }
+    if (g == 6) { op = FZ_AND; bit = bit ^ (0 - 1); } elif (g == 7) { op = FZ_XOR; }
+    _fz_gget(8);
+    if (_z(Z_WHY) != 0) { return n; }
+    _fz_alu(op, _rk(), _rv(), 2, bit);
+    if (_z(Z_WHY) == 0) { _fz_gput(8, _rk(), _rv()); }
+    store64(_fzs + Z_FK, 0);
+    return n + 1;
+}
+# ... one whose operand, if it has any, is in the opcode itself or in rax: push, pop, call, moves of a constant. Its
+# length, 0 when it is not known, -1 when the opcode has a ModR/M operand.
+fn _fz_onereg(p, o, q, rex, W, pre): i64 {
+    var r = (o & 7) | ((rex & 1) << 3);                              # the register that some opcodes name themselves
+    if (o >= 0x50 && o <= 0x5F) {                                    # push, pop
+        if (_fz_rok(r) == 0) { return 0; }
+        if (o >= 0x58) { _fz_popreg(r); } else { _fz_push(_sk(r), _sv(r)); }
+        return q - p;
+    }
+    if (o == 0x90 && rex == 0) { return q - p; }                     # nop
+    if (o == 0x0F) { return _fz_one0f(p, q, rex, W, pre); }
+    if (o == 0x99 && W == 8) {                                       # cqo
+        if (_sk(0) == 0) { return 0; }
+        _fz_alu(FZ_SAR, _sk(0), _sv(0), 2, 63);
+        _ss(2, _rk(), _rv());
+        return q - p;
+    }
+    if (o < 0x40 && (o & 7) == 5) {                                  # OP rax, imm32
+        if (W != 8) { return 0; }
+        store64(_fzs + Z_G_K, 1);
+        store64(_fzs + Z_G_RM, 0);
+        _fz_g1op(o >> 3, 2, _fz_i32(q));
+        return q + 4 - p;
+    }
+    if (pre == 0) {
+        if (o == 0xE8) {                                             # call
+            r = _fz_fxat(q);
+            if (r >= 0) { _fz_call(p, 3, r); } else { _fz_call(p, 6, q + 4 + _fz_i32(q)); }
+            return 5;
+        }
+        if (o >= 0xB8 && o <= 0xBF) {                                # mov r, imm
+            if (W != 8) { _wr(r, 2, load32(_codebuf_base + q)); return q + 4 - p; }
+            var fx = _fz_fxat(q);
+            if (fx >= 0) { _wr(r, 3, fx); } else { _wr(r, 2, load64(_codebuf_base + q)); }
+            return q + 8 - p;
+        }
+        if (o == 0xA8 || o == 0xA9) {                                # test rax, imm: only whether it is 0
+            if (_sk(0) == 0) { return 0; }
+            var tv = load8(_codebuf_base + q);
+            var tn = 1;
+            if (o == 0xA9) { tn = 4; tv = load32(_codebuf_base + q); if (W == 8) { tv = _fz_sx(tv); } }
+            _fz_alu(FZ_AND, _sk(0), _sv(0), 2, tv);
+            _fz_gflags(FZ_ADD);
+            return q + tn - p;
+        }
+        if (o == 0x6A) { _fz_push(2, _fz_i8(q)); return q + 1 - p; }     # push imm
+        if (o == 0x68) { _fz_push(2, _fz_i32(q)); return q + 4 - p; }
+    }
+    return 0 - 1;
+}
+# The instruction at p. Its length; 0 when it is not known.
+fn _fz_one(p): i64 {
+    var q = p;
+    var pre = 0;
+    var o = load8(_codebuf_base + q);
+    if (o == 0xF2 || o == 0xF3) { return _fz_blobrun(p); }
+    if (o == 0x66) { pre = o; q = q + 1; o = load8(_codebuf_base + q); }
+    var rex = 0;
+    if (o >= 0x40 && o <= 0x4F) { rex = o; q = q + 1; o = load8(_codebuf_base + q); }
+    var W = 4;                                                       # the operand's width
+    if ((rex & 8) != 0) { W = 8; } elif (pre == 0x66) { W = 2; }
+    q = q + 1;
+    if ((o & 0xF0) != 0x80) {                                        # (most of a fn is moves and group 1: 80 - 8F)
+        var k = _fz_onereg(p, o, q, rex, W, pre);
+        if (k >= 0) { return k; }
+    }
+    if (_z(Z_WIDE) == 1 && (o & 0xFD) == 0x81 && load8(_codebuf_base + q) == 0xC4) {
+        # `add rsp, n` after a call with more than six arguments
+        store64(_fzs + Z_WIDE, 0);
+        if (o == 0x83) { return 4; }
+        return 7;
+    }
+    var n = _fz_modrm(q, rex);
+    if (n == 0) { return 0; }
+    n = _fz_onem(p, o, q + n, rex, W);
+    if (n == 0) { return 0; }
+    return n - p;
+}
+
+# ---- the walk ----
+# 1 when the code at t is the fn's end: the restores, leave, ret.
+fn _fz_isret(t): i64 {
+    if (t < _z(Z_LO) || t + _cur_fn_regalloc * 4 + 2 > _z(Z_HI)) { return 0; }
+    if (_ra_blk_ok(t, _cur_fn_regalloc, 0x8B) == 0) { return 0; }
+    if (load16(_codebuf_base + t + _cur_fn_regalloc * 4) == 0xC3C9) { return 1; }
+    return 0;
+}
+# The fn returns here.
+fn _fz_ret(): i64 {
+    var ak = _sk(0);
+    var bk = 0; var bv = 0;
+    if ((_z(Z_TWO) & 1) != 0) { bk = _sk(2); bv = _sv(2); }
+    if ((_z(Z_TWO) & 2) != 0) { _fz_bail(80); }
+    _fz_nd(FZ_RET, 0 - 1, ak, _sv(0), bk, bv);
+    if (ak == 1) { if (_sv(0) >= _z(Z_NG)) { store64(_zv(_sv(0)) + V_HINT, 0); } }
+    _fz_close(0 - 1, 0 - 1);
+    return 0;
+}
+# A jump lands at p. alive: 0 the code before it does not come here, 1 it does, 2 it does and has closed its block.
+fn _fz_land(p, alive): i64 {
+    if (alive == 1) {
+        _fz_bend();
+        _fz_close(_z(Z_NB), 0 - 1);
+    }
+    var a = _fzs + Z_DEPTHS + (p - _z(Z_LO)) * 4;
+    var d = load32(a);
+    if (alive == 0) {
+        store64(_fzs + Z_SD, 0);
+        if (d != 0) { store64(_fzs + Z_SD, d - 1); }
+    } elif (d != 0 && d != _z(Z_SD) + 1) { _fz_bail(33); }
+    store32(a, _z(Z_SD) + 1);
+    _fz_open(p);
+    _fz_fresh();
+    return 0;
+}
+# The next wide call's note from note i on goes to Z_WI, and where its shuffle starts to Z_WP: past every fn when
+# there is none.
+fn _fz_nextwide(i): i64 {
+    while (i < _z(Z_NN) && _fz_nval(i) < 4096) { i = i + 1; }
+    store64(_fzs + Z_WI, i);
+    store64(_fzs + Z_WP, 1 << 60);
+    if (i < _z(Z_NN)) { store64(_fzs + Z_WP, _fz_npos(i) - (_fz_nval(i) >> 12)); }
+    return 0;
+}
+# The walk is at p, where a wide call's shuffle starts or behind it, in code that nothing comes to. The code position
+# it goes on from: the shuffle's end, for the values are the ones that were pushed.
+fn _fz_stepwide(p): i64 {
+    while (_z(Z_WP) < p) { _fz_nextwide(_z(Z_WI) + 1); }
+    if (_z(Z_WP) > p) { return p; }
+    p = _fz_npos(_z(Z_WI));
+    _fz_nextwide(_z(Z_WI) + 1);
+    return p;
+}
+# The restores of the callee-saved registers at p, and what is behind them: the fn's end, or a tail call. The length.
+fn _fz_end(p): i64 {
+    var n = _cur_fn_regalloc * 4;
+    var b = _codebuf_base + p + n;
+    if (load16(b) == 0xC3C9) { _fz_ret(); return n + 2; }                      # leave; ret
+    if (load32(b) != 0x5DEC8948 || load8(b + 4) != 0xE9) { return _fz_bail(38); }      # mov rsp, rbp; pop rbp; jmp
+    var fx = _fz_fxat(p + n + 5);
+    if (fx < 0) { return _fz_bail(37); }
+    var k = _fz_nargs(p);
+    _fz_args(k, _fz_nd(FZ_TJMP, 0 - 1, 0, 0, 3, fx));
+    _fz_close(0 - 1, 0 - 1);
+    return n + 9;
+}
+# A jump to t. ⚠ In a fn that hands on a second result a jump to its end is the return itself: A has room for one.
+fn _fz_jmp(t): i64 {
+    if (_z(Z_TWO) != 0 && _fz_isret(t) == 1) { return _fz_ret(); }
+    _fz_bend();
+    _fz_to(t);
+    _fz_nd(FZ_JMP, 0 - 1, 0, 0, 0, 0);
+    return _fz_close(0 - 1, t);
+}
+# The state of a reading that starts: nothing is known but the parameters, and where the fn's own jumps land. 1, or 0.
+fn _fz_lift0(S): i64 {
+    store64(_fzs + Z_N, 0);
+    store64(_fzs + Z_NP, 0);
+    store64(_fzs + Z_NB, 0);
+    store64(_fzs + Z_SD, 0);
+    store64(_fzs + Z_FK, 0);
+    store64(_fzs + Z_RSET, 0);
+    store64(_fzs + Z_WIDE, 0);
+    store64(_fzs + Z_FX, _z(Z_FX0));
+    store64(_fzs + Z_TWO, 0);
+    store64(_fzs + Z_BIG, 0 - 1);
+    var i = _z(Z_NN);
+    while (i > 0 && _fz_npos(i - 1) >= _z(Z_LO)) {
+        i = i - 1;
+        var v = _fz_nval(i);
+        if (v < 0 - 7) { store64(_fzs + Z_BIG, 0 - 8 - v); }
+        elif (v < 0) { store64(_fzs + Z_TWO, _z(Z_TWO) | (0 - v)); }
+    }
+    store64(_fzs + Z_CI, i);
+    _fz_nextwide(i);
+    i = 0;
+    while (i < _z(Z_NG) + 6) { _fz_vz(i); i = i + 1; }
+    store64(_fzs + Z_NV, i);
+    _wcopy(_fzs + Z_MEMNOW, _fzs + Z_MEMWAS, 256);
+    var n = _z(Z_HI) - _z(Z_LO);
+    _wzero(_fzs + Z_LANDS, n * 4 + 8);
+    _wzero(_fzs + Z_DEPTHS, n * 4 + 8);
+    n = L64(S + 0x1A0000);
+    if (n >= 1024) { return _fz_bail(30); }
+    i = 0;
+    while (i < n) {
+        var src = L64(S + 0x1A0008 + i * 8);
+        if (src > _z(Z_LO) && load8(_codebuf_base + src - 1) != 0xE8) {
+            var tg = src + 4 + _fz_i32(src);
+            if (tg >= _z(Z_LO) && tg < _z(Z_HI)) { store32(_fz_mark(tg), 1); }
+        }
+        i = i + 1;
+    }
+    store64(_fzs + Z_P, _z(Z_LO));
+    _fz_nd(FZ_ENTRY, 0 - 1, 0, 0, 0, 0);
+    _fz_open(_z(Z_LO));
+    store64(_fzs + Z_BLOCKS + B_FIRST, 0);
+    store64(_fzs + Z_BF, 0);
+    i = 0;
+    while (i < FZ_NREG) { _ss(i, 0, 0); i = i + 1; }
+    i = 0;
+    while (i < 6) {
+        _ss(_fz_areg(i), 1, _z(Z_NG) + i);
+        store64(_zv(_z(Z_NG) + i) + V_DEF, 0);
+        i = i + 1;
+    }
+    return 1;
+}
+# The fn's code [Z_LO, Z_HI) into nodes: 1 when all of it was read.
+fn _fz_lift(S): i64 {
+    if (_fz_lift0(S) == 0) { return 0; }
+    var alive = 1;      # as `_fz_land` has it
+    var p = _z(Z_LO);
+    while (p < _z(Z_HI) && _z(Z_WHY) == 0) {
+        store64(_fzs + Z_P, p);
+        if (load32(_fz_mark(p)) == 1) { _fz_land(p, alive); alive = 1; }
+        if (alive != 0 && p >= _z(Z_WP)) { p = _fz_stepwide(p); store64(_fzs + Z_P, p); }
+        var b = _codebuf_base + p;
+        var o = load8(b);
+        var len = 0;
+        if (alive == 0) {      # nothing comes here: stepped over
+            len = DECODE_LEN(_codebuf_base, p);
+            if (len <= 0) { _fz_bail(34); }
+        } elif (o == 0xE9) {
+            len = 5;
+            _fz_jmp(p + 5 + _fz_i32(p + 1));
+            alive = 0;
+        } elif (o == 0x0F && (load8(b + 1) & 0xF0) == 0x80) {
+            len = 6;
+            _fz_jcc(load8(b + 1), p + 6 + _fz_i32(p + 2), p + 6);
+            alive = 2;
+            if (load32(_fz_mark(p + 6)) != 1) { alive = 1; }
+        } else {
+            # `mov r, [rbp + a byte]` is a restore: a slot has four bytes of displacement.
+            if ((load32(b) & 0xC7FFFB) == 0x458B48) {
+                if (_ra_blk_ok(p, _cur_fn_regalloc, 0x8B) == 1) { len = _fz_end(p); alive = 0; }
+            }
+            if (alive != 0) {
+                len = _fz_one(p);
+                if (len == 0) { _fz_bail(1000 + load8(b) * 65536 + load8(b + 1) * 256 + load8(b + 2)); }
+            }
+        }
+        p = p + len;
+    }
+    if (alive != 0) { _fz_bail(39); }
+    if (_z(Z_WHY) != 0) { return 0; }
+    return 1;
+}

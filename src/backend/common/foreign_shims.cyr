@@ -30,6 +30,11 @@ fn ESTOREPARM_SIMD_WIN64(S, pidx, named_idx, nbytes): i64 { return 0; }   # MS x
 fn _pe_user_import(S, dti, sti): i64 { return 0; }   # `#pe_import`: a no-op where the output is no PE
 fn _ra_ref(b): i64 { return 0; }   # x86/decode.cyr: a slot reference the general register picker rewrites (x86's alone)
 fn EKONST_BACK(S, st): i64 { return 0 - 1; }   # x86/opnd.cyr: a range `for`'s constant end needs no slot (x86's alone)
+# a fn as nodes (common/fn_nodes.cyr; the hook: x86/fixup.cyr): no other backend has a reader and a writer
+fn _fz_hook(S, fi, save_cp, fn_start): i64 { return 0; }
+fn _fz_more(): i64 { return 0; }
+fn _fz_cnote(S, v): i64 { return 0; }
+fn _fz_arr(S, slot, n): i64 { return 0; }
 # files and directories
 fn EREAD_PE(S): i64 { return 0; }             # ReadFile
 fn EWRITE_PE(S): i64 { return 0; }            # WriteFile

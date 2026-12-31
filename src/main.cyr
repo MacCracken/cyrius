@@ -534,7 +534,7 @@
 #     hard caps; retired with them: ir_blocks 0xB3A000 [4 MB], ir_state 0xF3A000 [4 KB],
 #     ir_live_in / ir_live_out 0x207B000 / 0x217B000 [1 MB each], ir_nodes 0x5E9D000 [16 MB],
 #     ir_cp 0x6E9D000 [4 MB]. FREE now: 0xA4A000-0x107B000 (6.2 MB, up to fixup_tbl),
-#     0x207B000-0x457C000 (after fixup_tbl; cx_fixup_tbl covers its first 4.6 MB on cx) and
+#     0x207B000-0x457C000 (after fixup_tbl; cx_fixup_tbl covers its first 4.6 MB on cx; 6.8.8's fn_nodes has it) and
 #     0x5E1D000-0x7400000 (after local_slice_widths). CHANGELOG [6.7.14] ---
 #
 # --- Fixup table — NEW slot (v5.5.37) ---
@@ -557,6 +557,10 @@
 #   (fixup_tbl ends 0x207B000. Two pseudo-entries stood here, "brk-fixup-end" and
 #    "brk-with-ts-frontend": arena ends of layouts long gone that read like live ones. The
 #    arena end is the brk-final line below. 6.6.20)
+#   0x2080000 fn_nodes     [29896704]    (not cx) 6.8.8: a fn as nodes (common/fn_nodes.cyr): its state in the first
+#                                        12 KB, then its tables, by the names FzState, FzSmall and FzTable there. Only the
+#                                        x86 drivers have it, and past its first page only with CYRIUS_FZ; `_fzs` is its
+#                                        address (heap_regions.cyr). Ends 0x3D03000; free from there to 0x457C000.
 #   TS frontend arena:
 #     v6.4.82 — RESOLVED. There is no TS reservation here and there is no longer a
 #     TS region in this map at all: the arena is now `alloc(TS_HEAP_SIZE)`, taken
@@ -717,6 +721,9 @@ include "src/backend/x86/float.cyr"
 include "src/backend/x86/opnd.cyr"
 include "src/backend/x86/jump.cyr"
 include "src/backend/x86/decode.cyr"
+include "src/common/fn_nodes.cyr"
+include "src/backend/x86/fn_read.cyr"
+include "src/backend/x86/fn_write.cyr"
 include "src/backend/common/foreign_shims.cyr"
 include "src/common/ir.cyr"
 include "src/frontend/lex/lex.cyr"
