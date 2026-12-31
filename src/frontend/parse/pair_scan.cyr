@@ -1538,6 +1538,14 @@ fn _tok_sc_ann(S, d, g, f): i64 {
 # bound per instance — still has ONE answer when every struct's `T_m` agrees on the pair flag: the
 # receiver's struct, whichever it is, must define `T_m` or the call does not compile. That fn (the
 # first), or -1 when no struct defines `_m` or two of them disagree.
+# How many registers a fn with the flags `fl` gives: 1 the pair, 2 the tag alone, 0 one word. (`return None();` beside `return Some(v);`
+# leaves both flags.)
+fn _fl_regs(fl): i64 {
+    if ((fl & 256) != 0) { return 1; }
+    if ((fl & 512) != 0) { return 2; }
+    return 0;
+}
+var _tma_ek = 0;   # 6.8.8: 1 = the methods that it answered for give different enums (`_enum_q_kind`)
 fn _tok_method_any(S, mnoff): i64 {
     var sc = GSTC(S);
     var r = 0 - 1;
@@ -1546,7 +1554,8 @@ fn _tok_method_any(S, mnoff): i64 {
         var f = FINDFN(S, BUILD_METHOD_NAME(S, i, mnoff));
         if (f >= 0) {
             if (r < 0) { r = f; }
-            elif ((GFLG(S, f) & 768) != (GFLG(S, r) & 768)) { return 0 - 1; }
+            elif (_fl_regs(GFLG(S, f)) != _fl_regs(GFLG(S, r))) { return 0 - 1; }
+            elif ((GFLG(S, f) & 0xE000000) != (GFLG(S, r) & 0xE000000)) { _tma_ek = 1; }
         }
         i = i + 1;
     }
@@ -1647,10 +1656,12 @@ fn _tok_fn_pair(S, a, t, fi): i64 {
     if ((_tok_fn_flags(S, a, t, fi) & 256) == 0) { return 0; }
     return 1;
 }
-# ... the flags that say what it returns: 256 a pair, 512 the tag alone of a variant without a field.
+# ... the flags that say what it returns: 256 a pair, 512 the tag alone of a variant without a field; and of which enum (`_enum_q_kind`),
+# 0x10000000 when it hands on what a call through a variable gives.
 fn _tok_fn_flags(S, a, t, fi): i64 {
-    var fl = GFLG(S, fi) & 768;
-    if ((fl & 256) != 0 || GFTP(S, fi) == 0) { return fl; }
+    var fl = GFLG(S, fi) & _qk_mask;
+    if (GFTP(S, fi) == 0) { return fl; }
+    if ((fl & 256) != 0 && _qk_on == 0) { return fl; }
     return fl | _tok_gen_pair(S, a, t, fi);
 }
 var _gpb_tp = 0;   # the generic being judged: its type parameters (GFTP's word) and the struct each is bound to, 0 = none
@@ -1687,7 +1698,8 @@ fn _tok_gen_pair(S, a, t, fi): i64 {
     var b = _gpb_find(S, fi, c0, c1);
     if (b >= 0) {
         var v = vec_get(_gpb_v, b + 3);
-        if ((v & 256) != 0 || v == 2 || vec_get(_gpb_v, b + 4) == _gpb_rnd) { return v & 768; }
+        if ((v & 256) != 0 && _qk_on == 0) { return v & _qk_mask; }
+        if (v == 2 || vec_get(_gpb_v, b + 4) == _gpb_rnd) { return v & _qk_mask; }
     } else {
         var nm = L64(_fnt_names + fi * 8);
         b = vec_len(_gpb_v);
@@ -1816,7 +1828,7 @@ fn _pair_prescan(S): i64 {
 # Fn `fi`, whose `fn` is token a and whose body opens at token j: 1 when it is newly flagged 256 or 512.
 fn _pair_scan_fn(S, fi, a, j): i64 {
     var fl = GFLG(S, fi);
-    if ((fl & 256) != 0) { return 0; }
+    if ((fl & 256) != 0 && _qk_on == 0) { return 0; }
     var b = fl | _pair_body_scan(S, a, j);
     if (b == fl) { return 0; }
     SFLG(S, fi, b);
@@ -1910,7 +1922,7 @@ fn _pair_scan_defaults(S, ii): i64 {
 fn _pair_scan_method(S, ii, m, p): i64 {
     var fi = _impl_method_entry(S, ii, m, p);
     if (fi < 0) { return 0; }
-    if ((GFLG(S, fi) & 256) != 0) { return 0; }
+    if ((GFLG(S, fi) & 256) != 0 && _qk_on == 0) { return 0; }
     var o = _tr_paren(S, p);
     if (o < 0) { return 0; }
     var j = _tok_body_open(S, _call_close(S, o) + 1);
@@ -1949,6 +1961,7 @@ fn _tok_body_open(S, i): i64 {
 # resolves names in) has a `return f(..)` / `return g<..>(..)` / `return x.m(..)` whose callee is
 # flagged 256: it forwards a `: stack` pair. 512 (6.8.8) = it returns a variant without a field, and no pair: the tag alone is
 # what such a fn gives, so `none()?` of `fn none(): i64 { return None(); }` took the tag for the address of a box (SIGSEGV). Else 0.
+# With an Option or an Either in the program the whole body is read, for the enums that its `return`s and `?`s name (`_enum_q_kind`).
 # Closure bodies are their own units, skipped, as is a
 # refused nested fn. `_pair_prescan`'s scan of one fn, and (6.7.8) the dyn pair check's of a slot
 # method whose body pass 2 has not reached (`_dyn_slot_pair`, parse/types/dyn_call.cyr).
@@ -1972,7 +1985,7 @@ fn _pair_body_scan(S, a, j): i64 {
 fn _pair_body_walk(S, a, j): i64 {
     var n = GTCNT(S);
     var bd = 0;
-    var nul = 0;
+    var fl = 0;
     var k = j;
     while (k < n) {
         _mod_rti = k;
@@ -1983,35 +1996,39 @@ fn _pair_body_walk(S, a, j): i64 {
         }
         elif (t == 14) {
             bd = bd - 1;
-            if (bd == 0) { return nul; }
+            if (bd == 0) { return fl; }
         }
         elif (t == 32) { k = _skip_nested_body(S, k); }   # a refused nested fn (header)
         elif (t == 33) {                  # `return`
-            var b = _tok_ret_flags(S, a, k + 1);   # `return f(`, `return g<..>(`, `return x.m(` (6.6.16)
-            if ((b & 256) != 0) { return 256; }
-            nul = nul | b;
+            fl = fl | _tok_ret_flags(S, a, k + 1);   # `return f(`, `return g<..>(`, `return x.m(` (6.6.16)
         }
         elif (t == 124) {                 # `f(..)?` on a pair: pass 2's `?` flag, seen before the body
-            if (_tok_q_is_pair(S, a, k) == 1) { return 256; }   # CHANGELOG [6.7.14]
+            fl = fl | _tok_q_flags(S, a, k);   # CHANGELOG [6.7.14]
         }
         elif (t == 35 || t == 54) {       # a brace-less closure's `?` is its own
             var ce = _tok_closure_expr_end(S, k);
             if (ce > k) { k = ce - 1; }
         }
+        if ((fl & 256) != 0 && _qk_on == 0) { return fl; }
         k = k + 1;
     }
-    return nul;
+    return fl;
 }
 # What the return value that starts at token t hands on, in the unit starting at token a (`_tok_fn_flags`): 0 for a value that is no
 # whole call. `return None;`, the variant's bare name, is its tag as `return None();` is.
 fn _tok_ret_flags(S, a, t): i64 {
     var f = _ret_bare(S, a, t);
-    if (f >= 0) { return 512; }
-    f = _tok_ret_callee(S, a, t);
-    if (f < 0) { return 0; }
-    var b = _tok_fn_flags(S, a, t, f);
+    if (f >= 0) { return GFLG(S, f) & _qk_mask; }
+    var b = _tok_call_flags(S, a, t);
     if (b != 0) { if (_ret_more(S, t) == 1) { return 0; } }
     return b;
+}
+# 0x10000000 when the call at token t goes through a callee held in a variable: what it gives nobody knows here. `t` is unwrapped, and no
+# fn, `&f` or method was found for it.
+fn _q_unk(S, t): i64 {
+    if (_icall_open_at(S, t) < 0) { return 0; }
+    if (_pc_shape(S, t) >= 0) { return 0; }   # a method of what it gives
+    return 0x10000000;
 }
 # The constructor of a `: stack` variant without a field that `return NAME;` names at token t, no local or parameter of the unit
 # starting at token a (-1: the parser asks, by its own scope); else -1.

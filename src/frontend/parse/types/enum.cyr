@@ -132,10 +132,49 @@ fn _enum_tp_bounds(S): i64 {
 # 6.8.8: marked where pass 1 registers the constructor, before any body is parsed. It was pass 2's, at the declaration: with the
 # enum declared below the functions that use it `f(..)?` took the tag for the address of a box (SIGSEGV) and `var v = f(..);` kept
 # the tag in silence. A new constructor makes the pass over the bodies (parse/pair_scan.cyr) run again. CHANGELOG [6.8.8]
-fn _enum_ctor_class(S, fi, arity): i64 {
-    if (arity == 0) { return SFLG(S, fi, GFLG(S, fi) | 512); }
-    if (arity == 1) { SFLG(S, fi, GFLG(S, fi) | 256); }
+var _enum_stk = 0;    # 1 = the program declares such a constructor: without one nothing is a pair
+fn _enum_ctor_class(S, fi, arity, ek): i64 {
+    _enum_stk = 1;
     _pair_prescan_done = 0;
+    if (arity == 0) { return SFLG(S, fi, GFLG(S, fi) | 512 | ek); }
+    if (arity == 1) { return SFLG(S, fi, GFLG(S, fi) | 256 | ek); }
+    return 0;
+}
+# ⛔ 6.8.8 (the user's E8, 2026-12-30: "Return the None") — WHICH `: stack` ENUM A CALL GIVES, for `?`: it returns the `None` of an
+# `Option` early and goes on with the value of a `Some`, and an `Either` has no case to go on with. The flags of a constructor, which the pass over the
+# bodies (parse/pair_scan.cyr) carries through `return` and `?` as it does 256: 0x2000000 an `Option`, 0x4000000 an `Either`, 0x8000000 any
+# other enum. An `Option` is the `: stack` enum of that name with a variant `Some` that has a field, whoever declares it, as the return
+# type `: Option` goes by the name (AGENT DEFAULT b7); its good case is `Some`, whatever its tag. An `Either`: the name, with a `Left` and a
+# `Right` that have one. In a program with neither the enum is not carried and not asked. CHANGELOG [6.8.8]
+var _qk_on = 0;       # 1 = the program declares an Option or an Either
+var _qk_mask = 0x10000300;   # the flags that `return` hands on: 256, 512 and `_q_unk`'s; with `_qk_on` the enum's too
+var _qk_some = 0;     # the tag of `Some`
+var _qk_opt = 0;      # 1 = the enum that `: Option` names is an Option
+# The kind of the enum `enoff` whose first member is token j.
+fn _enum_q_kind(S, enoff, j): i64 {
+    var k = 0x8000000;
+    if (_noff_is(S, enoff, "Option", 6) == 1) { if (_enum_field_mem(S, j, "Some", 4) == 1) { k = 0x2000000; } }
+    elif (_noff_is(S, enoff, "Either", 6) == 1) {
+        if (_enum_field_mem(S, j, "Left", 4) == 1) { if (_enum_field_mem(S, j, "Right", 5) == 1) { k = 0x4000000; } }
+    }
+    if (k != 0x8000000) { _qk_on = 1; _qk_mask = 0x1E000300; }
+    if (k == 0x2000000) { _qk_opt = 1; }
+    return k;
+}
+# The kind that fn `fi`'s declared return type names: an `Option`, or another enum.
+fn _enum_ann_kind(S, fi): i64 {
+    if (GFRS(S, fi) == 0 - 17 && _qk_opt == 1) { return 0x2000000; }
+    return 0x8000000;
+}
+# 1 = the member named by the `n` bytes at `nm` is written `NAME(x)` between token j and the enum's `}`.
+fn _enum_field_mem(S, j, nm, n): i64 {
+    var tc = GTCNT(S);
+    while (j < tc) {
+        var t = TOKTYP(S, j);
+        if (t == 14) { return 0; }
+        if (t == 2 && TOKTYP(S, j + 1) == 10 && TOKTYP(S, j + 2) == 2) { if (_noff_is(S, TOKVAL(S, j), nm, n) == 1) { return 1; } }
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -192,11 +231,13 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
     # time. eid is 1-based so 0 in var_enum_id[] cleanly means
     # "not a variant".
     var ee_eid = 0;
+    var ek = 0;
     if (emit_code == 0) {
         ee_eid = GENUMC(S) + 1;
         SENUMC(S, ee_eid);
         SENUMNM(S, ee_eid - 1, enoff);
         if (uti != 0) { _eu_open(S, enoff, eti); }
+        if (is_stack_enum == 1) { ek = _enum_q_kind(S, enoff, GTI(S)); }
     }
     var val = 0;
     var ego = 1;
@@ -394,7 +435,10 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     # parameters and no source definition: `_vsc_arg` lets it through, `_ssc_arg` judges each
                     # argument as a payload. CHANGELOG [6.7.21]
                     SFLG(S, rfi, GFLG(S, rfi) | 4194304);
-                    if (is_stack_enum == 1) { _enum_ctor_class(S, rfi, ctor_arity); }
+                    if (is_stack_enum == 1) {
+                        _enum_ctor_class(S, rfi, ctor_arity, ek);
+                        if (ek == 0x2000000 && ctor_arity == 1) { _qk_some = val; }
+                    }
                     var ck = 2;
                     if (ctor_arity == 0) { ck = 1; }
                     _var_ctor_set(vcnt, ck + is_stack_enum * 4);

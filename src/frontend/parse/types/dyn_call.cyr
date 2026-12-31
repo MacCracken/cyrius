@@ -324,7 +324,7 @@ fn _dyn_proto(S, sid, k): i64 {
     # pair (`?` takes the two-register lowering, a one-name bind and a forwarding `return` are seen);
     # else 1024, one value (a destructure is refused, as `var a, b = t.fi(1);` is). Every slot method
     # agrees (`_dyn_pair_chk`, code 10). CHANGELOG [6.7.8]
-    if (_dyn_decl_pair(S, k) == 1) { SFLG(S, fi, GFLG(S, fi) | 256); }
+    if (_dyn_decl_pair(S, k) == 1) { SFLG(S, fi, GFLG(S, fi) | 256 | _enum_ann_kind(S, fi)); }   # 6.8.8: and of which enum
     else { SFLG(S, fi, GFLG(S, fi) | 1024); }
     S64(_trm_pf + k * 8, fi + 1);
     return fi;

@@ -224,6 +224,7 @@ fn _stmt_qmark(S, pair): i64 {
         if (GINFN(S) == 0) {
             ERR_MSG(S, "?: '?' propagation operator only valid inside a fn body", 55);
         }
+        pair = _q_ok(S, pair);
         if (pair != 0) {
             _async_q_pair(S, GTI(S) - 1);   # 6.8.4: not from an `async fn`
             _q_split(S, pair);   # the payload is dropped by the bare-statement convention

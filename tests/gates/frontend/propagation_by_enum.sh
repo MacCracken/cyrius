@@ -13,10 +13,18 @@
 #       beside `return Go(n);` it is a single value, and warned about as `return 1 - half(n);` is
 #   N   a fn whose every `return` is a variant without a field gives one register, the tag: `none()?`, SIGSEGV for the filed program and
 #       every spelling of it, as an expression and as a statement. The tag decides, and one that goes on goes on with 0
+#   O   `?` on an `Option` returns the `None` and goes on with the value of a `Some` (the user's E8): 105 for the filed program, the `Some`
+#       handed back. How the callee is declared, where it stands and how it is reached change nothing
+#   O+a ... one program, with an `Option`, a `Result`, an enum of its own and an `Option` whose `Some` has the tag 0: one answer
+#   P   refused by name: an `Either` (the agent default b5), and what cannot be known: a call through a variable, a fn that hands one on, two
+#       enums from one fn, a fn declared `: Option` that gives none, one declared `: Result` that gives an Option
+#   K   control: a box by name, in a variable, a field, behind `*p` and `load64`; with no Option in the program a call through a variable
+#       is a box as before; an `Either` and an `Option` of the program's own that are none
+#   L   --syntax-only of one file (lint) says nothing of a fn that hands on what a sibling's fn gives, and refuses what it can see
 #
 # On real machines too: tests/tcyr/crossos/option_propagation.tcyr.
 #
-# mutant: constructor_marked_late src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "                    if (is_stack_enum == 1) { _enum_ctor_class(S, rfi, ctor_arity); }\n" => "" -> "B (x86"
+# mutant: constructor_marked_late src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "                        _enum_ctor_class(S, rfi, ctor_arity, ek);\n" => "" -> "B (x86"
 # mutant: six_rounds src/frontend/parse/pair_scan.cyr _pair_prescan "        back = 1 - back;" => "        back = back + 2;\n        if (back >= 12) { go = 0; }" -> "C (x86"
 # mutant: units_in_one_direction src/frontend/parse/pair_scan.cyr _pair_prescan "        back = 1 - back;" => "        go = 0;" -> "C (x86"
 # mutant: comparison_is_a_pair src/frontend/parse/pair_check.cyr _ret_mark "        if (_ret_more(S, ti) == 1) { return 0; }\n" => "" -> "T (x86"
@@ -24,14 +32,31 @@
 # mutant: comparison_is_a_variant src/frontend/parse/pair_check.cyr _ret_is_variant "    if (_ret_more(S, t) == 1) { return 1; }" => "" -> "T+b (x86"
 # mutant: comparison_makes_a_closure_a_pair src/frontend/parse/pair_check.cyr _warn_closure_walk " && _ret_more(S, j + 1) == 0" => "" -> "T+d (x86"
 # mutant: parentheses_are_more src/frontend/parse/pair_check.cyr _ret_more " + 1 + a - t) == 5" => " + 1) == 5" -> "T+c (x86"
-# mutant: tag_is_a_box src/frontend/parse/pair_check.cyr _q_how "    if ((fl & 512) != 0) { return 2; }\n" => "" -> "N (x86"
-# mutant: tag_has_a_payload src/frontend/parse/expr/term.cyr _q_split "    if (how == 2) { EMOVI(S, 0); }\n    else { EMOVRA_RDX(S); }" => "    EMOVRA_RDX(S);" -> "N+v (x86"
-# mutant: tag_is_not_forwarded src/frontend/parse/pair_scan.cyr _pair_body_walk "            nul = nul | b;\n" => "" -> "N+a (x86"
+# mutant: tag_is_a_box src/frontend/parse/pair_scan.cyr _fl_regs "    if ((fl & 512) != 0) { return 2; }\n" => "" -> "N+a (x86"
+# mutant: tag_has_a_payload src/frontend/parse/expr/term.cyr _q_split "    if ((how & 2) != 0) { EMOVI(S, 0); }\n    else { EMOVRA_RDX(S); }" => "    EMOVRA_RDX(S);" -> "N+v (x86"
+# mutant: tag_is_not_forwarded src/frontend/parse/pair_scan.cyr _pair_body_walk "fl = fl | _tok_ret_flags(S, a, k + 1);" => "fl = fl | (_tok_ret_flags(S, a, k + 1) & (0 - 513));" -> "N+a (x86"
 # mutant: tag_of_an_instance_unmarked src/frontend/parse/pair_check.cyr _ret_mark "    return SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | b);" => "    if (b == 512) { return 0; }\n    return SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | b);" -> "N+a (x86"
-# mutant: bare_variant_is_a_word src/frontend/parse/pair_scan.cyr _tok_ret_flags "    if (f >= 0) { return 512; }\n" => "" -> "N+a (x86"
+# mutant: bare_variant_is_a_word src/frontend/parse/pair_scan.cyr _tok_ret_flags "    if (f >= 0) { return GFLG(S, f) & _qk_mask; }\n" => "" -> "N+a (x86"
 # mutant: local_is_the_variant src/frontend/parse/pair_scan.cyr _ret_bare "    elif (_tok_name_decl(S, a, t, TOKVAL(S, t)) >= 0) { return 0 - 1; }\n" => "" -> "N+k (x86"
-# mutant: tag_handed_on_is_a_word src/frontend/parse/pair_check.cyr _tok_q_is_pair "    if (_tok_call_flags(S, a, c) == 0) { return 0; }" => "    if (_tok_call_is_pair(S, a, c) == 0) { return 0; }" -> "N+b (x86"
+# mutant: tag_handed_on_is_a_word src/frontend/parse/pair_check.cyr _tok_q_flags "    if ((fl & 768) == 0) { return 0; }" => "    if ((fl & 256) == 0) { return 0; }" -> "N+b (x86"
 # mutant: statement_asks_the_template src/frontend/parse/stmt.cyr _stmt_call_pair "    return _q_how(S, GTI(S) - 1);" => "    var ff = FINDFN(S, TOKVAL(S, GTI(S) - 1));\n    if (ff < 0 || (GFLG(S, ff) & 768) == 0) { return 0; }\n    return 1;" -> "N+s (x86"
+# mutant: option_is_a_result src/frontend/parse/pair_check.cyr _q_how "{ return r + 4; }" => "{ return r; }" -> "O (x86"
+# mutant: some_is_one src/frontend/parse/expr/term.cyr _q_split "good = _qk_some;" => "good = 1;" -> "O+a (x86): with enum Option: stack { Some"
+# mutant: enum_is_not_handed_on src/frontend/parse/pair_scan.cyr _tok_fn_flags "    var fl = GFLG(S, fi) & _qk_mask;" => "    var fl = GFLG(S, fi) & 768;" -> "O+a (x86): with lib/tagged.cyr's Option"
+# mutant: first_return_decides src/frontend/parse/pair_scan.cyr _pair_body_walk "(fl & 256) != 0 && _qk_on == 0" => "(fl & 256) != 0" -> "P+e (x86"
+# mutant: question_mark_names_no_enum src/frontend/parse/pair_check.cyr _tok_q_flags "    return (fl & _qk_mask & (0 - 513)) | 256;" => "    return 256;" -> "P+e2 (x86"
+# mutant: instance_names_no_enum src/frontend/parse/expr/term.cyr _q_split "    if ((how & 4) != 0) { ek = 0x2000100; }\n" => "" -> "O+a (x86): with lib/tagged.cyr's Option"
+# mutant: either_goes_on src/frontend/parse/pair_check.cyr _q_how "    if (k == 0x4000000) { return _q_no(1, fi); }\n" => "    if (k == 0x4000000) { return r; }\n" -> "P (x86"
+# mutant: variable_is_a_box src/frontend/parse/pair_check.cyr _q_how "    if ((fl & 0x10000000) != 0) { return _q_no(5, fi); }\n" => "" -> "P+b (x86"
+# mutant: tag_or_payload src/frontend/parse/pair_check.cyr _q_how "    if (r == 2 && (fl & 0x10000000) != 0) { return _q_no(5, fi); }" => "" -> "P+d (x86"
+# mutant: declared_option_is_a_box src/frontend/parse/pair_check.cyr _q_how "        return _q_no(3, fi);" => "        return 0;" -> "P+f (x86"
+# mutant: declaration_unasked src/frontend/parse/pair_check.cyr _q_how " && d != 0 - 17) { return r; }" => ") { return r; }" -> "P+g (x86"
+# mutant: name_is_enough src/frontend/parse/types/enum.cyr _enum_field_mem "        if (t == 14) { return 0; }" => "        if (t == 14) { return 1; }" -> "K (x86"
+# mutant: asked_with_no_option src/frontend/parse/pair_check.cyr _q_how "    if (_qk_on == 0) { return r; }\n" => "" -> "K+a (x86"
+# mutant: dyn_names_no_enum src/frontend/parse/types/dyn_call.cyr _dyn_proto " | 256 | _enum_ann_kind(S, fi)" => " | 256" -> "O+a (x86): with lib/tagged.cyr's Result"
+# mutant: name_is_an_option src/frontend/parse/pair_check.cyr _q_how "    if (d == 0 - 17 && _qk_opt == 0) { d = 0 - 18; }" => "" -> "K+e (x86"
+# mutant: sibling_is_no_option src/frontend/parse/pair_check.cyr _q_no "    if (_syntax_only == 1) { if (why == 3 || why == 4) { return 0; } }\n" => "" -> "L"
+# mutant: disagreeing_methods_name_one src/frontend/parse/pair_check.cyr _tok_call_flags "    if (ek == 1) { return fl & 768; }\n" => "" -> "K+c (x86"
 set -u
 G=propagation_by_enum
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -309,8 +334,214 @@ syscall(60, m());
 P
 row N+k 155 "control: \`return no();\` beside a pair with no warning, one name for it, a local and a parameter of a variant's name, a box in one" < "$T/t"
 
+# ── O ── an Option
+row O 205 "half(n)? with an Option, the filed program" <<'P'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+fn half(n): i64 { if (n % 2 == 0) { return Some(n / 2); } return None(); }
+fn t(n): i64 { var v = half(n)?; return Some(v + 100); }
+alloc_init();
+var tag, val = t(10);
+syscall(60, tag * 100 + val);
+P
+cat > "$T/shapes" <<'P'
+struct S { a: i64; }
+struct Q { a: i64; }
+struct W { p: *S; n: i64; }
+trait Tr { fn d(self, n: i64): NAME; fn def(self, n): NAME { return half(n); } }
+impl Tr for S { fn d(self, n: i64): NAME { return half(n); } }
+impl S { fn h(self, n) { return half(n); } fn me(self): *S { return self; } }
+impl Q { fn h(self, n) { return n; } }
+var s: S = S { 1 };
+fn mk(): *S { return &s; }
+fn above(n) { return below(n); }
+fn typed(n: i64): NAME { return half(n); }
+fn word(n: i64): i64 { return half(n); }
+fn gen<T>(x: T) { return half(x); }
+fn by<T>(x: T, n) { return x.h(n); }
+fn fwd(n) { return by(s, n); }
+fn ptr(n) { return callptr(&half, n); }
+fn rec<T>(x: T, k) { if (k > 0) { var v = rec(x, k - 1)?; return GOOD(v); } return half(x); }
+fn only(n) { half(n)?; if (n) { return GOOD(n / 2); } }
+fn a1(n) { var v = half(n)?; return GOOD(v); }
+fn a2(n) { return GOOD(above(n)?); }
+fn a3(n) { var v = 0; v = typed(n)?; return GOOD(v); }
+fn a4(n) { var v = 0; v += word(n)?; return GOOD(v); }
+fn a5(n) { var i: i32 = n; return GOOD(gen(i)? + gen<i64>(n)? - gen(n)?); }
+fn a6(n) { var v = by(s, n)?; var u = fwd(n)?; return GOOD((v + u) / 2); }
+fn a7(n) { return GOOD(ptr(n)? * 2 - callptr(&half, n)? * fncall1(&half, 2)?); }
+fn a8(n) { var i: i32 = n; var v = rec(i, 3)?; return GOOD(v); }
+fn a9(n) { var w: W; w.p = &s; w.n = w.p.h(n)?; return GOOD(w.n + -mk().me().h(n)? + (*mk()).h(n)?); }
+fn a10(n) { half(n)?; s.h(n)?; (s).h(n)?; mk().h(n)?; gen<i32>(n)?; callptr(&half, n)?; return GOOD(5); }
+fn dy(o: dyn Tr, n) { var v = o.d(n)?; return GOOD(v); }
+fn a11(n) { return dy(&s, dfw(n)? * 2); }
+fn dfw(n) { var o: dyn Tr = &s; return o.d(n); }
+fn a12(n) { if (s.def(n)? == 5) { return GOOD(only(n)?); } return BAD; }
+fn a13(n) { var f = |x| { var v = half(x)?; return GOOD(v); }; var t, v = fncall1(f, n); if (t == TAG) { return GOOD(v); } return BAD; }
+fn ing<T>(x: T, n) { var v = x.h(n)?; return GOOD(v + sizeof(T) - 8); }
+fn a14(n) { return ing(s, n); }
+impl W { fn a15(self, n) { var v = (((half(n))))?; return GOOD(v); } }
+fn a16(n) { BAD?; return GOOD(5); }
+fn a17(n) { if (n % 2) { return BAD; } var v = GOOD(5)?; return GOOD(v); }
+fn below(n) { return half(n); }
+fn half(n) { if (n % 2 == 0) { return GOOD(n / 2); } return BAD; }
+fn m(): i64 {
+    var w: W;
+    var n = 0;
+LINES
+    { var t, v = a16(10); n += (t == NOT); }
+    return n;
+}
+syscall(60, m());
+P
+shapes() {   # <what> <the enum's lines> <GOOD> <BAD> <BAD's tag> <NAME>: 33
+    { printf 'include "lib/syscalls.cyr"\ninclude "lib/fnptr.cyr"\n%s\n' "$2"
+      for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 17; do
+          f="a$i"; [ $i = 15 ] && f="w.a15"
+          printf '    { var t, v = %s(10); n += (t == TAG \\&\\& v == 5); }\n    { var t, v = %s(7); n += (t == NOT); }\n' "$f" "$f"
+      done | awk 'NR == FNR { l = l $0 "\n"; next } /^LINES$/ { printf "%s", l; next } { print }' - "$T/shapes" |
+          sed "s/\\\\&/\\&/g; s/GOOD/$3/g; s/BAD/$4/g; s/\\bTAG\\b/$3/g; s/\\bNOT\\b/$5/g; s/\\bNAME\\b/$6/g"; } > "$T/t"
+    row O+a 33 "with $1" < "$T/t"
+}
+shapes "lib/tagged.cyr's Option" 'include "lib/tagged.cyr"' Some 'None()' None Option
+shapes "lib/tagged.cyr's Result" 'include "lib/tagged.cyr"' Ok 'Err(9)' Err Result
+shapes "an enum of its own, named Result" 'enum Result: stack { Go(v); No(); Never(e); }' Go 'No()' No Result
+shapes "enum Option: stack { Some(v); None(); }" 'enum Option: stack { Some(v); None(); }' Some 'None()' None Option
+
+# ── P ── refused by name
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/tagged.cyr"
+struct S { a: i64; }
+struct Q { a: i64; }
+fn half(n) { if (n % 2 == 0) { return Some(n / 2); } return None(); }
+fn res(n) { if (n % 2 == 0) { return Ok(n / 2); } return Err(3); }
+fn ei(n) { if (n % 2 == 0) { return Left(n / 2); } return Right(3); }
+impl S { fn e(self, n) { return ei(n); } fn h(self, n) { return half(n); } }
+impl Q { fn h(self, n) { return res(n); } }
+var s: S = S { 1 };'
+no() {   # <id> <what> <the words after "\`?\` "> <the program below $PRE, @@ in front of each refused `?`>
+    { printf '%s\n' "$PRE"; printf '%s\n' "$4"; } > "$T/marked"
+    sed 's/@@//g' "$T/marked" > "$T/t"
+    at=$(awk '{ while ((k = index($0, "@@")) > 0) { print NR ":" k; $0 = substr($0, 1, k - 1) substr($0, k + 2) } }' "$T/marked")
+    refused "$1" "$2" "$(for w in $at; do printf '%s: `?` %s\n' "$w" "$3"; done)" < "$T/t"
+}
+EITHER=" gives an Either: neither of its two cases is the one to go on with - bind both: \`var tag, val = f();\`"
+VIA=' gives an Option or a Result - call the fn by its name or as `&f`, or bind both: `var tag, val = f();`'
+no P "an Either: ei(n)?" "takes a Result or an Option apart, and 'ei'$EITHER" 'fn t(n) { var v = ei(n)@@?; return Left(v); }
+fn u(n) { ei(n)@@?; return Left(1); }
+fn v(n) { var f = |x| { return Left(callptr(&ei, x)@@?); }; return fncall1(f, n); }
+syscall(60, 0);'
+no P+a "... a method, and in a generic, called at two types and by nobody" "takes a Result or an Option apart, and 'S.e'$EITHER" 'fn g<T>(x: T, n) { var v = s.e(n)@@?; return Left(v); }
+fn h<T>(x: T, n) { s.e(n)@@?; return Left(1); }
+fn t(n) { var i: i32 = 1; var a, b = g(i, n); var c, d = g(n, n); return a + c; }
+syscall(60, 0);'
+no P+b "a call through a variable, a parameter, a closure held in one" "cannot tell whether a call through a variable$VIA" 'fn t(n) { var p = &half; var v = callptr(p, n)@@?; return Some(v); }
+fn u(p, n) { fncall1(p, n)@@?; return Some(1); }
+fn v(n) { var f = |x| half(x); return Some(fncall1(f, n)@@? + 1); }
+syscall(60, 0);'
+no P+c "a fn that hands such a call on" "cannot tell whether 'hand', which hands on a call through a variable,$VIA" 'fn t(p, n) { var v = hand(p, n)@@?; return Some(v); }
+fn hand(p, n) { return callptr(p, n); }
+syscall(60, 0);'
+no P+d "... beside \`return None();\`" "cannot tell whether 'hand', which hands on a call through a variable,$VIA" 'fn t(p, n) { var v = hand(p, n)@@?; return Some(v); }
+fn hand(p, n) { if (n) { return callptr(p, n); } return None(); }
+syscall(60, 0);'
+no P+e "an Option and a Result from one fn" "cannot tell which case goes on: 'two' gives an Option in one place and another enum in another - give one enum on every path" 'fn t(n) { var v = two(n)@@?; return Some(v); }
+fn two(n) { if (n) { return half(n); } return res(n); }
+syscall(60, 0);'
+no P+e2 "a Result's fn whose \`?\` hands a None on" "cannot tell which case goes on: 'two' gives an Option in one place and another enum in another - give one enum on every path" 'fn t(n) { var v = two(n)@@?; return Ok(v); }
+fn two(n) { var v = half(n)?; return Ok(v); }
+syscall(60, 0);'
+no P+f "declared : Option, a word returned" "finds no Option: 'f' is declared \`: Option\`, and no \`return\` in it gives one - return \`Some(v)\` or \`None()\`" 'fn f(n): Option { return n; }
+fn t(n) { var v = f(n)@@?; return Some(v); }
+syscall(60, 0);'
+no P+g "declared : Option, a Result returned" "cannot tell which case goes on: 'f' is declared \`: Option\`, and its \`return\`s give another enum - declare the one that they give" 'fn f(n): Option { return res(n); }
+fn t(n) { var v = f(n)@@?; return Some(v); }
+syscall(60, 0);'
+no P+g2 "declared : Result, an Option returned" "cannot tell which case goes on: 'f' is declared \`: Result\`, and its \`return\`s give another enum - declare the one that they give" 'fn f(n): Result { return half(n); }
+fn t(n) { var v = f(n)@@?; return Ok(v); }
+syscall(60, 0);'
+
+# ── K ── what is no Option
+{ sed '/tagged/d' <<'P'; } > "$T/t"
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+enum Either: stack { Good(v); Bad(e); }
+enum Option: stack { Yes(v); Not(); }
+fn e(n) { if (n) { return Good(n); } return Bad(9); }
+fn o(n) { if (n) { return Yes(n); } return Not(); }
+fn t(n) { return Good(e(n)? * 10 + o(n)?); }
+fn m(): i64 { var a, b = t(4); var c, d = t(0); return a * 100 + b + c * d; }
+syscall(60, m());
+P
+row K 53 "an Either and an Option of the program's own, with other cases" < "$T/t"
+BOX='enum B { Go(v); No(e); }
+struct F { r: i64; }
+fn bx(n) { if (n) { return Go(n); } return No(9); }
+fn a1(n) { var r = bx(n); var f: F; f.r = r; var p = &f; return Go(bx(n)? + r? + f.r? + *p? + load64(&r)? + callptr(&bx, n)?); }'
+{ printf '%s\n' 'include "lib/syscalls.cyr"' 'include "lib/fnptr.cyr"' 'include "lib/alloc.cyr"' 'include "lib/result.cyr"' "$BOX"; cat <<'P'; } > "$T/t"
+fn a2(n) { var p = &bx; return Go(callptr(p, n)?); }
+fn m(): i64 { var r = a1(4); var q = a2(5); var z = a2(0); return load64(r + 8) * 2 + load64(q + 8) + load64(z) + load64(z + 8); }
+alloc_init();
+syscall(60, m());
+P
+row K+a 63 "a box, whatever holds it, and with no Option through a variable" < "$T/t"
+{ printf '%s\n' 'include "lib/syscalls.cyr"' 'include "lib/fnptr.cyr"' 'include "lib/alloc.cyr"' 'include "lib/tagged.cyr"' "$BOX"; cat <<'P'; } > "$T/t"
+fn a2(n) { var p = &bx; var r = callptr(p, n); return Go(r?); }
+fn m(): i64 { var r = a1(4); var q = a2(5); return load64(r + 8) * 2 + load64(q + 8); }
+alloc_init();
+syscall(60, m());
+P
+row K+b 53 "... in a program with an Option" < "$T/t"
+{ printf '%s\n' "$PRE"; cat <<'P'; } > "$T/t"
+fn t(n) { var v = k1(n)?; return Some(v + 1); }
+fn u(n) { var v = k2(n)?; return Ok(v + 2); }
+fn k1(n) { return by(s, n); }
+fn k2(n) { var q = Q { 1 }; return by(q, n); }
+fn by<T>(x: T, n) { return x.h(n); }
+fn m(): i64 { var a, b = t(10); var c, d = u(10); var e, f = t(7); var g, h = u(7); return (a - c) * 100 + b * 10 + d + e + g + h; }
+syscall(60, m());
+P
+row K+c 171 "one method name, an Option of one struct and a Result of the other, through one generic" < "$T/t"
+cat > "$T/t" <<'P'
+include "lib/syscalls.cyr"
+include "lib/tagged.cyr"
+struct S { a: i64; }
+struct Q { a: i64; }
+impl S { fn h(self, n) { if (n % 2) { return None(); } return Some(n / 2); } }
+impl Q { fn h(self, n) { if (n % 2) { n += 1; } return Some(n); } }
+fn t(n) { var v = one(n)?; return Some(v + 1); }
+fn one(n) { var c = S { 1 }; return by(c, n); }
+fn by<T>(x: T, n) { return x.h(n); }
+fn m(): i64 { var a, b = t(10); var c, d = t(7); return a * 100 + b + c * 9; }
+syscall(60, m());
+P
+row K+d 106 "... an Option of both, one of them with a None too" < "$T/t"
+cat > "$T/t" <<'P'
+include "lib/syscalls.cyr"
+enum Either: stack { Left(a); Right(b); }
+enum Option: stack { Yes(v); Not(); }
+fn o(n: i64): Option { if (n) { return Yes(n); } return Not(); }
+fn t(n) { var v = o(n)?; return Yes(v * 10); }
+fn m(): i64 { var a, b = t(4); var c, d = t(0); return a * 100 + b + c; }
+syscall(60, m());
+P
+row K+e 41 "an enum named Option with no Some, declared \`: Option\`, beside an Either" < "$T/t"
+
+# ── L ── one file alone, as lint reads it: $CC
+cat > "$T/l" <<'P'
+include "lib/tagged.cyr"
+fn half(n): Option { return a_siblings(n); }
+fn t(n) { var v = half(n)?; return Some(v); }
+fn u(p) { return Some(callptr(p, 1)?); }
+P
+got=$("$CC" --syntax-only < "$T/l" 2>&1 > /dev/null | grep -a '^error' | sed 's/^error:<source>://' || true)
+if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ]; then ok "L: --syntax-only: a sibling's fn may give the Option"
+else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
+
 echo
-floor=119   # 17 programs on 7 targets
+floor=267   # 38 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

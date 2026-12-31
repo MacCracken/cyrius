@@ -1051,7 +1051,8 @@ ok V1 "statements over a T" "${VH}fn g<T: Show>(x: T, p: *T, b: Bx<T>, q: *Bx<T>
 trait Df { fn a1(self): i64; fn d1(self, k: i64): i64 { var t = self.k; self.k = t + k; return self.a1() + t; } }
 $MN" 3
 ok V2 "a local whose shape follows T; a T returned through a struct, a pair, a vector" "${VH}fn a1<T>(x: T): i64 { var h: T = x; var a: P3 = idv(h); var k: i64 = a; x.f = 1; return k >> 56; }
-fn a2<T>(x: T, z): T { x.f = 1; if (z == 1) { return rr(3) + 1; } return (rr(4)); }
+fn a2<T>(x: T, z): T { x.f = 1; if (z == 1) { return rr(3) + 1; } return 4; }
+fn a6<T>(x: T): T { x.f = 1; return (rr(4)); }
 fn a3<T>(x: T): T { var v: f64v2 = x.v; v = f64v2_add(&v, &v); v = f64v2_add(x.v, x.v); return v; }
 fn a4<T>(x: *T): i64 { var a: T; var r: f64v2 = f64v2_add(&a, &a); return x.f; }
 fn a5<T>(x: T): i64 { x.f = 1; var s: T = x; w(s); return w(x); }

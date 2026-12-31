@@ -6355,8 +6355,9 @@ n = Silent();                        # the whole value again: tag 2, 24 bytes of
 
 ## `?` Propagation Operator
 
-`expr?` takes a `Result` apart. If it is `Ok`, the expression is the payload. If it is `Err`, the enclosing fn returns that
-same `Err`, its payload included. An enum of your own works the same way: the variant with tag 0 goes on, any other returns.
+`expr?` takes a `Result` or an `Option` apart. An `Ok` or a `Some` goes on: the expression is its payload. An `Err` or a `None`
+ends the enclosing fn, which returns that same `Err`, its payload included, or the `None`. An enum of your own works the same
+way: the variant with tag 0 goes on, any other returns.
 
 ```
 include "lib/alloc.cyr"
@@ -6378,11 +6379,31 @@ var t, v = chain(100, 4, 5);     # Ok(5)
 t, v = chain(100, 0, 5);         # Err(1), from the first ?
 ```
 
+An `Option` (since 6.8.8; before, `?` went by the tag alone, so a `None` went on and a `Some` was handed back):
+
+```
+include "lib/tagged.cyr"
+
+fn half(n) { if (n % 2 == 0) { return Some(n / 2); } return None(); }
+fn quarter(n) { return Some(half(half(n)?)?); }
+
+var t, v = quarter(12);          # Some(3)
+t, v = quarter(6);               # None(), from the second ?
+```
+
 - **It binds tighter than any other operator**: `foo()? * bar` is `(foo()?) * bar`, `3 * foo()?` is `3 * (foo()?)` and
   `-foo()?` is `-(foo()?)`. One exception: `*p?` is `(*p)?` and `&x?` is `(&x)?`.
 - **On a boxed enum** the `Err` path returns the box. `*rp?` loads the box that `rp` points at.
-- ⚠ **Not on an `Option` or an `Either`.** Tag 0 is `None` there, so `?` goes on with a `None`, whose payload nobody set, and
-  returns a `Some`. Test it: `if (is_none(t)) { return None(); }`.
+- **How it knows an `Option`**: from the `return`s of the fn that the operand calls, however that fn is declared and wherever
+  it stands, through a method, a generic, a `dyn`, and `callptr(&f, ..)`. An `Option` is the `: stack` enum of that name with a
+  `Some(v)`; the variant that goes on is `Some`.
+- **Refused where it cannot know**, in a program that has an `Option` or an `Either`: a call through a variable
+  (`callptr(p, x)?`, a closure held in one), a fn that only hands such a call on, a fn that gives an `Option` on one path and
+  another enum on another, and one declared `: Option` that gives none. Bind both, or call the fn as `&f`. A box that comes
+  through a variable takes a name first: `var r = callptr(p, x); var v = r?;`.
+- **Not on an `Either`**, by name: neither `Left` nor `Right` is the case to go on with. Bind both.
+- ⚠ **Hand an enum on only to a fn that returns the same one.** A `None` that `?` hands on from a fn that returns a `Result` is
+  read as an `Ok`, for its tag is 0, and nothing is said. Turn it into an `Err`: `if (is_none(t)) { return Err(e); }`.
 - **On a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does, `?` tests the tag, which
   is all that such a fn gives; one that goes on goes on with 0 (6.8.8). `var t = none();` binds that tag.
 - **`expr?;` is a statement**, and drops the payload. Its operand ends in a call: `f(x)?;`, `s.m(x)?;`, `mk().chk(x)?;`. One
