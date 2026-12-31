@@ -1019,8 +1019,9 @@ fn _ilsp_any(rec, p0, pc): i64 {
 }
 # Bit k when struct parameter `k`'s argument (record `q`) is read in place, else 0.
 # An argument that is no inline local of this frame (a global, or storage through an address) is read in place only when
-# the body reads at most once a word (`_ilsp_per`): each such read computes its address again, which the copy did once for
-# every word (`len2(G)` reads each twice: on aarch64 it cost 42 instructions in place, 38 copied). One read through an address
+# the body reads at most once a word (`_ilsp_per`): each such read computes its address again, which the copy did once
+# for every word (`len2(G)` reads each twice: on aarch64 it cost 42 instructions in place, 38 copied). One read through
+# an address
 # (a `*S` local, a handle, a global holding one) must also come first on every path: the copy read that address at the
 # call, so a null one faulted there, and must still.
 fn _ilsp_one(S, fi, rec, k, q): i64 {
@@ -1087,9 +1088,9 @@ fn _ilsp_slot(S, q): i64 {
     if (_cur_fn_coro != 0) { return 0; }
     return 1 - _ilsp_addr(S, q);
 }
-# The reads of a word that cost no more in place than its copy and as many reads of that. x86_64 reads a field through an
-# address by `mov rcx, [p]` and one operand, `[rcx + 8]`, so one read is one instruction more than the copy's, and a word
-# copied is three: 4 (6.8.8; three floats read twice each 24 instructions for 31, three words 20 for 34).
+# The reads of a word that cost no more in place than its copy and as many reads of that. x86_64 reads a field through
+# an address by `mov rcx, [p]` and one operand, `[rcx + 8]`, so one read is one instruction more than the copy's, and a
+# word copied is three: 4 (6.8.8; three floats read twice each 24 instructions for 31, three words 20 for 34).
 fn _ilsp_per(S, q): i64 {
     if (_BACKEND_X86_CODE == 1) { return 1 + 3 * _ilsp_addr(S, q); }
     return 1;

@@ -247,7 +247,8 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
 # `xor eax, eax`) to put K in rcx — 27,464 sites in cycc at 6.7.20's G3 (every `x == K`, `x - K`, `x >> K`,
 # `x / K` ...), and 12,077 more that the commutative combine had made `push; mov eax, K; pop rcx`.
 # `_kfold_pop` (called by EPOPR): when those four are the last emit, exactly as EPUSHR / EMOVI / EMOVCA
-# wrote them, with no landing since the constant (EPATCH and `_cg_landing_reset` clear the record), they are taken back for `mov ecx, K` / `xor ecx, ecx` — rax, rcx,
+# wrote them, with no landing since the constant (EPATCH and `_cg_landing_reset` clear the record), they are taken back
+# for `mov ecx, K` / `xor ecx, ecx` — rax, rcx,
 # the stack, `_xdepth` and the flags (`xor ecx, ecx` sets what `xor eax, eax` did) as they were, so
 # whatever follows reads the same state. Under CYRIUS_IR the four nodes become one IR_LOAD_IMM_X1, so
 # CYRIUS_IR=1 still emits the default build's bytes. CHANGELOG [6.7.20]
@@ -260,8 +261,8 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
 # after the op (ESETCC's own cmp was the one second reader, and 6.7.20 dropped the ECMPR emitted before it).
 # Under CYRIUS_IR the IR_LOAD_IMM_X1 node goes and the op's is recorded with flags 1 and a2 = K (ir_const_fold
 # reads them). CHANGELOG [6.7.20]
-# 6.8.8: `pp` is the position after the push (EPOPR's `_rx_take`), not that of the last one: a constant that the compiler
-# worked out itself (`_kk`: `x == 0 - 5`) had pushes of its own in it.
+# 6.8.8: `pp` is the position after the push (EPOPR's `_rx_take`), not that of the last one: a constant that the
+# compiler worked out itself (`_kk`: `x == 0 - 5`) had pushes of its own in it.
 fn _kfold_pop(S, pp): i64 {
     var cp = GCP(S);
     if (cp != _last_emovca_cp) { return 0; }
@@ -363,8 +364,8 @@ fn _kfold_take(S, op): i64 {
 }
 # 1 when the fold's `mov ecx, v` / `xor ecx, ecx` is at `st`.
 fn _kfold_shape(st, v): i64 { return _kimm_is(_codebuf_base + st, v, 1); }
-# The length of EMOVI's (and the fold's) form for -2^31 <= v < 2^31: `xor` 2, `mov r32, imm32` 5, and 7 for a negative one
-# (6.8.8), `mov r64, imm32`, which keeps the sign.
+# The length of EMOVI's (and the fold's) form for -2^31 <= v < 2^31: `xor` 2, `mov r32, imm32` 5, and 7 for a negative
+# one (6.8.8), `mov r64, imm32`, which keeps the sign.
 fn _kimm_len(v): i64 {
     if (v == 0) { return 2; }
     if (v < 0) { return 7; }
@@ -5883,9 +5884,9 @@ fn ECALLIND(S, idx): i64 {
     return 0;
 }
 
-# 6.8.8 — THE CALLEE LAST. Stored in a slot of its own between the last argument and ECALLPOPS, it stood in the way of every
-# argument (`_ag_fold`). It is worked out behind them, by rax, r10 and r11 alone (ECLNORM), and called in rax: 1 when the
-# `n` arguments are all in registers. Not on Windows, which has a call of its own for this (ECALLPTR_PE).
+# 6.8.8 — THE CALLEE LAST. Stored in a slot of its own between the last argument and ECALLPOPS, it stood in the way of
+# every argument (`_ag_fold`). It is worked out behind them, by rax, r10 and r11 alone (ECLNORM), and called in rax: 1
+# when the `n` arguments are all in registers. Not on Windows, which has a call of its own for this (ECALLPTR_PE).
 fn ECALL_LATE(n): i64 {
     if (_TARGET_PE == 0 && n <= _ARG_REG_COUNT()) { return 1; }
     return 0;

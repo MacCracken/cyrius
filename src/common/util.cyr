@@ -724,9 +724,9 @@ var _ml_st = 0;
 var _pk_end = 0 - 1;
 var _pk_st = 0;
 var _pp_end = 0 - 1;
-# 6.8.8 ... where the last code begins that wrote rax from nothing it held (`_ll_st`), and rcx (`_lx_st`): what stands from
-# there on may be a chain, x86/opnd.cyr `_rx_chain` reads it. Just past the last `pop rax` that was written as one, and the
-# position after its push.
+# 6.8.8 ... where the last code begins that wrote rax from nothing it held (`_ll_st`), and rcx (`_lx_st`): what stands
+# from there on may be a chain, x86/opnd.cyr `_rx_chain` reads it. Just past the last `pop rax` that was written as one,
+# and the position after its push.
 var _ll_st = 0 - 1;
 var _lx_st = 0 - 1;
 var _po_end = 0 - 1;

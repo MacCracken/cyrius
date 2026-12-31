@@ -2361,9 +2361,9 @@ fn _fr_memop(m): i64 {
     if ((m & 0x38) != 0 || (m >> 6) == 3 || m == 0x85 || m == 0x05) { return 0; }
     return 1;
 }
-# 1 when nothing reads the rax that the code at `at` begins with: it writes rax first, maybe behind what makes the address
-# of the next store in rcx and rdx (6.8.8). The general class has rewritten its slots by now: `mov rcx, r12` and the
-# four bytes of its filler.
+# 1 when nothing reads the rax that the code at `at` begins with: it writes rax first, maybe behind what makes the
+# address of the next store in rcx and rdx (6.8.8). The general class has rewritten its slots by now: `mov rcx, r12` and
+# the four bytes of its filler.
 fn _fr_dead(S, at): i64 {
     var k = 0;
     while (k < 12) {
@@ -2386,8 +2386,8 @@ fn _fr_dead(S, at): i64 {
     }
     return 0;
 }
-# Write at `p` the movsd or movss between xmm<k> and the memory of the `n` bytes long `mov` at `q` (`o` 1: with REX.W, 8 bytes;
-# `op` 10 the load, 11 the store); where it ends. `p` may be `q`.
+# Write at `p` the movsd or movss between xmm<k> and the memory of the `n` bytes long `mov` at `q` (`o` 1: with REX.W, 8
+# bytes; `op` 10 the load, 11 the store); where it ends. `p` may be `q`.
 fn _fr_movm(p, q, n, o, op, k): i64 {
     var a: i64[2];                                                     # the address: ModR/M, SIB, displacement
     q = _codebuf_base + q + o + 1;

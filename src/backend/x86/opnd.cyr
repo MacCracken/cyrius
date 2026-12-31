@@ -147,8 +147,8 @@ fn _rx_rr(S, q, m, to): i64 {
     return n;
 }
 # The memory operand whose ModR/M byte is at `m`: the instruction's length up to its end, 0 for another. [rbp+d32],
-# [rip+d32] (a global: the displacement is written last, for a fixup is at it, so it may move), [r], [r+r*s], each of the
-# two with d8 or d32.
+# [rip+d32] (a global: the displacement is written last, for a fixup is at it, so it may move), [r], [r+r*s], each of
+# the two with d8 or d32.
 fn _rx_rm(S, q, m): i64 {
     var b = _codebuf_base + q + m;
     var v = load8(b);
@@ -176,10 +176,10 @@ fn _rx_rm(S, q, m): i64 {
     if (v == 2) { return n + 4; }
     return n;
 }
-# Is [p, e) a chain of at most 64 bytes that names no register but those of `ok` (`_rx_rd`'s bits)? 0 = no; 1 = yes, and one
-# register would do; 2 = yes, and rax's value and another register's are needed at the same time. No jump, no call and no push
-# is in it, so nothing lands in it either (a jump from outside would arrive with another stack), and nothing but what
-# `_fx_shift` moves holds a position there.
+# Is [p, e) a chain of at most 64 bytes that names no register but those of `ok` (`_rx_rd`'s bits)? 0 = no; 1 = yes, and
+# one register would do; 2 = yes, and rax's value and another register's are needed at the same time. No jump, no call
+# and no push is in it, so nothing lands in it either (a jump from outside would arrive with another stack), and nothing
+# but what `_fx_shift` moves holds a position there.
 fn _rx_chain(S, p, e, ok): i64 {
     if (p < 0 || p >= e || e - p > 64) { return 0; }
     var live = 0;   # the registers the chain has written
@@ -208,8 +208,8 @@ fn _rx_fresh(S, p): i64 {
     }
     return 0;
 }
-# The chain [p, e) in other registers, where it stands: rax becomes `r0`, rcx `r1`, rdx `r2` (0 rax, 1 rcx, 2 rdx, 6 rsi,
-# 7 rdi). One that needs one register (1 of `_rx_chain`) may have the same for rax and rcx, and then uses no other.
+# The chain [p, e) in other registers, where it stands: rax becomes `r0`, rcx `r1`, rdx `r2` (0 rax, 1 rcx, 2 rdx, 6
+# rsi, 7 rdi). One that needs one register (1 of `_rx_chain`) may have the same for rax and rcx, and then uses no other.
 # `OP rax, imm32` grows by a byte. Its new end; `_rx_l`: where its last instruction starts.
 var _rx_l = 0;
 var _rn0 = 0;
@@ -260,9 +260,9 @@ fn _rx_ren(S, p, e, r0, r1, r2): i64 {
     return e;
 }
 
-# The pushes still open, by their depth (`_xdepth`, 64 of them, deeper ones take the places again), 160 bytes each. EPUSHR
-# notes one, a pop takes it. What stands right before a push may be needed when it is popped, long after the emitters'
-# records of it are gone:
+# The pushes still open, by their depth (`_xdepth`, 64 of them, deeper ones take the places again), 160 bytes each.
+# EPUSHR notes one, a pop takes it. What stands right before a push may be needed when it is popped, long after the
+# emitters' records of it are gone:
 #   +0  the code position after the push, 0 for none         +8  where the chain in rax began (`_ll_st`), -1 not known
 #   +16 1 = a sum ended there, and then `_ea_*` from +24 on: ix, sc, d, ks, m, x, ad; mk, me, md; xk, xe, xd
 #       2 = `shl rax, n` ended there (n at +32), and then `_sh_mk`, `_sh_me`, `_sh_md` as a sum's mk, me and md
@@ -540,11 +540,11 @@ fn _rx_op(S, op): i64 {
 # ================================================================
 # AN OPERATOR ON TWO CONSTANTS (6.8.8)
 # ================================================================
-# The parser works out what it can of two constants, below 65,536 and nothing negative (parse/expr/term.cyr, pexpr.cyr). The
-# rest is here, where every constant is a move to rax whatever it was written as: `0 - 5`, `70000 * 3`, `-10 / 3`, `~7`,
-# `A * B` of two names. rax holds one and the right side, just folded (`_kfold_pop`), another: the result is a constant
-# again, so it can be the next operator's. Both fit in 32 bits with their sign; the result is any 64-bit value, in the
-# arithmetic of the program, which wraps. 1 = done.
+# The parser works out what it can of two constants, below 65,536 and nothing negative (parse/expr/term.cyr, pexpr.cyr).
+# The rest is here, where every constant is a move to rax whatever it was written as: `0 - 5`, `70000 * 3`, `-10 / 3`,
+# `~7`, `A * B` of two names. rax holds one and the right side, just folded (`_kfold_pop`), another: the result is a
+# constant again, so it can be the next operator's. Both fit in 32 bits with their sign; the result is any 64-bit value,
+# in the arithmetic of the program, which wraps. 1 = done.
 var _KK_DIV = 1000;
 var _KK_MOD = 1001;
 fn _kk(S, op): i64 {
@@ -596,9 +596,9 @@ fn _kk_mov(S, k, v): i64 {
 #   _ea_ad   where the sum itself begins, in 1 the shift of rcx included
 # ⚠ After the load rcx may hold anything, as after an operator, and so may it after a field's load (EFIELD_LOAD_W): no
 # caller reads it.
-# A constant in the middle is no part of the sum's end, but the address has it all the same: `p + 16 + i * 8`, `a[i + 1]`.
-# `_ea_mk` to `_ea_me` is where one was added to what rax held (-1: none), and `_ea_md` what it is to the address: 8 times
-# as much behind a shift by 3; `_ea_xk` to `_ea_xe` and `_ea_xd` the same for the other register.
+# A constant in the middle is no part of the sum's end, but the address has it all the same: `p + 16 + i * 8`, `a[i +
+# 1]`. `_ea_mk` to `_ea_me` is where one was added to what rax held (-1: none), and `_ea_md` what it is to the address:
+# 8 times as much behind a shift by 3; `_ea_xk` to `_ea_xe` and `_ea_xd` the same for the other register.
 var _ea_ix = 0;
 var _ea_sc = 0;
 var _ea_d = 0;
@@ -676,8 +676,8 @@ fn _ea_mids(): i64 {
     _ea_xd = _rx_xd;
     return 0;
 }
-# ... or `add rax, [m]`, form A's last load now the operator's (`_rx_op`). It counts when an index was shifted before it;
-# else the sum is made as it stands, and only a constant before it is the address's.
+# ... or `add rax, [m]`, form A's last load now the operator's (`_rx_op`). It counts when an index was shifted before
+# it; else the sum is made as it stands, and only a constant before it is the address's.
 fn _ea_mem(S): i64 {
     if (_rx_sh == 0 && _rx_mk < 0) { return 0; }
     _ea_ix = 3;
@@ -692,8 +692,8 @@ fn _ea_mem(S): i64 {
     if (_rx_sh == 0) { _ea_ix = 0; _ea_m = _ea_ks; }
     return 0;
 }
-# All that the address adds is one displacement: 0 = it does not fit in 32 bits, and the constants in the middle stay where
-# they are.
+# All that the address adds is one displacement: 0 = it does not fit in 32 bits, and the constants in the middle stay
+# where they are.
 fn _ea_sum(): i64 {
     var d = _ea_d;
     if (_ea_mk >= 0) { d = d + _ea_md; }
@@ -714,9 +714,9 @@ fn _ea_low(): i64 {
     if (_ea_ix == 1) { return _ea_ad; }
     return _ea_ks;
 }
-# The sum's own code goes, up to `e`, and its constants in the middle, after `_ea_sum`: what is left makes the two registers.
-# The shift of an index in rax (4 bytes at `_ea_m`) goes too, or `cp` 1: `mov rdx, rax` takes its place. From the last one
-# back, so that the positions before each stand. Where the code of what rax held ends now.
+# The sum's own code goes, up to `e`, and its constants in the middle, after `_ea_sum`: what is left makes the two
+# registers. The shift of an index in rax (4 bytes at `_ea_m`) goes too, or `cp` 1: `mov rdx, rax` takes its place. From
+# the last one back, so that the positions before each stand. Where the code of what rax held ends now.
 fn _ea_cut(S, e, cp): i64 {
     var a = _ea_ad;
     var m = _ea_m;
@@ -790,8 +790,8 @@ fn _ea_load(S, w, r): i64 {
     else { _ea_put(S, 0, 1, 0); }                                     # [rcx + rax * s]
     return _ml_note(S, st);
 }
-# The ModR/M byte and what follows it for [`b` + `x` * 2^_ea_sc + _ea_d]: `g` the register or digit of its reg field, `x` -1
-# for no index. The registers are none of rsp, rbp, r12 and r13, whose forms differ.
+# The ModR/M byte and what follows it for [`b` + `x` * 2^_ea_sc + _ea_d]: `g` the register or digit of its reg field,
+# `x` -1 for no index. The registers are none of rsp, rbp, r12 and r13, whose forms differ.
 fn _ea_put(S, g, b, x): i64 {
     var d = _ea_d;
     var m = g << 3;
@@ -1062,8 +1062,8 @@ fn _ag_mov(S, p, r): i64 {
     store8(b + 2, 0xC0 | (r & 7));
     return 0;
 }
-# The chain [a, p - 1), of kind `t`, is argument code and its push ends at `p`: made in register `r`. The second register it may
-# need is rax, which holds no argument any more: those before it are in their own, or wait on the stack.
+# The chain [a, p - 1), of kind `t`, is argument code and its push ends at `p`: made in register `r`. The second
+# register it may need is rax, which holds no argument any more: those before it are in their own, or wait on the stack.
 fn _ag_put(S, a, p, r, t): i64 {
     if (r > 7) {
         _ag_mov(S, p, r);
@@ -1072,8 +1072,8 @@ fn _ag_put(S, a, p, r, t): i64 {
     if (t == 1) { return _rx_ren(S, a, p - 1, r, r, 2); }
     return _rx_ren(S, a, p - 1, r, 0, 2);
 }
-# The kind of the chain [a, e) as argument `i`'s code, 0 when it is none: one for r8 or r9 is made in rax, so it has no second
-# register.
+# The kind of the chain [a, e) as argument `i`'s code, 0 when it is none: one for r8 or r9 is made in rax, so it has no
+# second register.
 fn _ag_kind(S, a, e, i): i64 {
     var t = _rx_chain(S, a, e, 3);
     if (t == 2 && _ag_reg(i) > 7) { return 0; }
@@ -1122,9 +1122,10 @@ fn _ag_fold(S, n, lo): i64 {
     return j;
 }
 
-# ESCPOPS for a number and `n` arguments, all pushed (6.8.8): how many of all of them are left to pop. The number was pushed
-# first and is wanted in rax: a constant is loaded there at the end, after the arguments, which may use rax; another one
-# waits on the stack, and so does each before an argument that is no chain: a call in it was aligned with the push open.
+# ESCPOPS for a number and `n` arguments, all pushed (6.8.8): how many of all of them are left to pop. The number was
+# pushed first and is wanted in rax: a constant is loaded there at the end, after the arguments, which may use rax;
+# another one waits on the stack, and so does each before an argument that is no chain: a call in it was aligned with
+# the push open.
 fn _ag_syscall(S, n): i64 {
     if (n < 1 || _ps_tb == 0) { return n + 1; }
     var r = _ag_rec(0 - 1, n);
@@ -1148,18 +1149,19 @@ fn _ag_syscall(S, n): i64 {
 # ================================================================
 # A STORE'S ADDRESS (6.8.8) - ITS OWN SUM, IN ONE OR TWO REGISTERS
 # ================================================================
-# The parser writes a store in one of two orders. The address of an element, or of `store64(p, v)`, comes first and waits
-# while the value is made; a field's value comes first and waits while the address is made, in rcx in the end:
+# The parser writes a store in one of two orders. The address of an element, or of `store64(p, v)`, comes first and
+# waits while the value is made; a field's value comes first and waits while the address is made, in rcx in the end:
 #   address first  A in rax; push; V in rax; pop rcx; mov [rcx], rax       (`_sa_first`, form B by now)
-#   address last   V in rax; push; A in rax; mov rcx, rax; add rcx, k; pop rax; mov [rcx], rax      (`_sa_last`, `_sa_rcx`)
-# Either is V in rax, A in rcx, or its two registers in rcx and rdx, and `mov [rcx + rdx * 8 + k], rax`. A is a chain, so it is
-# made in its registers from the start; when it is not, it is copied there once. A sum at its end (`_ea_*`) is the
-# store's own address, as it is a load's. A constant V is the store's own operand (`mov qword [rcx + 8], 0`), and a V that
-# a float operation made is stored from its xmm register.
+#   address last   V in rax; push; A in rax; mov rcx, rax; add rcx, k; pop rax; mov [rcx], rax      (`_sa_last`,
+#   `_sa_rcx`)
+# Either is V in rax, A in rcx, or its two registers in rcx and rdx, and `mov [rcx + rdx * 8 + k], rax`. A is a chain,
+# so it is made in its registers from the start; when it is not, it is copied there once. A sum at its end (`_ea_*`) is
+# the store's own address, as it is a load's. A constant V is the store's own operand (`mov qword [rcx + 8], 0`), and a
+# V that a float operation made is stored from its xmm register.
 # ⚠ rax, rcx and rdx hold nothing after such a store: it ends its statement, or an address and a value are made anew.
 #
-# The store of `w` bytes to [`b` + `x` * 2^_ea_sc + _ea_d] (`b` rcx, rdx or r11, `x` -1 for no index): from rax (`_sa_c` 0), of the
-# constant `_sa_v` (1) or from xmm<_sa_v> (2), an f64 or an f32.
+# The store of `w` bytes to [`b` + `x` * 2^_ea_sc + _ea_d] (`b` rcx, rdx or r11, `x` -1 for no index): from rax (`_sa_c`
+# 0), of the constant `_sa_v` (1) or from xmm<_sa_v> (2), an f64 or an f32.
 var _sa_c = 0;
 var _sa_v = 0;
 fn _sa_put(S, w, b, x): i64 {
@@ -1225,8 +1227,8 @@ fn _sa_one(): i64 {
     _ea_m = _ea_ks;
     return 0;
 }
-# Make the address [lo, `a`) in its registers, `t` the chain's kind (0: it is copied, by the `mov rcx, rax` at `a`, which
-# otherwise goes with all up to `e`). The base's register is `_sa_b`, the index's `_sa_x`.
+# Make the address [lo, `a`) in its registers, `t` the chain's kind (0: it is copied, by the `mov rcx, rax` at `a`,
+# which otherwise goes with all up to `e`). The base's register is `_sa_b`, the index's `_sa_x`.
 var _sa_b = 0;
 var _sa_x = 0;
 fn _sa_make(S, lo, a, e, t): i64 {
@@ -1283,10 +1285,10 @@ fn _sa_first(S, w, c): i64 {
     _rx_void(S, st, c);
     return _sa_put(S, w, _sa_b, _sa_x);
 }
-# The value first, its push's record in `r`: where its code begins when the store takes it as it is, a constant or an xmm
-# register's, or when it is one load of a frame slot, which then goes behind the address (`_sa_slot`, its displacement):
-# a float local that lives in an xmm register is stored from there only when nothing stands between its load and the
-# store (x86/float.cyr L4). Else where it ends, at `e`.
+# The value first, its push's record in `r`: where its code begins when the store takes it as it is, a constant or an
+# xmm register's, or when it is one load of a frame slot, which then goes behind the address (`_sa_slot`, its
+# displacement): a float local that lives in an xmm register is stored from there only when nothing stands between its
+# load and the store (x86/float.cyr L4). Else where it ends, at `e`.
 var _sa_slot = 0;
 fn _sa_val(S, w, r, e): i64 {
     _sa_c = 0;
@@ -1371,7 +1373,8 @@ fn _sa_pop(S, w, c, a): i64 {
     _sa_c = 0;
     return _sa_put(S, w, 1, 0 - 1);
 }
-# Form A is the last emit: the value, then the address, a chain in rcx. An `add rcx, k` at its end is the store's. 1 = done.
+# Form A is the last emit: the value, then the address, a chain in rcx. An `add rcx, k` at its end is the store's. 1 =
+# done.
 fn _sa_rcx(S, w, c): i64 {
     var k = 0;
     var e = c;
@@ -1401,8 +1404,8 @@ fn _sa_rcx(S, w, c): i64 {
 # All records end at the cursor or count for nothing.
 #
 # EPOPC: `push rax; code; pop rcx` is `mov r11, rax; code; mov rcx, r11`. 1 = done. What xmm0 is known to hold it
-# still holds. A constant that ends the address does not wait (6.8.8, `p.f += v`): the load through it that the code begins
-# with has it as its own, the store too, and until then it is `lea rcx, [r11 + k]` (`_pk_k`).
+# still holds. A constant that ends the address does not wait (6.8.8, `p.f += v`): the load through it that the code
+# begins with has it as its own, the store too, and until then it is `lea rcx, [r11 + k]` (`_pk_k`).
 var _pk_k = 0;
 fn _rx_park(S, p): i64 {
     var c = GCP(S);
@@ -1440,8 +1443,8 @@ fn _rx_park(S, p): i64 {
     _pk_end = GCP(S);
     return 1;
 }
-# The code at `p` begins by loading through rax and needs what rax held no more: where the ModR/M byte of that load is, a
-# plain [rax]; 0 when it does not even load through it; -1 for anything else.
+# The code at `p` begins by loading through rax and needs what rax held no more: where the ModR/M byte of that load is,
+# a plain [rax]; 0 when it does not even load through it; -1 for anything else.
 fn _pk_load(S, p): i64 {
     if (_rx_fresh(S, p) == 1) { return 0; }
     var b = _codebuf_base + p;

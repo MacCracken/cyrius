@@ -1140,9 +1140,9 @@ fn _stmt_asm(S): i64 {
     return 0;
 }
 
-# The value of a statement that is a call (a `store8(p, v);`, an `#inline` fn whose body stands here) is nobody's: a constant
-# that is all of its last code is not made (EZERO_BACK). It is at top level, where a program without a global ends with
-# what is in rax, and behind an `asm` block, whose fn hands back what is there (`_fo_def`).
+# The value of a statement that is a call (a `store8(p, v);`, an `#inline` fn whose body stands here) is nobody's: a
+# constant that is all of its last code is not made (EZERO_BACK). It is at top level, where a program without a global
+# ends with what is in rax, and behind an `asm` block, whose fn hands back what is there (`_fo_def`).
 fn _stmt_drop(S): i64 {
     if (GINFN(S) == 1 && _fo_asm == 0) { EZERO_BACK(S); }
     return 0;
