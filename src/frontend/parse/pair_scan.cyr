@@ -1979,7 +1979,7 @@ fn _pair_body_walk(S, a, j): i64 {
         elif (t == 32) { k = _skip_nested_body(S, k); }   # a refused nested fn (header)
         elif (t == 33) {                  # `return`
             var rf = _tok_ret_callee(S, a, k + 1);   # `return f(`, `return g<..>(`, `return x.m(` (6.6.16)
-            if (rf >= 0) { if (_tok_fn_pair(S, a, k + 1, rf) == 1) { return 1; } }
+            if (rf >= 0) { if (_tok_fn_pair(S, a, k + 1, rf) == 1 && _ret_more(S, k + 1) == 0) { return 1; } }
         }
         elif (t == 124) {                 # `f(..)?` on a pair: pass 2's `?` flag, seen before the body
             if (_tok_q_is_pair(S, a, k) == 1) { return 1; }   # CHANGELOG [6.7.14]

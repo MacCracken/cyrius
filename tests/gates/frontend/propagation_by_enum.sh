@@ -9,12 +9,19 @@
 # ROWS: each program, its exit status, on every target this box runs what it writes
 #   B   the enum declared below the functions that use it: `f(..)?` SIGSEGV, `var v = f(..);` kept the tag in silence
 #   C   a chain of forwarders, each above what it forwards: SIGSEGV from the eighth link on. Each below it too, and methods between them
+#   T   `return half(n) == 0;`, a call with something behind it, returns one value: `var x = g(4);` of such a fn was refused, *bind both*;
+#       beside `return Go(n);` it is a single value, and warned about as `return 1 - half(n);` is
 #
 # On real machines too: tests/tcyr/crossos/option_propagation.tcyr.
 #
 # mutant: constructor_marked_late src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "                    if (is_stack_enum == 1) { _enum_ctor_class(S, rfi, ctor_arity); }\n" => "" -> "B (x86"
 # mutant: six_rounds src/frontend/parse/pair_scan.cyr _pair_prescan "        back = 1 - back;" => "        back = back + 2;\n        if (back >= 12) { go = 0; }" -> "C (x86"
 # mutant: units_in_one_direction src/frontend/parse/pair_scan.cyr _pair_prescan "        back = 1 - back;" => "        go = 0;" -> "C (x86"
+# mutant: comparison_is_a_pair src/frontend/parse/fn/ret.cyr _PARSE_RETURN_ARMS " && _ret_more(S, GTI(S)) == 0" => "" -> "T (x86"
+# mutant: comparison_below_is_a_pair src/frontend/parse/pair_scan.cyr _pair_body_walk " && _ret_more(S, k + 1) == 0" => "" -> "T+a (x86"
+# mutant: comparison_is_a_variant src/frontend/parse/pair_check.cyr _ret_is_variant "    if (_ret_more(S, t) == 1) { return 1; }" => "" -> "T+b (x86"
+# mutant: comparison_makes_a_closure_a_pair src/frontend/parse/pair_check.cyr _warn_closure_walk " && _ret_more(S, j + 1) == 0" => "" -> "T+d (x86"
+# mutant: parentheses_are_more src/frontend/parse/pair_check.cyr _ret_more " + 1 + a - t) == 5" => " + 1) == 5" -> "T+c (x86"
 set -u
 G=propagation_by_enum
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -72,6 +79,26 @@ refused() {
         else bad "$1 ($leg): $2: rc $rc, $(printf '%s' "$got" | head -2 | cut -c1-230 | tr '\n' '|') want $3"; fi
     done
 }
+# warned <id> <exit status> <what> <the warning line wanted, `line:column: words`>, the program on stdin: that line alone, and it runs
+warned() {
+    cat > "$T/p.cyr"
+    for d in $LEGS; do
+        leg=$(drv "$d" label)
+        rc=0
+        timeout 60 "$T/cc/$d.emit" < "$T/p.cyr" > "$T/p.$leg" 2> "$T/err" || rc=$?
+        got=$(grep -aE '^(error|warning):' "$T/err" | sed 's/^warning:<source>://')
+        if [ "$rc" != 0 ] || [ ! -s "$T/p.$leg" ] || [ "$got" != "$4" ]; then
+            bad "$1 ($leg): $3: rc $rc, $(printf '%s' "$got" | head -2 | cut -c1-230 | tr '\n' '|') want $4"
+            continue
+        fi
+        if ! drv_runs "$d"; then ok "$1 ($leg): $3: compiled"; continue; fi
+        x=0
+        DRV_TIMEOUT=60 drv_run "$d" "$T/cc" "$T/p.$leg" > /dev/null 2>&1 < /dev/null || x=$?
+        if [ "$x" = "$2" ]; then ok "$1 ($leg): $3: $2"; else bad "$1 ($leg): $3: exit $x, want $2"; fi
+        rm -f "$T/p.$leg.exe"
+    done
+}
+MIX='returns a `: stack` pair on another path but a SINGLE value here — the tag is dropped, so the caller reads this value as its TAG. Return a variant of the same enum on this path: `Err(x)` for a Result, `None()` for an Option.'
 BOTH='a `: stack` enum returns two values — bind both: `var tag, val = f();`'
 
 # ── B ── the enum below its use
@@ -110,8 +137,44 @@ chain 1 0 0; row C+a 205 "forty links, each below the next" < "$T/chain"
 chain 0 1 1; row C+b 205 "... above, every fourth through a method" < "$T/chain"
 chain 0 0 1; row C+c 205 "... below, every fourth through a method, the caller above them all" < "$T/chain"
 
+# ── T ── a returned call with something behind it
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+enum E: stack { Go(v); No(e); }
+struct S { a: i64; }
+fn half(n) { if (n % 2 == 0) { return Go(n / 2); } return No(9); }
+impl S { fn h(self, n) { return half(n); } }
+var s: S = S { 1 };
+var ps: *S = &s;'
+G1='fn g1(n): i64 { return half(n) == 0; }
+fn g2(n): i64 { return (*ps).h(n) == 0; }
+fn g3(n): i64 { return (callptr(&half, n)) + 1; }'
+M1='fn m(): i64 { var x = g1(4); var y = 0; y = g2(5); var z = g3(4) + g1(6); return x * 100 + y * 50 + z; }
+syscall(60, m());'
+printf '%s\n%s\n%s\n' "$PRE" "$G1" "$M1" > "$T/t"; row T 102 "var x = g(4); of fn g(n): i64 { return half(n) == 0; }" < "$T/t"
+printf '%s\n%s\n%s\n' "$PRE" "${M1%syscall*}" "$G1
+syscall(60, m());" > "$T/t"; row T+a 102 "... below the caller" < "$T/t"
+{ printf '%s\n' "$PRE"; cat <<'P'; } > "$T/t"
+fn g(n) { if (n > 5) { return Go(n); } return half(n) == 0; }
+fn m(): i64 { var a, b = g(4); return a + 4; }
+syscall(60, m());
+P
+warned T+b 5 "return half(n) == 0; beside return Go(n);" "9:40: \`g\` $MIX" < "$T/t"
+{ printf '%s\n' "$PRE"; cat <<'P'; } > "$T/t"
+fn t(n): i64 { var v = g(n)?; return Go(v + 200); }
+fn g(n) { if (n > 5) { return (((*ps).h(n))); } return ((half(n))); }
+fn m(): i64 { var a, b = t(4); var c, d = t(8); return b - 200 + d - 200; }
+syscall(60, m());
+P
+row T+c 6 "control: parentheses around the call are nothing behind it" < "$T/t"
+{ printf '%s\n' "$PRE"; cat <<'P'; } > "$T/t"
+fn m(): i64 { var f = |n| { if (n > 5) { return 7; } return half(n) == 0; }; return fncall1(f, 4) + fncall1(f, 6); }
+syscall(60, m());
+P
+row T+d 8 "in a closure, beside return 7;" < "$T/t"
+
 echo
-floor=42   # 6 programs on 7 targets
+floor=77   # 11 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

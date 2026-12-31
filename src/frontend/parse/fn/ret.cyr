@@ -763,7 +763,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
     # replayed `return` is the call's value, not the caller's (its jump lands at the replay's end); the
     # replayed fn's own entry carries its flag. The two `?` arms are guarded the same way. CHANGELOG [6.7.13]
     if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) {
-            if (_callee_returns_pair(S) == 1) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); }
+            if (_callee_returns_pair(S) == 1 && _ret_more(S, GTI(S)) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); }
         } }
     # Check for tail call: return IDENT(args);
     # Pattern: next token is IDENT, followed by LPAREN
