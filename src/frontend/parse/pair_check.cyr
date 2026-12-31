@@ -199,6 +199,24 @@ fn _tok_q_is_pair(S, a, q): i64 {
     if (_tok_q_flags(S, a, q) == 0) { return 0; }
     return 1;
 }
+# ⛔ 6.8.8 — A `?` THAT READ A BOX HANDS THE BOX'S ADDRESS OUT, one value, as `return bx(n);` does: in a fn that gives a pair elsewhere the
+# caller read that address as the tag, in silence. The parser notes what each `?` read (`_term_q`), a byte a token: 1 a box, 2 a pair, at some
+# binding of a generic. 1 = token q read a box only. Said beside no error. CHANGELOG [6.8.8]
+var _qbx = 0;
+var _qbx_n = 0;
+fn _qbx_note(S, q, v): i64 {
+    if (_qbx == 0) {
+        _qbx_n = GTCNT(S);
+        _qbx = alloc(_qbx_n + 1);
+    }
+    if (q >= _qbx_n) { return 0; }
+    if (load8(_qbx + q) < v) { store8(_qbx + q, v); }
+    return 0;
+}
+fn _tok_q_is_box(q): i64 {
+    if (_had_error == 1 || q >= _qbx_n) { return 0; }
+    return load8(_qbx + q) == 1;
+}
 # ... what it makes of the fn around it: a pair (256) of the callee's enum, whose failing variant it hands on. 0: no such call.
 fn _tok_q_flags(S, a, q): i64 {
     var c = _tok_q_call(S, q);
@@ -302,7 +320,7 @@ fn _warn_closure_walk(S, k, n, encl, a): i64 {
             var sk = _skip_nested_body(S, j);
             if (sk >= 0) { j = sk; }
         }
-        elif (t == 124) { if (_tok_q_is_pair(S, a, j) == 1) { pair = 1; } }
+        elif (t == 124) { if (_tok_q_is_pair(S, a, j) == 1) { pair = 1; } elif (plain < 0) { if (_tok_q_is_box(j) == 1) { plain = j; } } }
         elif (t == 33) {
             var nt = TOKTYP(S, j + 1);
             if (_ret_q_plain(S, j + 1) == 1) { if (plain < 0) { plain = j; } }   # 6.7.17: `return f(x)?;`, one value
@@ -414,6 +432,7 @@ fn _warn_mixed_walk(S, a, j, nm, fi, tn): i64 {
             if (bd == 0) { return 0; }
         }
         elif (t == 32) { k = _skip_nested_body(S, k); }   # a refused nested fn (see `_pair_prescan`)
+        elif (t == 124) { if (_tok_q_is_box(k) == 1) { _warn_mixed_at(S, k, nm, fi, tn); return 1; } }
         elif (t == 33) {
             if (TOKTYP(S, k + 1) != 5) {
                 if (_ret_is_variant(S, a, k + 1) == 1) { _warn_mixed_at(S, k, nm, fi, tn); return 1; }

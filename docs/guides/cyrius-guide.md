@@ -6426,7 +6426,9 @@ t, v = quarter(6);               # None(), from the second ?
 
 - **It binds tighter than any other operator**: `foo()? * bar` is `(foo()?) * bar`, `3 * foo()?` is `3 * (foo()?)` and
   `-foo()?` is `-(foo()?)`. One exception: `*p?` is `(*p)?` and `&x?` is `(&x)?`.
-- **On a boxed enum** the `Err` path returns the box. `*rp?` loads the box that `rp` points at.
+- **On a boxed enum** the `Err` path returns the box, one value: in a fn that gives a pair elsewhere the caller reads its
+  address as the tag, and the `?` draws the warning of [Bind the pair as a pair](#bind-the-pair-as-a-pair) (6.8.8). `*rp?`
+  loads the box that `rp` points at.
 - **How it knows an `Option`**: from the `return`s of the fn that the operand calls, however that fn is declared and wherever
   it stands, through a method, a generic, a `dyn`, and `callptr(&f, ..)`. An `Option` is the `: stack` enum of that name with a
   `Some(v)`; the variant that goes on is `Some`.

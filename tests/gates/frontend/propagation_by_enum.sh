@@ -26,6 +26,9 @@
 #
 # On real machines too: tests/tcyr/crossos/option_propagation.tcyr.
 #
+# mutant: box_out_of_a_pair_fn src/frontend/parse/pair_check.cyr _warn_mixed_walk "        elif (t == 124) { if (_tok_q_is_box(k) == 1) { _warn_mixed_at(S, k, nm, fi, tn); return 1; } }\n" => "" -> "BX (x86"
+# mutant: box_beside_an_error src/frontend/parse/pair_check.cyr _tok_q_is_box "_had_error == 1 || " => "" -> "BX+e (x86"
+# mutant: box_out_of_a_pair_closure src/frontend/parse/pair_check.cyr _warn_closure_walk "{ if (_tok_q_is_box(j) == 1) { plain = j; } }" => "{ }" -> "BX+c (x86"
 # mutant: constructor_marked_late src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "                        _enum_ctor_class(S, rfi, ctor_arity, ek);\n" => "" -> "B (x86"
 # mutant: six_rounds src/frontend/parse/pair_scan.cyr _pair_prescan "        back = 1 - back;" => "        back = back + 2;\n        if (back >= 12) { go = 0; }" -> "C (x86"
 # mutant: units_in_one_direction src/frontend/parse/pair_scan.cyr _pair_prescan "        back = 1 - back;" => "        go = 0;" -> "C (x86"
@@ -362,7 +365,7 @@ fn par(Fine) { return Fine; }
 fn m(): i64 { var a, b = pick(4); var x = no(); var y = loc(); var z = par(3); box[1] = 2; var c, d = boxes(); return a * 100 + b + x + y + z + d; }
 syscall(60, m());
 P
-row N+k 155 "control: \`return no();\` beside a pair with no warning, one name for it, a local and a parameter of a variant's name, a box in one" < "$T/t"
+warned N+k 155 "control: \`return no();\` beside a pair with no warning, one name for it, a local and a parameter of a variant's name, a box in one (its \`?\` in a fn that gives a pair: BX)" "16:31: \`boxes\` $MIX" < "$T/t"
 
 { printf 'include "lib/syscalls.cyr"\ninclude "lib/fnptr.cyr"\nenum E: stack { Go(v); No; Fine(); Off; }\n'; cat <<'P'; } > "$T/t"
 fn a1() { b1()?; return Go(1); }
@@ -433,7 +436,10 @@ fn m(): i64 {
 }
 syscall(60, m());
 P
-row N+f 113 "control: a field of a parameter and of a global that are called like the enum, a branch that is a box, a local in a generic" < "$T/t"
+warned N+f 113 "control: a field of a parameter and of a global that are called like the enum, a branch that is a box, a local in a generic: a box each (BX)" "12:25: \`t1\` $MIX
+13:24: \`t2\` $MIX
+14:24: \`t3\` $MIX
+15:23: \`t4\` $MIX" < "$T/t"
 row N+o 217 "an Option whose None has no parentheses" <<'P'
 include "lib/syscalls.cyr"
 enum Option: stack { None, Some(v) }
@@ -756,6 +762,56 @@ syscall(60, m());
 P
 row K+e 41 "an enum named Option with no Some, declared \`: Option\`, beside an Either" < "$T/t"
 
+# ── BX ── a box's `?` in a fn that gives a pair hands one value out
+BXP='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+enum Bx { Oo(v); Ee(e); }
+struct S { a: i64; }
+fn bx(n) { if (n > 5) { return Ee(7); } return Oo(n); }
+fn ok(n) { if (n > 5) { return Err(9); } return Ok(n); }'
+{ printf '%s\n' "$BXP"; cat <<'P'; } > "$T/t"
+fn g(n) { var v = bx(n)?; return Ok(v); }
+fn m(): i64 { alloc_init(); var t, v = g(4); return t * 10 + v; }
+syscall(60, m());
+P
+warned BX 4 "beside return Ok(v);" "9:24: \`g\` $MIX" < "$T/t"
+{ printf '%s\n' "$BXP"; cat <<'P'; } > "$T/t"
+fn g(n): Result { return Ok(bx(n)? + 1); }
+fn m(): i64 { alloc_init(); var t, v = g(4); return t * 10 + v; }
+syscall(60, m());
+P
+warned BX+a 5 "in a fn declared \`: Result\`" "9:34: \`g\` $MIX" < "$T/t"
+{ printf '%s\n' "$BXP"; cat <<'P'; } > "$T/t"
+impl S { fn g(self, n) { var v = ok(n)?; v = bx(v)?; return Ok(v); } }
+fn m(): i64 { alloc_init(); var s = S { 1 }; var t, v = s.g(4); return t * 10 + v; }
+syscall(60, m());
+P
+warned BX+b 4 "in a method, a pair's \`?\` before it" "9:51: \`S.g\` $MIX" < "$T/t"
+{ printf '%s\n' "$BXP"; cat <<'P'; } > "$T/t"
+fn m(): i64 { alloc_init(); var g = |n| { var v = bx(n)?; return Ok(v); }; var t, v = fncall1(g, 4); return t * 10 + v; }
+syscall(60, m());
+P
+warned BX+c 4 "in a closure" "9:56: a closure in \`m\` $MIX" < "$T/t"
+{ printf '%s\n' "$BXP"; cat <<'P'; } > "$T/t"
+fn g(n) { var v = bx(n)?; return Oo(v); }
+fn w(n) { return bx(n)?; }
+fn q(n) { var v = ok(n)? + (ok(n))? + callptr(&ok, n)?; return Ok(v); }
+impl S { fn h(self, n) { return ok(n); } }
+fn i<T>(x: T, n) { var v = x.h(n)?; return Ok(v); }
+fn m(): i64 { alloc_init(); var k = |n| { var v = bx(n)?; return Oo(v); }; var t, v = q(4); return load64(g(9) + 8) + load64(fncall1(k, 9) + 8) + w(3) + v; }
+syscall(60, m());
+P
+row BX+d 29 "control: a box out of a fn that gives a box or a word, a pair out of one that gives a pair" < "$T/t"
+
+refused BX+e "... no warning beside an error" "10:36: undefined variable 'zz' (missing include or enum?)" <<P
+$BXP
+fn g(n) { var v = bx(n)?; return Ok(v); }
+fn m(): i64 { var t, v = g(4); v = zz; return v; }
+syscall(60, m());
+P
+
 # ── L ── one file alone, as lint reads it: $CC
 cat > "$T/l" <<'P'
 include "lib/tagged.cyr"
@@ -764,12 +820,13 @@ fn t(n) { var v = half(n)?; return Some(v); }
 fn u(p) { return Some(callptr(p, 1)?); }
 fn w(n) { var v = a_siblings(n)?; return Ok(v); }
 P
+if "$CC" --syntax-only < "$T/l" 2>&1 > /dev/null | grep -aq "SINGLE value"; then bad "L+a: --syntax-only: a sibling's fn is called a box"; else ok "L+a: --syntax-only: a sibling's fn may give a pair"; fi
 got=$("$CC" --syntax-only < "$T/l" 2>&1 > /dev/null | grep -a '^error' | sed 's/^error:<source>://' || true)
 if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ]; then ok "L: --syntax-only: a sibling's fn may give the Option"
 else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
 
 echo
-floor=365   # 52 programs on 7 targets, one file read alone
+floor=408   # 58 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

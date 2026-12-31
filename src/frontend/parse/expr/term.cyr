@@ -94,6 +94,7 @@ fn _term_q(S, tb): i64 {
         _q_split(S, how);
         _qpair_done = 1;
     }
+    _qbx_note(S, GTI(S) - 1, 1 + _qpair_done);
     if (_qpair_done == 0) {
         # Hidden temp slot to hold the Result ptr across the
         # tag-check / unwrap branches (same idiom as PARSE_MATCH).
