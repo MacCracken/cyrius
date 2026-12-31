@@ -57,8 +57,8 @@
 # mutant: method_of_the_template src/frontend/parse/decl/handle.cyr _hl_psteps "t = _mch_pres(S, mf, rs, i + 1, mo);" => "t = _hl_fn_psid(mf);" -> "C2 (x86"
 # mutant: step_of_the_template src/frontend/parse/decl/vector.cyr _mch_mres "return _mch_pres(S, mf, sid, nt, o);" => "return _hl_fn_psid(mf);" -> "C4 (x86"
 # mutant: argument_of_the_template src/frontend/parse/decl/vector.cyr _acv_mptr "return _mch_pres(S, mf, rs, nt, o);" => "return _hl_fn_psid(mf);" -> "C4 (x86"
-# mutant: binding_not_read_is_none src/frontend/parse/decl/vector.cyr _mch_bind2 "    if (c0 == 0) { c0 = 0 - 8; }\n" => "" -> "C2 (x86"
-# mutant: second_binding_is_none src/frontend/parse/decl/vector.cyr _mch_bind2 "        if (c1 == 0) { c1 = 0 - 8; }\n" => "" -> "C2 (x86"
+# mutant: binding_not_read_is_none src/frontend/parse/decl/vector.cyr _mch_bind2 "    if (c0 == 0) { c0 = 0 - 8; }\n" => "" -> "C15 (x86"
+# mutant: second_binding_is_none src/frontend/parse/decl/vector.cyr _mch_bind2 "        if (c1 == 0) { c1 = 0 - 8; }\n" => "" -> "C15 (x86"
 # mutant: scalar_binding_of_the_template src/frontend/parse/decl/vector.cyr _mch_gres "            if (s > 0) { return s; }\n" => "" -> "C5 (x86"
 # mutant: pointer_call_unread src/frontend/parse/decl/handle.cyr _gu_ircs "{ return _gu_ircp(S, fi, r); }" => "{ _gu_miss = 1; return r; }" -> "C5 (x86"
 # mutant: pointed_scalar_unread src/frontend/parse/decl/handle.cyr _gu_ircp "            if (w > 0) { return _ic_pscalar(w); }\n" => "" -> "C5 (x86"
@@ -484,6 +484,10 @@ row C14 "*o.mm<P, f64>(..), a dereferenced call of two type arguments, as an arg
     "$(g "$CG$CM$CV"'fn szv<U>(b: Bx<U>): i64 { return sizeof(U) + b.n; } impl P { fn mm<U, V>(self, x: *Bx<U>, y: *Bx<V>): *Bx<V> { return y; } fn mk<U, V>(self, x: *U, y: *V): *V { return y; } }\n' \
 "$BL"'var f = 1.5; var bf: Bx<f64>; bf.n = 9; return szv(*o.mm<P, f64>(&b, &bf)) + szv(*o.mm<f64, P>(&bf, &b)) + szv((*o.mm<P, f64>(&b, &bf))) + sz(*o.mk<f64, P>(&f, &o)) + tv<P>(*o.mm<f64, P>(&bf, &b));')"
 
+UT="as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)"
+row C15 "a method's list with a name that is no type: said at that name, not at the method's own type parameter" no \
+    "$(X 9:16 "unknown type 'Nope' $UT")" "$(cg 'return o.m2<P, Nope>(o, 0).n;')"
+
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
     "$(m 'var r: *P = &o; r = p; h.p = r; h.pp = &r; *pp = *h.pp; var l: H = H { r, 1, pp }; var f: O = O { '\
@@ -514,7 +518,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=693   # 99 programs on 7 targets
+floor=700   # 100 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
