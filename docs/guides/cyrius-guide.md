@@ -8505,7 +8505,8 @@ if (st >= 0 && (st & BKS_CAPABLE) != 0) {
 - **Names** (6.8.8): `net_resolve_ipv4` and `net_resolve_ipv4_ms` find a host by its name, and so does what calls them,
   `http_get` for one. They ask the nameserver that the kernel has from the DHCP lease, and the first IPv4 one in
   `/etc/resolv.conf` only when the kernel has none. With neither the answer is -1: 127.0.0.1 is not asked. Until 6.8.8 only
-  an address, `localhost` and the names in `/etc/hosts` were found. There is no IPv6.
+  an address, `localhost` and the names in `/etc/hosts` were found. There is no IPv6. `async_resolve` works too, but its
+  loop does nothing else while the lookup waits, 4 seconds at most.
 - **Datagrams of your own**: `udp_socket` is an error there and `sock_sendto` answers -38. Use `sys_udp_bind`,
   `sys_udp_send`, `sys_udp_recv`, which does not wait, and `sys_udp_unbind`; the machine has 8 places. ⚠ The kernel packs an
   address the other way round than `lib/net.cyr`: 10.0.2.3 is `0x0A000203` in its calls and `0x0302000A` in `sock_connect`.

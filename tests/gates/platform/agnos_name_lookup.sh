@@ -16,7 +16,7 @@
 #   3  the clock: a bound, no bound, 0 ms, a lost query sent again, a clock that stands still, a flood
 #   4  the port: random, drawn again below 1024 or when taken, never fixed; a full table; the listener given back
 #   5  the nameserver: the kernel's, then /etc/resolv.conf's, never 127.0.0.1
-#   6  what stands on it: net_dns_query_ipv4, http_get (which dials the address)
+#   6  what stands on it: net_dns_query_ipv4, async_resolve, http_get (which dials the address)
 #
 # mutant: server_order lib/net.cyr _net_agnos_dns_server "return _agnos_bswap32(ns);" => "return ns;" -> "1 the calls of a lookup, in order"
 # mutant: send_order lib/net.cyr _net_agnos_dns_ask "store64(&h + 8, _agnos_bswap32(ns));" => "store64(&h + 8, ns);" -> "1 the calls of a lookup, in order"
@@ -42,6 +42,7 @@
 # mutant: file_never lib/net.cyr _net_resolve_files "if (ns == 0 - 1) { ns = net_nameserver_ipv4(conf); }" => "" -> "5 the kernel has none: the file's is asked"
 # mutant: unset_is_one lib/net.cyr _net_agnos_dns_server "if (ns <= 0)" => "if (ns < 0)" -> "5 no nameserver at all"
 # mutant: port_ignored lib/net.cyr _net_agnos_dns_ask "store64(&h + 16, port & 0xFFFF);" => "store64(&h + 16, 53);" -> "6 net_dns_query_ipv4 asks the server and the port it is given"
+# mutant: async_host_kept lib/async_agnos.cyr async_resolve "memcpy(ctx + _AAR_HOST, host, n);" => "store64(ctx + _AAR_NS, ns_addr);" -> "6 async_resolve gives a task"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_name_lookup: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -172,6 +173,21 @@ echo "6 — what stands on it:"
 prog qry 'var r = net_dns_query_ipv4("svc.example", net_parse_ipv4("10.0.2.77"), 5353); syscall(999, r, 0);'
 run qry A
 check "6 net_dns_query_ipv4 asks the server and the port it is given" "$IP 167772749:5353" "$(said | cut -d' ' -f1) $(sends)"
+prog asy 'include "lib/net.cyr"
+var name[16]; memcpy(&name, "svc.example", 12);
+var rt = async_new(); var h = async_resolve(rt, net_parse_ipv4("10.0.2.77"), 53, &name);
+store8(&name, 0);
+var r = 0; if (h != 0) { r = task_join(rt, h); } syscall(999, r, 0);' async
+run asy A
+check "6 async_resolve gives a task, which asks for the name it was given" "$IP 167772749:53 29" \
+    "$(said | cut -d' ' -f1) $(sends) $(awk '$1 == "dq" { print $6 }' "$T/log")"
+run asy N
+check "6 async_resolve: no such name is -1" "-1" "$(said | cut -d' ' -f1)"
+prog asl 'include "lib/net.cyr"
+var name[400]; memset(&name, 97, 300); var i = 50; while (i < 300) { store8(&name + i, 46); i += 50; } store8(&name + 300, 0);
+var rt = async_new(); var r = task_join(rt, async_resolve(rt, net_parse_ipv4("10.0.2.77"), 53, &name)); syscall(999, r, 0);' async
+run asl A
+check "6 async_resolve: a name of 300 bytes is -1, nothing sent" "-1 0" "$(said | cut -d' ' -f1) $(n 52)"
 prog web 'alloc_init(); http_get("http://svc.example/"); syscall(999, 0, 0);' http
 run web A
 check "6 http_get dials the address that was found: 10.1.2.3 in the kernel's form, port 80" "167838211 80" \
@@ -179,7 +195,7 @@ check "6 http_get dials the address that was found: 10.1.2.3 in the kernel's for
 
 check "4 the listener is given back on every way out of every run above" "" "$leaks"
 check "every program above ran to its end" "" "$lost"
-[ "$rows" -ge 32 ] || { echo "  FAIL: $rows rows ran, 32 or more are here"; fails=$((fails + 1)); }
+[ "$rows" -ge 35 ] || { echo "  FAIL: $rows rows ran, 35 or more are here"; fails=$((fails + 1)); }
 
 echo ""
 if [ "$fails" -ne 0 ]; then echo "FAIL: agnos_name_lookup — $fails row(s) of $rows failed"; exit 1; fi
