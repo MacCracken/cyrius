@@ -55,7 +55,7 @@
 # mutant: too_large_written src/backend/fae/emit.cyr EMITFAE "0x1000000) == 1" => "0x1000008) == 1" -> "refused"
 # CHANGELOG [6.8.6]
 set -u
-unset CYRIUS_POISON CYRIUS_BOUNDS CYRIUS_DCE CYRIUS_PIE CYRIUS_COVERAGE CYRIUS_FAE CYRIUS_TARGET_AGNOS CYRIUS_WX CYRIUS_IR CYRIUS_DUST CYRIUS_SYMS CYRIUS_ASYNC CYRIUS_FAE_NAME CYRIUS_FAE_RELEASE CYRIUS_FAE_ENTRY
+unset CYRIUS_POISON CYRIUS_BOUNDS CYRIUS_DCE CYRIUS_PIE CYRIUS_COVERAGE CYRIUS_FAE CYRIUS_TARGET_AGNOS CYRIUS_WX CYRIUS_RELEASE CYRIUS_DUST CYRIUS_SYMS CYRIUS_ASYNC CYRIUS_FAE_NAME CYRIUS_FAE_RELEASE CYRIUS_FAE_ENTRY
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_fae_file: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
@@ -107,9 +107,9 @@ for m in "" CYRIUS_DCE=1; do
 done
 file bounds "$F/shapes.cyr" CYRIUS_BOUNDS=1
 file poison "$F/shapes.cyr" CYRIUS_POISON=1
-file ir3 "$F/shapes.cyr" CYRIUS_IR=3
+file release "$F/shapes.cyr" CYRIUS_RELEASE=1
 # shapes.cyr defines one fn twice: the earlier body, 18 bytes, has no entry
-for n in none noneCYRIUS_DCE=1 thr thrCYRIUS_DCE=1 fmt fmtCYRIUS_DCE=1 shapes shapesCYRIUS_DCE=1 bounds poison ir3; do
+for n in none noneCYRIUS_DCE=1 thr thrCYRIUS_DCE=1 fmt fmtCYRIUS_DCE=1 shapes shapesCYRIUS_DCE=1 bounds poison release; do
     case $n in none* | thr* | fmt*) lost=0 ;; *) lost=18 ;; esac
     check "dust: $n has each fn, no other, and every byte but a losing body's" "0 bad, 0 more, $lost bytes without" "$(ref syms "$T/$n.fae" "$T/$n.syms")"
 done

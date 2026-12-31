@@ -131,7 +131,7 @@ cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 export WINEPREFIX="$T/wine"   # drivers.inc asks it of every gate that runs a program; no PE is run here
 trap '_wine_down "$WINEPREFIX"; rm -rf "$T"' EXIT
-unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_MACHO_ARM CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_ASYNC 2>/dev/null || :
+unset CYRIUS_DCE CYRIUS_RELEASE CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_MACHO_ARM CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_ASYNC 2>/dev/null || :
 export CYRIUS_COVERAGE_FILE="$T/cov"   # where a program built with CYRIUS_COVERAGE=1 writes what it ran
 TEST=tests/tcyr/crossos/$G.tcyr
 DIV=tests/tcyr/crossos/divide_by_constant_power_of_two.tcyr

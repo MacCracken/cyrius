@@ -1,0 +1,142 @@
+# small_programs.tcyr — the plainest use of each statement: arithmetic, calls, branches, loops, `&&` / `||`, locals read
+# right after they are stored, a switch, a defer. Every other test leans on these. (Written for the compiler's IR, which
+# went in 6.8.8.)
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# ── Basic: compile + run simple programs ──
+test_group("basic");
+
+# Verify the test harness works
+assert_eq(1 + 1, 2, "sanity");
+assert_eq(42 * 2, 84, "multiply");
+
+# ── Function calls ──
+test_group("functions");
+
+fn sp_add(a, b) { return a + b; }
+fn sp_sub(a, b) { return a - b; }
+fn sp_mul(a, b) { return a * b; }
+
+assert_eq(sp_add(3, 4), 7, "add");
+assert_eq(sp_sub(10, 3), 7, "sub");
+assert_eq(sp_mul(6, 7), 42, "mul");
+
+# ── Control flow ──
+test_group("control flow");
+
+fn sp_abs(x) {
+    if (x < 0) { return 0 - x; }
+    return x;
+}
+assert_eq(sp_abs(5), 5, "abs pos");
+assert_eq(sp_abs(0 - 5), 5, "abs neg");
+assert_eq(sp_abs(0), 0, "abs zero");
+
+fn sp_max(a, b) {
+    if (a > b) { return a; }
+    return b;
+}
+assert_eq(sp_max(3, 7), 7, "max");
+assert_eq(sp_max(9, 2), 9, "max rev");
+
+# ── Loops ──
+test_group("loops");
+
+fn sp_sum_to(n) {
+    var s = 0;
+    var i = 1;
+    while (i <= n) { s = s + i; i = i + 1; }
+    return s;
+}
+assert_eq(sp_sum_to(10), 55, "sum 1..10");
+assert_eq(sp_sum_to(0), 0, "sum empty");
+
+fn sp_fib(n) {
+    if (n < 2) { return n; }
+    var a = 0;
+    var b = 1;
+    var i = 2;
+    while (i <= n) {
+        var t = a + b;
+        a = b;
+        b = t;
+        i = i + 1;
+    }
+    return b;
+}
+assert_eq(sp_fib(10), 55, "fib 10");
+assert_eq(sp_fib(0), 0, "fib 0");
+assert_eq(sp_fib(1), 1, "fib 1");
+
+# ── Short-circuit ──
+test_group("short-circuit");
+
+fn sp_both(a, b) {
+    if (a > 0 && b > 0) { return 1; }
+    return 0;
+}
+assert_eq(sp_both(1, 1), 1, "both true");
+assert_eq(sp_both(0, 1), 0, "first false");
+assert_eq(sp_both(1, 0), 0, "second false");
+
+fn sp_either(a, b) {
+    if (a > 0 || b > 0) { return 1; }
+    return 0;
+}
+assert_eq(sp_either(1, 0), 1, "either first");
+assert_eq(sp_either(0, 1), 1, "either second");
+assert_eq(sp_either(0, 0), 0, "neither");
+
+# ── Locals read right after their store ──
+test_group("a local read right after its store");
+
+fn sp_reload(n) {
+    var x = n * 2;
+    var y = x + 1;
+    var z = y * x;
+    return z;
+}
+assert_eq(sp_reload(5), 110, "5*2=10, 10+1=11, 11*10=110");
+
+fn sp_multi_local(a, b, c) {
+    var x = a + b;
+    var y = b + c;
+    var z = x + y;
+    return z;
+}
+assert_eq(sp_multi_local(1, 2, 3), 8, "multi local");
+
+# ── Switch ──
+test_group("switch");
+
+fn sp_switch(x) {
+    switch (x) {
+        case 1: { return 10; }
+        case 2: { return 20; }
+        case 3: { return 30; }
+    }
+    return 0;
+}
+assert_eq(sp_switch(1), 10, "switch 1");
+assert_eq(sp_switch(2), 20, "switch 2");
+assert_eq(sp_switch(3), 30, "switch 3");
+assert_eq(sp_switch(4), 0, "switch default");
+
+# ── Defer ──
+test_group("defer");
+
+var sp_defer_flag = 0;
+fn sp_defer_test() {
+    defer { sp_defer_flag = 99; }
+    return 42;
+}
+var dr = sp_defer_test();
+assert_eq(dr, 42, "defer return");
+assert_eq(sp_defer_flag, 99, "defer executed");
+
+var r = assert_summary();

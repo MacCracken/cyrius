@@ -12,10 +12,10 @@
 # free spellings already reached theirs.
 # Filed: docs/development/issues/archived/2026-10-18-generic-multi-value-type-parameter-element-binds-i64.md
 #
-#   V1 the filed repro, verbatim: exit 10 and no warning (7 and the warning before) on x86_64, CYRIUS_IR=3, aarch64
+#   V1 the filed repro, verbatim: exit 10 and no warning (7 and the warning before) on x86_64, CYRIUS_RELEASE=1, aarch64
 #      (qemu), cx (cxvm) and PE (wine)
 #   T  tests/tcyr/crossos/multi_return.tcyr (its mv_* rows: the free, inferred, method, capture, assignment, wrap, for
-#      step, closure, arity-3, two-parameter, forwarder and i32 / i64 spellings) on x86_64 (plain, IR=1, IR=3, DCE=1),
+#      step, closure, arity-3, two-parameter, forwarder and i32 / i64 spellings) on x86_64 (plain, RELEASE, DCE),
 #      aarch64, cx and PE
 #   V2 the instance's signature is the one the checks read (x86_64 and each cross compiler): V2a `var t: (i64, i64) =
 #      mm2<f64>(h);` refused, "it returns 2 values, (f64, i64)" (it compiled, the double's bits as an integer); V2b
@@ -140,7 +140,7 @@ OTHER=""
 
 # xr <id> <src> <want> <what>: the exit on every leg, with no warning
 xr() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/x_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: $4 did not build: $(grep -m1 'error' "$D/x_$n.err")"
@@ -185,7 +185,7 @@ EOF
 xr V1 "$D/v1.cyr" 10 "the filed repro"
 
 echo "T. $TC ($N rows, $MV of them mv_*)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -388,4 +388,4 @@ rf V7b "$D/v7b.cyr" 1 "3:15: unknown type 'T' as a type argument" "the name T in
 echo "  $fails failed, $skips skipped"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a generic's (V, i64) element is the instance's binding: the filed repro (V1), the tcyr's mv_* spellings (T) on x86_64 / IR / DCE / aarch64 / cx / PE, the checks reading the instance's signature (V2), a generic's tuple local refused once (V3), top level (V4), the refusals' spelling (V5), the declaration zone's f64 element and f64 call global (V6, D98)"
+echo "PASS: $G — a generic's (V, i64) element is the instance's binding: the filed repro (V1), the tcyr's mv_* spellings (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE, the checks reading the instance's signature (V2), a generic's tuple local refused once (V3), top level (V4), the refusals' spelling (V5), the declaration zone's f64 element and f64 call global (V6, D98)"

@@ -11,7 +11,7 @@
 # dereferenced lane 0's bits (exit 139 on x86_64 and aarch64; cx "guest address out of range").
 # Measured on 6.6.10 - 6.7.10. Filed: docs/development/issues/archived/2026-10-10-pointer-to-vector-parameter-is-value-form.md
 #
-#   R1 the filed repro (the valid call, refused) verbatim: exits 1 on x86_64, x86_64 CYRIUS_IR=3,
+#   R1 the filed repro (the valid call, refused) verbatim: exits 1 on x86_64, x86_64 CYRIUS_RELEASE=1,
 #      aarch64 (qemu), cx (cxvm), PE (wine) and riscv64 (qemu, 6.8.2)
 #   R2 the filed repro `rd(b)` verbatim: compiles and exits 0 on the same legs (139 before)
 #   R3 the decision: `rd(b)` reads b (lane 0 = 42), `rd(&b)` too (exit 84), on the same legs
@@ -20,7 +20,7 @@
 #      i32v4 into `*f32v4`, i64v2 into `*i32v4`, a forward call, a method, a generic, a tail position,
 #      a parenthesised argument; Yw the first on PE (the Win64 arm takes the same route)
 #   S  `p[1]` on a `*f64v2` parameter is refused with a `*f64v2` local's text (the element is a vector)
-#   T  tests/tcyr/crossos/simd_pointer_param.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/simd_pointer_param.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 and riscv64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call) — `*f64v2` / `*f64v4` / `*f32v4` / `*i32v4` /
 #      `*i64v2`, `p + 1` stepping 16 / 32, writes, mixed signatures (the XMM / V ordinals count only the
@@ -37,9 +37,9 @@
 # accident and ran — it is refused now too); x86_64 refused the `*V` shapes through 6.7.10 (an x86_64 regression
 # in 6.7.11). Filed: docs/development/issues/2026-10-13-vector-value-into-pointer-
 # parameter-passes-lane-bits.md
-#   R4 the filed repro 1 verbatim (`rd(mkv(42, 7))` + `rd(*pb)`): exit 42 on x86_64 / IR=3 / aarch64 / cx / PE
+#   R4 the filed repro 1 verbatim (`rd(mkv(42, 7))` + `rd(*pb)`): exit 42 on x86_64 / RELEASE / aarch64 / cx / PE
 #   R5 the filed repro 2 verbatim: `rp(b)` and `ri(b)` refused by name, once each (two lines, no binary), on
-#      x86_64 and PE; R5e `r8(e)` (and `r8(&e)`) alone exits 42 on x86_64 / IR=3 / aarch64 / cx / PE
+#      x86_64 and PE; R5e `r8(e)` (and `r8(&e)`) alone exits 42 on x86_64 / RELEASE / aarch64 / cx / PE
 #   Y10-Y12 refused by name, once: `rd(mkv4(..))` (a call result of another vector type), `rd(*pq)` (a `*f32v4`
 #      into `*f64v2`), `ri(b)` (a vector local into `*i64`); Y13 a top-level `rd(mkv(..))` (no frame for the
 #      temp); Yw2 the Y10-Y12 refusals on PE
@@ -69,7 +69,7 @@
 #      mismatch (callee expects f32v8 / f64v4)"; VYw1 / VYw2 the same on PE (both compiled there: Win64 checked no
 #      value-form vector argument); VY3 VY1 through an `#inline` fn (the replay's own check)
 #   T2 tests/tcyr/crossos/simd_param_then_scalar.tcyr ($N2 rows, axis 7: the repro, f32v8 + scalars, two f32v8, a
-#      method, f32v8 + f64v4) on x86_64 / IR=1 / IR=3 / DCE / aarch64 / cx / PE: "N passed, 0 failed (N total)"
+#      method, f32v8 + f64v4) on x86_64 / RELEASE / DCE / aarch64 / cx / PE: "N passed, 0 failed (N total)"
 #
 # MUTATION LEDGER (2026-10-16, 6.7.13, the vectors lane; each change alone in a scratch copy of the tree, this gate run
 # there with CYCC=<its 2-stage mutant>; measured):
@@ -88,7 +88,7 @@
 # a vector METHOD result into `*V` passes a temp's address, as a by-name call's does (D27) — `_svc_rs` takes `x.m(..)`
 # (`_vmc_fi`, the D29 method recogniser); on Win64 the method's hidden result pointer is that temp, before `self`.
 # Row 7 (an explicit instance) is the explicit-instance bite's (`_vcall_fi`).
-#   OK6 / OK7 the filed rows 6 and 7 verbatim (head + main): exit 42 on x86_64 / IR=3 / aarch64 / cx / PE (139 / 139 /
+#   OK6 / OK7 the filed rows 6 and 7 verbatim (head + main): exit 42 on x86_64 / RELEASE / aarch64 / cx / PE (139 / 139 /
 #      139 / cx 253 / PE 5 before)
 #   T  `sp_mrows`: a method result (both lanes, wrapped, f64v4, a generic method's, as a method's argument, through a
 #      `*S` receiver, the receiver intact) and `mkg<i64>` / `mkg<i32>` results into `*V` (FLOOR 61)
@@ -130,7 +130,7 @@
 # nothing: `_sarg_svec_err`): the filed `rd(s)` read the struct's bytes as the vector (42 on every leg, silently).
 #   SV1 the filed repro verbatim: one line on x86_64 / aarch64 / cx / PE; SV2-SV9 a call result, `*ps`, a global, a
 #      captured struct, a method result, parenthesised, 24 B into `*f64v4`, 8 B; SVw SV2-SV5 on PE
-#   SVok `rd(&s)` and `rd(ps)` (a typed `*Pt`) exit 42 on x86_64 / IR=3 / aarch64 / cx / PE
+#   SVok `rd(&s)` and `rd(ps)` (a typed `*Pt`) exit 42 on x86_64 / RELEASE / aarch64 / cx / PE
 #   M-S1 `_sarg_svec_err` answering 0                        -> RED 16: SV1 on every leg, SV2-SV9, SVw2-SVw5 (compiled)
 #
 # 6.7.13 (issues/archived/2026-10-15-vector-deref-through-address-of-or-double-pointer-into-vector-pointer-param.md) — A
@@ -140,7 +140,7 @@
 # (`_amp_vd`: `&b + n` still steps bytes), `**ppb` is D9 (a)'s step word, and a pin carries its pointee `*S`'s struct
 # so the outer `*` of `**pps` names S (`_ppd_note` / `_dlo_ppsid`).
 #   DR1-DR5 the two filed repros verbatim, the struct analogue verbatim and its `**pps` form, `rd(*(&b))`: exit 42 on
-#      x86_64 / IR=3 / aarch64 / cx / PE; DRY1 / DRY2 / DRYw `rd(*&f)` / `rd(**ppf)` of an f32v4 (A2), DRS1 / DRSw
+#      x86_64 / RELEASE / aarch64 / cx / PE; DRY1 / DRY2 / DRYw `rd(*&f)` / `rd(**ppf)` of an f32v4 (A2), DRS1 / DRSw
 #      `take(**ppq)` of another 24-byte struct, DRK `rp(*&b)` into `*Pt` (D31), each refused once
 #   T  `sp_drows` (FLOOR 79): `*&b`, `*(&b)`, `(*&b)`, `**ppb`, `*&w` of an f64v4, a parameter's, a capture's and a
 #      global's `*&`, a write through `*&b`
@@ -152,7 +152,7 @@
 #
 # 6.7.14 (issues/archived/2026-10-16-struct-argument-refusal-names-method-result-by-mangled-name.md) — SM: a method-result argument
 # is named as the source spells it (`S2.dup`, not its fn name `S2_dup`) in the struct-type and `*V` refusals; SM1 the
-# filed repro verbatim (both lines, exact) on x86_64 / IR=3 / aarch64 / cx / PE; SMk a local named `Pt_dup` keeps it.
+# filed repro verbatim (both lines, exact) on x86_64 / RELEASE / aarch64 / cx / PE; SMk a local named `Pt_dup` keeps it.
 # Mutations (2026-10-17, a scratch copy, the gate run with its 2-stage mutant; measured):
 #   M-SM  `_sarg_ident_err` ignoring the call's fn (ERR_IDENT) -> RED 17: SV6, SM1 on all five legs, SM2-SM6, SM2 / SM6
 #       on aarch64 / cx / PE; struct_arg_type_refused.sh R9 R23 R24 R24b R28b
@@ -171,7 +171,7 @@
 # parameter, `_pvf_param`). Any other source that is no local is refused once by name, the argument skipped (no
 # cascade), and on PE a word into a value-form parameter is refused as on the other three (`_sarg_pe_vword`, pw.cyr;
 # 6.7.14: folded into `_sarg_pe_vform`).
-#   VC1 / VC2 the filed repro verbatim (42) and `f64v2_add(a, mkv(3, 4))` (46) on x86_64 / IR=3 / aarch64 / cx / PE
+#   VC1 / VC2 the filed repro verbatim (42) and `f64v2_add(a, mkv(3, 4))` (46) on x86_64 / RELEASE / aarch64 / cx / PE
 #   VZ1-VZ4 on x86_64 / aarch64 / cx / PE, each one line: a call of another vector type (A2's words), a top-level call
 #      (D40's words), `lanes(5)` (no 'expected ;'), pw.cyr's word local ("must be a 16-byte vector"; PE compiled it: 5)
 #   VZw1 / VZw2 on PE, each one line: `lanes(G)` of a vector global and `lanes(nosuch)` — `_sarg_pe_vword`'s refusal skips
@@ -314,7 +314,7 @@ NOPE=$OTHER   # where a vector argument is not passed by address
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 # exit_rows <tag> <src> <want> <what>: on every leg
 exit_rows() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/r_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: did not build: $(grep -h -m1 'error' "$D/r_$n.err" "$D/r_$n.exe.err" 2>/dev/null | head -1)"
@@ -516,7 +516,7 @@ done
 #      `**ppb` into `*u8`, into `**i64`, into a by-value `P1` (8 B: "a vector is not a struct"); OKD10 wrapped
 #      `ri((**ppb))`; OKD11 a closure's `ri(**ppb)` and a captured `*pb`; OKD12 a method's `s.m(**ppb)`; OKD13 an
 #      `#inline` fn's; OKD14 top level `ri(*GPB)` / `ri(*&B)` — each refused once per call, naming what the
-#      address-passed arm names (`'*ppb'`, `'*pb'`, `'*pv'`, `'*GPV'`, `'*b'`), on x86_64 / IR=3 / aarch64 / cx / PE
+#      address-passed arm names (`'*ppb'`, `'*pb'`, `'*pv'`, `'*GPV'`, `'*b'`), on x86_64 / RELEASE / aarch64 / cx / PE
 #   OKDX ten calls in one compile (every spelling, into `*i64` / `*u8` / `**i64` / `P1` / an `#inline` fn, and three
 #      nested: `ri(*h2(**ppb))` both, `ri(*hi(**ppb))` the inner alone — `hi` returns a `*i64` — `ri(*h2(*ppi))` the
 #      outer alone): each of the eleven vector dereferences refused on its own line (no `_panic`), on x86_64 and PE
@@ -591,7 +591,7 @@ okd_msg() {  # $1 row -> the line it must print (the call's name, the argument a
 }
 okd_n() { case "$1" in 11|14) echo 2;; *) echo 1;; esac; }
 echo "OKD. a *V dereference other than \`* NAME\` into *i64 / *u8 / **T / a small by-value struct: refused by name (D31 A)"
-for lg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for lg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     tg=$(printf '%s' "$lg" | tr -c 'a-zA-Z0-9' '_')
     for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
         fr=$(okd_msg "$k"); want=$(okd_n "$k")
@@ -648,7 +648,7 @@ refused OKDK4 "OKDK4 ri(*ps) of a struct: 6.7.13's D5 (a) refusal, once (unchang
 # name — `ri(*gp(pb))` '*pb', `ri(*&b)` '*b', `ri(*h.pv)` '*pv', `ri(**ppb)` '*ppb' (one `*` short), `rp(*gq(pq))`
 # 'pq' (no `*`) — and now the argument's own tokens (`_src_span_nm`: the source's bytes, one space per gap). OKD / OKDX
 # / SV3 / DRY / DRS / DRK above move with it; OKN1 the filed repro verbatim (its five lines in order), OKN2-OKN8 the
-# other spellings, on x86_64 / IR=3 / aarch64 / cx / PE: `ri(*(pb))`, `ri(*GPV)` (unchanged), `rp(*gq(pq))` (a struct
+# other spellings, on x86_64 / RELEASE / aarch64 / cx / PE: `ri(*(pb))`, `ri(*GPV)` (unchanged), `rp(*gq(pq))` (a struct
 # dereference), `rd(*g4(pb4))` (another vector type), `t.take(*gq(pq))` (a method callee: both names printed),
 # `rp(*gu<Q>(pq))` (an explicit instance), an operand over two lines with a comment (one space).
 # Mutations (2026-10-18, the gate run with each compiler):
@@ -714,7 +714,7 @@ okn_lines() {  # $1 row -> its refusals, one per line, in order
         8) echo "cannot pass '*gp( pb)' $KFRAG 'ri'" ;;
     esac
 }
-for lg in x86 x86:CYRIUS_IR=3 $NOPE pe; do
+for lg in x86 x86:CYRIUS_RELEASE=1 $NOPE pe; do
     tg=$(printf '%s' "$lg" | tr -c 'a-zA-Z0-9' '_')
     for k in 1 2 3 4 5 6 7 8; do
         f="$D/okn${k}_$tg"
@@ -853,7 +853,7 @@ syscall(60, run());
 EOF2
 SM1="error:<source>:9:16: cannot pass 'S2.dup' to a parameter of a different struct type in a call to 'rq'"
 SM2="error:<source>:10:15: cannot pass 'S2.dup' to a parameter that is a pointer to a vector type in a call to 'rd'"
-for lg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for lg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'sm1_%s' "$lg" | tr -c 'a-zA-Z0-9' '_')
     rc=0; build_leg "$lg" "$D/sm1.cyr" "$D/$n" || rc=$?
     ne=$(grep -c '^error' "$D/$n.err" || true)
@@ -880,13 +880,13 @@ done
 # — a struct-typed FIELD into a `*V` parameter is refused by name, as D33 refuses the struct from every other source:
 # `rd(w.s)` (`s: Pt`) passed the field's address (`_fla_addr`) and the callee read its bytes as the vector (42 on every
 # target, silently). SF1 the filed repro verbatim; SF2-SF6 wrapped, through a `*W`, a global's, a capture's, a nested
-# field's — each refused once, on x86_64 / IR=3 / aarch64 / cx / PE; SF7-SF11 a method's, a generic's, an `#inline`
+# field's — each refused once, on x86_64 / RELEASE / aarch64 / cx / PE; SF7-SF11 a method's, a generic's, an `#inline`
 # fn's, an operator fn's `*V` parameter and top level (x86_64 / PE); SFok `rd(&w)`, `rd(&w + 0)`, `rq(w.s)` into `*Pt` (42 on every leg).
 echo "SF. a struct-typed field into a \`*V\` parameter: refused by name, once (D34 A)"
-# sf_legs <tag> <label> <src-file>: refused once with the field's words on x86_64 / IR=3 / aarch64 / cx / PE
+# sf_legs <tag> <label> <src-file>: refused once with the field's words on x86_64 / RELEASE / aarch64 / cx / PE
 SFF="cannot pass 's' to a parameter that is a pointer to a vector type in a call to"
 sf_legs() {
-    for lg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for lg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$lg" | tr -c 'a-zA-Z0-9' '_')
         rc=0; build_leg "$lg" "$3" "$D/$n" || rc=$?
         ne=$(grep -c '^error' "$D/$n.err" || true)
@@ -1064,7 +1064,7 @@ fi
 # 2026-10-16-pe-struct-local-into-value-form-vector-parameter.md
 #   VYw3-VYw5 the first issue's three probes on PE (an f64v4 / an f64v2 / an f32v8 local into v: f64v2 / v: f32v4 /
 #      v: f64v2: PE exited 2 / 0 / 3): exactly x86_64's one error line, word for word
-#   VYwk the control: an f64v2 local into v: f64v2 exits 42 on x86_64 / IR=3 / aarch64 / cx / PE
+#   VYwk the control: an f64v2 local into v: f64v2 exits 42 on x86_64 / RELEASE / aarch64 / cx / PE
 #   VZw3 the second issue's repro verbatim (`lanes(q + 1) + lanes(z * 2) + lanes(w + 1)`; PE exited 5): exactly x86_64's
 #      three lines; VZw4 the literal-led control `lanes(5 + z)`: x86_64's one line
 #   VZw5 the third issue's repro verbatim (`lanesn(p)`, p: Pt; PE exited 42): x86_64's one line ("must be a 16-byte
@@ -1235,7 +1235,7 @@ fi
 # capture's address (`_spv_one`). The class rule a local of its type meets decides, in its words: an f32v4 capture into
 # `x: f64v2` passes as an f32v4 local does (the 16-byte class), an f64v2 into `v: f32v4` and an f64v4 into `x: f64v2`
 # are refused. Filed: docs/development/issues/archived/2026-10-16-captured-vector-into-value-form-parameter-refused.md
-#   VCc1 the filed repro verbatim: exit 42 on x86_64 / IR=3 / aarch64 / cx / PE
+#   VCc1 the filed repro verbatim: exit 42 on x86_64 / RELEASE / aarch64 / cx / PE
 #   VCc2 an f64v4 capture into `v: f64v4`, an f32v4 capture into `x: f64v2` (as the local), wrapped `lanes((b))`, an
 #      `#inline` fn's, between integers, a callee writing its copy (the capture keeps 4), a later argument writing the
 #      capture (`two(b, setb(&b, 7))`: copied where the argument stands, on Win64 too): exit 7 on the same legs
@@ -1308,7 +1308,7 @@ fi
 # the operand's step word (`_dop_vd`, as D34's `var v: f64v2 = *p;`) and checked by the class rule a local of that type
 # meets, in its words; a `*q` naming no vector keeps the by-name refusal, which now names `*p` among the accepted sources.
 # Filed: docs/development/issues/archived/2026-10-16-vector-dereference-into-value-form-parameter-faults-on-pe.md
-#   VZd1 the filed repro verbatim: exit 42 on x86_64 / IR=3 / aarch64 / cx / PE (PE exited 5)
+#   VZd1 the filed repro verbatim: exit 42 on x86_64 / RELEASE / aarch64 / cx / PE (PE exited 5)
 #   VZd2 `lanes((*pb))`, `lanes(**ppb)`, `lanes(*gp(pb))`, `lanes(*&b)`, an f64v4 `*pw` into `x: f64v4`, an f32v4 `*pf`
 #      into `x: f64v2` (the 16-byte class, as the local), an `#inline` fn's `li(*pb)`, between integers, a capture's
 #      `*pb` in a closure, the callee writing its copy (b keeps 4), a later argument writing *pb (the earlier copy is
@@ -1384,7 +1384,7 @@ fi
 # plain fn's frame takes, so the temp lay below rsp and the next push overwrote it. The frame is sized from both now
 # (`_cl_frame_bytes`, parse/expr/closure.cyr). The same frame lost PE's snapshot temp (VCi3: 5) and a temp of integer-only
 # inline calls (VCi5: 26 where 57 is right).
-#   VCi1 / VCi2 `|k| li(lanes(b), k)`, `|k| li(lanes(*pb), k)`: exit 42 on x86_64 / IR=3 / aarch64 / cx / PE
+#   VCi1 / VCi2 `|k| li(lanes(b), k)`, `|k| li(lanes(*pb), k)`: exit 42 on x86_64 / RELEASE / aarch64 / cx / PE
 #   VCi3 `|k| li(two(b, setb(pb, 7)), k)` + `|k| li(two(*pb, setb(pb, 7)), k)`: exit 114 on the same legs
 #   VCi4 `|k| li(lanes(mkv(4, 2)), k)` (PE a wrong value before: 82, 242): exit 42; VCi5 nested integer `#inline`
 #      calls: exit 57
@@ -1598,7 +1598,7 @@ elif [ "$m1" != "$m2" ]; then bad "S1 the parameter's p[1] is refused otherwise 
 else ok "S1 the parameter's p[1] is the local's refusal: $(printf '%s' "$m1" | cut -c1-70)"; fi
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -h -m1 'error' "$D/t_$n.err" "$D/t_$n.exe.err" 2>/dev/null | head -1)"
@@ -1607,7 +1607,7 @@ for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
 done
 
 echo "T2. $TC2 ($N2 rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC2" "$D/t2_$n"
     if [ "$RC" -eq -1 ]; then bad "T2 $leg: the values file did not build: $(grep -h -m1 'error' "$D/t2_$n.err" "$D/t2_$n.exe.err" 2>/dev/null | head -1)"
@@ -1616,7 +1616,7 @@ for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
 done
 
 echo "T3. $TC3 ($N3 rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC3" "$D/t3_$n"
     if [ "$RC" -eq -1 ]; then bad "T3 $leg: the values file did not build: $(grep -h -m1 'error' "$D/t3_$n.err" "$D/t3_$n.exe.err" 2>/dev/null | head -1)"
@@ -1626,4 +1626,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a \`*V\` parameter is a pointer: the filed repros (R1 R2 R4 R5) and the decisions (R3, D27) on x86_64 / IR / aarch64 / riscv64 / cx / PE, the refusals each once (Y), the subscript (S), and $N rows (T) on x86_64 / IR / DCE / aarch64 / riscv64 / cx / PE; a value-form f32v8 parameter (V8, VY, $N2 rows T2); a vector call result into a value-form parameter (VC, VZ, $N3 rows T3); an explicit generic call with a refused type argument reported once (Y14-Y22); Win64's value-form parameter takes what SysV's takes (VYw3-VYw5, VZw3-VZw6); parentheses wrapping a whole value-form argument are transparent (VP, VPY); a closure's captured vector passes one (VCc, D31), and a \`*V\` dereference, copied through the pointer (VZd, D32), either as an \`#inline\` fn's argument inside a closure (VCi); \`&w\` refused on Windows too, its receives routed to \`_ptr\` (VZa, D33); a call naming no fn left to the undefined-function path (VU); every \`*V\` dereference into another pointer kind refused (OKD); a method-result argument named as the source spells it (SM); a struct field into a \`*V\` parameter refused (SF, D34)"
+echo "PASS: $G — a \`*V\` parameter is a pointer: the filed repros (R1 R2 R4 R5) and the decisions (R3, D27) on x86_64 / RELEASE / aarch64 / riscv64 / cx / PE, the refusals each once (Y), the subscript (S), and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / riscv64 / cx / PE; a value-form f32v8 parameter (V8, VY, $N2 rows T2); a vector call result into a value-form parameter (VC, VZ, $N3 rows T3); an explicit generic call with a refused type argument reported once (Y14-Y22); Win64's value-form parameter takes what SysV's takes (VYw3-VYw5, VZw3-VZw6); parentheses wrapping a whole value-form argument are transparent (VP, VPY); a closure's captured vector passes one (VCc, D31), and a \`*V\` dereference, copied through the pointer (VZd, D32), either as an \`#inline\` fn's argument inside a closure (VCi); \`&w\` refused on Windows too, its receives routed to \`_ptr\` (VZa, D33); a call naming no fn left to the undefined-function path (VU); every \`*V\` dereference into another pointer kind refused (OKD); a method-result argument named as the source spells it (SM); a struct field into a \`*V\` parameter refused (SF, D34)"

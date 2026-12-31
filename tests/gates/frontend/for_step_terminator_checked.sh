@@ -33,7 +33,7 @@
 #      values, a field, `*p`, a multi-value call, and the aggregate helpers that consume the `)`
 #      themselves (a struct copy, a struct call, a wrapped source, a global struct, a tuple
 #      literal), a top-level step, and a step on a global declared AFTER its fn (6.7.9: still
-#      found, still stored) — on x86 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1),
+#      found, still stored) — on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1),
 #      aarch64 (qemu), cx (cxvm) and PE (wine); A: tests/tcyr/crossos/for_step_struct_assign.tcyr
 #      (every aggregate helper's step, 6.6.20) builds and passes
 #   P  fork parity: J1-J6 and U1 refused the same by the aarch64 and cx compilers built from this tree
@@ -220,11 +220,10 @@ EOF
 v_ok() {   # <label> <exit>
     if [ "$2" -eq 0 ]; then ok "$1: every step arm ran its step"; else bad "$1: exit $2 (the failing check's number)"; fi
 }
-for mode in plain IR1 IR3 DCE; do
+for mode in plain REL DCE; do
     case $mode in
         plain) env_=""; lbl="V1: x86" ;;
-        IR1) env_="CYRIUS_IR=1"; lbl="V2: x86, CYRIUS_IR=1" ;;
-        IR3) env_="CYRIUS_IR=3"; lbl="V3: x86, CYRIUS_IR=3" ;;
+        REL) env_="CYRIUS_RELEASE=1"; lbl="V3: x86, CYRIUS_RELEASE=1" ;;
         DCE) env_="CYRIUS_DCE=1"; lbl="V4: x86, CYRIUS_DCE=1" ;;
     esac
     rc=0; env $env_ "$CC" < "$T/steps.cyr" > "$T/steps_$mode" 2> "$T/steps_$mode.err" || rc=$?
@@ -287,4 +286,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — every classic-for step ends at its \`)\`: junk refused once on every arm (J, F, L, X), a destination declared nowhere refused as the statement (U), every arm still runs its step on x86 / IR / DCE / aarch64 / cx / PE (V, A), fork parity (P)"
+echo "PASS: $G — every classic-for step ends at its \`)\`: junk refused once on every arm (J, F, L, X), a destination declared nowhere refused as the statement (U), every arm still runs its step on x86 / RELEASE / DCE / aarch64 / cx / PE (V, A), fork parity (P)"

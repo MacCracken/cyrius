@@ -10,7 +10,7 @@
 # read from the TOKENS so pass 1's signature prescan of a fn above the declaration and pass 2's definition agree.
 # Filed: docs/development/issues/archived/2026-10-16-struct-named-like-a-float-vector-is-a-vector-only-as-a-parameter.md
 #
-#   R  the filed repro, verbatim: exit 5 — on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine)
+#   R  the filed repro, verbatim: exit 5 — on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine)
 #   N  the same program with `struct f64v2` / `f64v4` / `f32v8` / `i32v4` in place of f32v4: 5 — every leg; and with
 #      each of the other seven integer vector names (u32v4 i16v8 u16v8 i8v16 u8v16 i64v2 u64v2): 5 — x86_64
 #   U  `union f32v4 { a; b: i32; }` as a by-value parameter: 9 — every leg
@@ -108,7 +108,7 @@ OTHER=""
 
 # xr <id> <src> <want> <what> [legs]: the exit on every leg (or the legs named)
 xr() {
-    _legs=${5:-"x86 x86:CYRIUS_IR=3 $OTHER"}
+    _legs=${5:-"x86 x86:CYRIUS_RELEASE=1 $OTHER"}
     for leg in $_legs; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/x_$n"
@@ -194,7 +194,7 @@ xr C2 "$D/c2.cyr" 84 "struct i32v4 / f64v4 declared: i64v2 / f64v2 parameters st
 
 # tf <id> <file> <rows> <what>: a values file on every leg
 tf() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/t_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: $4 did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -208,4 +208,4 @@ tf T "$TC" "$N" "$TC"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a struct named like a vector type is the program's struct as a parameter too (D41 A): the filed repro (R), the other vector names (N), a union (U), declared below (D), beside lib/simd.cyr (L), the vector controls (C) and $N rows (T) on x86_64 / IR / aarch64 / cx / PE"
+echo "PASS: $G — a struct named like a vector type is the program's struct as a parameter too (D41 A): the filed repro (R), the other vector names (N), a union (U), declared below (D), beside lib/simd.cyr (L), the vector controls (C) and $N rows (T) on x86_64 / RELEASE / aarch64 / cx / PE"

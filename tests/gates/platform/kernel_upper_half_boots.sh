@@ -11,7 +11,7 @@
 # half, and 64 GiB up in the lower half. It takes the map that it ran on away and enters the image at the first instruction
 # of one of the two. So an address that lost its top bits is mapped nowhere: a fault, which writes `!` (nothing on x86_64)
 # and ends the machine. Each image is built plain, with CYRIUS_DCE=1, with CYRIUS_PIE=1 and with both (x86_64 with
-# CYRIUS_IR=3 too), for an address in the upper half and for one in the lower half (`low`), and writes one word for each row:
+# CYRIUS_RELEASE=1 too), for an address in the upper half and for one in the lower half (`low`), and writes one word for each row:
 #   reads    @12345  a global, a string's two bytes, a local through its address, a direct call
 #   fns      ABCDEFG a call through `&f`: fncall1, callptr, from a table of addresses, inside a fn, with six arguments,
 #            the callee's hidden argument left as it was, a closure that captures nothing
@@ -51,7 +51,7 @@ case "$CC" in /*) ;; *) CC="$PWD/$CC" ;; esac
 cd "$ROOT" || exit 1
 . "$ROOT/tests/gates/gate.inc"
 . "$ROOT/tests/gates/drivers.inc"
-unset CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_KERNEL_FLAT CYRIUS_ELF64_KERNEL CYRIUS_DCE CYRIUS_PIE CYRIUS_WX CYRIUS_IR
+unset CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_KERNEL_FLAT CYRIUS_ELF64_KERNEL CYRIUS_DCE CYRIUS_PIE CYRIUS_WX CYRIUS_RELEASE
 unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_POISON CYRIUS_FAE
 unset CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_TARGET_AGNOS CYRIUS_MACHO CYRIUS_MACHO_ARM
 ulimit -c 0
@@ -358,7 +358,7 @@ arch() {
     done
     command -v "$q" > /dev/null 2>&1 || MISSING="$MISSING${MISSING:+, }$q"
 }
-MORE=CYRIUS_IR=3                         # the x86 backend's passes over its own bytes
+MORE=CYRIUS_RELEASE=1                         # the optimized build
 QARGS="-accel tcg -device isa-debug-exit,iobase=0xf4,iosize=0x04"
 arch x86_64 qemu-system-x86_64 "$CC" 0x1000000 0xFFFFFFFF81000000 0x1001000000 0xFFFFFFFF82000000 0x1002100000 33
 MORE=

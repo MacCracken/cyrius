@@ -27,13 +27,11 @@
 #           after its syscall. A literal site emitted BEFORE them must not leak its number into them.
 #   axis 4  x86 MOVES CODE AFTER EMITTING IT, so a site is patched through the disp32 registry, not
 #           at its emission offset: a variable site after a register-allocated loop (the per-fn NOP
-#           compaction) and tests/tcyr/crossos/syscall_number_nonliteral.tcyr under CYRIUS_IR=3
-#           (wp_compact, which must report reclaimed bytes) still call a stub head from every site.
+#           compaction) and tests/tcyr/crossos/syscall_number_nonliteral.tcyr under CYRIUS_DCE=1
+#           (wp_compact, which must report the bytes that went) still call a stub head from every site.
 #   axis 5  every x86 driver (main.cyr, main_x86_macho.cyr, main_win.cyr) calls EMACHO_SYSX_STUBS
 #           between EEXIT and FIXUP; x86 FIXUP asserts the site list drained, and a main.cyr mutant
 #           WITHOUT the call is refused at FIXUP instead of shipping `call .` (unbounded recursion).
-#   axis 6  CYRIUS_IR=1 (record AND emit) builds the twin probe byte-identical to the plain build,
-#           so an IR-recorded syscall emits what the direct path emits.
 #   axis 7  the x86-macOS compiler itself (CYRIUS_MACHO=1 < src/main_x86_macho.cyr) carries at most
 #           one chain per class (was 733) — the fold reaches the real build, not just the probes.
 # The semantics are Darwin's, so the behaviour half runs on ach in the release gate's cross-OS leg:
@@ -189,16 +187,16 @@ _dec "$T/ra.bin" > "$T/ra.dec"
 RH=$(awk '/^HEAD /{print $2; exit}' "$T/ra.dec")
 RC=$(awk '/^CALL /{print $3; exit}' "$T/ra.dec")
 [ -n "$RH" ] && [ "$RC" = "$RH" ] || fail "axis 4: the run-time site after a register-allocated loop calls ${RC:-nothing}, not the stub head ${RH:-none}"
-_mo tests/tcyr/crossos/syscall_number_nonliteral.tcyr "$T/ir3.bin" CYRIUS_IR=3 \
-    || fail "axis 4: syscall_number_nonliteral.tcyr did not compile under CYRIUS_IR=3: $(head -3 "$T/ir3.bin.err")"
-WPB=$(sed -n 's/^wp-compact: \([0-9][0-9]*\) bytes reclaimed.*/\1/p' "$T/ir3.bin.err")
-[ -n "$WPB" ] && [ "$WPB" -gt 0 ] || fail "axis 4: premise: wp_compact reclaimed nothing under CYRIUS_IR=3 — the probe no longer moves code after the stubs are patched"
-_dec "$T/ir3.bin" > "$T/ir3.dec"
-NC3=$(grep -c '^CALL ' "$T/ir3.dec" || true)
-[ "$NC3" -ge 4 ] || fail "axis 4: only $NC3 stub calls in the CYRIUS_IR=3 build of syscall_number_nonliteral.tcyr — want >= 4"
-awk '/^HEAD /{h[$2] = 1} /^CALL /{c[++n] = $3} END { for (i = 1; i <= n; i++) if (!(c[i] in h)) bad = 1; exit bad }' "$T/ir3.dec" \
-    || fail "axis 4: under CYRIUS_IR=3 a stub call misses every stub head after wp_compact ($WPB B): $(grep '^CALL ' "$T/ir3.dec" | tr '\n' ' ')"
-echo "  axis 4: after a register-allocated loop and after wp_compact ($WPB B under CYRIUS_IR=3) every run-time site still calls a stub head ($NC3 calls)"
+_mo tests/tcyr/crossos/syscall_number_nonliteral.tcyr "$T/dce.bin" CYRIUS_DCE=1 \
+    || fail "axis 4: syscall_number_nonliteral.tcyr did not compile under CYRIUS_DCE=1: $(head -3 "$T/dce.bin.err")"
+WPB=$(sed -n 's/^note: \([0-9][0-9]*\) bytes of dead code eliminated.*/\1/p' "$T/dce.bin.err")
+[ -n "$WPB" ] && [ "$WPB" -gt 0 ] || fail "axis 4: premise: CYRIUS_DCE=1 took nothing out — the probe no longer moves code after the stubs are patched"
+_dec "$T/dce.bin" > "$T/dce.dec"
+NC3=$(grep -c '^CALL ' "$T/dce.dec" || true)
+[ "$NC3" -ge 4 ] || fail "axis 4: only $NC3 stub calls in the CYRIUS_DCE=1 build of syscall_number_nonliteral.tcyr — want >= 4"
+awk '/^HEAD /{h[$2] = 1} /^CALL /{c[++n] = $3} END { for (i = 1; i <= n; i++) if (!(c[i] in h)) bad = 1; exit bad }' "$T/dce.dec" \
+    || fail "axis 4: under CYRIUS_DCE=1 a stub call misses every stub head after wp_compact ($WPB B): $(grep '^CALL ' "$T/dce.dec" | tr '\n' ' ')"
+echo "  axis 4: after a register-allocated loop and after wp_compact ($WPB B under CYRIUS_DCE=1) every run-time site still calls a stub head ($NC3 calls)"
 
 # ── axis 5: the drivers, the drain assert, and a driver without the call ────────────────────
 NDRV=0
@@ -218,13 +216,6 @@ rc=0; (cd "$ROOT" && CYRIUS_MACHO=1 "$T/ccm" < "$T/var.cyr" > "$T/nostub.bin" 2>
 [ "$rc" != 0 ] && grep -q 'reached FIXUP unpatched' "$T/nostub.err" \
     || fail "axis 5: a driver without EMACHO_SYSX_STUBS compiled run-time-number Mach-O sites (rc $rc) — FIXUP must refuse, or the output recurses on 'call .'"
 echo "  axis 5: $NDRV drivers call EMACHO_SYSX_STUBS between EEXIT and FIXUP; a driver without it is refused at FIXUP"
-
-# ── axis 6: CYRIUS_IR=1 emits what the direct path emits ─────────────────────────────────────
-_mo "$T/var.cyr" "$T/var1.bin" CYRIUS_IR=1 || fail "axis 6: the twin probe did not compile under CYRIUS_IR=1"
-cmp -s "$T/var.bin" "$T/var1.bin" || fail "axis 6: CYRIUS_IR=1 (record and emit) built the twin probe differently from the plain build"
-_mo "$T/lit.cyr" "$T/lit1.bin" CYRIUS_IR=1 || fail "axis 6: the literal probe did not compile under CYRIUS_IR=1"
-cmp -s "$T/lit.bin" "$T/lit1.bin" || fail "axis 6: CYRIUS_IR=1 built the literal probe differently from the plain build"
-echo "  axis 6: CYRIUS_IR=1 builds both probes byte-identical to the plain build"
 
 # ── axis 7: the x86-macOS compiler ─────────────────────────────────────────────────────────
 _mo src/main_x86_macho.cyr "$T/mx" || fail "axis 7: the x86-macOS compiler did not build: $(head -3 "$T/mx.err")"

@@ -24,8 +24,8 @@
 #   * `*C4` steps 4 bytes and `C4[2]` is 8 (the u8 global after it kept);
 #   * a shrunk struct at the handle line: `var c: C4 = alloc(4); c.r = 5;` reaches the heap (B7-1).
 # The refusals, the redefinition warnings and the mutation ledger are
-# tests/gates/frontend/narrow_fields_checked.sh, which runs this file on x86_64 (default, CYRIUS_IR=1,
-# CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine); cx_crossos_rows_run.sh runs it
+# tests/gates/frontend/narrow_fields_checked.sh, which runs this file on x86_64 (default,
+# CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine); cx_crossos_rows_run.sh runs it
 # natively and on cxvm.
 # CROSS-HOST: the release gate's cross-OS leg runs it on ecb / ach / cass / pi — a u32 after a u8 sits
 # at offset 1, an unaligned access on every target.

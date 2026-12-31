@@ -49,7 +49,7 @@
 #      LAST definition's — and, 6.7.9, the same pair at parameter 62, past the copies mask); under
 #      CYRIUS_DCE=1 a dead fn between the earlier entry and the winner is ELIMINATED and the
 #      redirect still lands (exits 1); the same for `#naked` definitions under CYRIUS_DCE=1 (was
-#      139) and, with live store-heavy fns between them, under CYRIUS_IR=3 (was 60).
+#      139) and, with live store-heavy fns between them, under CYRIUS_RELEASE=1 (CYRIUS_IR=3 gave 60).
 #   1b. a redefinition that disagrees about how it is CALLED is an ERROR naming what differs:
 #      return type (scalar vs struct, a multi-value count), a struct parameter, variadic, another
 #      struct type at the same parameter (it ran: B's body copied 64 bytes out of a 24-byte A), a
@@ -78,7 +78,7 @@
 #   b. `_wpjs_add` dropped from x86 EFNREDIRECT                      -> 1 red: x86_dce (139 —
 #        elimination moved the winner and left the jump's rel32 stale)
 #   b2. EFNREDIRECT's registry scan dropped (register twice)        -> 2 red: x86_naked_dce (139)
-#        and x86_naked_ir3 (60) — the naked body's own jump had registered the same rel32
+#        and x86_naked_rel (60) — the naked body's own jump had registered the same rel32
 #   c. the pass-1 flag (2048) never set                              -> 7 red: the .tcyr on every
 #        backend (its #inline row and three generic rows), sig_vector_pe and
 #        sig_vector_struct_pe (vector types are recorded for flag 2048 only), and sig_same_vec
@@ -187,7 +187,7 @@ EOF
 # The same with `#naked` definitions. A naked body OPENS with the defer-init jump, whose rel32 is
 # already in the whole-program jump registry at the very bytes the redirect rewrites; registered a
 # second time, compaction repaired it twice (SIGSEGV under CYRIUS_DCE=1; 60, not 1, under
-# CYRIUS_IR=3 with live store-heavy fns between the definitions).
+# CYRIUS_RELEASE=1 with live store-heavy fns between the definitions).
 cat > "$T/naked_dce.cyr" <<'EOF'
 #naked
 fn g(): i64 { asm { 0xB8; 0x02; 0x00; 0x00; 0x00; 0xC3; } }
@@ -198,7 +198,7 @@ fn h(): i64 { var x = g(); return x; }
 fn g(): i64 { asm { 0xB8; 0x01; 0x00; 0x00; 0x00; 0xC3; } }
 syscall(60, h());
 EOF
-cat > "$T/naked_ir3.cyr" <<'EOF'
+cat > "$T/naked_rel.cyr" <<'EOF'
 var gs[64];
 #naked
 fn g(): i64 { asm { 0xB8; 0x02; 0x00; 0x00; 0x00; 0xC3; } }
@@ -344,8 +344,8 @@ _want x86_naked_dce "$T/dcc" "" "$T/naked_dce.cyr" 1 "#naked redefinition under 
 if [ "$LRC" -ne -1 ] && ! grep -q 'dead code eliminated' "$T/x86_naked_dce.err"; then
     _bad "x86_naked_dce: nothing was eliminated, so the row did not move the winner (anti-vacuous)"
 fi
-printf '#!/bin/sh\nCYRIUS_IR=3 exec "%s"\n' "$T/x86" > "$T/ir3cc"; chmod +x "$T/ir3cc"
-_want x86_naked_ir3 "$T/ir3cc" "" "$T/naked_ir3.cyr" 1 "#naked redefinition under CYRIUS_IR=3 (was 60)"
+printf '#!/bin/sh\nCYRIUS_RELEASE=1 exec "%s"\n' "$T/x86" > "$T/relcc"; chmod +x "$T/relcc"
+_want x86_naked_rel "$T/relcc" "" "$T/naked_rel.cyr" 1 "#naked redefinition under CYRIUS_RELEASE=1 (CYRIUS_IR=3 gave 60)"
 
 # ── row 1b: a redefinition that disagrees about HOW it is called is refused ──────────────────
 # Every call now reaches the last body, so a call compiled against an earlier definition arrives

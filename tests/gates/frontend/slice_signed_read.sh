@@ -15,14 +15,14 @@
 #   R  the decision's shape by exit code: `s[0] = -3; return s[0] < 0;` on [i8] / [i16] / [i32] (was
 #      0), `return s[0] + 2 < 0;` on [i8] (the C2-1b left-operand shape; was 0); the controls: [u8]
 #      0xFD reads 253 and [u16] 0xFFFD < 0 is false
-#   T  a signed read out of range on every leg (x86 plain / CYRIUS_IR=3, aarch64 qemu, cx, PE wine):
+#   T  a signed read out of range on every leg (x86 plain / CYRIUS_RELEASE=1, aarch64 qemu, cx, PE wine):
 #      past the end of an [i8], a negative index into an [i16], past the end of an [i32] in an
 #      expression — exit 134, "slice bounds violation"
 #   W  tests/tcyr/crossos/slice_signed_read.tcyr (every signed width and its extremes, the unsigned
 #      controls, the slice read == the typed array == the `*T` == the field holding the same
 #      bytes, a negative element in every expression position, OP= as the typed array's, generic /
 #      closure / heap places) compiles with no warning; --syntax-only silent; then on x86 (plain,
-#      CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine), its full
+#      CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine), its full
 #      assertion count
 #
 # MUTATION LEDGER (scratch trees, each its 2-stage mutant cycc, the gates run from that tree as
@@ -109,9 +109,9 @@ trap_ok() {   # <label> <exit> <stderr file>
 trap_legs() {   # <name> <what> <element type> <statement>: s is a 4-element slice of <type>
     n=$1
     printf '%b' "include \"lib/slice.cyr\"\nfn f(): i64 {\n    var b: i64[2];\n    var s: [$3] = 0;\n    slice_set(&s, &b, 4);\n$4    return 3;\n}\nsyscall(60, f());\n" > "$T/$n.cyr"
-    for mode in plain IR3; do
+    for mode in plain REL; do
         env_=""; lbl="${n}a: x86"
-        [ "$mode" = IR3 ] && { env_="CYRIUS_IR=3"; lbl="${n}b: x86, CYRIUS_IR=3"; }
+        [ "$mode" = REL ] && { env_="CYRIUS_RELEASE=1"; lbl="${n}b: x86, CYRIUS_RELEASE=1"; }
         rc=0; env $env_ "$CC" < "$T/$n.cyr" > "$T/${n}_$mode" 2> "$T/${n}_$mode.cerr" || rc=$?
         if [ "$rc" -ne 0 ]; then bad "$lbl $2: rc $rc: $(grep '^error' "$T/${n}_$mode.cerr" | head -1)"; continue; fi
         chmod +x "$T/${n}_$mode"; got=0; timeout 10 "$T/${n}_$mode" > /dev/null 2> "$T/${n}_$mode.err" || got=$?
@@ -156,11 +156,10 @@ w_ok() {   # <label> <exit> <output file>
     if [ "$2" -eq 0 ] && tr -d '\r' < "$3" | grep -q "^$WANT passed, 0 failed"; then ok "$1: $WANT passed"
     else bad "$1: exit $2 $(tr -d '\r' < "$3" | grep -m2 'FAIL\|violation\|passed' | tr '\n' '|')"; fi
 }
-for mode in plain IR3 IR1 DCE1; do
+for mode in plain REL DCE1; do
     case $mode in
         plain) env_=""; lbl="Wa: x86" ;;
-        IR3) env_="CYRIUS_IR=3"; lbl="Wb: x86, CYRIUS_IR=3" ;;
-        IR1) env_="CYRIUS_IR=1"; lbl="Wf: x86, CYRIUS_IR=1" ;;
+        REL) env_="CYRIUS_RELEASE=1"; lbl="Wb: x86, CYRIUS_RELEASE=1" ;;
         DCE1) env_="CYRIUS_DCE=1"; lbl="Wg: x86, CYRIUS_DCE=1" ;;
     esac
     rc=0; env $env_ "$CC" < "$T/w.cyr" > "$T/w_$mode" 2> "$T/w_$mode.err" || rc=$?
@@ -190,4 +189,4 @@ fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — an [i8] / [i16] / [i32] slice element reads sign-extended, the unsigned controls zero-extended (R); a signed read out of range traps on every leg (T); the value file on x86 / IR / DCE / aarch64 / cx / PE (W)"
+echo "PASS: $G — an [i8] / [i16] / [i32] slice element reads sign-extended, the unsigned controls zero-extended (R); a signed read out of range traps on every leg (T); the value file on x86 / RELEASE / DCE / aarch64 / cx / PE (W)"

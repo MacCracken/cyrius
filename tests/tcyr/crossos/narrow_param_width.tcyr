@@ -11,7 +11,7 @@
 # marks and its slice-width word, the sign, from the `_inl_capture` record) and a generic `x: T` at T = i8 / i16 / i32
 # (a type argument is never unsigned). `*(&y)` reads and writes y's width (D21).
 # issues/archived/2026-10-19-narrow-parameter-holds-caller-word-unnarrowed.md
-# Run on x86_64 / IR=1 / IR=3 / DCE / aarch64 / cx / PE by tests/gates/frontend/address_of_pointer_param.sh (T2, with
+# Run on x86_64 / RELEASE / DCE / aarch64 / cx / PE by tests/gates/frontend/address_of_pointer_param.sh (T2, with
 # the filed repro as R7), on the four hardware hosts by the release gate's cross-OS leg.
 # A slot index keeps the sign mark an earlier fn's local or parameter left on it, so an unsigned parameter's mark is
 # written too (the np_stain* / np_clean3 rows place one deliberately).

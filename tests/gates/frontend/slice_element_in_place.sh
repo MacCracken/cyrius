@@ -11,7 +11,7 @@
 # subscript.cyr). What a program means did not change, so nearly every row here is green on 6.8.4 too. Red there: C, and I5 and
 # I6, which built and read or wrote with no check.
 #
-# ROWS. T: tests/tcyr/crossos/slice_element_in_place.tcyr, whose head says what it holds, on x86_64 plain, with CYRIUS_IR=3,
+# ROWS. T: tests/tcyr/crossos/slice_element_in_place.tcyr, whose head says what it holds, on x86_64 plain, with CYRIUS_RELEASE=1,
 # CYRIUS_DCE=1 and CYRIUS_BOUNDS=1, and for PE under wine; on aarch64, riscv64 and cx its values, and each of its children
 # started from here, since a program cannot start one there. C: every form of an element, built with CYRIUS_COVERAGE=1, enters
 # no fn named `_slice_idx_`. K: 4,000 subscripts in one fn, and 2,700 beside 900 branches: each is two jump targets on x86_64,
@@ -42,7 +42,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 export WINEPREFIX="$T/wp"
 trap '_wine_down "$T/wp"; rm -rf "$T"' EXIT
 ulimit -c 0 2> /dev/null || true
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_IR CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH \
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_RELEASE CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH \
     CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX
 cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 skips=0
@@ -76,14 +76,14 @@ judged() {
     while read -r l; do bad "$1: $l"; done < "$T/red"
     bad "$1: exit $2, '$(tail -1 "$3" | tr -d '\r')' (want $4 rows)"
 }
-for m in "" CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_BOUNDS=1; do
+for m in "" CYRIUS_RELEASE=1 CYRIUS_DCE=1 CYRIUS_BOUNDS=1; do
     l="T (x86_64${m:+, $m})"
     if [ -n "$m" ]; then export "${m?}"; fi
     if built "$CC" "$TC" "$T/tc"; then
         trc=0; timeout 120 "$T/tc" > "$T/tc.txt" 2>&1 || trc=$?
         judged "$l" "$trc" "$T/tc.txt" "$FLOOR"
     else bad "$l: did not build: $(grep -m1 '^error' "$T/tc.err")"; fi
-    unset CYRIUS_IR CYRIUS_DCE CYRIUS_BOUNDS
+    unset CYRIUS_RELEASE CYRIUS_DCE CYRIUS_BOUNDS
 done
 for d in $(drivers here=direct driver!=main); do
     l="T ($(name "$d"))"

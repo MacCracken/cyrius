@@ -32,7 +32,7 @@
 #      statement keyword, so junk `h(1 *fn(i64): i64;` added "a fn is defined inside fn 'f'" (and, once D8 made
 #      `_skip_nested_body` take a `*fn` as no unit, "unexpected '('"): Y1 one error, Y2 the next statement's error kept,
 #      Y3 the top-level control
-#   T  tests/tcyr/crossos/fn_pointer_typed_holders.tcyr on x86_64 (default, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu),
+#   T  tests/tcyr/crossos/fn_pointer_typed_holders.tcyr on x86_64 (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu),
 #      cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file (one row per `assert_eq(`)
 #
 # MUTATION LEDGER (2026-10-22; a scratch copy of the tree with the one change, this gate run from that copy with
@@ -269,7 +269,7 @@ printf "${YH}"'var a = 1;\na = h(1 *fn(i64): i64;\nsyscall(60, 3);\n' > "$D/y3.c
 errs y3 "Y3 control: at top level after the first statement, one error (as before)" "3:10: unexpected fn"
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -h -m1 '^error' "$ERRF" 2>/dev/null)"
@@ -279,4 +279,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a *fn( .. ) declares a local, a global, a field and a slice element as one pointer word (the user's D8): the filed repros (R, RL), a refusal inside the type once (G), the token scans (S) and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a *fn( .. ) declares a local, a global, a field and a slice element as one pointer word (the user's D8): the filed repros (R, RL), a refusal inside the type once (G), the token scans (S) and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

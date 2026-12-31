@@ -11,7 +11,7 @@
 # ROWS
 #   T <label>   tests/tcyr/crossos/fn_end_hands_back_zero.tcyr, every kind of result and of end, by every compiler this
 #               box can run the output of (a missing emulator is named). The five machines run it too.
-#   M <mode>    the same on x86_64 with dead code out, CYRIUS_IR=3, bounds, poison, coverage and PIE.
+#   M <mode>    the same on x86_64 with dead code out, CYRIUS_RELEASE=1, bounds, poison, coverage and PIE.
 #   Z <shape>   the clearing of the result (`xor eax, eax`) counted in the x86_64 code of one fn: none more than in
 #               a fn that returns its parameter where the end cannot be reached, a `#naked` fn's and one holding `asm`
 #               included, and exactly one more where it can. Counted in the bytes: no objdump needed.
@@ -37,7 +37,7 @@ cd "$ROOT" || { echo "FAIL: fn_end_hands_back_zero: cannot cd to $ROOT"; exit 1;
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fn_end_hands_back_zero: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 export WINEPREFIX="$T/wp"
 trap '_wine_down "$WINEPREFIX"; rm -rf "$T"' EXIT
-unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_PIE CYRIUS_ASYNC 2>/dev/null || :
+unset CYRIUS_DCE CYRIUS_RELEASE CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_PIE CYRIUS_ASYNC 2>/dev/null || :
 TAB=tests/tcyr/crossos/fn_end_hands_back_zero.tcyr
 unrun=""
 
@@ -79,7 +79,7 @@ E
     else bad "A $l: does not compile"; sed -n 1,3p "$T/as.err"; fi
 done
 CYRIUS_COVERAGE_FILE="$T/cov"; export CYRIUS_COVERAGE_FILE   # read under CYRIUS_COVERAGE=1 alone
-for m in CYRIUS_DCE=1 CYRIUS_IR=3 CYRIUS_BOUNDS=1 CYRIUS_POISON=1 CYRIUS_COVERAGE=1 CYRIUS_PIE=1; do table "M $m" main "$m"; done
+for m in CYRIUS_DCE=1 CYRIUS_RELEASE=1 CYRIUS_BOUNDS=1 CYRIUS_POISON=1 CYRIUS_COVERAGE=1 CYRIUS_PIE=1; do table "M $m" main "$m"; done
 
 # clears <file with one fn s>: how many `xor eax, eax` its program has
 clears() {

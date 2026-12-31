@@ -13,7 +13,7 @@
 #
 # ROWS. R: the filed programs as they are written, on every target this box runs, and the build says nothing of a fn it does
 # not find. T: tests/tcyr/crossos/closure_no_memory_stops.tcyr, whose head says what it holds: whole on x86_64, plain, with
-# CYRIUS_IR=3, CYRIUS_DCE=1, CYRIUS_BOUNDS=1, CYRIUS_POISON=1 and --pie, and for PE under wine; on aarch64, riscv64 and cx its
+# CYRIUS_RELEASE=1, CYRIUS_DCE=1, CYRIUS_BOUNDS=1, CYRIUS_POISON=1 and --pie, and for PE under wine; on aarch64, riscv64 and cx its
 # values, and each of its children started from here. F: the same of Futures: a plain one, one of no parameter and of eight, an
 # argument with another waiting, in a generic, in a loop, a coroutine, and a Future and a closure made by one. O: a program
 # with an `alloc` of its own and no include at all; for agnos too, under a tracer that shows each call. C: the coverage
@@ -50,7 +50,7 @@ export WINEPREFIX="$T/wp"
 Q=
 trap '[ -z "$Q" ] || kill "$Q" 2> /dev/null; _wine_down "$T/wp"; rm -rf "$T"' EXIT
 ulimit -c 0 2> /dev/null || true
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_IR CYRIUS_MONOMORPH CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_WX
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_RELEASE CYRIUS_MONOMORPH CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_WX
 unset CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN
 unset CYRIUS_ELF64_KERNEL
 export CYRIUS_ASYNC=1
@@ -143,14 +143,14 @@ judged() {
     while read -r l; do bad "$1: $l"; done < "$T/red"
     bad "$1: exit $2, '$(tail -1 "$3" | tr -d '\r')' (want $4 rows)"
 }
-for m in "" CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_BOUNDS=1 CYRIUS_POISON=1 --pie; do
+for m in "" CYRIUS_RELEASE=1 CYRIUS_DCE=1 CYRIUS_BOUNDS=1 CYRIUS_POISON=1 --pie; do
     l="T (x86_64${m:+, $m})"; opt=
     case $m in --*) opt=$m ;; ?*) export "${m?}" ;; esac
     if built "$CC" "$TC" "$T/tc" "$opt"; then
         trc=0; timeout 120 "$T/tc" > "$T/tc.txt" 2>&1 || trc=$?
         judged "$l" "$trc" "$T/tc.txt" 47
     else bad "$l: did not build: $(grep -m1 '^error' "$T/tc.err")"; fi
-    unset CYRIUS_IR CYRIUS_DCE CYRIUS_BOUNDS CYRIUS_POISON
+    unset CYRIUS_RELEASE CYRIUS_DCE CYRIUS_BOUNDS CYRIUS_POISON
 done
 for d in $(drivers here=direct driver!=main); do
     l="T ($(name "$d"))"
@@ -257,10 +257,10 @@ futures() { # <row> <driver> <compiler> <children> [option]
     done
     [ "$red" -ne 0 ] || ok "$1: $k children without memory, each exit 70 and one line"
 }
-for m in "" CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_BOUNDS=1 CYRIUS_POISON=1 --pie; do
+for m in "" CYRIUS_RELEASE=1 CYRIUS_DCE=1 CYRIUS_BOUNDS=1 CYRIUS_POISON=1 --pie; do
     opt=; case $m in --*) opt=$m ;; ?*) export "${m?}" ;; esac
     futures "F (x86_64${m:+, $m})" main "$CC" 9 "$opt"
-    unset CYRIUS_IR CYRIUS_DCE CYRIUS_BOUNDS CYRIUS_POISON
+    unset CYRIUS_RELEASE CYRIUS_DCE CYRIUS_BOUNDS CYRIUS_POISON
 done
 for d in $(drivers here=direct driver!=main); do
     leg "$d" || continue

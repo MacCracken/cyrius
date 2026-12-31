@@ -12,7 +12,7 @@
 # whose shift the constant fold of CYRIUS_IR=3 could take: the rows stay, the mutant that took its record away is gone.
 #   S <label>        six steps, by 2, 4, 8, 8, 16 and 32 bytes: as many multiplies as the program without them.
 #   S <label> by 24  the same six by 24 bytes: six more, so the count sees a multiply.
-#   R <mode>         tests/tcyr/crossos/pointer_step_scaled.tcyr on x86_64: default, CYRIUS_DCE=1, CYRIUS_IR=3, both. The
+#   R <mode>         tests/tcyr/crossos/pointer_step_scaled.tcyr on x86_64: default, CYRIUS_DCE=1, CYRIUS_RELEASE=1, both. The
 #                    five machines and the qemu targets have it in the corpus.
 #
 # mutant: always_multiplies src/frontend/parse/expr/term.cyr EPTR_SCALE "if ((st & (st - 1)) == 0) {" => "if (st == 1) {" -> "S x86"
@@ -30,7 +30,7 @@ cd "$ROOT" || { echo "FAIL: pointer_step_is_a_shift: cannot cd to $ROOT"; exit 1
 . "$ROOT/tests/gates/drivers.inc"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: pointer_step_is_a_shift: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS 2>/dev/null || :
+unset CYRIUS_DCE CYRIUS_RELEASE CYRIUS_BOUNDS 2>/dev/null || :
 
 # muls <driver> <source>: the multiplies in what the driver writes for it (x: no program). x86_64's are found at any
 # byte (`imul` by rcx, by a constant, of two registers), the others' at every fourth, where their words start.
@@ -73,8 +73,8 @@ run() {   # <row> [VAR=value]...
 }
 run default CYRIUS_DCE=0
 run CYRIUS_DCE=1 CYRIUS_DCE=1
-run CYRIUS_IR=3 CYRIUS_IR=3
-run "CYRIUS_IR=3 CYRIUS_DCE=1" CYRIUS_IR=3 CYRIUS_DCE=1
+run CYRIUS_RELEASE=1 CYRIUS_RELEASE=1
+run "CYRIUS_RELEASE=1 CYRIUS_DCE=1" CYRIUS_RELEASE=1 CYRIUS_DCE=1
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: pointer_step_is_a_shift: $GATE_FAILS row(s) red"; exit 1; fi
 echo "PASS: pointer_step_is_a_shift: $GATE_ROWS rows: no multiply where a pointer steps by a power of two"

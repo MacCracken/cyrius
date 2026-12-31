@@ -28,7 +28,7 @@
 # declaration zone's agreement: tests/gates/codegen/small_struct_handle_line.sh (rows F, GC8).
 #
 # CROSS-HOST: tests/gates/codegen/small_struct_handle_line.sh R6 runs this file on x86_64 (plain,
-# CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine); the release
+# CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine); the release
 # gate's cross-OS leg on ecb / ach / cass / pi.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"

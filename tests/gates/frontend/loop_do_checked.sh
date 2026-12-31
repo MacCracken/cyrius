@@ -16,7 +16,7 @@
 #   W  `#inline` on a body holding a `loop` / `do` is ignored by name, and the call is a call
 #   C  const fn: loop / do run by the compile-time evaluator in every const context (R10-R14 are
 #      its refusals: the step budget, the evaluator's if-expression arm, the definition check)
-#   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 under CYRIUS_IR=3 and CYRIUS_DCE=1, then
+#   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 under CYRIUS_RELEASE=1 and CYRIUS_DCE=1, then
 #      aarch64 (qemu), cx (cxvm) and PE (wine), each with the full assertion count; an x86
 #      disassembly row (a `loop` emits no condition test at its top)
 #
@@ -165,10 +165,10 @@ tcyr_ok() {   # <label> <output file> <exit>
     if [ "$3" -eq 0 ] && grep -q "^$WANT passed, 0 failed" "$2"; then ok "$1: $WANT passed"
     else bad "$1: exit $3, $(grep -E 'passed|FAIL' "$2" | tr -d '\r' | head -3 | tr '\n' '|')"; fi
 }
-for mode in plain IR3 DCE; do
+for mode in plain REL DCE; do
     case $mode in
         plain) env_=""; lbl="A1: x86" ;;
-        IR3) env_="CYRIUS_IR=3"; lbl="A2: x86, CYRIUS_IR=3" ;;
+        REL) env_="CYRIUS_RELEASE=1"; lbl="A2: x86, CYRIUS_RELEASE=1" ;;
         DCE) env_="CYRIUS_DCE=1"; lbl="A3: x86, CYRIUS_DCE=1" ;;
     esac
     rc=0; env $env_ "$CC" < "$TC" > "$T/tc_$mode" 2> "$T/tc_$mode.err" || rc=$?

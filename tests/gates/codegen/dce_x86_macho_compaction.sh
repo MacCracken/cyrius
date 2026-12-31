@@ -17,19 +17,17 @@
 #   runs      the probe, plain and compacted, writes and returns what the x86_64 ELF does
 #   header    the segment's filesize is the file's size, its vmsize holds that, the section fits, the entry is the first
 #             instruction
-#   ir3       the same with CYRIUS_IR=3, whose own pass takes bytes out of live fns first
+#   release   the same with CYRIUS_RELEASE=1
 #   pie       the same with --pie, whose data and fn addresses are distances
 #   cyrfmt    a shipped tool: under half its size, and it formats a file as the ELF does
 #   itself    the compiler, compacted, writes itself
 #
-# THE PROBE must keep four things, or a row is green with the defect present (each was measured):
+# THE PROBE must keep three things, or a row is green with the defect present (each was measured):
 #   - a dead fn between the run-time syscall and the end of the code: the stubs stand behind all code, so with every
 #     dead fn in front of the call its distance does not change (stub_site_left)
 #   - an `#inline` generic whose first instance is made in a `case` body (`inner`). The instance is emitted there, every
 #     call of it is replayed inline, so it is dead, and the flag takes it out from between the switch table and the later
 #     targets (table_left)
-#   - a dead store in a `case` body (`table`): CYRIUS_IR=3 takes bytes out there, between a table and its later targets
-#     (table_left_ir3)
 #   - it prints `&array & 15`: a program whose arrays stand on 8 instead of 16 runs on and ends well (arrays_on_8)
 #
 # mutant: data_stays src/backend/x86/fixup.cyr _fx_relay "if (_wx_active(S) == 0) { dbase = entry + GCP(S); }" => "" -> "runs: compacted"
@@ -40,7 +38,6 @@
 # mutant: fn_address_left src/backend/x86/fixup.cyr _fx_patch "_fx_patch_fn(coff, idx, entry, kmode);" => "if (_dce_gone == 0) { _fx_patch_fn(coff, idx, entry, kmode); }" -> "runs: compacted"
 # mutant: arrays_on_8 src/backend/x86/fixup.cyr _fx_relay "_fx_var_layout(S, dbase, pfx)" => "_fx_var_layout(S, dbase + 8, pfx)" -> "runs: compacted"
 # mutant: table_left src/common/ir.cyr wp_compact "var nrel = tg - _wp_shift(S, tg) - new_tcp;" => "var nrel = rel;" -> "runs: compacted"
-# mutant: table_left_ir3 src/common/ir.cyr wp_compact "var nrel = tg - _wp_shift(S, tg) - new_tcp;" => "var nrel = rel;\n            if (_wp_post_patch == 1) { nrel = tg - _wp_shift(S, tg) - new_tcp; }" -> "ir3: compacted"
 # mutant: declines_again src/backend/common/runtime.cyr _dce_compact_why "    return _wp_registry_why();" => "    if (_emit_fmt(S) == 1) { return \"it waits\"; }\n    return _wp_registry_why();" -> "shrinks"
 # CHANGELOG [6.8.6]
 #
@@ -55,7 +52,7 @@ case "$CC" in /*) ;; *) CC="$PWD/$CC" ;; esac
 cd "$ROOT" || exit 1
 . "$ROOT/tests/gates/gate.inc"
 . "$ROOT/tests/gates/drivers.inc"
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_DCE_VERBOSE CYRIUS_IR CYRIUS_MACHO CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_WX
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_DCE_VERBOSE CYRIUS_RELEASE CYRIUS_MACHO CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_WX
 ulimit -c 0
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "${T:?}"' EXIT
@@ -90,7 +87,7 @@ fn redef(x): i64 { return x + 100; }
 fn redef(x): i64 { return x + 200; }
 fn table(x): i64 {
     switch (x) {
-        case 0: { var t = x * 2; t = x * 2; return 1 + t; }     # a dead store, for CYRIUS_IR=3
+        case 0: { var t = x * 2; t = x * 2; return 1 + t; }     # a dead store in front of a value
         case 1: { return 2; }
         case 2: { var u = 5; u = 5; return 3 + u; }
         case 3: { return 4; }
@@ -197,10 +194,10 @@ if image runs "$T/p0" "$T/p.cyr" && image runs "$T/p1" "$T/p.cyr" CYRIUS_DCE=1; 
     header "header: plain" "$T/p0"
     header "header: compacted" "$T/p1"
 fi
-if image ir3 "$T/i0" "$T/p.cyr" CYRIUS_IR=3 && image ir3 "$T/i1" "$T/p.cyr" CYRIUS_IR=3 CYRIUS_DCE=1; then
-    shorter "ir3: shrinks" "$T/i0" "$T/i1"
-    runs "ir3: plain" "$T/i0"
-    runs "ir3: compacted" "$T/i1"
+if image release "$T/i0" "$T/p.cyr" CYRIUS_RELEASE=1 && image release "$T/i1" "$T/p.cyr" CYRIUS_RELEASE=1 CYRIUS_DCE=1; then
+    shorter "release: shrinks" "$T/i0" "$T/i1"
+    runs "release: plain" "$T/i0"
+    runs "release: compacted" "$T/i1"
 fi
 if image pie "$T/e0" "$T/p.cyr" CYRIUS_PIE=1 && image pie "$T/e1" "$T/p.cyr" CYRIUS_PIE=1 CYRIUS_DCE=1; then
     shorter "pie: shrinks" "$T/e0" "$T/e1"
@@ -208,14 +205,14 @@ if image pie "$T/e0" "$T/p.cyr" CYRIUS_PIE=1 && image pie "$T/e1" "$T/p.cyr" CYR
     runs "pie: compacted" "$T/e1"
 fi
 
-# src/common/ir.cyr with one level of its indent gone, so the tool has work on most lines
-sed 's/^    \([a-z]\)/  \1/' src/common/ir.cyr > "$T/in.cyr"
+# src/common/util.cyr with one level of its indent gone, so the tool has work on most lines
+sed 's/^    \([a-z]\)/  \1/' src/common/util.cyr > "$T/in.cyr"
 if image cyrfmt "$T/f0" programs/cyrfmt.cyr && image cyrfmt "$T/f1" programs/cyrfmt.cyr CYRIUS_DCE=1; then
     "$CC" < programs/cyrfmt.cyr > "$T/fmt" 2> "$T/e" && chmod +x "$T/fmt" || bad "cyrfmt: it does not compile for x86_64 Linux: $(grep -m1 '^error' "$T/e")"
     "$T/fmt" "$T/in.cyr" > "$T/o_elf" 2>&1 || true
     rc=0; run "$T/f1" "$T/in.cyr" > "$T/o_mac" 2>&1 || rc=$?
     if [ "$rc" = 0 ] && [ $(($(size "$T/f1") * 2)) -lt "$(size "$T/f0")" ] && [ "$(size "$T/o_elf")" -gt $(($(size "$T/in.cyr") / 2)) ] && cmp -s "$T/o_elf" "$T/o_mac"; then
-        ok "cyrfmt: $(size "$T/f0") -> $(size "$T/f1") bytes, and it formats src/common/ir.cyr as the ELF does"
+        ok "cyrfmt: $(size "$T/f0") -> $(size "$T/f1") bytes, and it formats src/common/util.cyr as the ELF does"
     else bad "cyrfmt: $(size "$T/f0") bytes plain and $(size "$T/f1") with the flag (under half is wanted), exit $rc, and for $(size "$T/in.cyr") bytes it wrote $(size "$T/o_mac") where the ELF writes $(size "$T/o_elf")"; fi
 fi
 if image itself "$T/c0" src/main_x86_macho.cyr && image itself "$T/c1" src/main_x86_macho.cyr CYRIUS_DCE=1; then

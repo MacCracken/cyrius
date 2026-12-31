@@ -20,7 +20,7 @@
 # (ops-6) Pointer arithmetic on a `*T` — `p + 1`, `(p + 1)`, `1 + p`, `GQ + 1`, `q - 1` — is such a source too.
 #
 # CROSS-HOST: tests/gates/codegen/small_struct_handle_line.sh R9 runs this file on x86_64 (plain,
-# CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine); the release gate's
+# CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine); the release gate's
 # cross-OS leg on ecb / ach / cass / pi.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"

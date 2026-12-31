@@ -5,7 +5,7 @@
 # type does not match the declared type / the assigned variable") and D101 (a whole vector call returned from a fn that
 # returns no vector, or passed where a word goes: "a vector value cannot be returned as i64 / passed to an integer
 # parameter") are compile-time, and tests/gates/codegen/simd_return_shapes.sh rows VO / VOS / VA / VAS hold them on
-# x86_64 / IR=3 / aarch64 / cx / PE. This file holds the other side on the four hardware hosts: every destination that
+# x86_64 / RELEASE / aarch64 / cx / PE. This file holds the other side on the four hardware hosts: every destination that
 # TAKES the vector — a vector fn's own `return`, a value-form and a `*V` parameter, a parameter declared the vector that
 # its callee ignores, a discarded call, a receive (`var w = mk2(..)`, `var v: f64v2 = s.m2()`), a closure that passes it
 # to a value-form parameter — still carries both lanes, and the spelling the refusals point to (bind the vector, read

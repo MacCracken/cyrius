@@ -15,7 +15,7 @@
 #
 # AXES
 #   A  the filed program, verbatim: each form's value (right or not) and the texts on its line, on x86_64 (default,
-#      CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu) and cx (cxvm), the last two built from this tree by $CC.
+#      CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu) and cx (cxvm), the last two built from this tree by $CC.
 #   B  one form a line, compiled for x86_64: the exact text it draws, or none.
 #   R  a fn's returned value, one fn a line: an integer constant in a `: f64` / `: f32` return, or in a float element of
 #      `return (a, b);` / `ret2(a, b)`, warns as in every other float slot; 0, a hex pattern and a run-time word do not.
@@ -211,8 +211,8 @@ a_leg() {
 }
 "$CC" < "$D/m.cyr" > "$D/a_x86_64" 2> "$D/a_x86_64.err" || true
 a_leg x86_64 "$D/a_x86_64"
-CYRIUS_IR=3 "$CC" < "$D/m.cyr" > "$D/a_ir3" 2> "$D/a_ir3.err" || true
-a_leg ir3 "$D/a_ir3"
+CYRIUS_RELEASE=1 "$CC" < "$D/m.cyr" > "$D/a_rel" 2> "$D/a_rel.err" || true
+a_leg rel "$D/a_rel"
 CYRIUS_DCE=1 "$CC" < "$D/m.cyr" > "$D/a_dce" 2> "$D/a_dce.err" || true
 a_leg dce "$D/a_dce"
 NOTRUN=0   # rows
@@ -399,4 +399,4 @@ done
 [ "$rows" -ge $((220 - NOTRUN)) ] || bad "only $rows rows ran (220 at 6.7.23, $NOTRUN of them SKIPPED above)"
 if [ "$fail" != 0 ]; then echo "FAIL: $NAME — $fail red"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $NAME — $rows rows: the filed forms on x86_64 (default, IR=3, DCE=1), aarch64 and cx; a float literal beside an f32 is an f32 on either side, an f32 stored into an f64 widens, every other mix names its types; CYRIUS_TYPE_CHECK=0 silences and changes no byte"
+echo "PASS: $NAME — $rows rows: the filed forms on x86_64 (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 and cx; a float literal beside an f32 is an f32 on either side, an f32 stored into an f64 widens, every other mix names its types; CYRIUS_TYPE_CHECK=0 silences and changes no byte"

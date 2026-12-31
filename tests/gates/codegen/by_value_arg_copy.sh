@@ -63,7 +63,7 @@
 #   TD a 60,000-deep chain of helpers that declare nothing, reached from a later argument, compiles and runs
 #      with its value (the summary's nesting is bounded: cycc's stack overflowed from 30,000 before)
 #   AS AS1: CYRIUS_ASYNC=1 — the copy in an `async fn`, whose frame is the coroutine's heap frame
-#   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 plain, CYRIUS_IR=3 and CYRIUS_DCE=1, then
+#   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 plain, CYRIUS_RELEASE=1 and CYRIUS_DCE=1, then
 #      aarch64 (qemu), cx (cxvm), PE (wine) and riscv64 (qemu, 6.8.2), each with the full assertion count
 #
 # MUTATION LEDGER (2026-10-09; each a one-edit scratch COPY of the tree, its cycc rebuilt from the
@@ -488,10 +488,10 @@ tcyr_ok() {   # <label> <output> <exit> [<count>]
     if [ "$3" -eq 0 ] && grep -q "^$n passed, 0 failed ($n total)" "$2"; then ok "$1: $n passed"
     else bad "$1: exit $3$(bound_why "$3"), $(grep -E 'passed|FAIL' "$2" | head -3 | tr '\n' ' ')"; fi
 }
-for mode in plain IR3 DCE; do
+for mode in plain REL DCE; do
     case $mode in
         plain) env_=""; lbl="A1: x86" ;;
-        IR3) env_="CYRIUS_IR=3"; lbl="A2: x86, CYRIUS_IR=3" ;;
+        REL) env_="CYRIUS_RELEASE=1"; lbl="A2: x86, CYRIUS_RELEASE=1" ;;
         DCE) env_="CYRIUS_DCE=1"; lbl="A3: x86, CYRIUS_DCE=1" ;;
     esac
     rc=0; env $env_ "$CC" < "$TC" > "$T/tc_$mode" 2> "$T/tc_$mode.err" || rc=$?

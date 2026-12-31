@@ -37,7 +37,7 @@
 # the value global): no byte past the object is written. The end-of-mapping row is the gate's (PM).
 #
 # Mutation ledger: tests/gates/codegen/small_struct_handle_line.sh (MC1 .. MC4), which runs this file
-# on x86_64 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine).
+# on x86_64 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine).
 # CROSS-HOST: the release gate's cross-OS leg runs it on ecb / ach / cass / pi.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"

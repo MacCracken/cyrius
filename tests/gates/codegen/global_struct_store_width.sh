@@ -20,7 +20,7 @@
 #      AT G): exits 77 on the same legs. EVSTORE_W's width 0 took the 8-byte fallback; the store
 #      helper `_asg_store_slot` (parse/assign.cyr) now stores nothing at width 0. Filed:
 #      docs/development/issues/archived/2026-10-09-zero-size-struct-global-store-overwrites-neighbour.md
-#   T  the values file on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 and riscv64
+#   T  the values file on x86_64 (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 and riscv64
 #      (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file (one row per
 #      `gs_row(` call or top-level `assert_eq(`; on cx without the `#ifndef CYRIUS_TARGET_CX` blocks)
 #
@@ -140,7 +140,7 @@ for leg in x86 $OTHER; do
 done
 
 echo "T. $TC ($N rows; $NCX on cx)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     want=$N; [ "$leg" = cx ] && want=$NCX
     run_leg "$leg" "$TC" "$D/t_$n"
@@ -151,4 +151,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a whole-struct store into a global writes exactly its bytes: the filed repros (R; R0, zero-size) and every size 0..16 x every store form (T) on x86_64 / IR / DCE / aarch64 / riscv64 / cx / PE"
+echo "PASS: $G — a whole-struct store into a global writes exactly its bytes: the filed repros (R; R0, zero-size) and every size 0..16 x every store form (T) on x86_64 / RELEASE / DCE / aarch64 / riscv64 / cx / PE"

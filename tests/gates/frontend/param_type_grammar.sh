@@ -13,7 +13,7 @@
 #
 #   RA the filed repro (a) verbatim: refused, exactly its 4 error lines (`5`, `+`, `;`, a string), each
 #      "expected a type for parameter", no binary; RX the same under --syntax-only (lint's pre-pass)
-#   RB the filed repro (b) verbatim exits 42 on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm)
+#   RB the filed repro (b) verbatim exits 42 on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm)
 #      and PE (wine)
 #   G  each refused shape: exactly one error line holding its text — every token class (a number, an
 #      operator, `;`, a string, a keyword, `)`, a lone `*`, `fn` with no `*`), a two-token non-type
@@ -23,7 +23,7 @@
 #      `*fn( .. )`, `**( .. )`, `**[T]`
 #   P  pass 1 and pass 2 agree on the count (`_pd_pc_check`): a forward call into `**T` / `*fn( .. ): T`
 #      parameters with defaults, by position and by name, runs
-#   T  tests/tcyr/crossos/param_type_pointer_forms.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/param_type_pointer_forms.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach
 #      / cass / pi
@@ -152,7 +152,7 @@ ra_check RA ""
 ra_check RX --syntax-only
 
 echo "RB. the filed repro (b), verbatim: \`fn f(p: **i64)\` compiles and exits 42"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'RB_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$RB" "$D/rb_$n"
     if [ "$RC" -eq -1 ]; then bad "RB $leg: did not build: $(grep -h -m1 'error' "$D/rb_$n.err" "$D/rb_$n.exe.err" 2>/dev/null | head -1)"
@@ -188,7 +188,7 @@ exits P1 42 "P1 \`*fn(i64): i64\`, defaults, by position and by name" "${H}fn in
 exits P2 42 "P2 \`**i64\` then \`***i64\`, defaults" "${H}fn main(): i64 { var x = 40; var p: *i64 = &x; var pp: **i64 = &p; var ppp: ***i64 = &pp; return dd(pp, ppp) + dd(pp, ppp, k: 2); }\nfn dd(p: **i64, q: ***i64, k = 1): i64 { return **p + ***q * k - 79; }\nvar rc = main();\nsyscall(60, rc);\n"
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -h -m1 'error' "$D/t_$n.err" "$D/t_$n.exe.err" 2>/dev/null | head -1)"
@@ -198,4 +198,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a parameter's type is read whole by one grammar: the filed repros (RA RX RB), 21 refusals each once (G), the pass agreement (P) and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a parameter's type is read whole by one grammar: the filed repros (RA RX RB), 21 refusals each once (G), the pass agreement (P) and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

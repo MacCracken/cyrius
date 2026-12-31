@@ -15,7 +15,7 @@
 #   T  tests/tcyr/crossos/str_field_method.tcyr (a local, `*W`, two levels down, through a `*T` field, call and method
 #      results, `self.s`, a global, a capture, wraps, statements writing through `self`, a chain on the result, an
 #      8 B struct, top level): "N passed, 0 failed (N total)", N derived from the file
-# every row on x86_64, x86_64 CYRIUS_IR=1 / CYRIUS_IR=3 / CYRIUS_DCE=1, aarch64 (qemu), cx (cxvm) and PE (wine); the
+# every row on x86_64, x86_64 CYRIUS_RELEASE=1 / CYRIUS_DCE=1, aarch64 (qemu), cx (cxvm) and PE (wine); the
 # release gate's cross-OS leg runs T on ecb / ach / cass / pi.
 #
 # MUTATION LEDGER (2026-10-18; a scratch copy of the tree with the one change, its 2-stage cycc, this gate run FROM
@@ -88,7 +88,7 @@ OTHER=""
 [ -n "$A64" ] && OTHER="$OTHER a64"
 [ -n "$CXCC" ] && OTHER="$OTHER cx"
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
-LEGS="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER"
+LEGS="x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER"
 
 # xr <id> <src> <want> <what>: compiles with no diagnostic but notes, exits <want> on every leg
 xr() {
@@ -138,4 +138,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a method on a Str field passes the field's value: the filed repros (F), the controls (C) and $N rows (T) on x86_64 / IR=1 / IR=3 / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a method on a Str field passes the field's value: the filed repros (F), the controls (C) and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

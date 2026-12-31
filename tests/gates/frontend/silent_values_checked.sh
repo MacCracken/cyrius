@@ -5,7 +5,7 @@
 #   F  `var x: f32 = <an f64 value>` ROUNDS to f32 (a local, a global in either zone, a for-init),
 #      as a 6.7.4 `f32[N]` list element does; it stored the f64 bits, which read as 0.0. The
 #      runtime half is tests/tcyr/crossos/f32_scalar_init_rounds.tcyr (A rows).
-#   I  CYRIUS_IR=3 keeps the x86 f32 conversions (`f32_from`, `f32_to`, and the initializer's): their
+#   I  CYRIUS_RELEASE=1 keeps the x86 f32 conversions (`f32_from`, `f32_to`, and the initializer's): their
 #      raw bytes were not IR-recorded, so the opt-in pass forwarded rax across them (a prerequisite
 #      of F under IR=3; pre-existing since the builtins landed).
 #   P  a top-level `var v = pair_fn();` is REFUSED by name, with the fn-body rule's wording (v6.5.67):
@@ -46,7 +46,7 @@
 #   B  (D2) a whole-array assignment `a = v` to a TYPED array (local, global, static; any element) and
 #      `OP=` on a BARE `var b[N]` (local, global, static, `stack var`) are REFUSED by name: each stored
 #      into the first word. A bare `b = v` and every element form keep working (not decided).
-#   A  ANTI-VACUOUS: each crossos tcyr on x86_64 (default, CYRIUS_IR=3, CYRIUS_DCE=1) and with
+#   A  ANTI-VACUOUS: each crossos tcyr on x86_64 (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1) and with
 #      compilers built from this tree on aarch64 (qemu), cx (cxvm) and PE (wine, a private prefix),
 #      with its full assertion count.
 #
@@ -254,7 +254,7 @@ exits u35 10 "U35: \`b = c\` takes c's whole value (D3, S below; it kept b's hig
 # The planning repro (c1.cyr, exit 170): b = 2^64 + 5, c = 2^65 + 5 — `==` was true, `<` false.
 C1='fn main(): i64 {\n    var b: u128 = 0;\n    var c: u128 = 0;\n    store64(&b, 5); store64(&b + 8, 1);\n    store64(&c, 5); store64(&c + 8, 2);\n    var r = 0;\n    if (b == c) { r = r + 1; }\n    if (b != c) { r = r + 2; }\n    if (b < c) { r = r + 4; }\n    if (b > c) { r = r + 8; }\n    if (b == 5) { r = r + 16; }\n    var x = b < c;\n    return r * 10 + x;\n}\nsyscall(60, main());\n'
 exits c01 61 "C1: \`==\` / \`!=\` / \`<\` / \`>\` and a value read the high words (c1.cyr: exited 170)" "$C1"
-exits c02 61 "C2: ... the same program under CYRIUS_IR=3" "$C1" CYRIUS_IR=3
+exits c02 61 "C2: ... the same program under CYRIUS_RELEASE=1" "$C1" CYRIUS_RELEASE=1
 exits c03 3 "C3: unsigned — a low word of 2^63 is above 1, and an integer is zero-extended" "var G: u128 = 0;\nstore64(&G, 0x8000000000000000);\nvar r = 0;\nif (G > 1) { r = r + 1; }\nif (G == 0x8000000000000000) { r = r + 2; }\nif (G < 0) { r = r + 4; }\nsyscall(60, r);\n"
 
 # ── T (D4): a u128 truth test reads all 128 bits; match / switch compare a u128 subject on all 128 ──
@@ -262,7 +262,7 @@ exits c03 3 "C3: unsigned — a low word of 2^63 is above 1, and an integer is z
 # switch took the 0 arm (the comparison, r, was already right): want r 1 + t 4 = 5.
 T1='fn main(): i64 {\n    var b: u128 = 0;\n    store64(&b + 8, 1);\n    var r = if (b > 4) { 1 } else { 0 };\n    var m = 0;\n    match b { 0 => { m = 1; } _ => { m = 0; } }\n    var t = 0;\n    if (b) { t = t + 1; }\n    var u = 0;\n    if (!b) { u = 1; }\n    var w = 0;\n    switch (b) { case 0: w = 1; default: w = 0; }\n    return r + m * 2 + t * 4 + u * 8 + w * 16;\n}\nsyscall(60, main());\n'
 exits t01 5 "T1: \`if (b)\`, \`!b\`, \`match b\`, \`switch (b)\` read the high word (k2.cyr: exited 27)" "$T1"
-exits t02 5 "T2: ... the same program under CYRIUS_IR=3" "$T1" CYRIUS_IR=3
+exits t02 5 "T2: ... the same program under CYRIUS_RELEASE=1" "$T1" CYRIUS_RELEASE=1
 exits t03 173 "T3: top level — \`if (G)\`, \`!G\`, \`G && 1\`, \`0 || G\`, \`match G\`, \`switch (G)\` on 2^64 (exited 82)" "var G: u128 = 0;\nstore64(&G + 8, 1);\nvar r = 0;\nif (G) { r = r + 1; }\nif (!G) { r = r + 2; }\nif (G && 1) { r = r + 4; }\nif (0 || G) { r = r + 8; }\nmatch G { 0 => { r = r + 16; } _ => { r = r + 32; } }\nswitch (G) { case 0: r = r + 64; default: r = r + 128; }\nsyscall(60, r);\n"
 exits t04 100 "T4: a table-sized \`switch\` (four dense cases) on 2^64 + 2 takes default; \`!d\` and \`d || 0\` as values (exited 13)" "fn main(): i64 {\n    var d: u128 = 0;\n    store64(&d, 2); store64(&d + 8, 1);\n    var w = 0;\n    switch (d) { case 0: w = 10; case 1: w = 11; case 2: w = 12; case 3: w = 13; default: w = 99; }\n    var x = !d;\n    var y = d || 0;\n    return w + x * 100 + y;\n}\nsyscall(60, main());\n"
 exits t05 165 "T5: \`match\` / \`switch\` take the arm a u128 subject equals (5), and not for 2^64 + 5 (exited 85)" "fn main(): i64 {\n    var b: u128 = 5;\n    var r = 0;\n    match b { 5 => { r = r + 1; } _ => { r = r + 2; } }\n    switch (b) { case 5: r = r + 4; default: r = r + 8; }\n    store64(&b + 8, 1);\n    match b { 5 => { r = r + 16; } _ => { r = r + 32; } }\n    switch (b) { case 5: r = r + 64; default: r = r + 128; }\n    return r;\n}\nsyscall(60, main());\n"
@@ -272,14 +272,14 @@ exits t06 20 "T6: an INTEGER subject against a u128 arm compares all 128 bits, a
 # The D2 finding's repro (a1.cyr, exit 73 = 1353 % 256): `b = c` and `b = 5` over a high word of 3.
 S1='fn main(): i64 {\n    var b: u128 = 0;\n    store64(&b + 8, 3);\n    var c: u128 = 1;\n    b = c;\n    var r = load64(&b) * 10 + load64(&b + 8);\n    store64(&b + 8, 3);\n    b = 5;\n    r = r * 100 + load64(&b) * 10 + load64(&b + 8);\n    return r;\n}\nsyscall(60, main());\n'
 exits s01 26 "S1: \`b = c\` copies, \`b = 5\` zero-extends (1050 % 256; a1.cyr: exited 73)" "$S1"
-exits s02 26 "S2: ... the same program under CYRIUS_IR=3" "$S1" CYRIUS_IR=3
+exits s02 26 "S2: ... the same program under CYRIUS_RELEASE=1" "$S1" CYRIUS_RELEASE=1
 exits s03 70 "S3: globals and top level: \`G = H\` copies, \`G = 7\` zero-extends" "var G: u128 = 0;\nvar H: u128 = 0;\nstore64(&G + 8, 9);\nstore64(&H, 2);\nG = H;\nvar r = load64(&G) * 10 + load64(&G + 8);\nstore64(&G + 8, 9);\nG = 5;\nr = r + load64(&G) * 10 + load64(&G + 8);\nsyscall(60, r);\n"
 
 # ── W (D2): every write of an f64 into an f32 rounds ────────────────────────────────────────────
 # The filed repro (lane D's f4.cyr, exit 16 — only the initializer row): all five rows, exit 31.
 W4='struct P { x: f32; }\nfn tk(a: f32): i64 { return load32(&a) & 0xFFFFFFFF; }\nfn rt(): f64 { return 1.5; }\nfn main(): i64 {\n    var h: f32 = 0;\n    h = 1.5;\n    var p = P { 1.5 };\n    var q = P { 0 };\n    q.x = 1.5;\n    var r: f32 = rt();\n    var ok = 0;\n    if ((load32(&h) & 0xFFFFFFFF) == 0x3FC00000) { ok = ok + 1; }\n    if ((load32(&p) & 0xFFFFFFFF) == 0x3FC00000) { ok = ok + 2; }\n    if ((load32(&q) & 0xFFFFFFFF) == 0x3FC00000) { ok = ok + 4; }\n    if (tk(1.5) == 0x3FC00000) { ok = ok + 8; }\n    if ((load32(&r) & 0xFFFFFFFF) == 0x3FC00000) { ok = ok + 16; }\n    return ok;\n}\nsyscall(60, main());\n'
 exits w01 31 "W1: an assignment, a struct literal, a field store and an argument round (f4.cyr: exited 16)" "$W4"
-exits w02 31 "W2: ... the same program under CYRIUS_IR=3" "$W4" CYRIUS_IR=3
+exits w02 31 "W2: ... the same program under CYRIUS_RELEASE=1" "$W4" CYRIUS_RELEASE=1
 # FE: an operator overload's RIGHT operand into an `f32` parameter (the review's f4.cyr: exited 0)
 W5='struct R { n; }\nstruct R3 { a; b; c; }\nfn R_add(self, b: f32): i64 { return load32(&b) & 0xFFFFFFFF; }\nfn R_sub(a: R, b: f32): i64 { return load32(&b) & 0xFFFFFFFF; }\nfn R3_mul(a: R3, b: f32): R3 { var t: R3 = R3 { load32(&b) & 0xFFFFFFFF, 0, 0 }; return t; }\nfn main(): i64 {\n    var r = R { 1 };\n    var ok = 0;\n    if (r + 1.5 == 0x3FC00000) { ok = ok + 1; }\n    if (r - 0.1 == 0x3DCCCCCD) { ok = ok + 2; }\n    var d: f64 = 2.5;\n    if (r + d == 0x40200000) { ok = ok + 4; }\n    var q = R3 { 1, 2, 3 };\n    var o: R3 = q * 0.1;\n    if (o.a == 0x3DCCCCCD) { ok = ok + 8; }\n    return ok;\n}\nsyscall(60, main());\n'
 exits w03 15 "W3: an operator's right operand into an \`f32\` parameter rounds (f4.cyr: exited 0)" "$W5"
@@ -303,13 +303,13 @@ refused b15 "compound assignment to array 'big'" "B15: a bare local in static st
 refused b16 "compound assignment to array 'b'" "B16: a for step \`b += 1\`" "${BS}fn main(): i64 { var b[16]; var i = 0; for (i = 0; i < 1; b += 1) { i = i + 1; } return 0; }\nsyscall(60, main());\n"
 exits b20 43 "B20: kept — a bare \`b = v\` (its first word, not decided), the element forms, a typed array's address" "${BS}fn main(): i64 { var b[16]; b = 3; var a: i64[4]; a[1] = 4; a[1] += 36; var p = &a; return load64(&b) + a[1] + (p - &a); }\nsyscall(60, main());\n"
 
-# ── I: CYRIUS_IR=3 and the x86 f32 conversions ──────────────────────────────────────────────────
+# ── I: CYRIUS_RELEASE=1 and the x86 f32 conversions ──────────────────────────────────────────────────
 I1='fn lo32(p): i64 { return load32(p) & 0xFFFFFFFF; }\nfn main(): i64 {\n    var y: f64 = 1.5;\n    var fy: f32 = f32_from(y);\n    var ok = 0;\n    if (lo32(&fy) == 0x3FC00000) { ok = ok + 1; }\n    var m: f32 = f32_from(1.5);\n    var m2: f32 = m * f32_from(2.0);\n    if (f32_to(m2) == 0x4008000000000000) { ok = ok + 2; }\n    var g: f32 = y;\n    if (lo32(&g) == 0x3FC00000) { ok = ok + 4; }\n    return ok;\n}\nsyscall(60, main());\n'
-exits i1 7 "I1: f32_from / f32_to / an f32 initializer under CYRIUS_IR=3" "$I1" CYRIUS_IR=3
+exits i1 7 "I1: f32_from / f32_to / an f32 initializer under CYRIUS_RELEASE=1" "$I1" CYRIUS_RELEASE=1
 exits i2 7 "I2: ... the same program, default pipeline" "$I1"
 
 # ── A: each crossos tcyr, every leg, with its full assertion count ─────────────────────────────
-X86_LEGS="plain IR3 DCE"
+X86_LEGS="plain REL DCE"
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2>/dev/null && [ -s "$T/cc_a64" ]; then chmod +x "$T/cc_a64"
     else bad "A0: could not build src/main_aarch64.cyr"; fi
@@ -328,7 +328,7 @@ tcyr_all() {   # <tag> <tcyr path> <assertion floor>
     for mode in $X86_LEGS; do
         case $mode in
             plain) env_=""; lbl="$tg x86" ;;
-            IR3) env_="CYRIUS_IR=3"; lbl="$tg x86, CYRIUS_IR=3" ;;
+            REL) env_="CYRIUS_RELEASE=1"; lbl="$tg x86, CYRIUS_RELEASE=1" ;;
             DCE) env_="CYRIUS_DCE=1"; lbl="$tg x86, CYRIUS_DCE=1" ;;
         esac
         rc=0; env $env_ "$CC" < "$TC" > "$T/$tg.$mode" 2> "$T/$tg.$mode.err" || rc=$?
@@ -367,4 +367,4 @@ tcyr_all AW tests/tcyr/crossos/f32_writes_round.tcyr 27
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — f32 initializers round (F); a top-level pair bind refused (P); an integer name routes to _int (R); vector / typed-array / slice OP= refused (O); u128 + / - carry and every other u128 operator refused (U); u128 comparisons compare all 128 bits (C); a u128 truth test and match / switch subject read all 128 bits (T); a plain u128 assignment takes the whole value (S); every f32 write rounds (W); a whole typed array and a bare array OP= refused (B); IR=3 keeps the f32 conversions (I); every tcyr on x86_64 / IR / DCE / aarch64 / cx / PE (A)"
+echo "PASS: $G — f32 initializers round (F); a top-level pair bind refused (P); an integer name routes to _int (R); vector / typed-array / slice OP= refused (O); u128 + / - carry and every other u128 operator refused (U); u128 comparisons compare all 128 bits (C); a u128 truth test and match / switch subject read all 128 bits (T); a plain u128 assignment takes the whole value (S); every f32 write rounds (W); a whole typed array and a bare array OP= refused (B); CYRIUS_RELEASE=1 keeps the f32 conversions (I); every tcyr on x86_64 / RELEASE / DCE / aarch64 / cx / PE (A)"

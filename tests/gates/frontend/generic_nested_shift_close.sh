@@ -25,7 +25,7 @@
 #   C  controls, unchanged: the closes spaced (`P<P<R> >, i16`) 2, the nested argument last 216
 #   T  tests/tcyr/lang/generic_nested_shift_close.tcyr: "N passed, 0 failed (N total)", N derived from the file
 #      (one row per `assert_eq(`); the release gate's cross-OS leg runs it on ecb / ach / cass / pi
-#   Every row on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine).
+#   Every row on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine).
 #
 # MUTATION LEDGER (2026-10-18; a scratch copy of the tree with the one change, this gate run with
 # CYCC=<the mutant built from it>):
@@ -196,7 +196,7 @@ EOF
 
 # xrow <id> <src> <want> <what>: the exit on every leg
 xrow() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/x_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: did not build: $(grep -m1 'error' "$D/x_$n.err")"
@@ -227,7 +227,7 @@ xrow C1 "$D/c1.cyr" 2 "the closes spaced apart"
 xrow C2 "$D/c2.cyr" 216 "the nested argument last"
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -237,4 +237,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a nested type argument closed by \`>>\` / \`>>>\` and followed by \`,\` leaves the \`,\` to the enclosing list: the filed repro and its \`>>>\` form (A), Two's size and layout (S), a Vec (V), the parameters (D), the found instance (O), a method and a receive (M), the controls (C) and $N rows (T) on x86_64 / IR / aarch64 / cx / PE"
+echo "PASS: $G — a nested type argument closed by \`>>\` / \`>>>\` and followed by \`,\` leaves the \`,\` to the enclosing list: the filed repro and its \`>>>\` form (A), Two's size and layout (S), a Vec (V), the parameters (D), the found instance (O), a method and a receive (M), the controls (C) and $N rows (T) on x86_64 / RELEASE / aarch64 / cx / PE"

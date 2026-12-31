@@ -72,11 +72,8 @@
 #      on write; cass: 0xC0000005), rc 0, and cycc.exe wrote it byte for byte. ELF PIE (row 9's pie-ELF,
 #      row 11's pie-flag-ELF / pie-kernel-src-ELF) still equals cycc's.
 #  12  under wine: the codegen knobs — CYRIUS_FRAMETRIM=0, CYRIUS_RELOADELIM=0, CYRIUS_REGALLOC_PICKER_CAP=0,
-#      CYRIUS_REGALLOC_AUTO_CAP=0, CYRIUS_IR=3 and its CYRIUS_FOLD_OFF / CYRIUS_LASE_OFF / CYRIUS_DCE_CAP
-#      / CYRIUS_DSE_CAP (PE), three of them in the ELF mode — and CYRIUS_IR=2's dump (stderr and image
-#      equal to cycc's, with CYRIUS_TYPE_CHECK=1 set: its read in pass 2 overwrote the IR pointer this
-#      fork held, so it dumped nothing). Every row 9 – 12 case is anti-vacuous: cycc's image with the
-#      knob differs from cycc's without it, same mode (floor 25 cases).
+#      CYRIUS_REGALLOC_AUTO_CAP=0 (PE), two of them in the ELF mode. Every row 9 – 12 case is anti-vacuous: cycc's image with the
+#      knob differs from cycc's without it, same mode (floor 16 cases).
 #  13  static, no wine: every CYRIUS_* name src/main.cyr passes to `_env_var_is_1` / `_env_var_is_0` /
 #      `_read_env` / `_env_decimal` is passed to one of them in src/main_win.cyr too, and every shared
 #      `_x86_*` helper main.cyr's top level calls is called there; CYRIUS_PROF (timings on stderr) is
@@ -351,22 +348,16 @@ pie-flag-ELF|h|$W0||--pie|$W0
 pie-kernel-src-ELF|k|$W0 CYRIUS_PIE=1|||$W0
 elf64-kernel-src|k|$W0 CYRIUS_ELF64_KERNEL=1|||$W0
 kernel-base-src|k|$W0 CYRIUS_KERNEL_BASE=0x200000|||$W0
-# row 12 — the codegen knobs: frame trim, reload elimination, the register allocator's caps, CYRIUS_IR=3
-# and its bisection knobs (PE mode), and three of them in the ELF mode
+# row 12 — the codegen knobs: frame trim, reload elimination, the register allocator's caps
+# (PE mode), and two of them in the ELF mode
 frametrim-PE|h|CYRIUS_FRAMETRIM=0|$W1||$W1
 reloadelim-PE|rp|CYRIUS_RELOADELIM=0|$W1||$W1
 picker-cap-PE|h|CYRIUS_REGALLOC_PICKER_CAP=0|$W1||$W1
 auto-cap-PE|h|CYRIUS_REGALLOC_AUTO_CAP=0|$W1||$W1
-ir3-PE|dl|CYRIUS_IR=3|$W1||$W1
-ir3-fold-off-PE|fo|CYRIUS_IR=3 CYRIUS_FOLD_OFF=1|$W1||$W1 CYRIUS_IR=3
-ir3-lase-off-PE|dl|CYRIUS_IR=3 CYRIUS_LASE_OFF=1|$W1||$W1 CYRIUS_IR=3
-ir3-dce-cap-PE|dl|CYRIUS_IR=3 CYRIUS_DCE_CAP=0|$W1||$W1 CYRIUS_IR=3
-ir3-dse-cap-PE|ds|CYRIUS_IR=3 CYRIUS_DSE_CAP=0|$W1||$W1 CYRIUS_IR=3
 frametrim-ELF|h|$W0 CYRIUS_FRAMETRIM=0|||$W0
 reloadelim-ELF|rp|$W0 CYRIUS_RELOADELIM=0|||$W0
-ir3-ELF|dl|$W0 CYRIUS_IR=3|||$W0
 XR
-    [ "$RN" -ge 22 ] || _bad "rows 9 – 12 ran $RN knob row(s) (floor 22)"
+    [ "$RN" -ge 16 ] || _bad "rows 9 – 12 ran $RN knob row(s) (floor 16)"
     # ── row 11b: PIE beside a PE output is refused before the compile (6.7.21's a39) ──────────────
     # NAME|SOURCE|ENV|ARGV|WHO|THE PE NAMED|THE PIE NAMED. WHO both: cycc and cycc.exe under ENV, the same
     # line from each; WHO exe: cycc.exe alone (no format named: its default PE). Anti-vacuous: ENV and ARGV
@@ -414,15 +405,6 @@ pie-flag-default-PE|h||--pie|exe|the default PE output|--pie
 pie-kernel-src-default-PE|k|CYRIUS_PIE=1||exe|the default PE output|CYRIUS_PIE=1
 XQ
     [ "$PN" -ge 11 ] || _bad "row 11b ran $PN refusal row(s) (floor 11)"
-    # row 12: CYRIUS_IR=2's dump is cycc's — this fork tested the mode through a held `_read_env` pointer,
-    # which pass 2's CYRIUS_TYPE_CHECK read overwrote, so it dumped nothing.
-    rl=0; env $W1 CYRIUS_IR=2 CYRIUS_TYPE_CHECK=1 "$CC" < "$T/h.cyr" > "$T/d2.lin" 2> "$T/d2.lin.err" || rl=$?
-    rp=0; env CYRIUS_IR=2 CYRIUS_TYPE_CHECK=1 wine "$T/cycc.exe" < "$T/h.cyr" > "$T/d2.pe" 2> "$T/d2.pe.err" || rp=$?
-    nl=$(wc -l < "$T/d2.lin.err" | tr -d ' ')
-    if [ "$rl" -ne 0 ] || [ "$nl" -lt 1000 ]; then _bad "ir2-dump: the Linux compiler rc $rl, $nl stderr line(s) (anti-vacuous: want the dump)"
-    elif [ "$rp" -ne 0 ] || ! cmp -s "$T/d2.lin.err" "$T/d2.pe.err" || ! cmp -s "$T/d2.lin" "$T/d2.pe"; then
-      _bad "ir2-dump: cycc.exe rc $rp, $(wc -l < "$T/d2.pe.err" | tr -d ' ') stderr line(s) — not the Linux compiler's $nl-line dump and image"
-    else pass=$((pass + 1)); fi
     _wine_down "$WP"; rm -rf "$T/wp"
   fi
 fi
@@ -430,8 +412,7 @@ fi
 # ── row 13: every knob src/main.cyr reads, src/main_win.cyr reads (static; no wine) ─────────────────
 # The names main.cyr passes to `_env_var_is_1` / `_env_var_is_0` / `_read_env` / `_env_decimal` must each
 # be passed to one of them in main_win.cyr too (a predefine's string does not count), and the shared
-# `_x86_*` driver helpers its top level calls (each reads its own knobs: the register allocator's,
-# CYRIUS_IR's passes) must each be called there — so a knob added to cycc alone is red here
+# `_x86_*` driver helpers its top level calls (each reads its own knobs, as the register allocator's does) must each be called there — so a knob added to cycc alone is red here
 # before cycc.exe silently ignores it. One name is exempt, by name: CYRIUS_PROF (compile timings on
 # stderr; it shapes no byte of the image, and the PE clock reads 0).
 _knames() { sed 's/#.*//' "$1" | grep -oE '(_env_var_is_[01]|_read_env|_env_decimal)\("CYRIUS_[A-Z0-9_]+"' | grep -oE 'CYRIUS_[A-Z0-9_]+' | sort -u; }
@@ -460,5 +441,5 @@ fi
 if [ "$fail" -ne 0 ]; then echo "FAIL pe_hosted_elf_object: $fail row(s) red, $pass green"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: pe_hosted_elf_object — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images (ELF, UEFI, PE) match Linux byte for byte, as do its images under every knob that shapes cycc's (agnos, PIE, kernel, codegen, CYRIUS_IR), both refuse two output formats named at once and PIE beside a PE output, and main_win.cyr reads every knob main.cyr reads"
+echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images (ELF, UEFI, PE) match Linux byte for byte, as do its images under every knob that shapes cycc's (agnos, PIE, kernel, codegen), both refuse two output formats named at once and PIE beside a PE output, and main_win.cyr reads every knob main.cyr reads"
 exit 0

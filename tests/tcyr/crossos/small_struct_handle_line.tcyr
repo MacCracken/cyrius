@@ -42,7 +42,7 @@
 # (no byte past the object is read — the end-of-mapping P row is the gate's).
 #
 # Mutation ledger: tests/gates/codegen/small_struct_handle_line.sh (M2 .. M15), which runs this
-# file on x86_64 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE
+# file on x86_64 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE
 # (wine). CROSS-HOST: the release gate's cross-OS leg runs it on ecb / ach / cass / pi.
 include "lib/assert.cyr"
 

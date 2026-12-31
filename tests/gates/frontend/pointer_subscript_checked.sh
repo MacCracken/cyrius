@@ -20,7 +20,7 @@
 #   ST4  real slices still read, `.len`, `.ptr`, `.len =`, `.ptr =`: after parameters, in a
 #        closure's own body, in a fn after a closure was made (the snapshot restore), after a closed
 #        block, in a generic instance, a `slice<T>` spelling, and a 256-byte struct element (its
-#        width passes 255) — on x86 (plain, CYRIUS_IR=3), aarch64 (qemu), cx (cxvm) and PE (wine)
+#        width passes 255) — on x86 (plain, CYRIUS_RELEASE=1), aarch64 (qemu), cx (cxvm) and PE (wine)
 #   ST5  `y += 1` on an untyped parameter compiles and runs (7; it was refused as a slice)
 #   ST6  a real slice keeps its slice refusals: `s += 1`, `s, x = f2();`, `(s, 1)` — anti-vacuous
 #        for the three readers whose answer no ST1-ST3 row reaches
@@ -49,7 +49,7 @@
 #   PV  every kind (i8 .. u64, f32, f64, bool, a struct) on every source (local, parameter, global,
 #       field, return, capture, if-expression, a generic instance's parameter and return): `p + 1`,
 #       `2 + p`, `p - 1`, `(p + 3) - p`, `(p + 1) + 1`, `var q: *T = p + 2`, measured byte-exactly,
-#       on x86 (plain, CYRIUS_IR=3), aarch64 (qemu), cx (cxvm) and PE (wine)
+#       on x86 (plain, CYRIUS_RELEASE=1), aarch64 (qemu), cx (cxvm) and PE (wine)
 #   P6  `*u8` / `*i8` (and step-4, step-8 sets) redeclared globals fold; P6c a different step stays
 #       refused
 #   S0  `f64[2]` / `f32[4]`, `bool[2]` / `f64[2]`, `f32[2]` / `bool[1]` still fold; S0c / S0d an
@@ -103,7 +103,7 @@
 # by name (`_sub_refuse`).
 #   A0  tests/tcyr/crossos/pointer_subscript_values.tcyr compiles with no warning; --syntax-only
 #       (cyrius lint) reports nothing
-#   A   that file on x86 (plain, CYRIUS_IR=3, CYRIUS_IR=1, CYRIUS_DCE=1), aarch64 (qemu), cx, PE (wine)
+#   A   that file on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx, PE (wine)
 #   AS1 an `async fn` (CYRIUS_ASYNC=1): a `p: *i16` parameter, a `*u8` local, f64 / f32 arrays in the
 #       heap frame, read and written across two awaits
 #   R1  a struct element (`*Pt` parameter, local, global, capture, a generic instance at T = Pt, `*Str`,
@@ -153,7 +153,7 @@
 # evaluated first, then the index; the element is read / stored as a named `*T`'s, typed by the base's
 # DECLARATION (a field's `*T`, a callee's `: *T` — never a scale an argument left behind).
 #   B0  tests/tcyr/crossos/pointer_subscript_bases.tcyr compiles with no warning; --syntax-only silent
-#   B   that file on x86 (plain, CYRIUS_IR=3, CYRIUS_IR=1, CYRIUS_DCE=1), aarch64 (qemu), cx, PE (wine) —
+#   B   that file on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx, PE (wine) —
 #       its T1 rows (`return f()[i];` is a call and a load, never a tail call: a `jmp` would return the
 #       pointer) and FWD (`fwd()[3]` before `fn fwd(): *u16`) included
 #   AS2 a field base and a call base in a suspending `async fn` (CYRIUS_ASYNC=1), across two awaits
@@ -192,7 +192,7 @@
 # name / `*T` field / call in the PARSE_FACTOR wrapper, by pointer arithmetic and an if-expression's
 # join, carried across `)`) — the word otherwise still holds the last factor's, e.g. after `m & q`.
 #   D0  tests/tcyr/crossos/deref_element_width.tcyr compiles with no warning; --syntax-only silent
-#   D   that file on x86 (plain, CYRIUS_IR=3, CYRIUS_IR=1, CYRIUS_DCE=1), aarch64 (qemu), cx, PE (wine):
+#   D   that file on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx, PE (wine):
 #       every narrow kind's width / sign / neighbours, eleven OP= with wraparound, every operand form
 #       (name, parameter, global, field, call, generic, method, `p ± n`, `n + p`, parentheses, an
 #       if-expression, a capture, a generic instance), f32 rounding and typing, the for step, top level,
@@ -240,7 +240,7 @@
 #       NS3e `(4 + &B) - q32` / `(m + &x) - q32` refused, NS3c one size a count; NS4 i8 / u16 / i32 / u32
 #       locals and a u8 capture as the u8 local (the locals' values, every warning); NS6 `n + q32` with an i32 / u8 / i16
 #       local steps 4 (it added 1, 2, 3); NS5 `z + s`, `z + (s)` on a captured struct: one refusal each. (NS1, NS4, NS6: x86 plain,
-#       CYRIUS_IR=3, aarch64 (qemu); the value file's narrow_rows on every PL leg.)
+#       CYRIUS_RELEASE=1, aarch64 (qemu); the value file's narrow_rows on every PL leg.)
 #
 # MUTATION LEDGER (C2-5, scratch trees, each its 2-stage mutant cycc, this gate + the value file as
 # CYCC=<mutant>; 2026-10-10):
@@ -340,7 +340,7 @@
 #   AW3 / AW4 / AW4d the same inside a coroutine (an async fn driven by future_force / future_pending);
 #       AWc1 / AWc2 the untyped control `var f = five();`, outside and inside; AWc3 the Future pointer
 #       `f: *i32` itself still steps
-#   (x86 plain and CYRIUS_IR=3; aarch64 (qemu) for every row, the coroutine ones since 6.8.4)
+#   (x86 plain and CYRIUS_RELEASE=1; aarch64 (qemu) for every row, the coroutine ones since 6.8.4)
 # MUTATION LEDGER (6.7.11, scratch trees, each its 2-stage mutant cycc, this gate as CYCC=<mutant>):
 #   MAW1 `_await_force` without its `SPSC(S, 0)`        -> RED AW1a AW1b AW2da AW2db (its aarch64
 #                                                          compiler: the repro exits 9)
@@ -357,7 +357,7 @@
 #        parameter, then `+ 1` / `- 1`, in bytes, `2 + (q +| 1)`, and the `q + 1` / integer controls;
 #   SAT2 `((p8 +| 1) + 1) - q32` / `((p8 -? 0) + 1) - q32` are `n - p` (they were refused: the sum was
 #        the `*u8` again); SAT3 `var r: *i32 = q OP 1;` warns "assigning non-pointer" for each operator
-#        (it was silent) — (x86 plain and CYRIUS_IR=3, aarch64 (qemu); the value file's sat_rows on
+#        (it was silent) — (x86 plain and CYRIUS_RELEASE=1, aarch64 (qemu); the value file's sat_rows on
 #        every PL leg)
 # MUTATION LEDGER (6.7.11, scratch trees, each its 2-stage mutant cycc, this gate as CYCC=<mutant>):
 #   MSAT1 `+|` restores `SPSC(S, ps)`                  -> RED SATRa SATRb SAT1a SAT1b SAT2a SAT2b SAT3 (`+|`),
@@ -522,7 +522,7 @@ fn main(): i64 {
 var rc = main();
 syscall(60, rc);
 EOF
-# legs <name> <row> <what> [full]: $T/<name>.cyr built and run on every leg — x86 (plain, CYRIUS_IR=3;
+# legs <name> <row> <what> [full]: $T/<name>.cyr built and run on every leg — x86 (plain, CYRIUS_RELEASE=1;
 # `full` adds CYRIUS_IR=1 and CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine); exit 0 passes, else the exit (ST4: the failing check's
 # number; an assert program: its failure count) and the program's first FAIL line. The cross
 # compilers are built once, from this tree, by the compiler under test.
@@ -545,13 +545,12 @@ leg_ok() {   # <label> <exit> <what> <output file>
 legs() {
     n=$1; r=$2; w=$3
     xcc
-    xm="plain IR3"
-    [ "${4:-}" = full ] && xm="plain IR3 IR1 DCE1"   # C2-4a: the value file also under IR=1 and DCE=1
+    xm="plain REL"
+    [ "${4:-}" = full ] && xm="plain REL DCE1"   # C2-4a: the value file also under DCE=1
     for mode in $xm; do
         case $mode in
             plain) env_=""; lbl="${r}a: x86" ;;
-            IR3) env_="CYRIUS_IR=3"; lbl="${r}b: x86, CYRIUS_IR=3" ;;
-            IR1) env_="CYRIUS_IR=1"; lbl="${r}f: x86, CYRIUS_IR=1" ;;
+            REL) env_="CYRIUS_RELEASE=1"; lbl="${r}b: x86, CYRIUS_RELEASE=1" ;;
             DCE1) env_="CYRIUS_DCE=1"; lbl="${r}g: x86, CYRIUS_DCE=1" ;;
         esac
         rc=0; env $env_ "$CC" < "$T/$n.cyr" > "$T/${n}_$mode" 2> "$T/${n}_$mode.err" || rc=$?
@@ -581,15 +580,15 @@ legs() {
     else bad "${r}e: PE: did not compile: $(grep '^error' "$T/$n.exe.err" | head -1)"; fi
 }
 # xrow <env> <name> <row> <want> <what> [a64]: $T/<name>.cyr (compiled under <env>, `-` for none)
-# exits <want> on x86 (plain, CYRIUS_IR=3) and, with `a64`, aarch64 (qemu). awx: under CYRIUS_ASYNC=1
+# exits <want> on x86 (plain, CYRIUS_RELEASE=1) and, with `a64`, aarch64 (qemu). awx: under CYRIUS_ASYNC=1
 # — the coroutine rows too, since 6.8.4 gave aarch64 a coroutine frame.
 xrow() {
     xe=$1; shift
     [ "$xe" = - ] && xe=""
-    for mode in plain IR3; do
+    for mode in plain REL; do
         case $mode in
             plain) env_=""; lbl="${2}a: x86" ;;
-            IR3) env_="CYRIUS_IR=3"; lbl="${2}b: x86, CYRIUS_IR=3" ;;
+            REL) env_="CYRIUS_RELEASE=1"; lbl="${2}b: x86, CYRIUS_RELEASE=1" ;;
         esac
         rc=0; env $xe $env_ "$CC" < "$T/$1.cyr" > "$T/$1_$mode" 2> "$T/$1_$mode.err" || rc=$?
         if [ "$rc" -ne 0 ]; then bad "$lbl — $4: rc $rc: $(grep '^error' "$T/$1_$mode.err" | head -1)"; continue; fi
@@ -792,7 +791,7 @@ refused n0c "global 'A' redeclared with a different type or size" "N0c: u8[8] th
     'var A: u8[8];\nvar A: u8[9];\nsyscall(60, 7);\n'
 
 # ── R / A: `p[i]` on a named `*T`, and f64 / f32 / bool elements (C2-4a) ─────────────────────
-# A: the value file on every leg (x86 plain / IR=1 / IR=3 / DCE=1, aarch64, cx, PE), with no
+# A: the value file on every leg (x86 plain / RELEASE / DCE, aarch64, cx, PE), with no
 # warning (a float element's value has no integer width to narrow from; an f32 into an f32 element
 # is not re-rounded), and silent under --syntax-only.
 PSV=tests/tcyr/crossos/pointer_subscript_values.tcyr
@@ -988,7 +987,7 @@ so_refused x2a "$R7" "X2a: --syntax-only still refuses get()[1][2]" 'fn f(): i64
 so_refused x2b "&a[i] is not supported" "X2b: --syntax-only still refuses &b[1]" 'fn f(): i64 { var b: i32[4]; var q = &b[1]; return q; }\n'
 
 # ── D: `*p` at the element's width (C2-5) ─────────────────────────────────────────────────────
-# D: the value file on every leg (x86 plain / IR=1 / IR=3 / DCE=1, aarch64, cx, PE), with no
+# D: the value file on every leg (x86 plain / RELEASE / DCE, aarch64, cx, PE), with no
 # warning, silent under --syntax-only.
 DEW=tests/tcyr/crossos/deref_element_width.tcyr
 [ -f "$DEW" ] || { echo "FAIL: $G: $DEW missing"; exit 1; }

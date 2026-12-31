@@ -14,7 +14,7 @@
 # PARSE_FIELD_STORE's body, `_fst_on`). A by-value result keeps the refusal; an untyped `var p = gp();` is unchanged.
 #
 # ROWS: R0 the filed repro verbatim; R1 tests/tcyr/crossos/call_ptr_field_store.tcyr (its row count derived, floor
-# 34) on x86_64 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu — EMULATION,
+# 34) on x86_64 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu — EMULATION,
 # not hardware), cx (cxvm) and PE (wine, a private prefix); X1-X6 refused (the message first, ONE `^error`, no
 # warning, no binary) on the x86_64, aarch64, cx and PE compilers; T0-T5 (6.7.14) a top-level by-value call's
 # field assignment refused once, by the no-frame refusal; F0-F6 (6.7.14) the same as a classic-for step (F0 the filed
@@ -226,7 +226,7 @@ runs() {
         if [ "$got" = "$2" ]; then ok "$1 $3 ($leg): exit $got"; else bad "$1 $3 ($leg): exit $got, want $2"; fi
     done
 }
-XLEGS="x86_64 x86_64:CYRIUS_IR=1 x86_64:CYRIUS_IR=3 x86_64:CYRIUS_DCE=1"
+XLEGS="x86_64 x86_64:CYRIUS_RELEASE=1 x86_64:CYRIUS_DCE=1"
 OLEGS=""
 [ "$QEMU" -eq 1 ] && OLEGS="$OLEGS aarch64"
 [ "$CX" -eq 1 ] && OLEGS="$OLEGS cx"
@@ -253,7 +253,7 @@ N=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$TC")
 FLOOR=36
 if [ "$N" -lt "$FLOOR" ]; then echo "FAIL: $G: only $N rows in $TC (floor $FLOOR) — rows were lost"; exit 1; fi
 cp "$TC" "$T/R1.cyr"
-# Every leg runs every row, CYRIUS_IR=3 included: its f64 row (`gp().f = 2.5;`) faulted there until the float literal's
+# Every leg runs every row, CYRIUS_RELEASE=1 included: the f64 row (`gp().f = 2.5;`) faulted under CYRIUS_IR=3 until the float literal's
 # movabs was recorded IR-opaque (CHANGELOG [6.7.14]).
 rows=$((rows + 1))
 for leg in $XLEGS $OLEGS; do

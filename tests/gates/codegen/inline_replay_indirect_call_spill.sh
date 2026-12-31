@@ -16,7 +16,7 @@
 #   S1 / S2 `sum2(1, callptr(..))` / `sum2(callptr(..), 1)`, the caller's only statement: 43 (controls)
 #   V1 / V2 `la(callptr(&mkv, 4, 2))` / `la(fncall2(&mkv, 4, 2))` into an inline `x: f64v2`: 42
 #   V3 `lc(callptr(&mkv, 4, 2), 0)`, the vector first of two: 42
-#   each on x86_64 plain, CYRIUS_IR=3 and CYRIUS_DCE=1
+#   each on x86_64 plain, CYRIUS_RELEASE=1 and CYRIUS_DCE=1
 #   T  tests/tcyr/crossos/inline_replay_indirect_call_argument.tcyr on x86_64: "N passed, 0 failed (N total)", N at
 #      least FLOOR (the release gate runs it on ecb / ach / cass / pi)
 #
@@ -62,8 +62,8 @@ run_row() {   # row, mode label, env assignment or "", expected exit
     got=0; "$D/$1.bin" || got=$?
     if [ "$got" -eq "$4" ]; then ok "$1 ($2): exit $got"; else bad "$1 ($2): exit $got, want $4"; fi
 }
-for m in plain IR3 DCE; do
-    case $m in plain) e="";; IR3) e="CYRIUS_IR=3";; DCE) e="CYRIUS_DCE=1";; esac
+for m in plain REL DCE; do
+    case $m in plain) e="";; REL) e="CYRIUS_RELEASE=1";; DCE) e="CYRIUS_DCE=1";; esac
     run_row S1 "$m" "$e" 43
     run_row S2 "$m" "$e" 43
     run_row V1 "$m" "$e" 42
@@ -92,5 +92,5 @@ else
 fi
 
 if [ "$FAIL" -ne 0 ]; then echo "FAIL: $G ($FAIL row(s))"; exit 1; fi
-echo "PASS: $G (S1 S2 V1 V2 V3 on x86_64 plain / IR=3 / DCE, and the $N-row crossos file)"
+echo "PASS: $G (S1 S2 V1 V2 V3 on x86_64 plain / RELEASE / DCE, and the $N-row crossos file)"
 exit 0

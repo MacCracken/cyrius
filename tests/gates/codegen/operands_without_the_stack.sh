@@ -44,16 +44,12 @@
 #                kept (it is read once): it is seen.
 #   C            the compiler's own code: no push round one load, and at most 1 push in 40 instructions.
 #   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr, argument_shapes.tcyr, memory_operand_shapes.tcyr and store_shapes.tcyr: default,
-#                CYRIUS_DCE=1, CYRIUS_IR=3, both.
-#   I            the push of a float on the left is out of CYRIUS_IR=3's record too when a constant past 32 bits, which its fold
-#                shortens, stands in the index on the right (exit 132 with the push left in).
-#   E            CYRIUS_IR=3 keeps the landing in front of code that is taken back: a program that reads `a[3]` right behind
-#                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
-#                twenty times slower, with every value right.)
-#   X            a program that ends without an exit of its own ends with its last value, under CYRIUS_IR=3 too: the exit's move of
-#                it is no part of the global's load before it. A `store64(..);` that ends a fn with an `asm` block leaves 0,
+#                CYRIUS_DCE=1, CYRIUS_RELEASE=1, both.
+#   I            a float on the left, and on the right an element whose index is an operator on constants past 32 bits: right
+#                by default and under CYRIUS_RELEASE=1 (CYRIUS_IR=3's fold gave 132 with a push left in its record).
+#   X            a program that ends without an exit of its own ends with its last value, under CYRIUS_RELEASE=1 too: the
+#                exit's move of it is no part of the global's load before it. A `store64(..);` that ends a fn with an `asm` block leaves 0,
 #                and a call's constant is there for an `asm` block behind it.
-#   I            CYRIUS_IR=1 records and changes nothing: the default build's bytes, for the shapes test and the compiler.
 #
 # Mutants: tests/data/mutants/operands.txt and here:
 # mutant: second_register_unknown src/backend/x86/opnd.cyr _rx_chain "if ((live & 1) == 1) { t = 2; }" => "if ((live & 1) == 1) { return 0; }" -> "P nested"
@@ -103,7 +99,6 @@
 # mutant: global_address_first src/backend/x86/emit.cyr _ev_rip "    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }\n" => "" -> "G gread"
 # mutant: far_global_cut src/backend/x86/fixup.cyr _fx_rel32 "{ _fx_too_far(); }" => "{ }" -> "F "
 # mutant: draft_judged src/backend/x86/fixup.cyr FIXUP "    _fx_draft = dce;\n" => "" -> "F "
-# mutant: exit_goes_with_the_load src/backend/x86/emit.cyr _EVRIP "    _IR_REC0(S, IR_RAW_EMIT);\n" => "" -> "X "
 # mutant: remainder_made_first src/backend/x86/opnd.cyr _dm_test "if (e < 1 || e != _dm_end) { return 0; }" => "return 0;" -> "T is0"
 # CHANGELOG [6.8.7]
 set -u
@@ -119,7 +114,7 @@ for o in objdump llvm-objdump; do command -v "$o" > /dev/null 2>&1 && { OD=$o; b
 . "$ROOT/tests/gates/gate.inc"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: operands_without_the_stack: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_TARGET_WIN CYRIUS_MACHO 2> /dev/null || :
+unset CYRIUS_DCE CYRIUS_RELEASE CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_TARGET_WIN CYRIUS_MACHO 2> /dev/null || :
 
 cat > "$T/shape.cyr" <<'PROBE'
 include "lib/fnptr.cyr"
@@ -390,8 +385,8 @@ run() {   # <row> [VAR=value]...
 }
 run default CYRIUS_DCE=0
 run CYRIUS_DCE=1 CYRIUS_DCE=1
-run CYRIUS_IR=3 CYRIUS_IR=3
-run "CYRIUS_IR=3 CYRIUS_DCE=1" CYRIUS_IR=3 CYRIUS_DCE=1
+run CYRIUS_RELEASE=1 CYRIUS_RELEASE=1
+run "CYRIUS_RELEASE=1 CYRIUS_DCE=1" CYRIUS_RELEASE=1 CYRIUS_DCE=1
 cat > "$T/fi.cyr" <<'EOF'
 fn bd(v: f64): i64 { var t: f64 = v; return load64(&t); }
 var D: f64[16];
@@ -400,24 +395,16 @@ fn f(): i64 { var x: f64 = f64_from(g); return bd((x * x) / D[(0xFFFFFFFF & 0x7F
 for i in 0..16 { D[i] = 2.0; }
 syscall(60, f() - 1000);
 EOF
-rc=0; CYRIUS_IR=3 "$CC" < "$T/fi.cyr" > "$T/fi" 2> "$T/fi.err" || rc=$?
-if [ $rc -ne 0 ] || [ ! -s "$T/fi" ]; then bad "I a float on the left: does not compile"
-else
+for m in CYRIUS_DCE=0 CYRIUS_RELEASE=1; do
+    rc=0; env "$m" "$CC" < "$T/fi.cyr" > "$T/fi" 2> "$T/fi.err" || rc=$?
+    if [ $rc -ne 0 ] || [ ! -s "$T/fi" ]; then bad "I a float on the left, $m: does not compile"; continue; fi
     chmod +x "$T/fi"; "$T/fi" > /dev/null 2>&1 || rc=$?
-    if [ $rc = 29 ]; then ok "I a float on the left"; else bad "I a float on the left: exit $rc (want 29)"; fi
-fi
-edges() {   # <index>: the blocks and edges of 20 fns that read an element right behind a landing
-    { echo 'var a: i64[8];'; k=0
-      while [ $k -lt 20 ]; do k=$((k + 1)); echo "fn e$k(c, i): i64 { if (c) { a[1] = i; } return a[$1] + $k; }"; done
-      echo 'syscall(60, e1(0, 3) + e20(1, 3));'; } > "$T/e.cyr"
-    CYRIUS_IR=3 "$CC" < "$T/e.cyr" 2>&1 > /dev/null | sed -n 's/^ir: [0-9]* nodes, \([0-9]* BBs, [0-9]* edges\),.*/\1/p'
-}
-a=$(edges i); b=$(edges 3)
-if [ -n "$a" ] && [ "$a" = "$b" ]; then ok "E the landings stay: $a"; else bad "E a constant index leaves '$b', a variable one '$a'"; fi
+    if [ $rc = 29 ]; then ok "I a float on the left, $m"; else bad "I a float on the left, $m: exit $rc (want 29)"; fi
+done
 printf 'fn f(): i64 { return 7; }\nvar x = 5;\nx = f();\n' > "$T/x.cyr"
-for m in 0 3; do
-    CYRIUS_IR=$m "$CC" < "$T/x.cyr" > "$T/x" 2> /dev/null && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
-    if [ "$rc" = 7 ]; then ok "X CYRIUS_IR=$m"; else bad "X CYRIUS_IR=$m: exit $rc, the last value is 7"; fi
+for m in CYRIUS_DCE=0 CYRIUS_RELEASE=1; do
+    env "$m" "$CC" < "$T/x.cyr" > "$T/x" 2> /dev/null && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
+    if [ "$rc" = 7 ]; then ok "X $m"; else bad "X $m: exit $rc, the last value is 7"; fi
 done
 printf 'fn f(a): i64 { return a + 2; }\nvar x = 1;\nsyscall(60, f(39) + x);\n' > "$T/x.cyr"
 "$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
@@ -452,11 +439,6 @@ done
 rc=0; CYRIUS_DCE=1 "$CC" < "$T/near.cyr" > "$T/near" 2> "$T/err" && chmod +x "$T/near" && "$T/near" || rc=$?
 if [ "$rc" = 6 ]; then ok "F the arrays of dead code go, and the layout before that is not judged"
 else bad "F arrays that only dead code names, CYRIUS_DCE=1: rc $rc, want 6: $(grep -m1 '^error' "$T/err")"; fi
-"$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/p" 2> /dev/null
-CYRIUS_IR=1 "$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/q" 2> /dev/null
-CYRIUS_IR=1 "$T/cc" < src/main.cyr > "$T/cci" 2> /dev/null
-if [ -s "$T/p" ] && cmp -s "$T/p" "$T/q" && cmp -s "$T/cc2" "$T/cci"; then ok "I CYRIUS_IR=1 writes the default build's bytes"
-else bad "I the CYRIUS_IR=1 build differs from the default build"; fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: operands_without_the_stack: $GATE_FAILS row(s) red"; exit 1; fi
 echo "PASS: operands_without_the_stack: $GATE_ROWS rows: operands and arguments are made in their registers or in an address"

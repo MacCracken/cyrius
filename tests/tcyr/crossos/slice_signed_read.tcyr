@@ -13,7 +13,7 @@
 # Every slice views part of BUF (zeroed before each group). The rows store through `s[i] = v` and
 # through store8/16/32 at byte offsets, then read back through `s[i]`, and through the typed array,
 # the `*T` and the field that hold the same bytes. The gate runs this file on x86 (plain,
-# CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine).
+# CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/fnptr.cyr"

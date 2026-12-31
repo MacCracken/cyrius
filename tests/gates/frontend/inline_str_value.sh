@@ -212,7 +212,7 @@
 # (tests/gates/frontend/struct_handle_deref.sh S0-S3).
 #
 # ROWS: R0 the filed repro verbatim; R1 tests/tcyr/crossos/inline_str_value.tcyr (its row count derived,
-# floor 275) on x86_64 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu — EMULATION, not
+# floor 275) on x86_64 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu — EMULATION, not
 # hardware), cx (cxvm) and PE (wine, a private prefix); X1-X19 refused (the message first, ONE `^error`, no
 # warning, no binary) on the x86_64, aarch64, cx and PE compilers; K1-K8 controls that compile and run on every
 # leg (K9 the untyped positions of D18 (c)); U1-U2 a bare `var t: Str;` assigned a handle reads its own header on
@@ -495,7 +495,7 @@ runs() {
         if [ "$got" = "$2" ]; then ok "$1 $3 ($leg): exit $got"; else bad "$1 $3 ($leg): exit $got, want $2"; fi
     done
 }
-XLEGS="x86_64 x86_64:CYRIUS_IR=1 x86_64:CYRIUS_IR=3 x86_64:CYRIUS_DCE=1"
+XLEGS="x86_64 x86_64:CYRIUS_RELEASE=1 x86_64:CYRIUS_DCE=1"
 OLEGS=""
 [ "$QEMU" -eq 1 ] && OLEGS="$OLEGS aarch64"
 [ "$CX" -eq 1 ] && OLEGS="$OLEGS cx"

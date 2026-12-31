@@ -11,7 +11,7 @@
 # struct (`_fld_ptr_late` took only a struct's name), so the chain stopped at `b.p`
 # (issues/archived/2026-10-16-generic-struct-pointer-field-does-not-hop.md). The PF rows.
 #
-# CROSS-HOST: tests/gates/frontend/generic_ptr_param_infer.sh runs this file on x86_64 (plain, CYRIUS_IR=3),
+# CROSS-HOST: tests/gates/frontend/generic_ptr_param_infer.sh runs this file on x86_64 (plain, CYRIUS_RELEASE=1),
 # aarch64 (qemu), cx (cxvm) and PE (wine); the release gate's cross-OS leg on ecb / ach / cass / pi. The filed
 # repros verbatim are that gate's PL1 and generic_struct_field.sh's HF1.
 include "lib/assert.cyr"

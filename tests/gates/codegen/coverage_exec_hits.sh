@@ -53,7 +53,7 @@
 #   H7  the hit (x86's load of the count and its add of 1) appears once per counted body under the mode
 #       and NEVER with it off — the absolute anchor S10 cannot be (it compares three mode-off runs)
 #   H8  a record over the dump's 992 B line budget is written straight out, whole
-#   A2  H1-H3 under CYRIUS_IR=1 / IR=3 / DCE=1 / PIE=1 / STACK_ARRAYS=0
+#   A2  H1-H3 under CYRIUS_RELEASE=1 / DCE=1 / PIE=1 / STACK_ARRAYS=0
 #   A4  the argument shapes (a 7-argument fn, Win64's 4, `#regalloc`, a capturing closure, a >16 B
 #       struct return, a coroutine counted once across four forces): every result right (exit 50)
 #       and the program's records exact — x86, IR=3, aarch64 (qemu), PE (wine)
@@ -96,7 +96,7 @@
 #   DW  Darwin's 0x209 open flags in the x86 and arm64 Mach-O dumps, Linux's 0x441 in neither
 #   Legs: E1-E3, E11-E13 on x86, aarch64 (qemu), the native fork (qemu), riscv64 (qemu), PE via main.cyr
 #   and main_win (wine) and cx; E6 / E7 wherever `main` is auto-called (cx too since 6.7.11); E8 / E9 on
-#   x86, aarch64 and riscv64; E1b / E7 under CYRIUS_IR=1 / IR=3 / DCE=1 / PIE=1 / STACK_ARRAYS=0
+#   x86, aarch64 and riscv64; E1b / E7 under CYRIUS_RELEASE=1 / DCE=1 / PIE=1 / STACK_ARRAYS=0
 #
 # GROUP F — EVERY FN SHAPE (P5B-4). An `#inline` replay re-parses its callee's body inside the
 # caller and bumps the callee's counter (parse/cov.cyr `_cov_body` with ti -1, the 1-for-1 swap for
@@ -122,7 +122,7 @@
 #       prologue: every entry counts)
 #   A6  a top-level indirect call (aarch64 / cx open a micro-frame with EFNPRO there) adds no record
 #   Legs: all on x86, aarch64 (qemu), the native fork (qemu), PE via main.cyr and main_win (wine) and
-#   cx (cxvm); F1 / F2 / F8 also under CYRIUS_IR=1 / IR=3 / DCE=1 / PIE=1 / STACK_ARRAYS=0. The rows
+#   cx (cxvm); F1 / F2 / F8 also under CYRIUS_RELEASE=1 / DCE=1 / PIE=1 / STACK_ARRAYS=0. The rows
 #   P5B-2 / P5B-3 wrote that these shapes reach: A4 (`capt`'s closure), E10a (`- <source>:2 nk`), E13
 #   (`die`, the `#inline` exit), M3 / E8' (a `-` record is a well-formed line)
 #
@@ -488,7 +488,7 @@ printf '%s\n1 <source>:1 a\n1 <source>:2 %s\n1 <source>:3 b\n' "$HDR" "$NL" > "$
 hx "H8 a 1013 B record (a 1000-character name) is written whole" "$T/h8.cyr" "$T" x86 "$T/h8.want" "$CC"
 
 # ── A2: H1-H3 under every x86 codegen mode ───────────────────────────────────────────────────
-for m in CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_STACK_ARRAYS=0; do
+for m in CYRIUS_RELEASE=1 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_STACK_ARRAYS=0; do
     hx "A2 $m: H1" "$T/h1.cyr" "$T" x86 "$T/h1.want" "$CC" "$m"
     hx "A2 $m: H2" "$T/h2.cyr" "$T" x86 "$T/h2.want" "$CC" "$m"
     hx "A2 $m: H3" "$T/h3.cyr" "$T" x86 "$T/h3.want" "$CC" "$m"
@@ -557,7 +557,7 @@ ax() {
     HXE=""; HXF=""
 }
 ax "A4 x86" "$T/a4.cyr" x86 "$T/a4.want" "$CC"
-ax "A4 x86, CYRIUS_IR=3" "$T/a4.cyr" x86 "$T/a4.want" "$CC" CYRIUS_IR=3
+ax "A4 x86, CYRIUS_RELEASE=1" "$T/a4.cyr" x86 "$T/a4.want" "$CC" CYRIUS_RELEASE=1
 ax "A4 coroutine, x86 (CYRIUS_ASYNC=1)" "$T/a5.cyr" x86 "$T/a5.want" "$CC" CYRIUS_ASYNC=1
 if [ "$HAVE_QEMU" = 1 ]; then
     if [ -x "$T/cc_a64" ]; then ax "A4 aarch64 (qemu)" "$T/a4.cyr" qemu "$T/a4.want" "$T/cc_a64"
@@ -799,7 +799,7 @@ eleg x86 x86 "$CC"
 ex_ "E4 x86: raw syscall(231, 23) is exit_group here — exit 23, ONE block" "$T/e4.cyr" x86 "$T/e4.want" 23 "$CC"
 emain x86 x86 "$CC"
 eproc x86 x86 "$CC"
-for m in CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_STACK_ARRAYS=0; do
+for m in CYRIUS_RELEASE=1 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_STACK_ARRAYS=0; do
     ex_ "E1b x86, $m" "$T/e1b.cyr" x86 "$T/e1.want" 5 "$CC" "$m"
     ex_ "E7 x86, $m" "$T/e7.cyr" x86 "$T/e7.want" 1 "$CC" "$m"
 done
@@ -992,7 +992,7 @@ fleg() {
 
 # ── F on x86 ELF, and F1 / F2 / F8 under every x86 codegen mode ─────────────────────────────────
 fleg x86 x86 "$CC"
-for m in CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_STACK_ARRAYS=0; do
+for m in CYRIUS_RELEASE=1 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_STACK_ARRAYS=0; do
     fx "F1 x86, $m" "$T/f1.cyr" x86 "$T/f1.want" 11 "$CC" "$m"
     fx "F2 x86, $m" "$T/f2.cyr" x86 "$T/f2.want" 38 "$CC" "$m"
     fx "F8 x86, $m" "$T/f8.cyr" x86 "$T/f8.want" 9 "$CC" "$m"

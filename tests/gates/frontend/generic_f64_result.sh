@@ -16,7 +16,7 @@
 # decision 1(e). 6.6.20 - 6.7.8 measured, every target.
 # Filed: docs/development/issues/archived/2026-10-10-generic-call-f64-result-untyped.md
 #
-#   R1 the filed repro, verbatim, exits 0 (7 before: rows 1, 2, 4) on x86_64, x86_64 CYRIUS_IR=3,
+#   R1 the filed repro, verbatim, exits 0 (7 before: rows 1, 2, 4) on x86_64, x86_64 CYRIUS_RELEASE=1,
 #      aarch64 (qemu), cx (cxvm) and PE (wine)
 #   W  x86_64, compile only: R1 draws no warning (3 before); and a generic's f64 result mixes like an
 #      f64 value — `gid(h) * 2` is a kind 1 as `h * 2` is, `2 * gid(h)` a kind 2, `p.id(h) * 2.0`
@@ -28,7 +28,7 @@
 #      (before: they compiled and ran the i64 impl on the double's bits); `gb(7)` is not refused
 #   F  6.7.11 — a bound with NO `impl … for i64` (only `impl Show for f64`): `gb(h)` (F1), `gb<f64>(h)` (F2)
 #      and the method `p.bm(h)` (F3) exit 5, and with both impls `gb(h) * 10 + gb(3)` is 56 (F4), on
-#      x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine) — a by-value bounded call is
+#      x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine) — a by-value bounded call is
 #      a trait use, never a struct use, so the base is not the dead stub (F1 / F2 were refused naming
 #      i64, F3 ran the stub: 0); x86_64 compile only: with a struct impl alone `gb<f64>(h)` is refused
 #      with ONE note, naming `impl Show for f64` (F5; it named i64), `gb(3)` with the f64 impl alone is
@@ -37,10 +37,10 @@
 #      Filed: docs/development/issues/archived/2026-10-11-bounded-generic-f64-impl-needs-i64-impl.md
 #   C  6.7.16 (the user's D3, 6.7.16's, 2026-10-19: "binds f64, like the local it captures") — a closure's
 #      captured f64 binds T = f64 as the f64 local it captures does: the filed repro, verbatim, exits 33 (30
-#      before: mc() ran the i64 base on the double's bits, 0) on x86_64, CYRIUS_IR=3, aarch64, cx and PE, with
+#      before: mc() ran the i64 base on the double's bits, 0) on x86_64, CYRIUS_RELEASE=1, aarch64, cx and PE, with
 #      no warning on x86_64 (one before: "integer arithmetic with an f64 right operand"); `_ic_cap`'s f64 rung.
 #      Filed: docs/development/issues/archived/2026-10-18-generic-captured-f64-binds-i64-through-plain-parameter.md
-#   T  tests/tcyr/crossos/generic_f64_result.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/generic_f64_result.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach
 #      / cass / pi
@@ -148,7 +148,7 @@ OTHER=""
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 
 echo "R1. the filed repro, verbatim: gg<f64>(&h), gid(h) and gid2(h, 1), each * 2.0, are 3.0 (exit 0; 7 = rows 1, 2, 4)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'R1_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$R1" "$D/r_$n"
     if [ "$RC" -eq -1 ]; then bad "R1 $leg: did not build: $(grep -m1 'error' "$D/r_$n.err")"
@@ -164,7 +164,7 @@ fn m(): i64 { var h: f64 = 1.5; return f64_to(gid(h) * 2.0); }
 fn mc(): i64 { var h: f64 = 1.5; var f = || f64_to(gid(h) * 2.0); return fncall0(f); }
 syscall(60, m() * 10 + mc());
 EOF
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'C_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/c3.cyr" "$D/c_$n"
     if [ "$RC" -eq -1 ]; then bad "C $leg: did not build: $(grep -m1 'error' "$D/c_$n.err")"
@@ -292,7 +292,7 @@ syscall(60, main());
 XEOF
 # xf <id> <src> <want> <what>: the exit on every leg
 xf() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/f_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: $4 did not build: $(grep -m1 'note: the bound' "$D/f_$n.err")"
@@ -346,7 +346,7 @@ frow F6 "$D/ff.cyr" 5 i64 "gb(3) with only impl Show for f64"
 frow F7 "$D/fr.cyr" 7 R "gb<R>(r) with only impl Show for Q"
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -356,4 +356,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a generic call whose T = f64 is inferred or names T only in its return is an f64: the filed repro (R1) on x86_64 / IR / aarch64 / cx / PE, a captured f64 (C) on every leg, the warnings (W) and the bound (B) on x86_64, a bound with no i64 impl met at f64 (F) on x86_64 / IR / aarch64 / cx / PE, and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a generic call whose T = f64 is inferred or names T only in its return is an f64: the filed repro (R1) on x86_64 / RELEASE / aarch64 / cx / PE, a captured f64 (C) on every leg, the warnings (W) and the bound (B) on x86_64, a bound with no i64 impl met at f64 (F) on x86_64 / RELEASE / aarch64 / cx / PE, and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

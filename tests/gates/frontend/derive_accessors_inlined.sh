@@ -27,7 +27,7 @@
 # than-load-store.md). Axis 4 compiles each use of an accessor and the same program with the load or store written out,
 # on x86_64 and aarch64, and wants the same mnemonics in the same order and no `jmp +0`. An argument is now evaluated
 # where the body reads its parameter, so axis 5 runs the rows that can tell (evaluation order, aliasing, the caller's
-# names, the result's type, its tail calls and its temps) as built by default and under CYRIUS_IR=1, CYRIUS_IR=3 and
+# names, the result's type, its tail calls and its temps) as built by default and under CYRIUS_RELEASE=1 and
 # CYRIUS_DCE=1. Axis 6: an argument that faults does so whether or not the body comes to its parameter.
 # mutant: last_return_jumps src/frontend/parse/fn/inline.cyr _rp_jmp "if (_inl_end >= 0)" => "if (0 == 1)" -> "axis4 x86_64 get_local"
 # mutant: arguments_copied src/frontend/parse/fn/inline.cyr _ila_plan "if (pc < 1 || " => "if (pc > 0 || " -> "axis4 x86_64 set_local"
@@ -269,7 +269,7 @@ fi
 rows=0
 for f in derive_accessor_argument_values inline_body_names inline_result_type inline_keeps_tail_calls inline_temp_addresses; do
   want=$(grep -cE '^[^#]*assert_eq\(' "$R/tests/tcyr/crossos/$f.tcyr" || true)
-  for mode in CYRIUS_IR=0 CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1; do
+  for mode in CYRIUS_DCE=0 CYRIUS_RELEASE=1 CYRIUS_DCE=1; do
     env "$mode" "$T/stage1" < "$R/tests/tcyr/crossos/$f.tcyr" > "$T/v" 2> "$T/v.err" && [ -s "$T/v" ] || {
       echo "FAIL derive_accessors_inlined axis5 $f $mode: does not compile"; grep -m3 '^error' "$T/v.err"; exit 1; }
     chmod +x "$T/v"; g5=0; timeout 60 "$T/v" > "$T/v.out" 2>&1 < /dev/null || g5=$?
@@ -281,7 +281,7 @@ for f in derive_accessor_argument_values inline_body_names inline_result_type in
     rows=$((rows + 1))
   done
 done
-[ "$rows" = 20 ] || { echo "FAIL derive_accessors_inlined axis5: $rows of 20 runs"; exit 1; }
+[ "$rows" = 15 ] || { echo "FAIL derive_accessors_inlined axis5: $rows of 15 runs"; exit 1; }
 
 # ── axis 6 — every argument runs, whether or not the body comes to its parameter ─────────────
 # The second argument has no effect but the fault it ends in: a division by 0 (SIGFPE, 136), a load of address 0

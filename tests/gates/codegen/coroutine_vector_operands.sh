@@ -25,7 +25,7 @@
 #      refuses the second (the store) and the third (the load). `both2` takes two vectors and gives one. The refusal is
 #      the one error of the program, at the call in it: it stood in lib/simd.cyr, and a second time at the call.
 #      Windows compiles all nine and they exit 42 there.
-# LEGS  x86_64; CYRIUS_IR=3; CYRIUS_DCE=1 (the compactor walks every instruction by its length); PE (wine); aarch64 and
+# LEGS  x86_64; CYRIUS_RELEASE=1; CYRIUS_DCE=1 (the compactor walks every instruction by its length); PE (wine); aarch64 and
 #       riscv64 (qemu). R is a compile, so it is asked for macOS (both processors) and agnos too.
 # The kernels' own values are the crossos files' (simd_flat_verbs_exact_n.tcyr and its neighbours): `async` needs
 # CYRIUS_ASYNC=1, which a .tcyr cannot set, so these rows are here. cx refuses such an async fn.
@@ -447,7 +447,7 @@ for p in $RPROGS; do
 done
 echo "L — a coroutine against a plain fn:"
 rows x86_64 ''
-rows CYRIUS_IR=3 '' CYRIUS_IR=3
+rows CYRIUS_RELEASE=1 '' CYRIUS_RELEASE=1
 rows CYRIUS_DCE=1 '' CYRIUS_DCE=1
 if command -v wine > /dev/null 2>&1; then
     mkdir -p "$T/whome"
@@ -482,5 +482,5 @@ word_leg riscv64 src/main_riscv64.cyr ''
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 if [ -n "$SKIPS" ]; then echo "SKIP: $G — not run:$SKIPS; the $GATE_ROWS rows that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — $GATE_ROWS rows: a vector verb in a coroutine reads its operands from the heap frame ($NROW shapes on x86_64, CYRIUS_IR=3, CYRIUS_DCE=1, PE, aarch64 and riscv64)"
+echo "PASS: $G — $GATE_ROWS rows: a vector verb in a coroutine reads its operands from the heap frame ($NROW shapes on x86_64, CYRIUS_RELEASE=1, CYRIUS_DCE=1, PE, aarch64 and riscv64)"
 exit 0

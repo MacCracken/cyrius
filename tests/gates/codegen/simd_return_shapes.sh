@@ -272,7 +272,7 @@
 # destinations.md) — `return *p;` from a `: V` fn with `p: *V` copies the vector through the pointer (`_ret_vderef`:
 # refused "got `this expression`" on every leg before), and an untyped `var v = *p;` declares a V local copied through
 # it (`_dvi_arm` / `_dvi_park` / `_dvi_take`: one word before — x86_64 114, IR=3 226, aarch64 26, cx 98, PE 146 where
-# 161 is right). Rows D (run, 161, on host / host IR=3 / cx / aarch64 / win64): D1 / D2 the filed repros verbatim,
+# 161 is right). Rows D (run, 161, on host / host RELEASE / cx / aarch64 / win64): D1 / D2 the filed repros verbatim,
 # D3-D6 the return wrapped, `**pp`, `*gp(p)`, `*h.pv`, `*&w`, f64v4, f32v4, D7 / D8 the untyped declaration wrapped,
 # through `**pp`, `*gp(p)`, `*h.pv`, f64v4, f32v4, a copy, D9 it is the vector (a value-form argument), D10 a `*i64`'s
 # `*pi` stays a word. Rows DK (refused once, the 6.6.6 words, no artifact, four legs): a `*f32v4` / `*f64v4` into an
@@ -305,7 +305,7 @@
 # (x86_64 104, IR=3 40, aarch64 144, cx 98, PE 195 — garbage, per build), the annotated declaration, the assignment, the
 # value-form argument and the return were refused "got `w`", `rd(w.s.mv())` into a `*f64v2` pushed lane 0 as the address
 # (139; cx 201, PE 5), `var x: i64 = w.s.mv();` / `x = w.s.mv();` stored a word (0; cx / PE 41). Rows CR (run, 161, host /
-# host IR=3 / cx / aarch64 / win64) and CRK (refused once, the same five legs). Mutations (2026-10-18, measured):
+# host RELEASE / cx / aarch64 / win64) and CRK (refused once, the same five legs). Mutations (2026-10-18, measured):
 #   M-CR1 `_vmc_open` without its chain arm            -> RED 60: CR1-CR7 and CRK1-CRK5 on all five legs; CRK6 green (the
 #       return rule names `w` either way)
 #   M-CR2 `_svc_rs` naming token ti + 2                 -> RED 5: CRK5 on all five legs ("cannot pass 's'")
@@ -319,7 +319,7 @@
 # word of stack garbage (x86_64 96, IR=3 112, aarch64 168, cx 106, PE 195 where 161 is right; rows 2 / 3 likewise),
 # `var x: i64 = (*ps).mv();` stored a word (0; cx / PE 41), `var v: f64v2 = (*ps).mv();` was refused "got `(...)`".
 # Rows CR8-CR17 (run, 161; CR8-CR11 the filed rows 1-3 and 5 verbatim) and CRK7-CRK16 (refused once; CRK7 the filed row
-# 4 verbatim) on host / host IR=3 / cx / aarch64 / win64. Mutations (2026-10-20, measured):
+# 4 verbatim) on host / host RELEASE / cx / aarch64 / win64. Mutations (2026-10-20, measured):
 #   M-CR3 `_mch_head` reading a name head only            -> RED 90: CR8-CR17 and CRK7-CRK11 CRK13-CRK15 on all five
 #       legs; CRK12 (a name head) and CRK16 (the return rule names `(...)` either way) green
 #   M-CR4 `_vmc_open` without the chain's last method     -> RED 10: CR16 and CRK12 (`o.gp(&w).s.mv()`) on five legs
@@ -331,7 +331,7 @@
 # `: Result`, `: Option`) is refused "vector return type does not match the declared type", as the method is since
 # 6.7.14's D38: PARSE_VAR inferred the callee's vector whenever the annotation had no width, so `x` was a two-slot
 # vector local labelled f64 (the filed repro exit 3, `load64(&x + 8)` 7, on all five legs). It infers only when there
-# is no annotation. Rows NK (refused once, host / host IR=3 / cx / aarch64 / win64), N1 the control (161). Mutation
+# is no annotation. Rows NK (refused once, host / host RELEASE / cx / aarch64 / win64), N1 the control (161). Mutation
 # (2026-10-18, measured):
 #   M-N1 the inference on any width-0 annotation (the tree before) -> RED 45: NK1-NK6 and NK12-NK14 on all five legs;
 #       NK7-NK11 (the method) and N1 green (re-measured with NK12-NK14 at the review fix)
@@ -342,7 +342,7 @@
 # the declaration with `start` 1). Before: `var x = (mk2(41, 7));` bound one word (x86_64 / IR=3 / aarch64 0, cx 154, PE
 # 195), `var x = (s.m2());` 1 / cx 155 / PE 195, `var x: i64 = (mk2(..));` / `= (s.m2());` / `x = (mk2(1, 2));` / `x =
 # (s.m2());` stored a word (0; cx / PE 41 or 1), `var x: i64 = s.m2() + 1;` 1 (cx / PE 42). Rows WR (run, 161) and WRK
-# (refused once) on host / host IR=3 / cx / aarch64 / win64. Mutations (2026-10-18, measured):
+# (refused once) on host / host RELEASE / cx / aarch64 / win64. Mutations (2026-10-18, measured):
 #   M-WR1 `_vrcv_ity` without the wrap (the tree before)    -> RED 30: WR1-WR6 on all five legs (one word, or "value-form
 #       SIMD arg must be a 16-byte vector")
 #   M-WR2 `_vrcv_mscal` asking a whole call (`start` 0)    -> RED 20: WRK3 WRK7 WRK9 WRK11 on all five legs (compiled)
@@ -379,7 +379,7 @@
 # variable / the declared type", as `x = mkv(..);` into a local is (`_vasg_mscal`: `_vasg_gnv`, `_vasg_vt`). Before: one
 # word stored (x86_64 / IR=3 / aarch64 0, cx / PE 41; row 4 0 / cx / PE 82). A vector global keeps its own refusal
 # (`_vecg_refuse`, GV1). Rows GA / GV (refused once), GAF (the filed row 4 verbatim, two lines), GC (the control, 161) on
-# host / host IR=3 / cx / aarch64 / win64. Mutations (2026-10-18, measured):
+# host / host RELEASE / cx / aarch64 / win64. Mutations (2026-10-18, measured):
 #   M-GA1 `_vasg_mscal` judging no global           -> RED 60: GA1-GA3 GA6-GA14 on all five legs (compiled)
 #   M-GA2 `_try_vector_call_assign`'s old order (a local's `IDENT (` that is no vector call left) -> RED 9: GA4 on five
 #       legs, GAF on four (`x = fncall2(&mkv, ..)` compiled)
@@ -392,7 +392,7 @@
 # the same assignment in a fn is refused (rows GA) — `_try_vector_call_assign` returned before any check outside a fn.
 # Now `_vasg_gtop` (the global arm of `_vasg_mscal`, no local table at top level) refuses it with the in-fn words; a
 # vector global keeps its own refusal (GTV1). Rows GT (refused once) and GC2 (the top-level scalar control: an
-# assignment, a for step, a method, 161) on host / host IR=3 / cx / aarch64 / win64. Mutation (2026-10-20, measured):
+# assignment, a for step, a method, 161) on host / host RELEASE / cx / aarch64 / win64. Mutation (2026-10-20, measured):
 #   M-GT1 `_try_vector_call_assign` returning 0 outside a fn (the tree before) -> RED 45: GT1-GT9 on all five legs
 #       (compiled); GTV1 and GC2 green
 # 6.7.15 (D26 A / D27 A, the user's decisions, 2026-10-18; issues/2026-10-17-top-level-untyped-vector-call-or-method-
@@ -403,7 +403,7 @@
 # PARSE_VAR's global arm (`_vin_decl` -> `_vin_top`) after the first statement, the replay (`_bx_gvi_expr` ->
 # `_vin_zone`) in the declaration zone, one judgment (`_vtop_ref` over `_vcall_vt`). Before: one word (x86_64 / IR=3 /
 # aarch64 0, cx 154, PE 195 in the zone / 154 after the first statement; `: i64` 0 / cx / PE 41). Rows TL (refused once)
-# on host / host IR=3 / cx / aarch64 / win64; the controls in tests/tcyr/crossos/vector_global_storage.tcyr. Mutations
+# on host / host RELEASE / cx / aarch64 / win64; the controls in tests/tcyr/crossos/vector_global_storage.tcyr. Mutations
 # (2026-10-18, measured):
 #   M-TL1 `_vin_decl` without the top-level arm      -> RED 30: TL4-TL6 TL8 TL14 TL16 (after the first statement) on five
 #   M-TL2 the replay without `_vin_zone`             -> RED 50: TL1-TL3 TL7 TL9-TL13 TL15 (the zone) on five legs
@@ -420,7 +420,7 @@
 # f64v2 = ..`, `w = ..` gave 161 on x86_64 / IR=3 / aarch64 (the `+ 1` dropped), 165 on cx (added to a lane), and on
 # Windows "expected ';', got '+'"; `var w = s.m2() + 1;` bound one word (11; cx 165, PE 205); top-level `var w = mkv(41,
 # 7) + 1;` stored the result's word plus 1 (1; cx / PE 42). Rows OP (refused once; OP1-OP6 the filed rows verbatim) and
-# OPC1 (the whole call at every destination, width and spelling: 161) on host / host IR=3 / cx / aarch64 / win64.
+# OPC1 (the whole call at every destination, width and spelling: 161) on host / host RELEASE / cx / aarch64 / win64.
 # Mutations (2026-10-20, measured):
 #   M-OP1 `_vrcv_src` taking a by-name call that only starts the source (the tree before) -> RED 15: OP3 OP9 OP14 on five
 #       legs (the assignment's by-name arm, an explicit instance's declaration); re-measured 6.7.20, with PARSE_VAR's
@@ -447,7 +447,7 @@
 # gave x86_64 / IR=3 / aarch64 0, cx 41, PE exit 5 (a page fault: no hidden result pointer); `return s.m2();`,
 # `takei(mk2(41, 7))`, `take(mk2(41, 7))`, `syscall(60, mk2(..))`, `|k| mk2(k, 7)` 0 / cx / PE 41; `return mk2(41, 7) +
 # 1;` 1 / cx / PE 42. Rows VA (refused once; VA1-VA5 the filed rows verbatim), VAS (the refusal made in sync: the next
-# statement keeps its own error) and VAC1 (the vector's own destinations, 161) on host / host IR=3 / cx / aarch64 /
+# statement keeps its own error) and VAC1 (the vector's own destinations, 161) on host / host RELEASE / cx / aarch64 /
 # win64. Mutations (2026-10-21, measured):
 #   M-VA0 the tree before                              -> RED 171: VA1-VA29 VAS1-VAS5 on five legs, and the message self-check
 #   M-VA1 `_vsc_ret` judging nothing                   -> RED 70: VA1 VA2 VA5-VA14 VA25 VA28 on five legs
@@ -472,7 +472,7 @@
 # aarch64 1, cx / PE 42; `x += mk2(41, 7)`, `x += s.m2()`, `p.a = mk2(..)`, `*q = mk2(..)` 0 / 41; the filed row 6 0 /
 # 82; `rd(mk2(41, 7) + 1)` and `var q = *mk2(41, 7);` 139 / 139 / 139, cx 0 / 1, PE 5; `if (mk2(41, 7))` took the
 # branch on cx / PE only. Rows VO (refused once; VO1-VO7 the filed rows verbatim), VOS (VOF the filed row 6's two
-# statements, each refused; the next statement's error kept) and VOC1 (161) on host / host IR=3 / cx / aarch64 / win64.
+# statements, each refused; the next statement's error kept) and VOC1 (161) on host / host RELEASE / cx / aarch64 / win64.
 # Mutations (2026-10-21, measured):
 #   M-VO0 the tree before                              -> RED 260: VO1-VO47 VOF VOS1-VOS5 on five legs (VO48 the parse's
 #       one error before too)
@@ -518,7 +518,7 @@
 # does: the store wrote one word — `*pv = u;` 42 on every leg, `*pv = mk2(4, 7);` and `*(&w) = mk2(4, 7);` x86_64 /
 # IR=3 / aarch64 2, cx / PE 42, where 47 is right; VS5's spellings 149, VS6 (top level) 42 — and `*pv OP= v` added to lane
 # 0 silently; `*pv = 5`, another vector, a callee held in a variable (PE: exit 5) compiled. Rows VS (run: 47, VS5 161)
-# and VSK (refused once) on host / host IR=3 / cx / aarch64 / win64. Mutations (2026-10-22, measured, host):
+# and VSK (refused once) on host / host RELEASE / cx / aarch64 / win64. Mutations (2026-10-22, measured, host):
 #   M-VS1 `_dst_vec` answering 0 (the tree before)     -> RED VS1-VS3 VS5 VS6 (42 / 2 / 2 / 149 / 42) VSK1-VSK11
 #   M-VS2 `_dvec_rcv` without the name arm             -> RED VS1 VS5 (refused "got `u`") VSK2
 #   M-VS3 the call's temporary not copied through      -> RED VS2 VS3 (12) VS5 (113)
@@ -531,7 +531,7 @@
 # literal's element keeps its own words (`_tup_elem_bad`). Before (host, re-measured on this lane): 67 of rows VL1-VL70
 # compiled and read lane 0 (the filed rows 4 / 4 / 4 / 5 / 4; `*w` 139; a closure's value 8), VL37 / VL69 / VL70 were
 # refused in their own words as now. Rows VL (refused once), VLS (in sync: the next statement's error kept), VLC (the
-# vector's own uses, 161) on host / host IR=3 / cx / aarch64 / win64. Mutations (2026-10-22, measured, host):
+# vector's own uses, 161) on host / host RELEASE / cx / aarch64 / win64. Mutations (2026-10-22, measured, host):
 #   M-VL1 `_vop_val` reading calls only                -> RED 45: the operand, slot, argument and closure rows
 #   M-VL2 `_vsc_rval` answering 0                      -> RED VL2 VL16 VL51 VL56 VL65
 #   M-VL3 `_vin_vval` answering 0                      -> RED VL3 VL42-VL49 VL62
@@ -573,7 +573,7 @@
 # mk2(..)`). Each latched the panic mid-statement, the statement parsed on to its own `;`, and PARSE_STMT's resync then
 # skipped the NEXT statement: `x = mk2(1, 2); x = zz9;` reported no `zz9`, and a `for` header's init (`for (a = mk2(1,
 # 2); a < 3; a = a + 1)`) lost its condition — "expected ';', got '='" second. Rows WS (two errors: the refusal, the next
-# statement's) and WF (a `for` init, one error) on host / host IR=3 / cx / aarch64 / win64. Mutations (2026-10-21,
+# statement's) and WF (a `for` init, one error) on host / host RELEASE / cx / aarch64 / win64. Mutations (2026-10-21,
 # measured):
 #   M-WS0 the tree before                              -> RED 50: WS1-WS6 WF1-WF4 on five legs
 #   M-WS1 `_vrcv_tyerr` not marked                     -> RED 35: WS4 WS6 WF4, VOF VOS1-VOS3 (D100's) on five legs
@@ -583,7 +583,7 @@
 # 6.7.16 (met landing D100) — a refused statement prints no float-type warning (`_FLT_TYPE_WARN` says nothing while the
 # panic latch its error holds is up): D100's `var x: f64 = 1.0 + mk2(41, 7);` printed the refusal and then "f64
 # arithmetic with a non-f64 right operand" about the refused operand (f32, a comparison, an int-left `+` the same). Rows
-# FW (one error, no warning; FW5 the next statement's own warning kept) on host / host IR=3 / cx / aarch64 / win64.
+# FW (one error, no warning; FW5 the next statement's own warning kept) on host / host RELEASE / cx / aarch64 / win64.
 # Mutation (2026-10-21, measured): M-FW0 the tree before -> RED 25: FW1-FW5 on five legs (FW5 two warnings).
 # The s16 review (2026-10-21, measured): a statement that reported an error that does not latch prints no float-type
 # warning either (`_FLT_TYPE_WARN` asks `_err_n` against `_flt_en`, set by PARSE_STMT and each zone replay entry; a tuple's
@@ -4485,7 +4485,7 @@ refuse_fw_all() {  # $1 leg label  $2 compiler  [$3 VAR=value]: one error (`fw_m
 # VN1 a by-name call, VN2 a later operand (D100), VN3 wrapped, VN4 a method, VN5 a method starting it into `Q<i64>`, VN6
 # `callptr(&mk2, ..)`, VN7 a `for` init, VN8 the declaration zone, VN9 after the first statement, VN10 a tuple element's
 # refusal (`(f64v2, i64)`) before a later operand; rows VNS (two errors: another declaration's own mismatch is kept) on
-# host / host IR=3 / cx / aarch64 / win64. Mutations (2026-10-21, measured; per-site on host):
+# host / host RELEASE / cx / aarch64 / win64. Mutations (2026-10-21, measured; per-site on host):
 #   M-VN0 the tree before                              -> RED 55: VN1-VN10 VNS1 on five legs
 #   M-VN1 `_vin_decl` not asking                       -> RED 3: VN1 VN7 VNS1
 #   M-VN2 `_vrcv_tyerr` not asking                     -> RED 4: VN2 VN5 VN9 VN10
@@ -4563,7 +4563,7 @@ vns_msg() {  # the two errors, one per line
 # bump cut the temporary off: the refusal was followed by "undefined variable 'GP'" at the next use (through 6.7.15 that
 # wrong error alone). Rows VG (one error: the refusal) — VG1 a struct literal's whole-call field, VG2 an operand in an
 # annotated literal, VG3 a tuple literal's operand, VG4 a named field's method call — and VGS1 / VGS2 (the name is
-# still not visible inside its own literal: "undefined variable") on host / host IR=3 / cx / aarch64 / win64.
+# still not visible inside its own literal: "undefined variable") on host / host RELEASE / cx / aarch64 / win64.
 # Mutations (2026-10-21, measured): M-VG0 the tree before -> RED 4: VG1-VG4 on win64 (the other legs make no temporary);
 # M-VG1 the held slot not marked dead -> RED 10: VGS1 VGS2 on five legs (the literal read its own uninitialised slot).
 vg_src() {  # $1 row id -> source on stdout
@@ -5153,112 +5153,112 @@ accept_all host "$CC" hostr
 refuse_v_all host "$CC"
 accept_v_all host "$CC" hostr
 accept_e_all host "$CC" hostr
-accept_e_all host-ir3 "$CC" hostr CYRIUS_IR=3
+accept_e_all host-rel "$CC" hostr CYRIUS_RELEASE=1
 refuse_z_all host "$CC"
 accept_c_all host "$CC" hostr
-accept_c_all host-ir3 "$CC" hostr CYRIUS_IR=3
+accept_c_all host-rel "$CC" hostr CYRIUS_RELEASE=1
 refuse_q_all host "$CC"
 refuse_qf_all host "$CC"
 accept_p_all host "$CC" hostr
-accept_p_all host-ir3 "$CC" hostr CYRIUS_IR=3
+accept_p_all host-rel "$CC" hostr CYRIUS_RELEASE=1
 refuse_k_all host "$CC"
 accept_tab_all host "$CC" hostr d_src "$D_ROWS"
-accept_tab_all host-ir3 "$CC" hostr d_src "$D_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr d_src "$D_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" dk_src "$DK_ROWS" dk_msg
 dv_compile host "$CC"
-dv_compile host-ir3 "$CC" CYRIUS_IR=3
+dv_compile host-rel "$CC" CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr m_src "$M_ROWS"
-accept_tab_all host-ir3 "$CC" hostr m_src "$M_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr m_src "$M_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" mk_src "$MK_ROWS" mk_msg
 accept_tab_all host "$CC" hostr cr_src "$CR_ROWS"
 accept_tab_all host "$CC" hostr n_src "$N_ROWS"
-accept_tab_all host-ir3 "$CC" hostr n_src "$N_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr n_src "$N_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" nk_src "$NK_ROWS" nk_msg
-refuse_tab_all host-ir3 "$CC" nk_src "$NK_ROWS" nk_msg CYRIUS_IR=3
-accept_tab_all host-ir3 "$CC" hostr cr_src "$CR_ROWS" CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" nk_src "$NK_ROWS" nk_msg CYRIUS_RELEASE=1
+accept_tab_all host-rel "$CC" hostr cr_src "$CR_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" crk_src "$CRK_ROWS" crk_msg
-refuse_tab_all host-ir3 "$CC" crk_src "$CRK_ROWS" crk_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" crk_src "$CRK_ROWS" crk_msg CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr wr_src "$WR_ROWS"
-accept_tab_all host-ir3 "$CC" hostr wr_src "$WR_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr wr_src "$WR_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" wrk_src "$WRK_ROWS" wrk_msg
-refuse_tab_all host-ir3 "$CC" wrk_src "$WRK_ROWS" wrk_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" wrk_src "$WRK_ROWS" wrk_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" ga_src "$GA_ROWS" ga_msg
-refuse_tab_all host-ir3 "$CC" ga_src "$GA_ROWS" ga_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" ga_src "$GA_ROWS" ga_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" gt_src "$GT_ROWS" gt_msg
-refuse_tab_all host-ir3 "$CC" gt_src "$GT_ROWS" gt_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" gt_src "$GT_ROWS" gt_msg CYRIUS_RELEASE=1
 refuse_gaf_all host "$CC"
 refuse_tab_all host "$CC" tl_src "$TL_ROWS" tl_msg
-refuse_tab_all host-ir3 "$CC" tl_src "$TL_ROWS" tl_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" tl_src "$TL_ROWS" tl_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" op_src "$OP_ROWS" op_msg
-refuse_tab_all host-ir3 "$CC" op_src "$OP_ROWS" op_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" op_src "$OP_ROWS" op_msg CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr opc_src "$OPC_ROWS"
-accept_tab_all host-ir3 "$CC" hostr opc_src "$OPC_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr opc_src "$OPC_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" rv_src "$RV_ROWS" rv_msg
-refuse_tab_all host-ir3 "$CC" rv_src "$RV_ROWS" rv_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" rv_src "$RV_ROWS" rv_msg CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr rvc_src "$RVC_ROWS"
-accept_tab_all host-ir3 "$CC" hostr rvc_src "$RVC_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr rvc_src "$RVC_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" sx_src "$SX_ROWS" sx_msg
-refuse_tab_all host-ir3 "$CC" sx_src "$SX_ROWS" sx_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" sx_src "$SX_ROWS" sx_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" va_src "$VA_ROWS" va_msg
-refuse_tab_all host-ir3 "$CC" va_src "$VA_ROWS" va_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" va_src "$VA_ROWS" va_msg CYRIUS_RELEASE=1
 refuse2_tab_all host "$CC" vas_src "$VAS_ROWS" vas_msg
-refuse2_tab_all host-ir3 "$CC" vas_src "$VAS_ROWS" vas_msg CYRIUS_IR=3
+refuse2_tab_all host-rel "$CC" vas_src "$VAS_ROWS" vas_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vo_src "$VO_ROWS" vo_msg
-refuse_tab_all host-ir3 "$CC" vo_src "$VO_ROWS" vo_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vo_src "$VO_ROWS" vo_msg CYRIUS_RELEASE=1
 refuse2_tab_all host "$CC" vos_src "$VOS_ROWS" vos_msg
-refuse2_tab_all host-ir3 "$CC" vos_src "$VOS_ROWS" vos_msg CYRIUS_IR=3
+refuse2_tab_all host-rel "$CC" vos_src "$VOS_ROWS" vos_msg CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr voc_src "$VOC_ROWS"
-accept_tab_all host-ir3 "$CC" hostr voc_src "$VOC_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr voc_src "$VOC_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vco_src "$VCO_ROWS" vco_msg
-refuse_tab_all host-ir3 "$CC" vco_src "$VCO_ROWS" vco_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vco_src "$VCO_ROWS" vco_msg CYRIUS_RELEASE=1
 refuse2_tab_all host "$CC" vco_src "$VCO2_ROWS" vco_msg
-refuse2_tab_all host-ir3 "$CC" vco_src "$VCO2_ROWS" vco_msg CYRIUS_IR=3
+refuse2_tab_all host-rel "$CC" vco_src "$VCO2_ROWS" vco_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vl_src "$VL_ROWS" vl_msg
-refuse_tab_all host-ir3 "$CC" vl_src "$VL_ROWS" vl_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vl_src "$VL_ROWS" vl_msg CYRIUS_RELEASE=1
 refuse2_tab_all host "$CC" vls_src "$VLS_ROWS" vls_msg
-refuse2_tab_all host-ir3 "$CC" vls_src "$VLS_ROWS" vls_msg CYRIUS_IR=3
+refuse2_tab_all host-rel "$CC" vls_src "$VLS_ROWS" vls_msg CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr vlc_src "$VLC_ROWS"
-accept_tab_all host-ir3 "$CC" hostr vlc_src "$VLC_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr vlc_src "$VLC_ROWS" CYRIUS_RELEASE=1
 refuse_ver_all host "$CC"
 lines_vtw_all host "$CC"
 accept_want_all host "$CC" hostr vs_src "$VS_ROWS" vs_want
-accept_want_all host-ir3 "$CC" hostr vs_src "$VS_ROWS" vs_want CYRIUS_IR=3
+accept_want_all host-rel "$CC" hostr vs_src "$VS_ROWS" vs_want CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vsk_src "$VSK_ROWS" vsk_msg
-refuse_tab_all host-ir3 "$CC" vsk_src "$VSK_ROWS" vsk_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vsk_src "$VSK_ROWS" vsk_msg CYRIUS_RELEASE=1
 accept_want_all host "$CC" hostr vd_src "$VD_ROWS" vd_want
-accept_want_all host-ir3 "$CC" hostr vd_src "$VD_ROWS" vd_want CYRIUS_IR=3
+accept_want_all host-rel "$CC" hostr vd_src "$VD_ROWS" vd_want CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vdk_src "$VDK_ROWS" vdk_msg
-refuse_tab_all host-ir3 "$CC" vdk_src "$VDK_ROWS" vdk_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vdk_src "$VDK_ROWS" vdk_msg CYRIUS_RELEASE=1
 refuse2_tab_all host "$CC" vds_src "$VDS_ROWS" vds_msg
-refuse2_tab_all host-ir3 "$CC" vds_src "$VDS_ROWS" vds_msg CYRIUS_IR=3
+refuse2_tab_all host-rel "$CC" vds_src "$VDS_ROWS" vds_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vy_src "$VY_ROWS" vy_msg
-refuse_tab_all host-ir3 "$CC" vy_src "$VY_ROWS" vy_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vy_src "$VY_ROWS" vy_msg CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr vyc_src "$VYC_ROWS"
-accept_tab_all host-ir3 "$CC" hostr vyc_src "$VYC_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr vyc_src "$VYC_ROWS" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vyd_src "$VYD_ROWS" vyd_msg
-refuse_tab_all host-ir3 "$CC" vyd_src "$VYD_ROWS" vyd_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vyd_src "$VYD_ROWS" vyd_msg CYRIUS_RELEASE=1
 refuse2_tab_all host "$CC" vyds_src "$VYDS_ROWS" vyds_msg
-refuse2_tab_all host-ir3 "$CC" vyds_src "$VYDS_ROWS" vyds_msg CYRIUS_IR=3
+refuse2_tab_all host-rel "$CC" vyds_src "$VYDS_ROWS" vyds_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" ap_src "$AP_ROWS" ap_msg
-refuse_tab_all host-ir3 "$CC" ap_src "$AP_ROWS" ap_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" ap_src "$AP_ROWS" ap_msg CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr apc_src "$APC_ROWS"
-accept_tab_all host-ir3 "$CC" hostr apc_src "$APC_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr apc_src "$APC_ROWS" CYRIUS_RELEASE=1
 refuse2_tab_all host "$CC" ws_src "$WS_ROWS" ws_msg
-refuse2_tab_all host-ir3 "$CC" ws_src "$WS_ROWS" ws_msg CYRIUS_IR=3
+refuse2_tab_all host-rel "$CC" ws_src "$WS_ROWS" ws_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" wf_src "$WF_ROWS" wf_msg
-refuse_tab_all host-ir3 "$CC" wf_src "$WF_ROWS" wf_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" wf_src "$WF_ROWS" wf_msg CYRIUS_RELEASE=1
 refuse_fw_all host "$CC"
-refuse_fw_all host-ir3 "$CC" CYRIUS_IR=3
+refuse_fw_all host-rel "$CC" CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vn_src "$VN_ROWS" vn_msg
-refuse_tab_all host-ir3 "$CC" vn_src "$VN_ROWS" vn_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vn_src "$VN_ROWS" vn_msg CYRIUS_RELEASE=1
 refuse2_tab_all host "$CC" vns_src "$VNS_ROWS" vns_msg
-refuse2_tab_all host-ir3 "$CC" vns_src "$VNS_ROWS" vns_msg CYRIUS_IR=3
+refuse2_tab_all host-rel "$CC" vns_src "$VNS_ROWS" vns_msg CYRIUS_RELEASE=1
 refuse_tab_all host "$CC" vg_src "$VG_ROWS" vg_msg
-refuse_tab_all host-ir3 "$CC" vg_src "$VG_ROWS" vg_msg CYRIUS_IR=3
+refuse_tab_all host-rel "$CC" vg_src "$VG_ROWS" vg_msg CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr vac_src "$VAC_ROWS"
-accept_tab_all host-ir3 "$CC" hostr vac_src "$VAC_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr vac_src "$VAC_ROWS" CYRIUS_RELEASE=1
 accept_tab_all host "$CC" hostr gc_src "$GC_ROWS"
-accept_tab_all host-ir3 "$CC" hostr gc_src "$GC_ROWS" CYRIUS_IR=3
+accept_tab_all host-rel "$CC" hostr gc_src "$GC_ROWS" CYRIUS_RELEASE=1
 refuse_h_all host "$CC"
 undef_ret_all host "$CC"
 tp_ctl_all host "$CC"
@@ -5404,25 +5404,25 @@ for row in $ACCEPT_ROWS; do
     done
 done
 na_floor=$((na_floor + $(set -- $V_ROWS; echo $#) * 2))   # 6.7.11: every V row on host + cx
-na_floor=$((na_floor + $(set -- $E_ROWS; echo $#) * 3))   # 6.7.13: every E row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $C_ROWS; echo $#) * 3))   # 6.7.13 (D29): every C row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $P_ROWS; echo $#) * 3))   # 6.7.13 (D34): every P row on host + host IR=3 + cx
+na_floor=$((na_floor + $(set -- $E_ROWS; echo $#) * 3))   # 6.7.13: every E row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $C_ROWS; echo $#) * 3))   # 6.7.13 (D29): every C row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $P_ROWS; echo $#) * 3))   # 6.7.13 (D34): every P row on host + host RELEASE + cx
 na_floor=$((na_floor + $(set -- $U_ROWS; echo $#) * 2))   # 6.7.14 (D43): every U row on host + cx
-na_floor=$((na_floor + $(set -- $D_ROWS; echo $#) * 3))   # 6.7.14 (D35, D36): every D row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $M_ROWS; echo $#) * 3))   # 6.7.14 (D37-D39): every M row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $CR_ROWS; echo $#) * 3))   # 6.7.15: every CR row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $N_ROWS; echo $#) * 3))   # 6.7.15: every N row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $WR_ROWS; echo $#) * 3))   # 6.7.15 (D28): every WR row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $GC_ROWS; echo $#) * 3))   # 6.7.15: every GC row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $OPC_ROWS; echo $#) * 3))   # 6.7.16 (D24): every OPC row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $RVC_ROWS; echo $#) * 3))   # 6.7.16: every RVC row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $VAC_ROWS; echo $#) * 3))   # 6.7.16 (D101): every VAC row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $VOC_ROWS; echo $#) * 3))   # 6.7.16 (D100): every VOC row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $VS_ROWS; echo $#) * 3))   # 6.7.17 (D23): every VS row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $VLC_ROWS; echo $#) * 3))   # 6.7.17 (D24): every VLC row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $VD_ROWS; echo $#) * 3))   # 6.7.17 (D95): every VD row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $VYC_ROWS; echo $#) * 3))   # 6.7.17 (D103): every VYC row on host + host IR=3 + cx
-na_floor=$((na_floor + $(set -- $APC_ROWS; echo $#) * 3))   # 6.7.17 (D109): every APC row on host + host IR=3 + cx
+na_floor=$((na_floor + $(set -- $D_ROWS; echo $#) * 3))   # 6.7.14 (D35, D36): every D row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $M_ROWS; echo $#) * 3))   # 6.7.14 (D37-D39): every M row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $CR_ROWS; echo $#) * 3))   # 6.7.15: every CR row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $N_ROWS; echo $#) * 3))   # 6.7.15: every N row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $WR_ROWS; echo $#) * 3))   # 6.7.15 (D28): every WR row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $GC_ROWS; echo $#) * 3))   # 6.7.15: every GC row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $OPC_ROWS; echo $#) * 3))   # 6.7.16 (D24): every OPC row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $RVC_ROWS; echo $#) * 3))   # 6.7.16: every RVC row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $VAC_ROWS; echo $#) * 3))   # 6.7.16 (D101): every VAC row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $VOC_ROWS; echo $#) * 3))   # 6.7.16 (D100): every VOC row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $VS_ROWS; echo $#) * 3))   # 6.7.17 (D23): every VS row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $VLC_ROWS; echo $#) * 3))   # 6.7.17 (D24): every VLC row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $VD_ROWS; echo $#) * 3))   # 6.7.17 (D95): every VD row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $VYC_ROWS; echo $#) * 3))   # 6.7.17 (D103): every VYC row on host + host RELEASE + cx
+na_floor=$((na_floor + $(set -- $APC_ROWS; echo $#) * 3))   # 6.7.17 (D109): every APC row on host + host RELEASE + cx
 [ "$naccept" -ge "$na_floor" ] || bad "only $naccept acceptance rows ran (floor $na_floor = a_legs summed over host + cx, + the V rows)"
 # And every row id in both tables must actually produce a source — a typo'd id would otherwise
 # compile an EMPTY program, which cycc accepts (exit 0, runnable binary) and would score a row.

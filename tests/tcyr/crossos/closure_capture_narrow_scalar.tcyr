@@ -9,7 +9,7 @@
 # fn does. Each row runs after `dirty()` has left the stack it reuses all-ones; a nested closure reads the outer
 # closure's copy, and a narrow local of a closure BODY captured by an inner closure takes the same copy. A narrow
 # PARAMETER was always right: the controls. In this directory so the release gate runs it on ecb / ach / cass / pi;
-# tests/gates/frontend/closure_capture_narrow_scalar.sh runs it on x86_64 / IR=3 / aarch64 (qemu) / cx / PE.
+# tests/gates/frontend/closure_capture_narrow_scalar.sh runs it on x86_64 / RELEASE / aarch64 (qemu) / cx / PE.
 # 6.7.19 — the W rows: a write at a captured narrow's width through its address (`*(&n) = v` / `OP= v`, 6.7.16's D21
 # reaching captures; `&n` into a `*i8`) is that variable's write, as in its fn. `*(&n)` was the env word (`*(&n) = 300`
 # stored 300 into an i8) and the capture's read took the env word whole, so a width store's stale upper bytes came

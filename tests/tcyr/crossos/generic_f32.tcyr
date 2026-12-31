@@ -14,7 +14,7 @@
 # docs/development/issues/archived/2026-12-02-generics-refuse-f32-type-argument.md
 #
 # Every f32 expectation is a BIT PATTERN: `bw(x)` hands the value's raw word back untyped, so an f64 result (or any
-# upper-word garbage) cannot pass for an f32 one. Run on x86_64 / IR / DCE / aarch64 / cx / PE by
+# upper-word garbage) cannot pass for an f32 one. Run on x86_64 / RELEASE / DCE / aarch64 / cx / PE by
 # tests/gates/frontend/generic_f32_type_arg.sh, on the four hardware hosts by the release gate's cross-OS leg.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

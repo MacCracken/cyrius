@@ -1,16 +1,12 @@
 #!/bin/sh
-# check: serial — the whole .tcyr corpus compiled and run once under CYRIUS_IR=3 + CYRIUS_DCE=1 (~5 min of CPU, ~45 s on 8 workers): it runs its own workers (half the CPUs, at most 8 — the pool's rule), so the parallel check.sh runs it alone, after its pool (6.7.15)
-# tests/gates/ir-opt/ir3_dce_corpus.sh — 6.7.15
+# check: serial — the whole .tcyr corpus compiled and run once under CYRIUS_RELEASE=1 + CYRIUS_DCE=1 (~5 min of CPU, ~45 s on 8 workers): it runs its own workers (half the CPUs, at most 8 — the pool's rule), so the parallel check.sh runs it alone, after its pool (6.7.15)
+# tests/gates/codegen/release_dce_corpus.sh — 6.8.8 (6.7.15 for the pair before, CYRIUS_IR=3 and CYRIUS_DCE=1)
 #
-# THE CORPUS RUNS CLEAN UNDER CYRIUS_IR=3 AND CYRIUS_DCE=1 TOGETHER. Each mode has corpus legs of
-# its own (scripts/differential.sh's CYRIUS_DCE=1 torture mode; coverage_mode_corpus.sh's IR=3 leg,
-# which compares and does not require exit 0), and the combination had none. It is the one that
-# matters for a class of defect: the IR=3 seam (src/main.cyr, `wp_compact` before FIXUP) moves code
-# that FIXUP's dead-code pass then reads through positions recorded at parse time, and only
-# CYRIUS_DCE=1 acts on what that pass concludes. Under IR=3 alone a stale table shows only as a
-# changed `N unreachable fns` note, which nothing compares. 6.7.14's stale losing-body ranges (the
-# `_wp_fnr_shift` fix) killed crossos/fn_redefinition_last_wins.tcyr with SIGILL under the pair and
-# passed every gate and the lane's full check.sh.
+# THE CORPUS RUNS CLEAN UNDER CYRIUS_RELEASE=1 AND CYRIUS_DCE=1 TOGETHER. Each mode has corpus legs of its own
+# (scripts/differential.sh's CYRIUS_DCE=1 torture mode; coverage_mode_corpus.sh's CYRIUS_RELEASE=1 leg). The pair is what
+# a shipped program is built with, and it has defects of its own: a pass that moves code leaves a table that only the
+# dead-code pass acts on. 6.7.14's stale losing-body ranges killed crossos/fn_redefinition_last_wins.tcyr with SIGILL
+# under the pair of that time, while each mode alone, every gate and the lane's full check.sh were green.
 #
 #   A  anti-vacuous — the worker (`_one`) and the judge (`_judge`) the corpus loop uses, on planted
 #      inputs: A1 a planted compiler (a shim over the real one) whose output exits 3 only under the
@@ -20,7 +16,7 @@
 #      the control through the real compiler is clean; A4 a pinned result that passes is RED "now
 #      passes, unpin"; A5 a pinned result that still fails is reported, not red; A6 a pin naming no
 #      corpus file is RED
-#   C  every tests/tcyr/**/*.tcyr compiled with CYRIUS_IR=3 CYRIUS_DCE=1 (rc 0, a non-empty binary)
+#   C  every tests/tcyr/**/*.tcyr compiled with CYRIUS_RELEASE=1 CYRIUS_DCE=1 (rc 0, a non-empty binary)
 #      and run in the check driver's .tcyr environment (CYRIUS_TEST_ENV=1, a throwaway HOME holding
 #      a copy of the dlopen-helper — programs/checks/selfhost.cyr `_tcyr_envp`; the tree root as
 #      cwd; the driver's 120 s deadline): exit 0, unless pinned below
@@ -40,10 +36,8 @@
 # immediate.md). The list can only shrink: a pinned file that passes is RED until it is unpinned.
 #
 # MUTATION LEDGER (6.7.15; CYCC=<the 2-stage mutant cycc>):
-#   M1  `_wp_fnr_shift(S);` dropped from wp_compact (src/common/ir.cyr) -> RED C:
-#       crossos/fn_redefinition_last_wins.tcyr exits 132
-#   M2  the IR=3 const-fold fix reverted (`_ir_fold_consume_span` not called) -> RED C:
-#       derive/derive_enum_inside_ifdef.tcyr exits 139
+#   (M1 and M2, defects of CYRIUS_IR=3's, went with it in 6.8.8: a stale table made fn_redefinition_last_wins.tcyr exit
+#       132, a fold over a removed store derive_enum_inside_ifdef.tcyr 139)
 #   M3  tests/tcyr/CORPUS_FLOOR raised past the corpus -> RED F (the reader is blind)
 #   M4  the worker compiles without CYRIUS_DCE=1 -> RED A1 (the shim's plant never fires)
 #   M5  (6.7.16) the honouring dropped (every file in the pool's job list) -> RED S2 2 of 2: both
@@ -52,9 +46,9 @@
 #       crypto/tls_native_ccs_deadline.tcyr "started 468 ms before the run ahead of it ended"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-SELF="$ROOT/tests/gates/ir-opt/$(basename "$0")"
+SELF="$ROOT/tests/gates/codegen/$(basename "$0")"
 CC=${CYCC:-"$ROOT/build/cycc"}
-G=ir3_dce_corpus
+G=release_dce_corpus
 P="${PATH:-/usr/bin:/bin}"
 
 # _run <bin> -> RRC: the check driver's .tcyr environment and cwd (the tree root), its deadline. In a
@@ -69,7 +63,7 @@ _run() {
 # crc the compile status (`E` when it left an empty binary), rrc the exit ('-' when not run).
 _one() {
     b="$T/b/$2"
-    crc=0; env -i PATH="$P" CYRIUS_IR=3 CYRIUS_DCE=1 "$1" < "$3" > "$b" 2> "$b.err" || crc=$?
+    crc=0; env -i PATH="$P" CYRIUS_RELEASE=1 CYRIUS_DCE=1 "$1" < "$3" > "$b" 2> "$b.err" || crc=$?
     rrc=-
     if [ "$crc" = 0 ]; then
         if [ -s "$b" ]; then _run "$b"; rrc=$RRC; else crc=E; fi
@@ -88,9 +82,9 @@ _judge() {
     elif [ "$jr" != 0 ]; then FWHY="exits $jr"; fi
     if [ -n "$3" ]; then
         if [ -n "$FWHY" ]; then PINF=1
-        else WHY="P $1 is pinned ($3) but now passes under CYRIUS_IR=3 CYRIUS_DCE=1 — unpin it"; fi
+        else WHY="P $1 is pinned ($3) but now passes under CYRIUS_RELEASE=1 CYRIUS_DCE=1 — unpin it"; fi
     elif [ -n "$FWHY" ]; then
-        WHY="C $1 $FWHY under CYRIUS_IR=3 CYRIUS_DCE=1"
+        WHY="C $1 $FWHY under CYRIUS_RELEASE=1 CYRIUS_DCE=1"
     fi
 }
 # _pins_unmatched <pin file> <corpus list>: each pinned path that names no corpus file, one a line.
@@ -104,11 +98,11 @@ _pins_unmatched() {
 # ── a worker: one corpus file (`xargs` below runs this script as `--one <id> <src>`; the serial pass
 # the same, one at a time). It records its pass and its wall interval in ns (axis S).
 if [ "${1:-}" = "--one" ]; then
-    T=${IR3DCE_T:?}; TH=${IR3DCE_HOME:?}
+    T=${RDC_T:?}; TH=${RDC_HOME:?}
     cd "$ROOT" || exit 1
     w0=$(date +%s%N)
     _one "$CC" "$2" "$3" > "$T/r/$2"
-    printf '%s %s %s\n' "${IR3DCE_PASS:-pool}" "$w0" "$(date +%s%N)" > "$T/w/$2"
+    printf '%s %s %s\n' "${RDC_PASS:-pool}" "$w0" "$(date +%s%N)" > "$T/w/$2"
     exit 0
 fi
 
@@ -117,7 +111,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 trap 'rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 cd "$ROOT" || exit 1
-unset CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_BOUNDS CYRIUS_DCE CYRIUS_IR
+unset CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_BOUNDS CYRIUS_DCE CYRIUS_RELEASE
 mkdir -p "$T/b" "$T/r" "$T/p" "$T/w"
 fails=0
 rows=0
@@ -149,7 +143,7 @@ printf 'syscall(60, 3);\n' > "$T/p/three.cyr"
 cat > "$T/p/shim" <<EOF
 #!/bin/sh
 # planted: under exactly the flag pair this "compiler" builds a program that exits 3
-if [ "\${CYRIUS_IR:-}" = 3 ] && [ "\${CYRIUS_DCE:-}" = 1 ]; then exec "$CC" < "$T/p/three.cyr"; fi
+if [ "\${CYRIUS_RELEASE:-}" = 1 ] && [ "\${CYRIUS_DCE:-}" = 1 ]; then exec "$CC" < "$T/p/three.cyr"; fi
 exec "$CC"
 EOF
 chmod +x "$T/p/shim"
@@ -194,9 +188,9 @@ awk -v sf="$T/serial" -v sj="$T/sjobs" '
     BEGIN { printf "" > sj; while ((getline l < sf) > 0) s[l] = 1 }
     { if ($0 in s) print NR, $0 > sj; else print NR, $0 }' "$T/list" > "$T/jobs"
 t0=$(date +%s)
-IR3DCE_T="$T" IR3DCE_HOME="$TH" CYCC="$CC" xargs -P "$J" -n 2 sh "$SELF" --one < "$T/jobs"
+RDC_T="$T" RDC_HOME="$TH" CYCC="$CC" xargs -P "$J" -n 2 sh "$SELF" --one < "$T/jobs"
 while read -r si sf; do
-    IR3DCE_T="$T" IR3DCE_HOME="$TH" CYCC="$CC" IR3DCE_PASS=serial sh "$SELF" --one "$si" "$sf" < /dev/null
+    RDC_T="$T" RDC_HOME="$TH" CYCC="$CC" RDC_PASS=serial sh "$SELF" --one "$si" "$sf" < /dev/null
 done < "$T/sjobs"
 t1=$(date +%s)
 n=0; npass=0; nbad=0; nmiss=0; pinned_f=""
@@ -214,7 +208,7 @@ for pp in $(_pins_unmatched "$T/pinned" "$T/list"); do
     bad "P the pin $pp names no corpus file — remove it"
 done
 if [ "$nbad" = 0 ] && [ "$nmiss" = 0 ]; then
-    ok "C $n .tcyr compile and exit 0 under CYRIUS_IR=3 CYRIUS_DCE=1 ($npass pass)"
+    ok "C $n .tcyr compile and exit 0 under CYRIUS_RELEASE=1 CYRIUS_DCE=1 ($npass pass)"
     if [ -n "$pinned_f" ]; then echo "         pinned, still failing (expected):$pinned_f"; fi
 fi
 if [ "$n" -lt "$FL" ]; then bad "F $n .tcyr walked (the corpus floor is $FL) — the reader is blind"
@@ -248,5 +242,5 @@ done < "$T/sjobs"
 if [ "$s3" = 0 ] && [ -s "$T/sjobs" ]; then ok "S3 the $(grep -c . "$T/sjobs") serial run(s) ran one at a time, the first $sfirst ms after the pool's last run ended"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G: $fails of $rows row(s) red"; exit 1; fi
-echo "PASS: $G ($rows rows: $NF .tcyr under CYRIUS_IR=3 CYRIUS_DCE=1 in $((t1 - t0)) s on $J workers — every one compiles and exits 0; the detectors catch a planted pair-only exit and a stale pin)"
+echo "PASS: $G ($rows rows: $NF .tcyr under CYRIUS_RELEASE=1 CYRIUS_DCE=1 in $((t1 - t0)) s on $J workers — every one compiles and exits 0; the detectors catch a planted pair-only exit and a stale pin)"
 exit 0

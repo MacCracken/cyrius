@@ -3,7 +3,7 @@
 #
 # STRUCT VALUES AND STRUCT FIELDS AS OPERANDS — crashes and silent wrong values on valid code. The
 # runtime half is tests/tcyr/crossos/struct_value_codegen.tcyr, which this gate builds and runs on
-# x86_64 (default pipeline, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), (6.7.11)
+# x86_64 (default pipeline, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), (6.7.11)
 # PE (wine) and (6.8.2) riscv64 (qemu: rows A8, B8 and C8), compilers built from this tree (rows A); the release gate runs it on the four real hosts.
 #
 #   F  x86: `if (h.m)` / `while (h.m)` on an i8 / i16 / i32 field branched on the flags of the
@@ -100,7 +100,7 @@
 #      `_icall_result`'s `_sc_post`), so the declaration, assignment, argument, field store and `return`
 #      see a struct value; a callee in a variable stays a word, its struct-typed receive a handle (the
 #      user's decision, 2026-10-13: FP6). The runtime half is tests/tcyr/crossos/fncall_struct_result.tcyr,
-#      run as B1-B7 on x86_64 / IR=1 / IR=3 / DCE / aarch64 (qemu) / cx (cxvm) / PE (wine, a private
+#      run as B1-B7 on x86_64 / RELEASE / DCE / aarch64 (qemu) / cx (cxvm) / PE (wine, a private
 #      prefix), each requiring "N passed, 0 failed (N total)" with N derived from the file (one row per
 #      `assert_eq(`, floor 48). PE has code of its own (`_icall_sret` runs after its callee push, and the
 #      result pointer is counted into ECALLPTR_PE's argc), so FPw1 / FPw2 run FP1 / FP2 there too
@@ -118,7 +118,7 @@
 #      across EFLADDR's `lea rax, [rbp+d]`, which recorded no IR node, and dropped the reload after it:
 #      `o.with2(x)` / `bs(h, x)` / `var b: B = mk(x)` right after `var x = 5;` passed the aggregate's
 #      ADDRESS as x (an ASLR-dependent exit). EFLADDR records IR_RAW_EMIT, as ELOAD_LOCAL_ADDR does. EV1-EV4
-#      are the filed repros verbatim, built under CYRIUS_IR=3; tcyr E1-E5 run them on every leg (A3 is the
+#      are the filed repros verbatim, built under CYRIUS_RELEASE=1; tcyr E1-E5 run them on every leg (A3 is the
 #      one that was wrong)
 #   IW (6.7.14, issues/archived/2026-10-08-ir3-drops-unrecorded-field-emits.md) under CYRIUS_IR=3, two field-read emits
 #      recorded no IR node, so their bytes counted as the node before them and went with it: EFIELD_LOAD_W's
@@ -129,14 +129,14 @@
 #      loads. The audit of the other x86 EF* emitters recorded the six aggregate pair loads / stores
 #      (EFLLOAD_* / EFLSTORE_*_PAIR) too; none of them is exposed today (each sits beside a call or a jump,
 #      and a span of 16 B or more is never NOP-filled), and the 624-file corpus's IR=3 output is identical
-#      with and without them. IW1 / IW2 are the filed repros verbatim, built under CYRIUS_IR=3; tcyr W1-W8
+#      with and without them. IW1 / IW2 are the filed repros verbatim, built under CYRIUS_RELEASE=1; tcyr W1-W8
 #      run the shapes on every leg (A3 is the one that was wrong)
 #   IF (6.7.14, issues/archived/2026-10-15-ir3-f64-field-store-through-pointer-faults.md) under CYRIUS_IR=3, a float
 #      literal's `movabs rax, imm64` (EMIT_FLOAT_LIT) recorded no IR node, so LASE kept the local loaded before
 #      it as rax and dropped the reload after it: `var q: *H = &buf; q.f = 2.5;` stored through 2.5's bits
 #      (SIGSEGV where 1 is right) and `g(2.5, a)` passed them as `a` (0 where 7 is right). The literal records
 #      IR_RAW_EMIT, as EF32_FROM / EF32_TO have since 6.7.6 (not LOAD_IMM: const-fold must not read float bits
-#      as an integer). IF1 / IF2 are the filed repros verbatim, built under CYRIUS_IR=3; tcyr V1-V5 run the
+#      as an integer). IF1 / IF2 are the filed repros verbatim, built under CYRIUS_RELEASE=1; tcyr V1-V5 run the
 #      shapes on every leg (A3 is the one that was wrong)
 #
 # MUTATION LEDGER (scratch copies of the tree, each rebuilt with the one change and the gate run
@@ -334,7 +334,7 @@
 #
 #   C  (6.7.12) tests/tcyr/crossos/vector_call_result_discarded.tcyr — a vector-returning call whose result goes
 #      nowhere (the three filed repros, an argument, a method with `self` intact, an operator fn returning a
-#      vector, at top level) — on x86_64 / IR=1 / IR=3 / DCE / aarch64 / cx / PE: "N passed, 0 failed (N total)".
+#      vector, at top level) — on x86_64 / RELEASE / DCE / aarch64 / cx / PE: "N passed, 0 failed (N total)".
 #      On Win64 no hidden result pointer was passed, so the callee wrote through its first argument (exit 5;
 #      `s.mv(..)` overwrote self). VDw1-VDw3: the filed repros verbatim on PE (exit 3)
 # 6.7.12 (issues/archived/2026-10-14-6711-rows-not-run-on-hardware.md item 4): the accepted rows R12 R13 R23-R28 run on ecb / ach / cass / pi as
@@ -392,9 +392,9 @@ exits() {   # <name> <want> <what> <source>
     chmod +x "$T/$1.bin"; got=0; timeout 10 "$T/$1.bin" > /dev/null 2>&1 || got=$?
     if [ "$got" -eq "$2" ]; then ok "$3: exit $got"; else bad "$3: exit $got, want $2"; fi
 }
-exits_ir3() {   # <name> <want> <what> <source>: built under CYRIUS_IR=3
+exits_rel() {   # <name> <want> <what> <source>: built under CYRIUS_RELEASE=1
     printf '%b' "$4" > "$T/$1.cyr"
-    rc=0; CYRIUS_IR=3 timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$?
+    rc=0; CYRIUS_RELEASE=1 timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$?
     if [ "$rc" -ne 0 ]; then bad "$3: rc $rc: $(grep '^error' "$T/$1.err" | head -1)"; return; fi
     chmod +x "$T/$1.bin"; got=0; timeout 10 "$T/$1.bin" > /dev/null 2>&1 || got=$?
     if [ "$got" -eq "$2" ]; then ok "$3: exit $got"; else bad "$3: exit $got, want $2"; fi
@@ -671,17 +671,17 @@ rc=0; timeout 60 "$CC" --syntax-only --allow-undef < "$T/fp32.cyr" > /dev/null 2
 if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/fp32.err"; then ok "FP32: --syntax-only: fncall1(&mk3sib, 5).b / callptr(fp, 5).tot() with mk3sib in a sibling file report nothing"
 else bad "FP32: --syntax-only reported (rc $rc): $(grep '^error' "$T/fp32.err" | head -1)"; fi
 
-# EV (6.7.11) — the filed repros verbatim, under CYRIUS_IR=3: a just-stored local after an EFLADDR `lea`.
-exits_ir3 ev1 35 "EV1: o.with2(x) after var x = 5; under CYRIUS_IR=3 (the filed repro: 30 + the low byte of &o)" "struct S8 { v; }\nimpl S8 { fn with2(self: *S8, n): i64 { return self.v * 10 + n; } }\nfn a2(): i64 { var o: S8; o.v = 3; var x = 5; return o.with2(x); }\nsyscall(60, a2());\n"
-exits_ir3 ev2 0 "EV2: o.same(x), the identity probe, under CYRIUS_IR=3 (the filed repro: 1, n == self)" "struct S8 { v; }\nimpl S8 { fn same(self: *S8, n): i64 { if (n == self) { return 1; } return 0; } }\nfn a2(): i64 { var o: S8; o.v = 3; var x = 5; return o.same(x); }\nsyscall(60, a2());\n"
-exits_ir3 ev3 35 "EV3: bs(h, x), a 16 B by-value struct, under CYRIUS_IR=3 (the filed repro: varies)" "struct H { a; b; }\nfn bs(h: H, n): i64 { return h.a * 10 + n; }\nfn g(): i64 { var h: H; h.a = 3; h.b = 0; var x = 5; return bs(h, x); }\nsyscall(60, g());\n"
-exits_ir3 ev4 5 "EV4: var b: B = mk(x), a 24 B result, under CYRIUS_IR=3 (the filed repro: varies)" "struct B { a; b; c; }\nfn mk(n): B { var k: B; k.a = n; k.b = 0; k.c = 0; return k; }\nfn g(): i64 { var x = 5; var b: B = mk(x); return b.a; }\nsyscall(60, g());\n"
-# IW (6.7.14) — the filed repros verbatim, under CYRIUS_IR=3: a signed narrow field read, a field read after a dead store.
-exits_ir3 iw1 37 "IW1: s.a + s.b over i8 fields through *S under CYRIUS_IR=3 (the filed repro: an address, per run)" "# (1) — prints a different wrong value per run under CYRIUS_IR=3; 37 otherwise\nstruct S { a: i8; b: i8; }\nfn h(s: *S): i64 { return s.a + s.b; }\nfn main(): i64 { var x: S; x.a = 30; x.b = 7; return h(&x); }\nsyscall(60, main());\n"
-exits_ir3 iw2 41 "IW2: var u = 0; u = h.name; under CYRIUS_IR=3 (the filed repro: 8)" "# (2) — 8 under CYRIUS_IR=3; 41 otherwise\nstruct HS { name; k; }\nfn main(): i64 { var h: HS; h.name = 40; h.k = 7; var u = 0; u = h.name; return u + 1; }\nsyscall(60, main());\n"
-# IF (6.7.14) — the filed repros verbatim, under CYRIUS_IR=3: a float literal between a local's load and its reload.
-exits_ir3 if1 1 "IF1: var q: *H = &buf; q.f = 2.5; under CYRIUS_IR=3 (the filed repro: SIGSEGV)" "struct H { n; m; f: f64; }\nvar buf[32];\nfn go(): i64 { var q: *H = &buf; q.f = 2.5; return 1; }\nsyscall(60, go());\n"
-exits_ir3 if2 7 "IF2: g(2.5, a) after var a = 7; under CYRIUS_IR=3 (the filed repro: 0)" "fn g(x: f64, y): i64 { return y; } fn go(): i64 { var a = 7; return g(2.5, a); }\nsyscall(60, go());\n"
+# EV (6.7.11) — the filed repros verbatim, under CYRIUS_RELEASE=1: a just-stored local after an EFLADDR `lea`.
+exits_rel ev1 35 "EV1: o.with2(x) after var x = 5; under CYRIUS_RELEASE=1 (the filed repro: 30 + the low byte of &o)" "struct S8 { v; }\nimpl S8 { fn with2(self: *S8, n): i64 { return self.v * 10 + n; } }\nfn a2(): i64 { var o: S8; o.v = 3; var x = 5; return o.with2(x); }\nsyscall(60, a2());\n"
+exits_rel ev2 0 "EV2: o.same(x), the identity probe, under CYRIUS_RELEASE=1 (the filed repro: 1, n == self)" "struct S8 { v; }\nimpl S8 { fn same(self: *S8, n): i64 { if (n == self) { return 1; } return 0; } }\nfn a2(): i64 { var o: S8; o.v = 3; var x = 5; return o.same(x); }\nsyscall(60, a2());\n"
+exits_rel ev3 35 "EV3: bs(h, x), a 16 B by-value struct, under CYRIUS_RELEASE=1 (the filed repro: varies)" "struct H { a; b; }\nfn bs(h: H, n): i64 { return h.a * 10 + n; }\nfn g(): i64 { var h: H; h.a = 3; h.b = 0; var x = 5; return bs(h, x); }\nsyscall(60, g());\n"
+exits_rel ev4 5 "EV4: var b: B = mk(x), a 24 B result, under CYRIUS_RELEASE=1 (the filed repro: varies)" "struct B { a; b; c; }\nfn mk(n): B { var k: B; k.a = n; k.b = 0; k.c = 0; return k; }\nfn g(): i64 { var x = 5; var b: B = mk(x); return b.a; }\nsyscall(60, g());\n"
+# IW (6.7.14) — the filed repros verbatim, under CYRIUS_RELEASE=1: a signed narrow field read, a field read after a dead store.
+exits_rel iw1 37 "IW1: s.a + s.b over i8 fields through *S under CYRIUS_RELEASE=1 (the filed repro: an address, per run)" "# (1) — prints a different wrong value per run under CYRIUS_IR=3; 37 otherwise\nstruct S { a: i8; b: i8; }\nfn h(s: *S): i64 { return s.a + s.b; }\nfn main(): i64 { var x: S; x.a = 30; x.b = 7; return h(&x); }\nsyscall(60, main());\n"
+exits_rel iw2 41 "IW2: var u = 0; u = h.name; under CYRIUS_RELEASE=1 (the filed repro: 8)" "# (2) — 8 under CYRIUS_IR=3; 41 otherwise\nstruct HS { name; k; }\nfn main(): i64 { var h: HS; h.name = 40; h.k = 7; var u = 0; u = h.name; return u + 1; }\nsyscall(60, main());\n"
+# IF (6.7.14) — the filed repros verbatim, under CYRIUS_RELEASE=1: a float literal between a local's load and its reload.
+exits_rel if1 1 "IF1: var q: *H = &buf; q.f = 2.5; under CYRIUS_RELEASE=1 (the filed repro: SIGSEGV)" "struct H { n; m; f: f64; }\nvar buf[32];\nfn go(): i64 { var q: *H = &buf; q.f = 2.5; return 1; }\nsyscall(60, go());\n"
+exits_rel if2 7 "IF2: g(2.5, a) after var a = 7; under CYRIUS_RELEASE=1 (the filed repro: 0)" "fn g(x: f64, y): i64 { return y; } fn go(): i64 { var a = 7; return g(2.5, a); }\nsyscall(60, go());\n"
 
 TCA=tests/tcyr/crossos/struct_value_codegen.tcyr
 # 6.7.13 (issues/archived/2026-10-14-struct-value-codegen-a-rows-no-floor.md): the A rows carry a floor and each leg requires
@@ -693,8 +693,7 @@ FLOORA=244
 if [ "$NA" -lt "$FLOORA" ]; then bad "A: only $NA rows in $TCA (floor $FLOORA) — rows were lost"; fi
 TC=$TCA; TN=$NA
 tcyr "A1: the values file (x86_64)" "$CC" ""
-tcyr "A2: ... under CYRIUS_IR=1" "$CC" "" CYRIUS_IR=1
-tcyr "A3: ... under CYRIUS_IR=3" "$CC" "" CYRIUS_IR=3
+tcyr "A3: ... under CYRIUS_RELEASE=1" "$CC" "" CYRIUS_RELEASE=1
 tcyr "A4: ... under CYRIUS_DCE=1" "$CC" "" CYRIUS_DCE=1
 TCB=tests/tcyr/crossos/fncall_struct_result.tcyr   # 6.7.11: rows B
 TCC=tests/tcyr/crossos/vector_call_result_discarded.tcyr   # 6.7.12: rows C
@@ -707,13 +706,11 @@ FLOORC=15
 if [ "$NC" -lt "$FLOORC" ]; then bad "C: only $NC rows in $TCC (floor $FLOORC) — rows were lost"; fi
 TC=$TCB; TN=$NB
 tcyr "B1: fncall_struct_result.tcyr (x86_64)" "$CC" ""
-tcyr "B2: ... under CYRIUS_IR=1" "$CC" "" CYRIUS_IR=1
-tcyr "B3: ... under CYRIUS_IR=3" "$CC" "" CYRIUS_IR=3
+tcyr "B3: ... under CYRIUS_RELEASE=1" "$CC" "" CYRIUS_RELEASE=1
 tcyr "B4: ... under CYRIUS_DCE=1" "$CC" "" CYRIUS_DCE=1
 TC=$TCC; TN=$NC
 tcyr "C1: vector_call_result_discarded.tcyr (x86_64)" "$CC" ""
-tcyr "C2: ... under CYRIUS_IR=1" "$CC" "" CYRIUS_IR=1
-tcyr "C3: ... under CYRIUS_IR=3" "$CC" "" CYRIUS_IR=3
+tcyr "C3: ... under CYRIUS_RELEASE=1" "$CC" "" CYRIUS_RELEASE=1
 tcyr "C4: ... under CYRIUS_DCE=1" "$CC" "" CYRIUS_DCE=1
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> "$T/cc_a64.err" && [ -s "$T/cc_a64" ]; then
@@ -772,4 +769,4 @@ else echo "  SKIP: PE legs FPw1 / FPw2 / FPw3 / FPw4 / B7 / A7 / VDw1-VDw3 / C7 
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — struct values and narrow fields as operands, struct results as left operands (L), struct results through fncallN / callptr (FP), a local after an EFLADDR under IR=3 (EV), a field read IR=3 could not see (IW), a float literal IR=3 could not see (IF): values on x86_64 / IR / DCE / aarch64 / riscv64 / cx (A, $NA rows; B) and PE (A7, $NAW rows; B7, $NB rows); a discarded vector result (C, $NC rows, PE's VDw)"
+echo "PASS: $G — struct values and narrow fields as operands, struct results as left operands (L), struct results through fncallN / callptr (FP), a local stored right before its address or a field read is used (EV, IW), a float literal between two uses of a local (IF): values on x86_64 / RELEASE / DCE / aarch64 / riscv64 / cx (A, $NA rows; B) and PE (A7, $NAW rows; B7, $NB rows); a discarded vector result (C, $NC rows, PE's VDw)"

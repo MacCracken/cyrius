@@ -52,7 +52,7 @@ fn late_sum(k, p: f64v2, q: f64v2): i64 { return k + load64(&p + 0) + load64(&p 
 # passes the temp's address (the call's hidden result pointer, which the callee copies in). Every source declared to
 # return the vector counts: by name, an explicit instance, `fncallN(&f, ..)` / `callptr(&f, ..)`, a method. Each lane is
 # weighted, so a lost, stale or swapped lane changes the value. Filed: docs/development/issues/2026-10-15-vector-call-
-# result-into-value-form-vector-parameter.md. Run on x86_64 / IR / DCE / aarch64 / cx / PE by
+# result-into-value-form-vector-parameter.md. Run on x86_64 / RELEASE / DCE / aarch64 / cx / PE by
 # tests/gates/codegen/simd_pointer_param.sh (rows T3), and on ecb / ach / cass / pi by the release gate's cross-OS leg.
 fn mkv(a, b): f64v2 { var v: f64v2; store64(&v, a); store64(&v + 8, b); return v; }
 fn mk4(a, b, c, d): f64v4 {

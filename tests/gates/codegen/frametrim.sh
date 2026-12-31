@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/gates/ir-opt/frametrim.sh — v6.3.29 callee-saved frame-trim gate.
+# tests/gates/codegen/frametrim.sh — v6.3.29 callee-saved frame-trim gate.
 #
 # A regalloc fn saves and restores ALL _cur_fn_regalloc callee-saved regs (rbx, r12-r15), but the linear-scan picker
 # often uses fewer; the trim deletes the dead saves and restores (recorded as NOP runs, harvested by the compactor).

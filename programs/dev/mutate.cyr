@@ -548,7 +548,7 @@ fn _mu_env(k): i64 {
     hc_env_unset(e, "CYRIUS_COVERAGE_FILE");
     hc_env_unset(e, "CYRIUS_DCE");
     hc_env_unset(e, "CYRIUS_PIE");
-    hc_env_unset(e, "CYRIUS_IR");
+    hc_env_unset(e, "CYRIUS_RELEASE");
     hc_env_unset(e, "CYRIUS_TARGET_WIN");
     hc_env_unset(e, "CYRIUS_BIN");
     hc_env_unset(e, "CYRIUS_REPO");

@@ -6,7 +6,7 @@
 # index across its call, or checks inside `@unsafe` fails a row here (or exits 134 with its
 # `bounds:` line). The trips themselves — the message, the exit 134, from every base and context —
 # are bounds_mode_violation.tcyr's; the gate (tests/gates/frontend/bounds_mode_checked.sh) runs
-# both on x86 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1, CYRIUS_STACK_ARRAYS=0 — every local
+# both on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1, CYRIUS_STACK_ARRAYS=0 — every local
 # array in static storage), aarch64 (qemu), cx (cxvm) and PE (wine).
 #
 # What the mode checks (the user's decision, 2026-10-10): a typed array `a[i]` against its EXACT

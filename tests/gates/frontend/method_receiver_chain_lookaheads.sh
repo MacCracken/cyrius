@@ -18,9 +18,9 @@
 # receiver as written (`_mc_recv_pr`).
 # Filed: docs/development/issues/archived/2026-10-20-multi-value-method-on-field-chain-receiver-refused-as-destructure-source.md
 #
-#   R0 the filed repro, verbatim: exit 34 (rc 1, "needs a call", before) on x86_64, CYRIUS_IR=3, aarch64 (qemu), cx
+#   R0 the filed repro, verbatim: exit 34 (rc 1, "needs a call", before) on x86_64, CYRIUS_RELEASE=1, aarch64 (qemu), cx
 #      (cxvm) and PE (wine)
-#   V  tests/tcyr/crossos/method_receiver_chain_lookaheads.tcyr on x86_64 (plain, IR=1, IR=3, DCE=1), aarch64, cx and
+#   V  tests/tcyr/crossos/method_receiver_chain_lookaheads.tcyr on x86_64 (plain, RELEASE, DCE), aarch64, cx and
 #      PE: "N passed, 0 failed (N total)", N derived from the file (floor 68) — destructures, re-assignments, tuple
 #      captures, a 16 B struct, generic methods inferred / explicit / at f64, forwards, a for step, every receiver head,
 #      a pair's `?` / statement `?` / wrapped `?` / destructure / forward (the forwarder below its caller), a `*T`
@@ -192,7 +192,7 @@ impl P { fn m2(self): (i64, i64) { return (3, 4); } }
 fn main(): i64 { var w: W; var c, d = w.p.m2(); return c * 10 + d; }
 syscall(60, main());
 X
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'r0_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/r0.cyr" "$D/$n"
     if [ "$RC" -eq -1 ]; then bad "R0 $leg: the filed repro did not build: $(grep -m1 'error' "$D/$n.err")"
@@ -201,7 +201,7 @@ for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
 done
 
 echo "V. $TL ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf 'v_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TL" "$D/$n"
     if [ "$RC" -eq -1 ]; then bad "V $leg: the values file did not build: $(grep -m1 'error' "$D/$n.err")"
@@ -482,4 +482,4 @@ prow P8 "vector return type does not match the declared type" 'fn q() { var v: i
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a method ending a chain on any receiver is a method call to every pair / multi-value lookahead: the filed repro (R0) and $N rows (V) on x86_64 / IR / DCE / aarch64 / cx / PE, each refusal word for word (C), the dropped-tag warning (W) and a forwarder below its caller (F) on every receiver head"
+echo "PASS: $G — a method ending a chain on any receiver is a method call to every pair / multi-value lookahead: the filed repro (R0) and $N rows (V) on x86_64 / RELEASE / DCE / aarch64 / cx / PE, each refusal word for word (C), the dropped-tag warning (W) and a forwarder below its caller (F) on every receiver head"

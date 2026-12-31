@@ -15,7 +15,7 @@
 #
 # Every index is in range: tests/gates/frontend/dyn_checked.sh (IX rows) compiles this file under the
 # bounds-checked mode too (nothing trips) and holds the violation of a dyn method's `self.p[i]` (its
-# file:line), and runs this file on x86 (mode off, CYRIUS_IR=3, CYRIUS_DCE=1, the mode by env and by
+# file:line), and runs this file on x86 (mode off, CYRIUS_RELEASE=1, CYRIUS_DCE=1, the mode by env and by
 # `#bounds`), qemu-aarch64, cx (cxvm) and wine, mode off and on.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"

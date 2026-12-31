@@ -22,14 +22,12 @@
 #       most LINKV_CEIL link values branched on (a parenthesized `(a && b) || c` group is a value: a ratchet). (The
 #       link shuttle is not counted there: a fused `x == 0` / `x != 0` condition is the same five instructions and
 #       jcc. The probe holds none.)
-#   (2) the crossos row (cond_branch_shapes), default, CYRIUS_DCE=1 and CYRIUS_IR=3: every assertion passes (the
+#   (2) the crossos row (cond_branch_shapes), default, CYRIUS_DCE=1 and CYRIUS_RELEASE=1: every assertion passes (the
 #       landing shapes, u128 / f64 / f32 compares, every op before an `||` and an `&&`).
-#   (3) CYRIUS_IR=1 is analysis only: its build of src/ is the default build's bytes (a fused setCC's IR node goes
-#       with it).
 # Rows (2026-12-13): the 6.7.20 tree -> PASS. Mutations, each in a scratch copy: ESETCC_FUSE answering 0 -> (1) RED
 # (probe 16, cycc 26,261 setCC-test branches); EPATCH not clearing `_setcc_end` -> (2) RED in all three modes (exit
 # 139: the if-expression whose last arm is a comparison jumps into the rewound jcc); ECONDOPT's `>` / `>=` swapped
-# back -> (2) RED (87 of 91: `||` after `>` and `>=`); no fusion under CYRIUS_IR -> (3) RED; the link sites and the
+# back -> (2) RED (87 of 91: `||` after `>` and `>=`); the link sites and the
 # right-side ECMPR restored (pexpr.cyr) -> (1) RED (probe 2 link shuttles, 2 double cmps; cycc 29 double cmps);
 # ECOND parsing the condition as a PCMPE value again -> (1) RED (probe 7, cycc 1,969 link values branched on);
 # ECOND_LAND dropping a condition's extra false exits -> (1) and (2) RED (the probe loops: exit 124; "conditions in
@@ -118,12 +116,12 @@ else
     bad "(1) the src/-built compiler does not build src/: $(grep -m1 '^error' "$T/cc2.err")"
 fi
 
-# ── row 2: the crossos row, default, CYRIUS_DCE=1 and CYRIUS_IR=3 ───────────────────────────────
+# ── row 2: the crossos row, default, CYRIUS_DCE=1 and CYRIUS_RELEASE=1 ───────────────────────────────
 row=cond_branch_shapes
 src=tests/tcyr/crossos/$row.tcyr
 if [ -f "$src" ]; then
     want=$(grep -cE '^[[:space:]]*assert_eq\(' "$src")
-    for mode in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_IR=3; do
+    for mode in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_RELEASE=1; do
         n=$row$(echo "$mode" | tr -d '_=')
         if build "$n" "$src" "$mode"; then
             rc=$(runrc "$n")
@@ -133,12 +131,6 @@ if [ -f "$src" ]; then
     done
 else
     bad "(2) $src is missing"
-fi
-
-# ── row 3: CYRIUS_IR=1 emits the default build's bytes ─────────────────────────────────────────
-if [ -s "$T/cc2" ]; then
-    if CYRIUS_IR=1 "$T/cc" < src/main.cyr > "$T/cci" 2> /dev/null && cmp -s "$T/cci" "$T/cc2"; then ok "(3) CYRIUS_IR=1 builds the default build's bytes"
-    else bad "(3) the CYRIUS_IR=1 build of src/ differs from the default build"; fi
 fi
 
 if [ "$fails" = 0 ]; then echo "PASS: cond_branch_shapes — conditions branch on the compare; && / || in a condition are jumps; value links test once and compare once"; exit 0; fi

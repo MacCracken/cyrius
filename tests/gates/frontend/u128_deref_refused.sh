@@ -22,7 +22,7 @@
 #   C  controls that compile and run, unchanged: C1 `var q: *u128 = *ppa;` (a pointer, 5), C2 an untyped `var p = &a;
 #      *p` (the low word, 5), C3 load64 / store64 on the halves (18), C4 `*&a` (5), C5 an untyped copy `var q = pa;
 #      *q` (5)
-# R / F on the x86_64, aarch64, cx and PE compilers (no binary); C compiled and run on x86_64, IR=1, IR=3, DCE,
+# R / F on the x86_64, aarch64, cx and PE compilers (no binary); C compiled and run on x86_64, RELEASE, DCE,
 # aarch64 (qemu), cx (cxvm) and PE (wine).
 #
 # MUTATION LEDGER (2026-10-18; a scratch copy of the tree with the one change, its 2-stage cycc, this gate run FROM
@@ -81,7 +81,7 @@ RLEGS="x86"
 [ -n "$A64" ] && RLEGS="$RLEGS a64"
 [ -n "$CXCC" ] && RLEGS="$RLEGS cx"
 RLEGS="$RLEGS pe"
-XLEGS="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
+XLEGS="x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1"
 [ -n "$A64" ] && [ "$QEMU" = 1 ] && XLEGS="$XLEGS a64"
 [ -n "$CXCC" ] && XLEGS="$XLEGS cx"
 [ "$WINE" = 1 ] && XLEGS="$XLEGS pe"

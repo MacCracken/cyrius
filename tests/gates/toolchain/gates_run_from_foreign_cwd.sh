@@ -104,10 +104,10 @@ for g in codegen/aggregate_copy_all_words codegen/aggregate_copy_assign_slots \
          codegen/dce_eliminates codegen/dce_every_layout_compacts \
          codegen/decode_len_coverage codegen/dx01_syms_parity codegen/f64_exp_infinite_argument \
          codegen/f64v4_ymm_disasm codegen/inline_directive codegen/inline_simd256_return_lanes \
-         codegen/ir_edges_scaling codegen/ir_nop_harvest codegen/simd_direct_form \
+         codegen/simd_direct_form \
          codegen/simd_f32v8_disasm codegen/simd_param_inline_reach \
          codegen/simd_valueform_no_avx_transition codegen/simd_vec_reject \
-         codegen/stack_enum_no_alloc codegen/wholeprogram_nop_compaction \
+         codegen/stack_enum_no_alloc \
          concurrency/lazy_init_release_fence diagnostics/dx_multi_error \
          frontend/coroutine_midbody_suspend frontend/derive_accessors_inlined \
          frontend/duplicate_fn_arity_mismatch frontend/global_redeclaration_one_definition \

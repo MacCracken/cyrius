@@ -60,20 +60,17 @@
 #              one (a64fmt: they write none of them), and the x86 Mach-O compiler refuses them beside its
 #              own format through `_x86_formats_exclusive` (machofmt); the cx compiler reads every one
 #              only to refuse it (cxfmt: it writes cx bytecode alone).
-#   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP /
-#              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on the x86 forks
-#              (cycc, the PE host stage, cycc.exe — which read none of the four before a35): `K=0x`
+#   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP)
+#              read their value's leading digits on the x86 forks (cycc, the PE host stage, cycc.exe —
+#              which read neither before a35): `K=0x`
 #              writes `K=0`'s bytes, rc 0, and `K=0` differs from the run without it (anti-vacuous).
 #              The driver's four hand loops stopped at a byte above `9` (a letter, `:` ...) by
 #              re-testing a byte 99,999 past the 256-byte env scratch (a byte below `0` ended them):
-#              `CYRIUS_DCE_CAP=2x` faulted cycc, rc 139, no output.
+#              a cap of `2x` faulted cycc, rc 139, no output.
 #   x86knobs — (6.7.21, static) cycc, cycc.exe and the x86 Mach-O compiler read every knob that
-#              shapes cycc's code the same way: the shared readers `_x86_regalloc_knobs` /
-#              `_x86_ir_mode` / `_x86_ir_passes`, CYRIUS_PIE and --pie, CYRIUS_FRAMETRIM,
+#              shapes cycc's code the same way: the shared reader `_x86_regalloc_knobs`, CYRIUS_PIE and --pie, CYRIUS_FRAMETRIM,
 #              CYRIUS_RELOADELIM, and the initial jump registered for the compaction
-#              (`_wpjs_add_raw`). The x86 Mach-O compiler read none of them (its CYRIUS_IR=3 image,
-#              once read, faulted: its EJMP0 initial jump was registered only when a compaction was
-#              already armed). HARDWARE (ach, real Intel macOS, 6.7.21): the native compiler built
+#              (`_wpjs_add_raw`). The x86 Mach-O compiler read none of them. HARDWARE (ach, real Intel macOS, 6.7.21): the native compiler built
 #              from this tree (cross == native == native2) writes `CYRIUS_MACHO=1 cycc`'s image byte
 #              for byte under CYRIUS_FRAMETRIM=0, CYRIUS_RELOADELIM=0, CYRIUS_REGALLOC_PICKER_CAP=0,
 #              _AUTO_CAP=0 / =0x, CYRIUS_IR=3 (+ FOLD_OFF / LASE_OFF / DCE_CAP=0 / DSE_CAP=0),
@@ -362,12 +359,11 @@ for f in src/main*.cyr; do
 done
 
 # ── static: every x86 fork reads the knobs that shape cycc's code (6.7.21) ─────────────────
-# cycc, cycc.exe and the x86 Mach-O compiler call the shared readers (`_x86_regalloc_knobs`,
-# `_x86_ir_mode`, `_x86_ir_passes`, src/backend/x86/fixup.cyr), read CYRIUS_PIE / CYRIUS_FRAMETRIM /
+# cycc, cycc.exe and the x86 Mach-O compiler call the shared reader (`_x86_regalloc_knobs`,
+# src/backend/x86/fixup.cyr), read CYRIUS_PIE / CYRIUS_FRAMETRIM /
 # CYRIUS_RELOADELIM, read --pie (inline on the two /proc / GetCommandLineW walks, bit 32 of
 # `_ARGV_FLAG_ONE` on the Darwin scan), and put their initial jump in the compaction registry
-# unconditionally (`_wpjs_add_raw(S, jmp_patch)` — CYRIUS_IR arms after pass 1, so an EJMP0 there
-# went unrepaired). The x86 Mach-O compiler cannot run here: its rows are the ach measurement below.
+# unconditionally (`_wpjs_add_raw(S, jmp_patch)`). The x86 Mach-O compiler cannot run here: its rows are the ach measurement below.
 sed 's/#.*//' src/common/util.cyr > "$T/util.code"
 if ! grep -qE 'if \(c == 112\) \{ if \(d == 105\) \{ if \(load8\(p \+ 4\) == 101\) \{ return 32; \}' "$T/util.code"; then
     rows=$((rows + 1)); bad "x86knobs: src/common/util.cyr's _ARGV_FLAG_ONE answers no bit 32 for --pie"
@@ -1092,26 +1088,21 @@ XL
 
 # ── caps: the count knobs read their value's leading digits ─────────────────────────────
 # K=0x writes K=0's bytes, rc 0 (the loop's stop at the `x` re-read a byte 99,999 past the scratch:
-# rc 139); anti-vacuous: K=0 differs from the run without it. DCE / DSE caps act under CYRIUS_IR=3.
+# rc 139); anti-vacuous: K=0 differs from the run without it.
 cat > "$T/hc.cyr" <<'XC'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/io.cyr"
-# A dead store of its own: the DSE_CAP rows leaned on one that lib/io.cyr happened to have (6.8.1).
-fn ds(x): i64 { var a = x + 1; a = x + 2; return a; }
-# ... and a dead load: the DCE_CAP rows leaned on what the emitters no longer leave (6.8.8).
-fn dl(x): i64 { var b = x; b = 3; return b; }
-print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, ds(5) + dl(4) - 3);
+print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, 7);
 XC
 printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
     [ "$(drv "$d" backend)" = x86 ] || continue
-    for kv in "CYRIUS_REGALLOC_PICKER_CAP|" "CYRIUS_REGALLOC_AUTO_CAP|" "CYRIUS_DCE_CAP|CYRIUS_IR=3" "CYRIUS_DSE_CAP|CYRIUS_IR=3"; do
-        k=${kv%%|*}; ir=${kv#*|}
-        r0=0; env $ir $c < "$T/hc.cyr" > "$T/cp0" 2> /dev/null || r0=$?
-        r1=0; env $ir "$k=0" $c < "$T/hc.cyr" > "$T/cp1" 2> /dev/null || r1=$?
-        r2=0; env $ir "$k=0x" $c < "$T/hc.cyr" > "$T/cp2" 2> /dev/null || r2=$?
+    for k in CYRIUS_REGALLOC_PICKER_CAP CYRIUS_REGALLOC_AUTO_CAP; do
+        r0=0; $c < "$T/hc.cyr" > "$T/cp0" 2> /dev/null || r0=$?
+        r1=0; env "$k=0" $c < "$T/hc.cyr" > "$T/cp1" 2> /dev/null || r1=$?
+        r2=0; env "$k=0x" $c < "$T/hc.cyr" > "$T/cp2" 2> /dev/null || r2=$?
         echo x >> "$T/nrows"
         if [ "$r0" != 0 ] || [ "$r1" != 0 ] || [ "$r2" != 0 ]; then
             echo "  FAIL: fork_flag_parity caps $l $k: rc $r0 unset, $r1 at 0, $r2 at 0x (want 0, 0, 0)"; echo x >> "$T/red"

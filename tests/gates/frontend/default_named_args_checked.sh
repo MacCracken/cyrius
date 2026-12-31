@@ -71,7 +71,7 @@
 #      R22 the same refusals in a const context; X0c / X0d C5 / C7 under --syntax-only; G1-G3 generics
 #      (T inferred through a name, the tail form, one report for a bad default with two instances);
 #      I1 / I2 #inline (a named call to an inline-eligible fn is a call, objdump; an inlined body
-#      holding one); TL1 a reordered call at top level under CYRIUS_IR=0 / 1 / 3; X1 / X2 lint (a
+#      holding one); TL1 a reordered call at top level, plain and with CYRIUS_RELEASE=1; X1 / X2 lint (a
 #      sibling's fn called by name, a default naming a sibling's const: --syntax-only, then `cyrius
 #      lint` on a hermetic CYRIUS_HOME); AS1 CYRIUS_ASYNC=1; N-cl a named argument's label in a
 #      closure body is not a read (no capture: in a fn, and at top level after the callee)
@@ -99,7 +99,7 @@
 #      with A and B a struct and a variable each; GC17 in a generic, read before its names are bound
 #      GC18 - GC20: the variables may be local consts, and in an expression closure the enclosing fn's names are read as the body
 #      will read them (the first cut bound T from `Hi > (3)`, and Lo was undefined)
-#   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 plain, CYRIUS_IR=3 and CYRIUS_DCE=1, then
+#   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 plain, CYRIUS_RELEASE=1 and CYRIUS_DCE=1, then
 #      aarch64 (qemu), cx (cxvm) and PE (wine), each with the full assertion count (cx: less the rows
 #      under `#ifndef CYRIUS_TARGET_CX`, derived); AC the same six legs for
 #      crossos/closure_argument_commas.tcyr, the walker's runtime rows (closure bars, generic
@@ -597,13 +597,13 @@ else
         fi
     else echo "  SKIP I1's call row: no objdump"; skips=$((skips + 1)); fi
 fi
-# TL1: a reordered named call at top level (hidden globals, no frame) under the IR modes.
+# TL1: a reordered named call at top level (hidden globals, no frame).
 printf 'var g_log = 0;\nfn lg(v): i64 { g_log = g_log * 10 + v; return v; }\nfn w3(a, b = 2, c = 3): i64 { return a * 100 + b * 10 + c; }\nvar r = w3(c: lg(9), b: lg(8), a: lg(7));\nsyscall(60, (r - 789) + (g_log - 987) + 7);\n' > "$T/tl1.cyr"
-for ir in 0 1 3; do
-    rc=0; CYRIUS_IR=$ir "$CC" < "$T/tl1.cyr" > "$T/tl1_$ir.bin" 2> "$T/tl1_$ir.err" || rc=$?
-    if [ "$rc" -ne 0 ]; then bad "TL1 (CYRIUS_IR=$ir): rc $rc: $(grep '^error' "$T/tl1_$ir.err" | head -1)"; continue; fi
-    chmod +x "$T/tl1_$ir.bin"; got=0; timeout 10 "$T/tl1_$ir.bin" || got=$?
-    [ "$got" -eq 7 ] && ok "TL1 (CYRIUS_IR=$ir): a reordered named call at top level: exit 7" || bad "TL1 (CYRIUS_IR=$ir): exit $got, want 7"
+for m in CYRIUS_DCE=0 CYRIUS_RELEASE=1; do
+    rc=0; env "$m" "$CC" < "$T/tl1.cyr" > "$T/tl1.bin" 2> "$T/tl1.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then bad "TL1 ($m): rc $rc: $(grep '^error' "$T/tl1.err" | head -1)"; continue; fi
+    chmod +x "$T/tl1.bin"; got=0; timeout 10 "$T/tl1.bin" || got=$?
+    [ "$got" -eq 7 ] && ok "TL1 ($m): a reordered named call at top level: exit 7" || bad "TL1 ($m): exit $got, want 7"
 done
 # X: lint. X1 a call to a sibling module's fn by name, X2 a default naming a sibling's const: the
 # compiler's half under `--syntax-only --allow-undef` (what `cyrius lint`'s pre-pass passes), and
@@ -996,16 +996,16 @@ if "$CC" < "$ROOT/src/main_cx.cyr" > "$T/cc_cx" 2>/dev/null && [ -s "$T/cc_cx" ]
    "$CC" < "$ROOT/programs/cxvm.cyr" > "$T/cxvm" 2>/dev/null && [ -s "$T/cxvm" ]; then chmod +x "$T/cc_cx" "$T/cxvm"; CX=1
 else bad "A5: could not build src/main_cx.cyr / programs/cxvm.cyr"; fi
 command -v wine > /dev/null 2>&1 || { echo "  SKIP A6 / AC6: PE leg — wine not installed"; skips=$((skips + 1)); }
-legs() {   # <tcyr> <label prefix> <floor>: x86 plain / IR=3 / DCE, aarch64, cx, PE
+legs() {   # <tcyr> <label prefix> <floor>: x86 plain / RELEASE / DCE, aarch64, cx, PE
     TC=$1; P=$2
     WANT=$(grep -cE '^ *assert_eq\(' "$TC" || true)
     [ "$WANT" -ge "$3" ] || bad "${P}0: only $WANT assertions derived from $(basename "$TC") (floor $3)"
     # cx counts without the rows under `#ifndef CYRIUS_TARGET_CX` (derived; none since 6.7.8 lifted the 16 B pair fence).
     NCX=$(awk '/^ *#ifndef CYRIUS_TARGET_CX/ { s = 1 } /^ *#endif/ { s = 0 } s && /^ *assert_eq\(/ { n++ } END { print n + 0 }' "$TC")
-    for mode in plain IR3 DCE; do
+    for mode in plain REL DCE; do
         case $mode in
             plain) env_=""; lbl="${P}1: x86" ;;
-            IR3) env_="CYRIUS_IR=3"; lbl="${P}2: x86, CYRIUS_IR=3" ;;
+            REL) env_="CYRIUS_RELEASE=1"; lbl="${P}2: x86, CYRIUS_RELEASE=1" ;;
             DCE) env_="CYRIUS_DCE=1"; lbl="${P}3: x86, CYRIUS_DCE=1" ;;
         esac
         rc=0; env $env_ "$CC" < "$TC" > "$T/${P}_$mode" 2> "$T/${P}_$mode.err" || rc=$?

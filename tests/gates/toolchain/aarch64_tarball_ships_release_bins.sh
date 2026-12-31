@@ -66,7 +66,7 @@ for t in tar gzip sha256sum bash awk cmp od file; do
     command -v "$t" > /dev/null 2>&1 || { echo "SKIP: $NAME — no $t on this host"; exit 77; }
 done
 # a mode exported in the caller's shell would build other bytes than the steps, which run in a clean environment
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_IR CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_MACHO CYRIUS_MACHO_ARM \
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_RELEASE CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_MACHO CYRIUS_MACHO_ARM \
     CYRIUS_MONOMORPH CYRIUS_PIE CYRIUS_POISON CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX 2> /dev/null || true
 [ -x "$CC" ] || { echo "FAIL: $NAME — $CC missing"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

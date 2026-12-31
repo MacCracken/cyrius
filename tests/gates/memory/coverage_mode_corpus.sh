@@ -18,7 +18,7 @@
 #      delta; A4 one that compiles only off the mode is a compile-status delta; A5 a planted dump
 #      with a record before its header, a zero count and a truncated record reads malformed, line by
 #      line; A6 a clean control (fns entered, `syscall(60, g())`) passes on both legs; A7 a program
-#      exiting 5 both ways fails the x86 leg and is compared-only under IR=3
+#      exiting 5 both ways fails
 #   X  every tests/tcyr/**/*.tcyr on x86, compiled plain and with CYRIUS_COVERAGE=1 (its own
 #      CYRIUS_COVERAGE_FILE) and run in the check driver's .tcyr environment (CYRIUS_TEST_ENV=1, a
 #      throwaway HOME holding a copy of the dlopen-helper — programs/checks/selfhost.cyr
@@ -27,10 +27,7 @@
 #      `<count> <file>:<line> <name>` (count >= 1) or `- <file>:<line> <name>` (a `#naked` fn, not
 #      instrumented), no record before a header — holding at least one fn count. A forked child
 #      appends a block of its own, so a dump may hold more than one
-#   I  the same corpus under CYRIUS_IR=3, compiled plain and instrumented: the same compile status
-#      and the same exit, both ways. Exit 0 is NOT required (IR=3 has pre-existing failures — B7's
-#      struct-field class — named under the I row, never "fixed" here); each run that exits 0
-#      must leave a well-formed record, and no dump may hold a malformed line
+#   I  the same corpus under CYRIUS_RELEASE=1, compiled plain and instrumented: the same rules
 #   F  floors: the files walked and, on each leg, the runs with a record are at least the corpus
 #      floor (tests/tcyr/CORPUS_FLOOR line 1, its only copy) — a compiler that stopped counting
 #      would leave every dump header-only and this gate red, not green over nothing
@@ -111,12 +108,12 @@ _run() {
     RRC=0
     (env -i CYRIUS_TEST_ENV=1 HOME="$TH" timeout 120 "$1" < /dev/null > "$1.out" 2>&1; exit $?) 2> /dev/null || RRC=$?
 }
-# _pair <leg> <id> <src>: <src> compiled plain and instrumented for <leg> (x86 | ir3), each binary
+# _pair <leg> <id> <src>: <src> compiled plain and instrumented for <leg> (x86 | rel), each binary
 # run; prints `c0 c1 r0 r1 NB NR NN NBAD` (r = '-' when that build did not compile) and BADL.
 _pair() {
     leg=$1; id=$2; src=$3
     b="$T/b/$leg.$id"
-    if [ "$leg" = ir3 ]; then set -- CYRIUS_IR=3; else set --; fi
+    if [ "$leg" = rel ]; then set -- CYRIUS_RELEASE=1; else set --; fi
     c0=0; env -i PATH="$P" "$@" "$CC" < "$src" > "$b.p" 2> "$b.pe" || c0=$?
     c1=0; env -i PATH="$P" "$@" CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$b.cov" "$CC" < "$src" > "$b.i" 2> "$b.ie" || c1=$?
     r0=-; r1=-
@@ -129,21 +126,18 @@ _pair() {
     rm -f "$b.p" "$b.pe" "$b.i" "$b.ie" "$b.cov" "$b.p.out" "$b.i.out"
 }
 # _judge <leg> <label> <result file> -> WHY (empty: clean), REC (1: a well-formed record with a fn
-# count), CB / RB (1: IR=3's compile / run failing both ways — compared, not required), and
-# JB / JR / JN (its blocks, fn counts, '-' records).
+# count), and JB / JR / JN (its blocks, fn counts, '-' records).
 _judge() {
     leg=$1; lab=$2
     { read -r c0 c1 r0 r1 JB JR JN jbad; read -r jbl; } < "$3"
-    WHY=""; REC=0; CB=0; RB=0
+    WHY=""; REC=0
     if [ "$c0" != "$c1" ]; then WHY="C $leg: $lab compiles rc $c0 plain, rc $c1 under the mode"; return 0; fi
     if [ "$c0" != 0 ]; then
-        if [ "$leg" = ir3 ]; then CB=1; return 0; fi
         WHY="C $leg: $lab does not compile (rc $c0, both ways)"; return 0
     fi
     if [ "$r0" != "$r1" ]; then WHY="R $leg: $lab exits $r0 plain, $r1 under the mode"; return 0; fi
     if [ "$jbad" != 0 ]; then WHY="D $leg: $lab: $jbad malformed dump line(s), the first $jbl"; return 0; fi
     if [ "$r1" != 0 ]; then
-        if [ "$leg" = ir3 ]; then RB=1; return 0; fi
         WHY="R $leg: $lab exits $r1 (both ways)"; return 0
     fi
     if [ "$JB" = 0 ]; then WHY="D $leg: $lab exited 0 but left no coverage record"; return 0; fi
@@ -167,7 +161,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 trap 'rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 cd "$ROOT" || exit 1
-unset CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_BOUNDS CYRIUS_DCE CYRIUS_IR
+unset CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_BOUNDS CYRIUS_DCE CYRIUS_RELEASE
 mkdir -p "$T/b" "$T/r" "$T/p" "$T/w" "$T/u"
 fails=0
 rows=0
@@ -216,12 +210,10 @@ if [ "$NB" = 1 ] && [ "$NR" = 1 ] && [ "$NN" = 1 ] && [ "$NBAD" = 3 ] && [ "$BAD
 else bad "A5 the planted dump read NB $NB NR $NR NN $NN NBAD $NBAD, the first '$BADL' (want 1 1 1 3, '1: 1 <source>:1 f')"; fi
 printf 'fn f(x): i64 { return x + 1; }\nfn g(): i64 { return f(1) - 2; }\nsyscall(60, g());\n' > "$T/p/a6.cyr"
 pl A6 x86 a6 "$T/p/a6.cyr" clean "the control (fns entered, syscall(60, g()))"
-pl A6 ir3 a6 "$T/p/a6.cyr" clean "the control under IR=3"
+pl A6 rel a6 "$T/p/a6.cyr" clean "the control under CYRIUS_RELEASE=1"
 printf 'fn f(): i64 { return 5; }\nsyscall(60, f());\n' > "$T/p/a7.cyr"
 pl A7 x86 a7 "$T/p/a7.cyr" "R x86: $T/p/a7.cyr exits 5 (both ways)" "exit 5 both ways fails the x86 leg"
-_pair ir3 a7 "$T/p/a7.cyr" > "$T/r/ir3.a7"; _judge ir3 a7 "$T/r/ir3.a7"
-if [ -z "$WHY" ] && [ "$RB" = 1 ]; then ok "A7 the same under IR=3 is compared only (exit 5 both ways, counted as failing both ways)"
-else bad "A7 under IR=3: judged '${WHY:-clean}', RB $RB (want compared-only)"; fi
+pl A7 rel a7 "$T/p/a7.cyr" "R rel: $T/p/a7.cyr exits 5 (both ways)" "and under CYRIUS_RELEASE=1"
 
 # ── X / I / F: the corpus, both legs, through the workers ────────────────────────────────────────
 find tests/tcyr -name '*.tcyr' | LC_ALL=C sort > "$T/list"
@@ -237,32 +229,24 @@ _jobs() {
         { if ($0 in s) print leg, NR, $0 >> sj; else print leg, NR, $0 }' "$T/list"
 }
 _jobs x86 > "$T/jobs"
-_jobs ir3 >> "$T/jobs"
+_jobs rel >> "$T/jobs"
 t0=$(date +%s)
 COVCORPUS_T="$T" COVCORPUS_HOME="$TH" CYCC="$CC" xargs -P "$J" -n 3 sh "$SELF" --one < "$T/jobs"
 while read -r sl si sf; do
     COVCORPUS_T="$T" COVCORPUS_HOME="$TH" CYCC="$CC" COVCORPUS_PASS=serial sh "$SELF" --one "$sl" "$si" "$sf" < /dev/null
 done < "$T/sjobs"
 t1=$(date +%s)
-for leg in x86 ir3; do
-    n=0; nrec=0; nrecs=0; nnk=0; nblk=0; nbad=0; cboth=""; rboth=""; nmiss=0
+for leg in x86 rel; do
+    n=0; nrec=0; nrecs=0; nnk=0; nblk=0; nbad=0; nmiss=0
     while read -r f; do
         n=$((n + 1))
         if [ ! -f "$T/r/$leg.$n" ]; then nmiss=$((nmiss + 1)); bad "X $leg: $f: the worker left no result"; continue; fi
         _judge "$leg" "$f" "$T/r/$leg.$n"
         if [ -n "$WHY" ]; then nbad=$((nbad + 1)); bad "$WHY"; fi
-        [ "$CB" = 1 ] && cboth="$cboth ${f#tests/tcyr/}"
-        [ "$RB" = 1 ] && rboth="$rboth ${f#tests/tcyr/}(exit $r1)"
         if [ "$REC" = 1 ]; then nrec=$((nrec + 1)); nrecs=$((nrecs + JR)); nnk=$((nnk + JN)); nblk=$((nblk + JB)); fi
     done < "$T/list"
-    if [ "$leg" = x86 ]; then
-        if [ "$nbad" = 0 ] && [ "$nmiss" = 0 ]; then ok "X x86: $n .tcyr compile and exit 0 alike plain and instrumented; each leaves a well-formed record ($nblk blocks, $nrecs fn counts, $nnk '-' in all)"; fi
-    else
-        if [ "$nbad" = 0 ] && [ "$nmiss" = 0 ]; then
-            ok "I IR=3: $n .tcyr: the compile status and the exit are the same plain and instrumented; $nrec exit 0 with a well-formed record"
-            [ -n "$cboth$rboth" ] && echo "         IR=3 fails both ways (pre-existing, compared only):${cboth:+ does not compile:$cboth}${rboth:+ exits nonzero:$rboth}"
-        fi
-    fi
+    if [ "$leg" = x86 ]; then w="X x86"; else w="I CYRIUS_RELEASE=1"; fi
+    if [ "$nbad" = 0 ] && [ "$nmiss" = 0 ]; then ok "$w: $n .tcyr compile and exit 0 alike plain and instrumented; each leaves a well-formed record ($nblk blocks, $nrecs fn counts, $nnk '-' in all)"; fi
     if [ "$n" -lt "$FL" ]; then bad "F $leg: $n .tcyr walked (the corpus floor is $FL) — the reader is blind"
     elif [ "$nrec" -lt "$FL" ]; then bad "F $leg: $nrec of $n runs left a record (floor $FL) — is the mode still counting?"
     else ok "F $leg: $n walked, $nrec with a record (floor $FL)"; fi
@@ -307,7 +291,7 @@ SFL=2
 NS=$(grep -c . "$T/serial" || true)
 if [ "$NS" -ge "$SFL" ]; then ok "S1 $NS .tcyr carry '# corpus: serial' (floor $SFL):$(sed 's|^tests/tcyr/| |' "$T/serial" | tr -d '\n')"
 else bad "S1 $NS .tcyr carry '# corpus: serial' (floor $SFL) — the marker reader went blind, or the marked timing files lost it"; fi
-for leg in x86 ir3; do
+for leg in x86 rel; do
     awk -v leg="$leg" -v T="$T" '{ f = T "/w/" leg "." NR; w = "none 0 0"; if ((getline l < f) > 0) w = l; close(f); print leg, $0, w }' "$T/list"
 done > "$T/wtab"
 awk -v sf="$T/serial" 'BEGIN { while ((getline l < sf) > 0) s[l] = 1 }
@@ -346,5 +330,5 @@ else
 fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G: $fails of $rows row(s) red"; exit 1; fi
-echo "PASS: $G ($rows rows: $NF .tcyr plain vs instrumented on x86 and under IR=3 in $((t1 - t0)) s on $J workers — the same compile status and exit, a well-formed record from every run that exits 0; an instrumented cycc reproduces cycc; the detectors catch planted no-record, exit and compile deltas and malformed dumps)"
+echo "PASS: $G ($rows rows: $NF .tcyr plain vs instrumented on x86, by default and with CYRIUS_RELEASE=1, in $((t1 - t0)) s on $J workers — the same compile status and exit, a well-formed record from every run that exits 0; an instrumented cycc reproduces cycc; the detectors catch planted no-record, exit and compile deltas and malformed dumps)"
 exit 0

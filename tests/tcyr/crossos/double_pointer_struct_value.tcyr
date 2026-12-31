@@ -14,7 +14,7 @@
 # `: S` fn returns the struct it points at (6.7.11), `l = *pp + 0` copies it (ops-6).
 # Filed: docs/development/issues/archived/2026-10-16-struct-double-pointer-dereference-is-no-struct-value.md (its three
 # repros verbatim are tests/gates/codegen/small_struct_handle_line.sh R16a-R16c, which runs this file on x86_64,
-# IR=1, IR=3, DCE, aarch64, cx and PE). CROSS-HOST: the release gate runs it on ecb / ach / cass / pi.
+# RELEASE, DCE, aarch64, cx and PE). CROSS-HOST: the release gate runs it on ecb / ach / cass / pi.
 #
 # 6.7.15 — `*pp` of a `**S` as the WHOLE source of a copy is the `*S` it reads, copied through as `l = p` is: `l = *pp`,
 # `G = *pp`, `*q = *pp`, `**qq = *pp` stored the pointer word into the first field (the rest stale) and `var t: P =

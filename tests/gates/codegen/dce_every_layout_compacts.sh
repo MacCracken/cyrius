@@ -21,7 +21,6 @@
 #   kept      a dead fn that stays, for the length decoder does not know one of its instructions, has a trap where it
 #             called a fn that went and 0 where it took its address, on ELF, --pie and PE
 #   nothing   a dead fn that stays alone: "0 bytes eliminated", no decline, and no word of a fill
-#   ir3       `shared;` with CYRIUS_IR=3, whose NOPs lie in live fns and stay there: with nothing dead the flag changes no byte
 # and once: cliff (4,097 dead fns go like 4,096), words (aarch64 ELF, its --pie and WX=0, arm64 Mach-O, riscv64 ELF),
 #   tool (cyrfmt.exe: under 70,000 bytes, and it formats as the ELF one), itself (cycc.exe without its dead code
 #   compiles itself, to itself, under wine).
@@ -30,7 +29,6 @@
 # mutant: addresses_left src/backend/x86/fixup.cyr _fx_relay "if (_had_error == 0) { _fx_patch(S, entry, dbase, pfx, kmode); }" => "" -> "twin: PE"
 # mutant: data_left src/backend/x86/fixup.cyr _fx_relay "if (_wx_active(S) == 0) { dbase = entry + GCP(S); }" => "" -> "twin: x86_64 Mach-O"
 # mutant: init_left src/common/ir.cyr wp_compact "if (L64(S + 0x18FCA0) == 2) { var io" => "if (L64(S + 0x18FCA0) == 99) { var io" -> "twin: shared;"
-# mutant: seam_runs_kept src/common/ir.cyr wp_compact "> 1) { _wpnr_n = 0; return 0; }" => "> 1) { return 0; }" -> "ir3: shared;"
 # mutant: gone_named src/backend/x86/fixup.cyr _fx_fn_is_zero "if (_dce_is_gone(idx) == 1) { return 1; }" => "" -> "kept: PE"
 # mutant: gone_called src/backend/x86/fixup.cyr _fx_patch "_fx_patch_call(coff, _dce_fn_at(idx));" => "_fx_patch_call(coff, L64(_fnt_offsets + idx * 8));" -> "kept: PE"
 # mutant: gone_uncounted src/backend/common/runtime.cyr _dce_dead_count "if (_dce_had_body(fi) == 1) {" => "if (_dce_fn_at(fi) >= 0) {" -> "cliff: 4096"
@@ -48,7 +46,7 @@ case "$CC" in /*) ;; *) CC="$PWD/$CC" ;; esac
 cd "$ROOT" || exit 1
 . "$ROOT/tests/gates/gate.inc"
 . "$ROOT/tests/gates/drivers.inc"
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_DCE_VERBOSE CYRIUS_ELF64_KERNEL CYRIUS_IR CYRIUS_MACHO CYRIUS_MACHO_ARM \
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_DCE_VERBOSE CYRIUS_ELF64_KERNEL CYRIUS_RELEASE CYRIUS_MACHO CYRIUS_MACHO_ARM \
     CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX
 ulimit -c 0
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -166,18 +164,6 @@ for t in "x86_64 ELF|CYRIUS_WX=1|48b80000000000000000" "x86_64 ELF, --pie|CYRIUS
     else bad "nothing: $n (rc $rc): $(grep '^note' "$T/k.err")"; fi
 done
 
-# ── ir3 ──────────────────────────────────────────────────────────────────────────────────────────
-# `t = 9;` is a dead store, so its place holds NOPs: the `else` arm ends there, and the first arm jumps to its first byte.
-# Without an `else` it is the jcc that does.
-for x in jmp jcc; do
-    a='{ i = x + 1; } else { i = x * 5; }'; [ $x = jmp ] || a='{ i = x + 1; }'
-    printf 'shared;\nfn f(x): i64 {\n    var t = 0;\n    var i = 0;\n    if (x > 3) %s\n    t = 9;\n    t = i * 4;\n    return t;\n}\n' "$a" > "$T/i.cyr"
-    "$CC" < "$T/i.cyr" > "$T/i0" 2> /dev/null || true; CYRIUS_IR=3 "$CC" < "$T/i.cyr" > "$T/i1" 2> /dev/null || true
-    rc=0; CYRIUS_IR=3 CYRIUS_DCE=1 "$CC" < "$T/i.cyr" > "$T/i2" 2> "$T/i.err" || rc=$?
-    if [ "$rc" = 0 ] && [ -s "$T/i2" ] && ! cmp -s "$T/i0" "$T/i1" && cmp -s "$T/i1" "$T/i2"; then ok "ir3: shared;, a $x to a NOP of a live fn"
-    else bad "ir3: shared;, a $x to a NOP of a live fn: rc $rc, $(size "$T/i1") bytes without the flag, $(size "$T/i2") with it: $(grep -v '^ir:' "$T/i.err" | head -1)"; fi
-done
-
 # ── cliff ────────────────────────────────────────────────────────────────────────────────────────
 for k in 4096 4097; do
     awk -v n="$k" 'BEGIN { for (i = 0; i < n; i++) printf "fn d%d(): i64 { return %d; }\n", i, i; print "fn main(): i64 { return 7; }"; print "var e = main();" }' > "$T/c.cyr"
@@ -204,7 +190,7 @@ words "riscv64 ELF" main_riscv64 CYRIUS_WX=1
 # ── tool, itself ─────────────────────────────────────────────────────────────────────────────────
 if [ $WINE = 1 ]; then
     CYRIUS_TARGET_WIN=1 CYRIUS_DCE=1 "$CC" < programs/cyrfmt.cyr > "$T/fmt.exe" 2> /dev/null; "$CC" < programs/cyrfmt.cyr > "$T/fmt" 2> /dev/null; chmod +x "$T/fmt"
-    "$T/fmt" src/common/ir.cyr > "$T/f.elf" 2> /dev/null; rc=0; drv_run main_win "$T" "$T/fmt.exe" src/common/ir.cyr > "$T/f.pe" 2> /dev/null || rc=$?
+    "$T/fmt" src/common/util.cyr > "$T/f.elf" 2> /dev/null; rc=0; drv_run main_win "$T" "$T/fmt.exe" src/common/util.cyr > "$T/f.pe" 2> /dev/null || rc=$?
     if [ "$rc" = 0 ] && [ -s "$T/f.pe" ] && cmp -s "$T/f.pe" "$T/f.elf" && [ "$(size "$T/fmt.exe")" -lt 70000 ]; then ok "tool: cyrfmt.exe, $(size "$T/fmt.exe") bytes, formats as the ELF one"
     else bad "tool: cyrfmt.exe, $(size "$T/fmt.exe") bytes (want under 70,000), exit $rc, wrote $(size "$T/f.pe") bytes and the ELF one $(size "$T/f.elf")"; fi
     rc=0; CYRIUS_TARGET_WIN=1 CYRIUS_DCE=1 "$CC" < src/main_win.cyr > "$T/cc.exe" 2> "$T/cc.err" || rc=$?

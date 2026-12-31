@@ -36,7 +36,7 @@
 #      impl / fn in the declaration zone, an if / elif / else chain, a while, a struct literal, two
 #      closures (`|v| v * v`, `|v| { .. };`), a switch, a match, a for, a fn defined in a top-level
 #      `if` block, a `do .. while`, a relaxed-ordering fn — and the program exits 42 (NOT 0: a
-#      truncated program exits 0) on x86 (plain, CYRIUS_IR=3, CYRIUS_DCE=1); it compiles with no error on
+#      truncated program exits 0) on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1); it compiles with no error on
 #      every fork above
 #
 # MUTATION LEDGER (scratch trees, each a 2-stage mutant cycc, this gate run from that tree; 2026-10-11):
@@ -201,10 +201,10 @@ if (fncall1(sq, 3) + fncall1(add, 1) != 13) { s = s + 16; }
 if (inner(late()) + w.a + EB + f(1) != 87) { s = s + 32; }
 syscall(60, 42 + s);
 EOF
-for mode in plain IR3 DCE; do
+for mode in plain REL DCE; do
     case $mode in
         plain) env_=""; lbl="K1: x86" ;;
-        IR3) env_="CYRIUS_IR=3"; lbl="K2: x86, CYRIUS_IR=3" ;;
+        REL) env_="CYRIUS_RELEASE=1"; lbl="K2: x86, CYRIUS_RELEASE=1" ;;
         DCE) env_="CYRIUS_DCE=1"; lbl="K3: x86, CYRIUS_DCE=1" ;;
     esac
     rc=0; env $env_ timeout 60 "$CC" < "$T/kept.cyr" > "$T/kept_$mode" 2> "$T/kept_$mode.err" || rc=$?

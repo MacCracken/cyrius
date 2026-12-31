@@ -42,7 +42,7 @@
 #   `d_<kind>` (6.7.23, D29): the same struct under `#derive(Debug)` alone, and (a kind a variant carries) an `enum E: union` of
 #               256 variants of it: the text of both forms, every field's, every variant's.
 #   i16[2], f32[2], bool[2], pt[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
-# on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
+# on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_RELEASE=1), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
 # x86_64 Mach-O (CYRIUS_MACHO=1, built: its magic checked; it runs on ach, outside this gate).
 #
@@ -386,12 +386,12 @@ EOF
 row() {
     id=$1
     gen "$1" "$2" > "$D/$id.cyr"
-    for leg in elf ir3 pe macho; do
+    for leg in elf rel pe macho; do
         o="$D/${id}_$leg"
         crc=0
         case $leg in
             elf)   "$CC" < "$D/$id.cyr" > "$o" 2> "$o.err" || crc=$? ;;
-            ir3)   CYRIUS_IR=3 "$CC" < "$D/$id.cyr" > "$o" 2> "$o.err" || crc=$? ;;
+            rel)   CYRIUS_RELEASE=1 "$CC" < "$D/$id.cyr" > "$o" 2> "$o.err" || crc=$? ;;
             pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$D/$id.cyr" > "$o.exe" 2> "$o.err" || crc=$? ;;
             macho) CYRIUS_MACHO=1 "$CC" < "$D/$id.cyr" > "$o" 2> "$o.err" || crc=$? ;;
         esac
@@ -399,7 +399,7 @@ row() {
         if [ "$crc" != 0 ]; then bad "$what: refused (rc $crc): $(grep -m1 '^error' "$o.err" || head -1 "$o.err")"; continue; fi
         rc=0; out=''
         case $leg in
-            elf|ir3)
+            elf|rel)
                 chmod +x "$o"
                 out=$(timeout 60 "$o" 2>&1) || rc=$? ;;
             pe)

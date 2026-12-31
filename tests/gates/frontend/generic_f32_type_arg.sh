@@ -16,7 +16,7 @@
 # Filed: docs/development/issues/archived/2026-12-02-generics-refuse-f32-type-argument.md
 #
 #   R1 the filed repro's two fns, verbatim, with a harness line: p0_generic() is 0x40400000 (3.0f) — exit 33 — on
-#      x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine); it was refused at the type argument
+#      x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine); it was refused at the type argument
 #   W  x86_64, compile only: the filed repro draws no warning; `gid(f) * dv` is an f32 times an f64 (kind 5 — it was
 #      a kind 2, `integer arithmetic with an f64 right operand`, when f32 ran the i64 instance); `gid(f) * two` with
 #      `two: f32` is clean; an integer constant into `x: T` warns at T = f32 and (the sibling, same root) at T = f64,
@@ -26,7 +26,7 @@
 #      inferred and explicit
 #   N  x86_64, the names a coverage dump shows: `gen<f32>` / `gen<i32>` / `gen<f64>` are `gen$f32`, `gen$i32`,
 #      `gen$f64` — three instances; a program's own `struct f32` is `gs$.f32` (the `.` mark, as `struct f64`'s)
-#   T  tests/tcyr/crossos/generic_f32.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64
+#   T  tests/tcyr/crossos/generic_f32.tcyr on x86_64 (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64
 #      (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file (one row per
 #      `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach / cass / pi
 #   `g<u32>` / `g<bool>` refused with the vocabulary's new words are tests/gates/diagnostics/type_name_refused.sh's rows
@@ -145,7 +145,7 @@ fn p0_generic(): i64 { var a: f32 = 1.5; var b: f32 = p0_twice<f32>(a); return l
 if (p0_generic() == 0x40400000) { syscall(60, 33); }
 syscall(60, 1);
 EOF
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'R1_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/r1.cyr" "$D/r_$n"
     if [ "$RC" -eq -1 ]; then bad "R1 $leg: did not build: $(grep -m1 'error' "$D/r_$n.err")"
@@ -256,7 +256,7 @@ nrow N1 "$D/n1.cyr" 16 "$D/n1.want"
 nrow N2 "$D/n2.cyr" 28 "$D/n2.want"
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -269,4 +269,4 @@ else bad "T x86: $nw warning(s): $(grep -m2 '^warning' "$D/t_x86.err" | tr '\n' 
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — f32 is a type argument and an f32 argument binds T = f32: the filed repro (R1) on x86_64 / IR / aarch64 / cx / PE, the warnings (W), the refusals (D) and the instance names (N) on x86_64, and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — f32 is a type argument and an f32 argument binds T = f32: the filed repro (R1) on x86_64 / RELEASE / aarch64 / cx / PE, the warnings (W), the refusals (D) and the instance names (N) on x86_64, and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

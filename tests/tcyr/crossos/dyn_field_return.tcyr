@@ -27,7 +27,7 @@
 #             refusal (tests/gates/frontend/dyn_checked.sh RF10)
 # The refusals — a dyn of ANOTHER trait returned (a field, a local, a global: refused by name), a plain 16 B struct's
 # field keeping its documented two-register refusal — and the filed repro verbatim are compile-time:
-# tests/gates/frontend/dyn_checked.sh § RF, which also runs this file on x86 (IR=1 / IR=3 / DCE), aarch64 (qemu),
+# tests/gates/frontend/dyn_checked.sh § RF, which also runs this file on x86 (RELEASE / DCE), aarch64 (qemu),
 # cx (cxvm) and PE (wine).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

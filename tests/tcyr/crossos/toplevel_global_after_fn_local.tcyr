@@ -13,7 +13,7 @@
 # bug (their "was" values are 879b652d3's, where D8 had landed). Each row below defines its own `*_other` fn right
 # before its top-level statements, so the stale names are exactly the ones the row reads.
 #
-# Run on x86_64 / IR / DCE / aarch64 / cx / PE by tests/gates/frontend/generic_toplevel_stale_local.sh, on the four
+# Run on x86_64 / RELEASE / DCE / aarch64 / cx / PE by tests/gates/frontend/generic_toplevel_stale_local.sh, on the four
 # hardware hosts by the release gate's cross-OS leg. CHANGELOG [6.7.21]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

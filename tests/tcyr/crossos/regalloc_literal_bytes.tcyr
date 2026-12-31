@@ -91,7 +91,7 @@ fn straddle_x87(p: i64): i64 {
 # walk steps over VEX (x86/decode.cyr `_rasl_xlen`). Compiled on every target and run where the CPU has AVX (cass's
 # Celeron has none: an illegal instruction there). `straddle_avx` is `straddle` with the AVX line: RED (SIGSEGV)
 # through 6.7.24, and while a fn holding one barred only a local with a match inside a `movabs` immediate. (A fn the
-# walk cannot read at all — past 64 switch tables — bars every candidate: tests/gates/ir-opt/regalloc_cross_bb.sh.)
+# walk cannot read at all — past 64 switch tables — bars every candidate: tests/gates/codegen/regalloc_cross_bb.sh.)
 var AV: f64[4];
 var AW: f64[4];
 fn with_avx(n: i64): i64 {

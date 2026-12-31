@@ -13,7 +13,7 @@
 # `_addr_is_slot_content` (parse/fn/call_args.cyr). The user's decision 2(a). 6.6.6 - 6.7.8 measured, x86_64 /
 # aarch64 / cx / PE. Filed: docs/development/issues/archived/2026-10-10-address-of-pointer-param-over-8b-is-pointee.md
 #
-#   R1 the filed repro, verbatim, exits 0 (3 before) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu),
+#   R1 the filed repro, verbatim, exits 0 (3 before) on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu),
 #      cx (cxvm) and PE (wine)
 #   R2 the filing's size probe (pa*27 + pb*9 + pc*3 + la; 1 = `load64(&q)` read the pointee, 2 = the
 #      pointer) exits 80, every `&q` the slot (53 before: the `*P` parameter over 8 B alone read the
@@ -23,7 +23,7 @@
 #      aarch64 and PE. On cx `#naked` is inert, and `&q` of a `q: *P` builds byte-identical to `&q` of an i64 parameter
 #   R3 6.7.16 — issues/archived/2026-10-18-dereference-of-address-of-compound-assignment-steps-one-byte.md row 1, the
 #      filed repro verbatim: `*(&pi) += 1` of a `pi: *i32` steps 4 bytes, as `q += 1` does (6.7.15's D21 A:
-#      `*(&p)` is p) — exit 44 (14 before: one byte) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm)
+#      `*(&p)` is p) — exit 44 (14 before: one byte) on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm)
 #      and PE (wine); the amp_cop_* rows in T carry its shapes
 #   R4 6.7.16 (D21, the user's decision, 2026-10-19) — the same issue's row 3, the filed repro verbatim: `*(&GQ)`
 #      of a packed `i32` global reads GQ alone, at its width, as GQ itself — exit 5 (59 before: 8 bytes, GQ and
@@ -32,7 +32,7 @@
 #   R5 6.7.16 (D70, the user's decision, 2026-10-20) — issues/2026-10-19-dereference-of-address-of-float-variable-is-
 #      untyped-word.md, the filed repro verbatim: `*(&f)` of an f64 / f32 variable is f, with f's type — prints `25 25 1`
 #      and compiles with no warning (`9223372036854775807 25 1` and "integer arithmetic with an f64 right operand"
-#      before) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine); T's amp_float_* rows carry its
+#      before) on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine); T's amp_float_* rows carry its
 #      shapes. R5d (x86_64, compile only): through `*(&b)` of a bool the bool checks name b — `*(&b) = 5` "cannot assign
 #      a value that is not a bool to bool 'b'", `*(&b) += 1` "compound assignment to bool 'b' is refused" — and `*(&f) =
 #      3` of an f64 warns "an integer stored into an f64/f32 slot", as `b = 5`, `b += 1` and `f = 3` do (it built clean).
@@ -41,16 +41,16 @@
 #   R6 6.7.16 — issues/archived/2026-10-19-signed-narrow-global-declared-after-top-level-statement-reads-zero-extended.md,
 #      the filed repro verbatim: a signed i16 / i32 / i8 global declared after the first top-level statement reads
 #      sign-extended, as one in the declaration zone — prints `-2 -2 -2` (`65534 4294967294 254` before) on x86_64,
-#      x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine); T's amp_narrow_after row and
+#      x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine); T's amp_narrow_after row and
 #      tests/tcyr/crossos/narrow_global_init_width.tcyr's ps_ rows carry its shapes
 #   R7 6.7.16 (D72, the user's decision, 2026-10-20) — issues/archived/2026-10-19-narrow-parameter-holds-caller-word-unnarrowed.md,
 #      the filed repro verbatim: a narrow parameter is narrowed in the fn, like a narrow local — prints
-#      `255 -1 -32768 -32768` (`511 8589934591 32768 -32768` before) on x86_64, CYRIUS_IR=1, CYRIUS_IR=3,
+#      `255 -1 -32768 -32768` (`511 8589934591 32768 -32768` before) on x86_64, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1, aarch64 (qemu), cx (cxvm) and PE (wine); T2 carries its shapes. R7a (x86_64, CYRIUS_ASYNC=1):
 #      a non-suspending `async fn`'s `y: u8` given 0x1FF is 255 too (511 before; exit 1, 2 = not 255) — a suspending
 #      one's is narrowed too since 6.7.17 (D27, 2026-10-22; coroutine_midbody_suspend.sh axis 12 pins it: the filed
 #      repro prints -32768 255 255 -32768)
-#   T  tests/tcyr/crossos/address_of_pointer_param.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/address_of_pointer_param.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach
 #      / cass / pi
@@ -172,7 +172,7 @@ OTHER=""
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 
 echo "R1. the filed repro, verbatim: one meaning for \`&q\` (exit 0; 3 = the *P parameter's &q was the pointee)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'R1_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$R1" "$D/r_$n"
     if [ "$RC" -eq -1 ]; then bad "R1 $leg: did not build: $(grep -m1 'error' "$D/r_$n.err")"
@@ -197,7 +197,7 @@ fn main(): i64 {
 var rc = main();
 syscall(60, rc);
 EOF
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'R2_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/size.cyr" "$D/s_$n"
     if [ "$RC" -eq -1 ]; then bad "R2 $leg: did not build: $(grep -m1 'error' "$D/s_$n.err")"
@@ -218,7 +218,7 @@ fn run(): i64 {
 }
 syscall(60, run());
 EOF
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'R3_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/cop.cyr" "$D/c_$n"
     if [ "$RC" -eq -1 ]; then bad "R3 $leg: did not build: $(grep -m1 'error' "$D/c_$n.err")"
@@ -233,7 +233,7 @@ var GR: i32 = 9;
 fn run(): i64 { var x = *(&GQ); if (x == 5) { return 5; } if (x == 5 + (9 << 32)) { return 59; } return 1; }
 syscall(60, run());
 EOF
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'R4_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/narrow.cyr" "$D/w_$n"
     if [ "$RC" -eq -1 ]; then bad "R4 $leg: did not build: $(grep -m1 'error' "$D/w_$n.err")"
@@ -259,7 +259,7 @@ fn main(): i64 {
 var r = main();
 syscall(SYS_EXIT, r);
 EOF
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'R5_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/famp.cyr" "$D/f_$n"
     ef="$D/f_$n.err"
@@ -342,7 +342,7 @@ fn main(): i64 {
 var r = main();
 syscall(SYS_EXIT, r);
 EOF
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'R6_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/sglob.cyr" "$D/g_$n"
     if [ "$RC" -eq -1 ]; then bad "R6 $leg: did not build: $(grep -m1 'error' "$D/g_$n.err")"
@@ -370,7 +370,7 @@ fn main(): i64 {
 var r = main();
 syscall(SYS_EXIT, r);
 EOF
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf 'R7_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/nparam.cyr" "$D/p_$n"
     if [ "$RC" -eq -1 ]; then bad "R7 $leg: did not build: $(grep -m1 'error' "$D/p_$n.err")"
@@ -441,7 +441,7 @@ for leg in x86 $OTHER; do
 done
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -450,7 +450,7 @@ for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
 done
 
 echo "T2. $TC2 ($N2 rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC2" "$D/t2_$n"
     if [ "$RC" -eq -1 ]; then bad "T2 $leg: the values file did not build: $(grep -m1 'error' "$D/t2_$n.err")"
@@ -460,4 +460,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — \`&q\` of a \`q: *P\` parameter is its slot: the filed repro (R1) and size probe (R2) on x86_64 / IR / aarch64 / cx / PE, \`&q\` in a #naked fn refused (N), \`*(&pi) += 1\` steps the element (R3), \`*(&GQ)\` of a narrow global reads its width (R4), \`*(&f)\` of a float is f (R5 / R5d) and of a captured bool / f64 in a closure (R5e), a signed narrow global after a statement reads signed (R6), a narrow parameter is narrowed (R7), and $N + $N2 rows (T / T2) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — \`&q\` of a \`q: *P\` parameter is its slot: the filed repro (R1) and size probe (R2) on x86_64 / RELEASE / aarch64 / cx / PE, \`&q\` in a #naked fn refused (N), \`*(&pi) += 1\` steps the element (R3), \`*(&GQ)\` of a narrow global reads its width (R4), \`*(&f)\` of a float is f (R5 / R5d) and of a captured bool / f64 in a closure (R5e), a signed narrow global after a statement reads signed (R6), a narrow parameter is narrowed (R7), and $N + $N2 rows (T / T2) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

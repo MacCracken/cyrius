@@ -89,7 +89,7 @@
 #      `p: *T` field hops in its instance as a `p: *Pt` field does (6.6.17): `b.p.y` with `b: Pb<Pt>` was "expected ';',
 #      got '.'". HF1 the filed repro verbatim (9), HF2 a store `b.p.y = 3` (3), HF3 a method `b.p.m()` (78), HF4 inside
 #      a generic `fn g<T>(b: Pb<T>) { return b.p.y; }` (9), HF5 `Pb<i32>`'s `b.p + 1` steps 4 (9, unchanged) — on
-#      x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine). More shapes on every leg (a compound
+#      x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine). More shapes on every leg (a compound
 #      store, `*Pb<Pt>`, a call's result, a struct's `Pb<Pt>` field, `Pb<Box<Pt>>`, two parameters, a global):
 #      tests/tcyr/crossos/generic_pointer_receivers.tcyr's PF rows (generic_ptr_param_infer.sh PT).
 #   MHF1 `_fld_ptr_late` without its type-parameter arm (2026-10-18; a scratch tree, its own legs) -> RED 20: HF1-HF4
@@ -487,7 +487,7 @@ if "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> /dev/null && [ -s "$T/cc_cx" ] \
 else bad "cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 if command -v wine > /dev/null 2>&1; then WINE=1
 else echo "  SKIP: HF PE legs (wine not installed)"; skips=$((skips + 1)); fi
-LEGS="x86 x86:CYRIUS_IR=3"
+LEGS="x86 x86:CYRIUS_RELEASE=1"
 [ -n "$A64" ] && LEGS="$LEGS a64"
 [ -n "$CXCC" ] && LEGS="$LEGS cx"
 [ "$WINE" = 1 ] && LEGS="$LEGS pe"
@@ -821,4 +821,4 @@ one_error plk4 "$UZ" "PLK4: **Box<Zork>"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: generic_struct_field — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: generic_struct_field — $skips HF leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: generic_struct_field — a field naming its own struct is refused once (S1-S4), #derive walks nested type arguments (D1) and refuses an inline instance by its layout backstop (D2), b: Box<i32> runs (C), a generic call declared : *T is a struct source (P, PF, PR, PB), a generic declared : *Box<T> compiles (PG), pass 1 leaves an unresolved : **Box<..> return's pin to pass 2 (PD), a pointer field's type arguments are checked at the field once (PA), a generic struct's *T field hops in its instance on x86_64 / IR / aarch64 / cx / PE (HF), a **G<..> field mints its instance after the struct's } under the struct's binding (PP), a generic's base reads its signature's instance list at T = i64 while a field of a field is no parameter use (NF), and a **B / **Box<B> field points at a struct declared below (PL)"
+echo "PASS: generic_struct_field — a field naming its own struct is refused once (S1-S4), #derive walks nested type arguments (D1) and refuses an inline instance by its layout backstop (D2), b: Box<i32> runs (C), a generic call declared : *T is a struct source (P, PF, PR, PB), a generic declared : *Box<T> compiles (PG), pass 1 leaves an unresolved : **Box<..> return's pin to pass 2 (PD), a pointer field's type arguments are checked at the field once (PA), a generic struct's *T field hops in its instance on x86_64 / RELEASE / aarch64 / cx / PE (HF), a **G<..> field mints its instance after the struct's } under the struct's binding (PP), a generic's base reads its signature's instance list at T = i64 while a field of a field is no parameter use (NF), and a **B / **Box<B> field points at a struct declared below (PL)"

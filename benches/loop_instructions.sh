@@ -19,7 +19,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC=$PWD/$CC ;; esac
 cd "$ROOT" || exit 1
 [ -x "$CC" ] || { echo "loop_instructions: no compiler at $CC" >&2; exit 1; }
-unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_IR CYRIUS_PIE CYRIUS_DCE CYRIUS_TARGET_WIN CYRIUS_MACHO 2>/dev/null || :
+unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_RELEASE CYRIUS_PIE CYRIUS_DCE CYRIUS_TARGET_WIN CYRIUS_MACHO 2>/dev/null || :
 T=$(mktemp -d) && [ -d "$T" ] || { echo "loop_instructions: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 LOOPS="sieve collatz fib matmul lexid hash fields switch"

@@ -12,8 +12,8 @@
 #           16-byte read of what 8-byte stores wrote
 #   axis 2  one value in every lane is a broadcast from rax (movd + shufps, movq + unpcklpd), worked out once
 #   axis 3  inlined in a loop, four splats, four products and three sums are no call and at most 110 instructions
-#   axis 4  the values: tests/tcyr/crossos/simd_lane_build_and_read.tcyr by default, under CYRIUS_IR=3 and under
-#           CYRIUS_DCE=1; and CYRIUS_IR=1, which only records, emits the default build's bytes
+#   axis 4  the values: tests/tcyr/crossos/simd_lane_build_and_read.tcyr by default, under CYRIUS_RELEASE=1 and
+#           under CYRIUS_DCE=1
 #   axis 5  (6.8.0, B9) aarch64: the called builder of four f64 lanes reads its parameters' slots and inserts the second
 #           lane of each half (`ins v0.d[1]`, `ins v1.d[1]`), with no store through an address and no 16-byte load; the
 #           f32v4 splat is one `dup` from w0, the f64v4 one a `dup` and a `mov` into v1; the fixture's values (qemu)
@@ -206,12 +206,10 @@ run() { # run <label> <env assignment or ->
   return 0
 }
 run default -
-run ir3 CYRIUS_IR=3
+run release CYRIUS_RELEASE=1
 run dce CYRIUS_DCE=1
-run ir1 CYRIUS_IR=1
-cmp -s "$T/default" "$T/ir1" || { echo "FAIL simd_lane_build axis4: CYRIUS_IR=1 does not emit the default build's bytes"; FAIL=1; }
 
-[ "$FAIL" -eq 0 ] && echo "  axis4 ok: the values by default, under CYRIUS_IR=3 and CYRIUS_DCE=1; CYRIUS_IR=1 the same bytes"
+[ "$FAIL" -eq 0 ] && echo "  axis4 ok: the values by default, under CYRIUS_RELEASE=1 and CYRIUS_DCE=1"
 
 # axes 5, 6: aarch64 (6.8.0, B9)
 A64F=0
