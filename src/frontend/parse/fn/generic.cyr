@@ -3479,6 +3479,10 @@ fn _ta_rest_f(S, fi): i64 {
     var tp = 0;
     if (fi >= 0) { tp = GFTP(S, fi); }
     if (tp == 0) { return _ta_rest(S, 2, 0, 0); }
+    # ⛔ 6.8.8 — A LIST ONE SHORT BINDS THE SECOND PARAMETER TO i64, as an argument that carries nothing does. `g<Z>(&z)` of
+    # `fn g<U, V>` left V unbound: `sizeof(V)` was 8, and `D2<U, V>` in the signature or the body was refused at the
+    # DEFINITION, "unknown type 'V'". CHANGELOG [6.8.8]
+    if (_tp_np(tp) == 2) { if (_ta_pending_gt != 0 || PEEKT(S) != 31) { return 0 - 8; } }
     return _ta_rest(S, _tp_np(tp), 2, fi);
 }
 # ... for the fn named `noff` as the call spells it.

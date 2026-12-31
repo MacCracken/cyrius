@@ -52,6 +52,11 @@
 #       issues/archived/2026-10-21-generic-parameter-and-type-argument-lists-judged-by-position.md. Mutant (2026-10-22): the
 #       compiler before (9444bd9a2) -> RED M1-M4, MX on m3a (lint's "expected '=', got '<'") and A [pe] / [macho] M1
 #       (the undefined-fn line, the cascades).
+#
+#   S   (6.8.8) A LIST ONE SHORT IS NO ERROR: the second parameter is an i64, wherever the generic names it. `g<Z>(&z)` of
+#       `fn g<U, V>(x: *U): *D2<U, V>` was refused at the DEFINITION, "unknown type 'V'". Each red assertion of
+#       tests/tcyr/crossos/generic_short_type_list.tcyr is named; S0 is the filed program, a fn's and a method's.
+# mutant: short_list_leaves_v_unbound src/frontend/parse/fn/generic.cyr _ta_rest_f "return 0 - 8; } }" => "return 0; } }" -> "S0 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -92,6 +97,32 @@ lines() {
     elif [ "$n" -ne "$2" ] || [ "$k" -ne "$2" ]; then bad "$4: $n error lines ($k with \"$3\"), want $2: $(grep '^error' "$D/$1.err" | tr '\n' '|')"
     else ok "$4: $2 x \"$3\""; fi
 }
+
+# ── S: a list one short ──────────────────────────────────────────────────────────────────────────────────────
+cat > "$D/s0.cyr" <<'EOF'
+struct Z { a: i32; b: i32; }
+struct P { a: i64; b: i64; }
+struct D2<A, B> { x: A; y: B; n: i64; }
+var gb: i64 = 0;
+fn g2<U, V>(x: *U): *D2<U, V> { return gb; }
+fn g3<U, V>(x: *U): i64 { return sizeof(V); }
+impl P { fn m3<U, V>(self, x: *U): i64 { return sizeof(V); } fn m4<U, V>(self, x: *U): *D2<U, V> { return gb; } }
+fn main(): i64 {
+ var z = Z { 3, 4 }; var o = P { 1, 2 }; var d = D2<Z, i64> { 1, 2, 3, 9 }; gb = &d;
+ return g2<Z>(&z).n + o.m4<Z>(&z).n + g3<Z>(&z) + o.m3<Z>(&z);
+}
+var r = main();
+syscall(60, r);
+EOF
+cp tests/tcyr/crossos/generic_short_type_list.tcyr "$D/s1.cyr"
+for s in s0 s1; do
+    rc=0; "$CC" < "$D/$s.cyr" > "$D/$s.bin" 2> "$D/$s.err" || rc=$?
+    x="refused: $(grep -m1 '^error' "$D/$s.err")"
+    if [ "$rc" -eq 0 ]; then chmod +x "$D/$s.bin"; x=0; "$D/$s.bin" > "$D/$s.out" 2>&1 || x=$?; fi
+    if [ "$s" = s0 ]; then if [ "$x" = 34 ]; then ok "S0 the filed calls: 9 + 9 + 8 + 8"; else bad "S0 the filed calls: $x, want 34"; fi
+    elif [ "$x" = 0 ]; then ok "S1 $(grep ' passed' "$D/$s.out")"
+    else bad "S1 $x: $(grep 'FAIL' "$D/$s.out" 2> /dev/null | tr '\n' ' ')"; fi
+done
 
 # ── R: the filed repros, verbatim ────────────────────────────────────────────────────────────────────────────
 cat > "$D/ta.cyr" <<'EOF'

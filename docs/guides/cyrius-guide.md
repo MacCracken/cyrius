@@ -7157,6 +7157,8 @@ f32/f64, or a type parameter in scope)*. For an enum write `i64`.
   of that instance, and `sizeof(Vec<i64>)` is 8, a handle.
 - **What takes a list takes the right one.** Too many is *'Box' takes 1 type argument, 2 given*. What is no generic takes
   none: *'Pt' is not a generic struct: it takes no type arguments*, *'nf' is not a generic fn: it takes no type arguments*.
+  One too few leaves the second parameter an `i64`: `g<Pt>(&p)` of `fn g<U, V>(x: *U)` is `g<Pt, i64>(&p)` (6.8.8: where the
+  generic names `V` as a type too, `D2<U, V>`).
   `Result` and an enum that declares type parameters read their list and stay the word that they are; `Option`, `cstring` and
   an enum without them take none.
 - **A generic hands its `T` on**: `fn outer<T>(p: T) { return inner<T>(p); }` calls the instance of `inner` for each `T`.
