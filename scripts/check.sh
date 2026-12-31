@@ -1455,6 +1455,10 @@ _chk_gate "$ROOT/tests/gates/frontend/spelling_twins.sh"
 # every target.
 _chk_gate "$ROOT/tests/gates/frontend/refused_in_every_spelling.sh"
 
+# 6.8.8: `expr?` asks what the called fn returns, and takes what it does not know for the address of a box. With the enum
+# declared below its use it read through the tag (SIGSEGV). Every target; crossos/option_propagation.tcyr on real machines.
+_chk_gate "$ROOT/tests/gates/frontend/propagation_by_enum.sh"
+
 # 6.8.6: the first store behind a `case` or a `default` is judged as any other. Right behind the label a vector's first
 # lane and a struct's first word were stored or added with no message, where the line below it is refused.
 _chk_gate "$ROOT/tests/gates/frontend/store_after_switch_label.sh"

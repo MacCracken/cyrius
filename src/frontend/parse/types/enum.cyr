@@ -123,6 +123,22 @@ fn _enum_tp_bounds(S): i64 {
     return 0;
 }
 
+# v6.5.67 — A STACK-ENUM CONSTRUCTOR IS MARKED AS PAIR-RETURNING (fn flag 256). v6.5.55 gave these constructors a two-register
+# return (rax = tag, rdx = payload) and nothing recorded that fact anywhere, so every consumer that binds the result to ONE
+# variable silently kept the tag and dropped the payload — no diagnostic, exit 0. The flag lets the binding sites REFUSE a
+# lossy context instead of losing data, and it propagates through `return` so a forwarding wrapper is flagged too.
+# 6.6.9 — a NULLARY stack variant (flag 512) returns the tag alone, which is the whole value, so `return None();` in a fn that
+# returns `Some(v)` elsewhere is a legal return, no dropped tag. CHANGELOG [6.6.9]
+# 6.8.8: marked where pass 1 registers the constructor, before any body is parsed. It was pass 2's, at the declaration: with the
+# enum declared below the functions that use it `f(..)?` took the tag for the address of a box (SIGSEGV) and `var v = f(..);` kept
+# the tag in silence. A new constructor makes the pass over the bodies (parse/pair_scan.cyr) run again. CHANGELOG [6.8.8]
+fn _enum_ctor_class(S, fi, arity): i64 {
+    if (arity == 0) { return SFLG(S, fi, GFLG(S, fi) | 512); }
+    if (arity == 1) { SFLG(S, fi, GFLG(S, fi) | 256); }
+    _pair_prescan_done = 0;
+    return 0;
+}
+
 # Parse: enum Name { A; B; C; } — registers variants as global constants
 # Called from BOTH pass 1 (register vars) and pass 2 (emit init code).
 # Pass 1: just register var names + sizes (no code)
@@ -250,34 +266,6 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     }
                     var cfi = FINDFN(S, _enum_ctor_noff(S, vnoff));   # the constructor pass 1 registered
                     if (cfi >= 0) {
-                        # v6.5.67 — MARK A STACK-ENUM CONSTRUCTOR AS PAIR-RETURNING (fn flag 256).
-                        #
-                        # v6.5.55 gave these constructors a two-register return (rax = tag,
-                        # rdx = payload) and nothing recorded that fact anywhere, so every consumer
-                        # that binds the result to ONE variable silently kept the tag and dropped
-                        # the payload — no diagnostic, exit 0. Measured: a fn that binds
-                        # `var r = inner();` and later `return r;` hands back whatever the last
-                        # 3-arg call left in rdx (probe: payload 9 where 3 was correct). That is
-                        # the v6.5.15 class — "a failed open reported as success" — on the payload
-                        # instead of the tag, and the `.55` corpus cannot see it because every
-                        # stack-enum test destructures at the call site.
-                        #
-                        # The flag lets the binding sites REFUSE a lossy context instead of losing
-                        # data, and it propagates through `return` so a forwarding wrapper is
-                        # flagged too.
-                        if (is_stack_enum == 1) { if (ctor_arity == 1) {
-                                SFLG(S, cfi, GFLG(S, cfi) | 256);
-                                # v6.6.0 — a new pair-returning constructor exists, so the
-                                # forward-reference propagation in parse/pair_scan.cyr must run again: anything
-                                # it already decided was computed without knowing about this one.
-                                _pair_prescan_done = 0;
-                            } }
-                        # 6.6.9 — a NULLARY stack variant (fn flag 512). It returns the tag alone,
-                        # which is the whole value, so `return None();` in a fn that returns
-                        # `Some(v)` elsewhere is a legal return — but the mixed-return warning
-                        # (parse/pair_check.cyr) could only see flag 256 and called it a dropped tag.
-                        # CHANGELOG [6.6.9]
-                        if (is_stack_enum == 1) { if (ctor_arity == 0) { SFLG(S, cfi, GFLG(S, cfi) | 512); } }
                         S64(_fnt_offsets + cfi * 8, GCP(S));
                         _dfi_note(cfi, FM_FILEID(S, GTLINE(S, GTI(S))) + 1);
                         # v6.2.41 — register the constructor's REAL arity (was a
@@ -406,6 +394,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     # parameters and no source definition: `_vsc_arg` lets it through, `_ssc_arg` judges each
                     # argument as a payload. CHANGELOG [6.7.21]
                     SFLG(S, rfi, GFLG(S, rfi) | 4194304);
+                    if (is_stack_enum == 1) { _enum_ctor_class(S, rfi, ctor_arity); }
                     var ck = 2;
                     if (ctor_arity == 0) { ck = 1; }
                     _var_ctor_set(vcnt, ck + is_stack_enum * 4);
