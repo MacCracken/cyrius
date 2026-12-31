@@ -2604,7 +2604,8 @@ fn _hdr_body_pair(b, open, close): i64 {
                 if (ne > ns) {
                     var r = _hdr_ws_nl(b, ne, close);
                     if (r < close && load8(b + r) == 60) { r = _hdr_ws_nl(b, _hdr_skip_targs(b, r, close), close); }
-                    if (r < close && load8(b + r) == 40) {
+                    # 6.8.8: `return f(x) == 0;` is one word, as cycc has it: only a call with nothing behind it is handed on
+                    if (r < close && load8(b + r) == 40 && load8(b + _hdr_ws_nl(b, _hdr_paren_end(b, r, close) + 1, close)) == 59) {
                         if (_src_ids_has(_hdr_pairs, b + ns, ne - ns) == 1) {
                             _hdr_via_n = ne - ns;
                             _hdr_via_q = 0;

@@ -188,8 +188,13 @@ for v in "lint src/main.cyr" lsp; do
 done
 rm -rf "$W/p/programs" "$W/stub/bin/cyrius-lsp"
 # soak compiles the compiler too, with no mode switch at all (`_env_mode_switch`), and then the tests/scyr harnesses
+: > "$W/p/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
 vd "1 unset" '' CYRIUS_DCE=1 soak 1
 vd "0 unset" 'dce = false\n' - soak 1
+rm "$W/p/src/main_cx.cyr"
+# ... and in any other project the project's tests, as test does
+vd 1 'dce = false\n' CYRIUS_DCE=1 soak 1
+vd 0 'dce = false\n' - soak 1
 vd 0 '' CYRIUS_DCE=0 test vt
 vd 1 'dce = false\n' CYRIUS_DCE=1 test vt
 # capacity measures the whole program: always compiled without it, whatever is set

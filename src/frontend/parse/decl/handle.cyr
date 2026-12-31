@@ -83,11 +83,15 @@ fn _sci_ppsrc(S, b, dnoff, pscale): i64 {
     return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);
 }
 # The refusal of the value [b, e) when it points at another struct than `sid`, or stands behind another number of stars, into the struct
-# `dnoff`: the value (of an if-expression the first such branch) named as spelled. A handle's name and a call that returns one are judged
-# elsewhere. In a generic's base it is held when some T makes the two one. 1 = refused.
+# `dnoff`: the value (of an if-expression the first such branch) named as spelled. In a generic's base it is held when some T makes the two
+# one. 1 = refused.
+# ⛔ 6.8.8 (the user's E2, 2026-12-30) — A HANDLE OF ANOTHER STRUCT TOO, by its name or from a call, a field or `callptr(&f)` that gives a `Str`:
+# `h = hz;` bound h to the Z and read its fields as h's own, and so did `var h: S = hz;` of a global hz and at top level, where a local's was
+# refused. (6.6.16's C2 took it as a rebind at any pair of struct types.) A handle of the same struct rebinds. CHANGELOG [6.8.8]
 fn _sdp_err(S, b, e, dnoff, sid): i64 {
+    if (sid == _STR_SID(S)) { if (_strl_err(S, b, e) == 1) { return 1; } }   # 6.8.8: a string literal
     var u = _ppd_bad(S, b, e, sid, 1);
-    if (u <= 0 || _ppd_h == 1) { return 0; }
+    if (u <= 0) { return 0; }
     var sv = GTI(S);
     if (sv == b && TOKTYP(S, b) == 15) { STI(S, _pa_b); }   # at the branch
     b = _pa_b;
@@ -3744,11 +3748,15 @@ fn _hl_dref_psid(S, a, e): i64 {
     return sid;
 }
 # 6.7.15 (D21 A) — the operand [a, e) of a dereference that is exactly `& NAME` inside any balanced parentheses, NAME
-# a typed pointer to a struct (`_amp_pw`): the struct (`*(&ps)` is ps, a `*Ps`), else 0.
+# a typed pointer to a struct (`_amp_pw`): the struct (`*(&ps)` is ps, a `*Ps`), else 0. 6.8.8: or an array of them (`_pa_aamp`).
 fn _hl_amp_psid(S, a, e): i64 {
     if (_amp_pw(S, a, e) == 0) { return 0; }
     var b = _ie_unparen(S, a, e);
-    return _hl_psid(S, b + 1, b + 2);
+    var s = _hl_psid(S, b + 1, b + 2);
+    if (s > 0) { return s; }
+    s = _pa_aamp(S, b + 1);
+    if (_pa_d != 2) { return 0; }
+    return s;
 }
 # The step word of the pointer expression [a, e) by its tokens: a name (a local or parameter, a closure capture, a
 # global — its slot / snapshot / global word), a whole call or method declared `: *T` / `: **T` (`_fn_rps`), a chain
@@ -4525,17 +4533,39 @@ fn _gz_dx_late(S, dnoff, sid): i64 {
 # declares a handle, a second name of o2, and an assignment to a handle rebinds it.) The source [a, e) of an assignment to a
 # struct (`_hl_psrc_copy`: a name, `*p`, a for step) or to a field that is one (`_fsc_psrc`): `&x` of a struct x is a `*S` too, and
 # so is `&az` of an array of S, its first element (AGENT DEFAULT: `_pa_aamp`), `_hl_psamp` 1, for the step word of `&x` says a
-# byte; anything else is `_hl_psrc`'s. Another struct's address is refused by the callers, as a `*U` is. The declaration's reader
-# (`_gz_pnu_span`) asks `_hl_psrc` itself: `var g: W = &pt;` binds a handle there. CHANGELOG [6.8.7]
+# byte (6.8.8: and that of an if-expression nothing, when its branches step by different sizes); anything else is `_hl_psrc`'s.
+# Another struct's address is refused by the callers, as a `*U` is. The declaration's reader (`_gz_pnu_span`) asks `_hl_psrc`
+# itself: `var g: W = &pt;` binds a handle there. CHANGELOG [6.8.7]
 var _hl_psamp = 0;
 fn _hl_psrc_asg(S, a, e): i64 {
     _hl_psamp = 0;
+    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }
     if (e != a + 2) { return _hl_psrc(S, a, e); }
     if (TOKTYP(S, a) != 27 || TOKTYP(S, a + 1) != 2) { return _hl_psrc(S, a, e); }
-    var s = _hl_amp_es(S, a + 1);
-    if (s <= 0) { return 0; }
+    var s = _pa_amp(S, a + 1, e);   # 6.8.8: an inline `Str` too, whose `&u` is a `*Str`: `t = &u;` put the address in t.data
+    if (s <= 0 || _pa_d != 1) { return 0; }
     _hl_psamp = 1;
     _hl_dnm = TOKVAL(S, a + 1);
+    _hl_dna = 0 - 1;
+    _hl_psa = a;
+    _hl_pse = e;
+    return s;
+}
+# ⛔ 6.8.8 (the user's E1, 2026-12-30) — ... AND AN IF-EXPRESSION WHOSE EVERY BRANCH POINTS AT ONE STRUCT (`_pa_ie`: `&o2`, a `*S` in any
+# spelling, another such if) IS THE POINTER THAT IT GIVES: `o = if (c) { &o2 } else { p };` copies, as each of them does alone. It
+# stored the address in o's first field (6.7.15's D15), though the refusal of a struct as a branch says to write it so ("branch on a
+# pointer (`&x`, or a `*T` value)"). A refusal of the struct names the first branch, a leaf. With one branch of no type (`0`, a word)
+# the whole is a word, as before. CHANGELOG [6.8.8]
+fn _hl_psrc_ie(S, a, e): i64 {
+    var s = _pa_ie(S, a, e);
+    if (s <= 0 || _pa_d != 1) { return 0; }
+    _hl_psamp = 1;
+    while (TOKTYP(S, a) == 15) {
+        var o = _pa_iopen(S, a);
+        a = _ie_unparen(S, o + 1, _pa_brace(S, o));
+        e = _ie_pe;
+    }
+    _hl_dnm = TOKVAL(S, e - 1);
     _hl_dna = 0 - 1;
     _hl_psa = a;
     _hl_pse = e;

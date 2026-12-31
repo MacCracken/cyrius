@@ -19,8 +19,8 @@
 #   R0 the filed repro, VERBATIM: exit 237 on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine) and riscv64 (qemu, 6.8.2)
 #   R1 the crossos file on the same legs: "N passed, 0 failed (N total)", N derived from the file
-#   C  compile rows (x86): C1 a handle <- handle of ANOTHER struct type compiles and rebinds (exit
-#      58), as over 8 B; C2 a struct value of another type is still refused by name — `var q: S8 =
+#   C  compile rows (x86): C1 a handle <- handle of ANOTHER struct type is refused by name, as over 8 B
+#      (6.8.8, the user's E2; it compiled and rebound, exit 58); C2 a struct value of another type is still refused by name — `var q: S8 =
 #      mku(1);` and, into a handle, `q = mku(1);`; C3 `bs1((t))` with `t: T1` into `p: S1` is
 #      refused by name, as `bs1(t)` is (6.7.11: issues/archived/2026-10-08-paren-arg-small-byval-struct-skips-type-check.md,
 #      the user's decision 2026-10-13 — it compiled, exit 7, through 6.7.10); C4
@@ -1346,9 +1346,9 @@ crow() {
     fi
 }
 echo "C. compile rows (x86)"
-crow "C1 handle <- handle of another struct type rebinds" 58 \
+crow "C1 handle <- handle of another struct type" "refuse:cannot copy 'u' into a variable of a different struct/vector type: 'a'" \
   'include "lib/alloc.cyr"\nstruct S8 { v; }\nstruct U8 { u; }\nfn f() { var x = alloc(8); var a: S8 = x; a.v = 5; var u: U8 = alloc(8); u.u = 3; a = u; a.v = 8; return load64(x) * 10 + u.u; }\nalloc_init();\nsyscall(60, f());\n'
-crow "C1 its 16 B twin" 58 \
+crow "C1 its 16 B twin" "refuse:cannot copy 'u' into a variable of a different struct/vector type: 'a'" \
   'include "lib/alloc.cyr"\nstruct H { v; w; }\nstruct UH { u; x; }\nfn f() { var x = alloc(16); var a: H = x; a.v = 5; var u: UH = alloc(16); u.u = 3; a = u; a.v = 8; return load64(x) * 10 + u.u; }\nalloc_init();\nsyscall(60, f());\n'
 crow "C2 var q: S8 = mku(1) (a U8 value) refused" "refuse:fn return struct-id differs from declared var type" \
   'struct S8 { v; }\nstruct U8 { u; }\nfn mku(n): U8 { var r: U8; r.u = n; return r; }\nfn f() { var q: S8 = mku(1); return q.v; }\nsyscall(60, f());\n'

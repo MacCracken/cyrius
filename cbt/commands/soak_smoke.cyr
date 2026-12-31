@@ -28,12 +28,59 @@ fn _soak_step_failed(step, rc): i64 {
     return 0;
 }
 
+# `[i/n] `, an iteration's header.
+fn _soak_head(i, n): i64 {
+    _ow("[");
+    fmt_int(i);
+    _ow("/");
+    fmt_int(n);
+    _ow("] ");
+    return 0;
+}
+
+# ⛔ 6.8.8 — IN A PROJECT THAT IS NO COMPILER'S (`_is_compiler_tree`) AN ITERATION IS THE PROJECT'S TESTS, as `cyrius test` runs them
+# (`_tests_suite`, in the test scope). The self-host step compiled the project's own `src/main.cyr` as if it were a compiler, ran the program
+# with its source on stdin and called the iteration failed, so `cyrius soak` exited 1 however the tests and the harnesses went. How many
+# iterations failed; -1 when the project has no test. CHANGELOG [6.8.8]
+fn _soak_project(iters): i64 {
+    var bad = 0;
+    var i = 0;
+    while (i < iters) {
+        i = i + 1;
+        _soak_head(i, iters);
+        _ow("\n");
+        var r = _tests_suite();
+        if (r < 0) { println("no .tcyr files under tests/"); return 0 - 1; }
+        if (r != 0) { bad = bad + 1; }
+    }
+    _soak_tally(iters - bad, iters, bad);
+    return bad;
+}
+fn _soak_tally(pass, iters, bad): i64 {
+    println("");
+    _ow("=== soak complete: ");
+    fmt_int(pass);
+    _ow("/");
+    fmt_int(iters);
+    _ow(" passed, ");
+    fmt_int(bad);
+    println(" failed ===");
+    return 0;
+}
+
 fn cmd_soak(iters): i64 {
     if (iters <= 0) { iters = 100; }
     _status("=== cyrius soak test ===");
     _ow("  iterations: ");
     fmt_int(iters);
     _ow("\n");
+    if (_is_compiler_tree() == 0) {
+        var defs = _defines;
+        var pj = _soak_project(iters);
+        _test_scope = 0;   # the harnesses are no tests: [test] is not theirs, nor its defines
+        _defines = defs;
+        return _soak_harnesses(pj);
+    }
 
     # v5.7.38: built-in self-host loop must NOT auto-prepend manifest
     # deps (sigil/sakshi/patra/yukti/mabda/sankoch in cyrius's own
@@ -87,11 +134,7 @@ fn cmd_soak(iters): i64 {
     var si = 0;
     while (si < iters) {
         si = si + 1;
-        _ow("[");
-        fmt_int(si);
-        _ow("/");
-        fmt_int(iters);
-        _ow("] ");
+        _soak_head(si, iters);
 
         var iter_ok = 1;
 
@@ -195,26 +238,23 @@ fn cmd_soak(iters): i64 {
             soak_fail = soak_fail + 1;
         }
     }
-    println("");
-    _ow("=== soak complete: ");
-    fmt_int(soak_pass);
-    _ow("/");
-    fmt_int(iters);
-    _ow(" passed, ");
-    fmt_int(soak_fail);
-    println(" failed ===");
+    _soak_tally(soak_pass, iters, soak_fail);
 
     # Restore auto-prepend before the .scyr walker — harness code
     # benefits from manifest dep auto-prepend the same as .tcyr/.bcyr/
     # .fcyr (per the v5.7.21 fuzz parity slot).
     _skip_deps = saved_skip_deps;
+    return _soak_harnesses(soak_fail);
+}
 
-    # v5.7.38: discover and run user-authored *.scyr soak harnesses in
-    # `tests/scyr/` + `soak/`. Mirrors the *.tcyr / *.bcyr / *.fcyr
-    # discovery shape. Each .scyr is a complete cyrius program that
-    # manages its own iteration count internally; the runner just
-    # compiles + runs each once. Skip silently when neither dir exists
-    # or both are empty.
+# v5.7.38: discover and run user-authored *.scyr soak harnesses in
+# `tests/scyr/` + `soak/`. Mirrors the *.tcyr / *.bcyr / *.fcyr
+# discovery shape. Each .scyr is a complete cyrius program that
+# manages its own iteration count internally; the runner just
+# compiles + runs each once. Skip silently when neither dir exists
+# or both are empty. `soak_fail` the iterations that failed, -1 when there was nothing to iterate: then a project without a harness
+# has nothing to soak, and that fails, as an empty corpus does for `test` and `smoke` (6.8.8). The verb's exit code.
+fn _soak_harnesses(soak_fail): i64 {
     var scyr_pass = 0;
     var scyr_fail = 0;
     var scyr_found = 0;
@@ -281,6 +321,10 @@ fn cmd_soak(iters): i64 {
         println(" failed ===");
     }
 
+    if (soak_fail < 0 && scyr_found == 0 && scyr_fail == 0) {
+        _err("soak: nothing to run (looked for .tcyr under tests/, and for .scyr under tests/scyr/ and soak/, recursively)");
+        return 1;
+    }
     if (soak_fail > 0 || scyr_fail > 0) { return 1; }
     return 0;
 }

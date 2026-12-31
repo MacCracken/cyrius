@@ -269,7 +269,7 @@ fn _fixup_grow(S): i64 {
     # Runaway guard (replaces the old hard 1048576 cap with a generous ceiling —
     # 64M entries = 1 GiB; no real program reaches it, but a pathological input
     # can't grow unbounded into OOM).
-    if (nc > 67108864) {
+    if (nc > _fixup_max()) {
         _ew("error: fixup table exceeds 64M entries\n", 39);
         _die(1);
     }
@@ -292,6 +292,20 @@ fn GFCNT(S): i64 {
     return c;
 }
 fn SFCNT(S, v): i64 { store64(S + 0x18FCA8, v); return 0; }
+# How many entries the table takes: `_fixup_grow`'s ceiling, and on cx its fixed table. What the capacity meter measures against.
+fn _fixup_max(): i64 {
+    if (_fixup_cap == 0) { return 1048576; }
+    return 67108864;
+}
+# ⛔ 6.8.8 — A FULL TABLE IS REFUSED WHERE IT CANNOT GROW, ON cx, ALONE (`fc` GFCNT's answer, right before a write). `&f`, a closure, a dyn and an
+# async fn asked for the old cap on every target: a program with 1,048,576 fixups before one of them was refused, "fixup table full (1048576)",
+# where a call there grew the table; and the meter and the 85 % warning measured against it. CHANGELOG [6.8.8]
+fn _fixup_full(fc): i64 {
+    if (_fixup_cap != 0 || fc < _fixup_max()) { return 0; }
+    _ew("error: fixup table full (1048576)\n", 34);
+    _die(1);
+    return 0;
+}
 # Last var index
 fn GLVAR(S): i64 { return load64(S + 0x18FCB0); }
 fn SLVAR(S, v): i64 { store64(S + 0x18FCB0, v); return 0; }
@@ -1027,7 +1041,8 @@ fn _capacity_stats(S, codebuf_cap): i64 {
     _ew("  var_table:   ", 15); PRNUM(GVCNT(S));
     _ew(" / 1048576\n", 11);   # v6.5.40: `_var_grow`'s ceiling, not the initial 8192 _var_cap
     _ew("  fixup_table: ", 15); PRNUM(GFCNT(S));
-    _ew(" / 1048576\n", 11);
+    _ew(" / ", 3); PRNUM(_fixup_max());   # 6.8.8: was the table's first size
+    _ew("\n", 1);
     _ew("  string_data: ", 15); PRNUM(GSPOS(S));
     _ew(" / 2097152\n", 11);
     _ew("  code_size:   ", 15); PRNUM(GCP(S));
@@ -1080,11 +1095,12 @@ fn _capacity_warnings(S, codebuf_cap, codebuf_growable): i64 {
             _ew("% (", 3); PRNUM(GVCNT(S));
             _ew("/1048576) — too many globals + locals\n", 40);
         }
-        if (GFCNT(S) * 100 / 1048576 >= 85) {
+        if (GFCNT(S) * 100 / _fixup_max() >= 85) {
             _ew("warning: fixup_table at ", 24);
-            PRNUM(GFCNT(S) * 100 / 1048576);
+            PRNUM(GFCNT(S) * 100 / _fixup_max());
             _ew("% (", 3); PRNUM(GFCNT(S));
-            _ew("/1048576) — too many cross-fn refs\n", 37);
+            _ew("/", 1); PRNUM(_fixup_max());
+            _ew(") — too many cross-fn refs\n", 29);
         }
         if (GSPOS(S) * 100 / 2097152 >= 85) {
             _ew("warning: string_data at ", 24);
@@ -1922,7 +1938,7 @@ fn GVOFF(S, vi): i64 { return load64(_vgoff_base + vi * 8); }
 # alike. A 1/2/4-byte global is a narrow scalar or a tiny struct (arrays are floored to 8 in
 # PARSE_GVAR_ARR) and keeps its own alignment, so adjacent narrow globals stay PACKED and an
 # over-width store into one still lands on its neighbour where a test can see it. Everything
-# else is 8-aligned. The SIZE in `_vars_base` is untouched — it is also the load/store
+# else is 8-aligned here, and on x86 one over 8 bytes starts at 16 (`_gv_lay_part`'s m128 pad, for SSE). The SIZE in `_vars_base` is untouched — it is also the load/store
 # width. CHANGELOG [6.6.13]
 fn _GV_ALIGN(off, vsize): i64 {
     if (vsize == 1) { return off; }

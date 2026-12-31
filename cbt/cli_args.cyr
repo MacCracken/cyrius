@@ -1135,9 +1135,9 @@ fn _cli_verb_refuses(verb, r): i64 {
     if (streq(does, "host") == 1) {
         if (_tgt_is_host(r) == 1) { return 0; }
         if (streq(verb, "soak") == 1) {
-            str_builder_add_cstr(sb, "soak runs the compiler it builds, on this host, and ");
+            str_builder_add_cstr(sb, "soak runs what it builds, on this host, and ");
             str_builder_add_cstr(sb, sel);
-            str_builder_add_cstr(sb, " builds one for another target: run soak without it");
+            str_builder_add_cstr(sb, " builds for another target: run soak without it");
         } else {
             str_builder_add_cstr(sb, verb);
             if (streq(verb, "audit") == 1) { str_builder_add_cstr(sb, " --internal"); }

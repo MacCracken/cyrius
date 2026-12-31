@@ -478,6 +478,7 @@ else
     # Linux fork says "src/main.cyr" here and one that asks `_self_host_src()` says
     # "src/main_win.cyr". (The POSITIVE soak — a real PE self-host per iteration — is
     # minutes of work and belongs in the cass ledger, not in check.sh.)
+    : > "$WN/w/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
     wrun soak 1
     check "⭐ wine: soak with no src/main_win.cyr FAILS" 1 "$RC"
     check "  …naming src/main_win.cyr, NOT the Linux fork" 1 \
@@ -492,6 +493,7 @@ else
     # exits 3 when step 2 RUNS it, so the only honest report is "exited 3".
     W2="$T/w2"; mkdir -p "$W2/src"
     printf 'fn main(): i64 { return 3; }\nvar r = main();\n' > "$W2/src/main_win.cyr"
+    : > "$W2/src/main_cx.cyr"
     ( cd "$W2" && WINEDEBUG=-all CYRIUS_HOME="$WH" timeout 900 wine "$WN/bin/cyrius.exe" soak 1 > "$T/out2" 2> "$T/err2" ) || true
     check "⭐ wine: soak reports the step-2 EXIT CODE" 1 "$(grep -c 'step 2 exited 3' "$T/out2" || true)"
     check "  …instead of blaming the byte compare" 0 "$(grep -c 'output differs' "$T/out2" || true)"

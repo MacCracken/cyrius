@@ -640,14 +640,24 @@ fn _ret_small_ptr(S, st): i64 {
     if (_ret_slot_amp(S, a, pe) == 1) { return 0; }   # 6.7.14 (D19 (a)): `&h` of a handle / `*T`, a slot
     var ps = _hl_dpsid(S, a, pe);   # 6.7.13 (D4 (a)): `& IDENT` of an inline struct too
     var kind = 1 + 2 * _hl_damp;
-    if (ps <= 0) { return 0; }
-    if (_dx_plain(S, ps) == 0) { return 0; }
+    if (ps <= 0) { return _ret_small_pw(S, a, pe); }
+    if (_dx_plain(S, ps) == 0) { return _ret_small_pw(S, a, pe); }
     if (ps != _cur_fn_ret_sid) { return _ret_ptr_refuse(S, st, a, pe, ps, kind); }
     _hl_pval_ra(S, ps);
     return 0;
 }
+# ⛔ 6.8.8 (the user's E1 and D3) — ... AND WHAT `_hl_dpsid` DOES NOT TYPE, WHOSE WORD WENT BACK AS THE STRUCT: an if-expression whose every
+# branch points at S is the struct it points at (`return if (c) { &a } else { p };`, as `return &a;`); a pointer of another depth, a `*Str`, a
+# `Str` that a call through `&f` gives, a branch that points at another struct are refused. CHANGELOG [6.8.8]
+fn _ret_small_pw(S, a, pe): i64 {
+    if (TOKTYP(S, a) == 15) { if (_pa_ie(S, a, pe) == _cur_fn_ret_sid && _pa_d == 1) { return _hl_pval_ra(S, _cur_fn_ret_sid); } }
+    var u = _ppd_bad(S, a, pe, _cur_fn_ret_sid, 1);
+    if (u <= 0) { return 0; }
+    return _ret_sid_refuse(S, _pa_b, _istr_vpnm(S), 0 - 1, u, 4);
+}
 # A struct return of another struct, by name: `kind` 0 a value (`u` (a `U8`)), 1 a pointer (`pu` (a
-# `*U8`)), 2 a dereference (`*gu(pu)` (a `U8`), `_ret_sid_refuse_d`), 3 an address-of (`&u` (a `*U8`), 6.7.13 D4 (a)). Reported at
+# `*U8`)), 2 a dereference (`*gu(pu)` (a `U8`), `_ret_sid_refuse_d`), 3 an address-of (`&u` (a `*U8`), 6.7.13 D4 (a)), 4 a pointer
+# or handle of `_pa_d` stars, `nm` as it is spelled (6.8.8, from a fn returning `Str`: `_istr_rsv`). Reported at
 # token `ti`; the parse goes on (no cascade). `nm` the result of a call to fn `fi` is named as the source spells it
 # (`Pt.dup`, `_fn_src_name`; -1: a name as written). CHANGELOG [6.7.15]
 fn _ret_sid_refuse(S, ti, nm, fi, usid, kind): i64 {
@@ -681,6 +691,7 @@ fn _rsr_print(S, ti, nm, usid, kind): i64 {
     PRSTR(S + 0xEC00000 + nm);
     PRSTR("` (a `");
     if (kind == 1 || kind == 3) { PRSTR("*"); }
+    if (kind == 4) { var d = 0; while (d < _pa_d) { PRSTR("*"); d = d + 1; } }
     _sn_pr(S, usid);
     PRSTR("`)\n");
     _err_excerpt_at(S, ti);   # 6.7.17: the source line and caret, as every error has

@@ -2203,7 +2203,8 @@ fn lint_file(buf, total): i64 {
         }
 
         # === Rule: #skip-lint comment ===
-        # Lines containing #skip-lint are exempt from all rules
+        # Lines containing #skip-lint are exempt from all rules: from those below the block too, a fn's name and an unmatched `}`
+        # (6.8.8), and from those with a walk of their own (`_line_has`)
         var skip_line = 0;
         if (linelen >= 10) {
             var si = pos;
@@ -2347,7 +2348,7 @@ fn lint_file(buf, total): i64 {
             # `#inline fn fooBar()` and `pub fn fooBar()` were never checked (28,652
             # `pub fn` lines in the ecosystem, 0 of them camelCase today). CHANGELOG [6.6.5].
             var fnp = _fn_kw_at(buf, first, eol);
-            if (content_len >= 3 && start_in == 0) {
+            if (content_len >= 3 && start_in == 0 && skip_line == 0) {
                 if (fnp >= 0) {
                     var ni = fnp + 3;
                     # Check for camelCase fn names
@@ -2429,7 +2430,7 @@ fn lint_file(buf, total): i64 {
             brace_depth += line_delta;
 
             # === Rule: negative brace depth ===
-            if (brace_depth < 0) {
+            if (brace_depth < 0 && skip_line == 0) {
                 warn(lineno, "unmatched closing brace");
             }
         }
@@ -2765,6 +2766,16 @@ fn _gio_scan_init(buf, p, total, lineno, self_off, do_warn): i64 {
     return 0 - 1;
 }
 
+# 1 = the line of the declaration whose name is at off carries `#skip-lint`: the rule did not ask (6.8.8). CHANGELOG [6.8.8]
+fn _gio_skip(buf, off, total): i64 {
+    var ls = off;
+    while (ls > 0) {
+        if (load8(buf + ls - 1) == 10) { break; }
+        ls = ls - 1;
+    }
+    return _line_has(buf, ls, _find_eol(buf, off, total), "#skip-lint");
+}
+
 # Warn if the identifier buf[at, at+len) names a top-level var declared AFTER the one
 # being initialized (whose name is at self_off; a destructure's last name). v6.6.5, review round 3: compared by
 # OFFSET, not line — `var A = 1 + B; var B = g();` on ONE line reads B as 0 (measured:
@@ -2780,7 +2791,7 @@ fn _gio_check_ref(buf, total, at, len, lineno, self_off): i64 {
     while (e != 0) {
         var r = _gio_tab + (e - 1) * 40;
         if (_eq_substr(buf, load64(r), load64(r + 8), at, len) == 1) {
-            if (_iu_silent(buf, total, at, self_off, load64(r)) == 0) {
+            if (_gio_skip(buf, self_off, total) == 0 && _iu_silent(buf, total, at, self_off, load64(r)) == 0) {
                 _gio_warn(buf, lineno, e - 1);
                 return 1;   # one warn per reference
             }

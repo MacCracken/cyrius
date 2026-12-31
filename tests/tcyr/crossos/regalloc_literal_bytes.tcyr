@@ -74,7 +74,7 @@ fn straddle(p: i64): i64 {
 }
 # The same in a fn holding an x87 instruction (f64_ln's `fyl2x`): the length decoder reads no x87, and the count walk
 # steps over it. RED (SIGSEGV) through 6.7.24, and while a fn holding one barred only a constant's match. x86 only:
-# f64_ln is x87 there (aarch64 takes lib/math.cyr's polyfill, cx has none), and only x86 has the picker.
+# f64_ln is x87 there (every other target takes lib/math.cyr's polyfill), and only x86 has the picker.
 #ifdef CYRIUS_ARCH_X86
 var LN: f64 = 0.0;
 fn straddle_x87(p: i64): i64 {

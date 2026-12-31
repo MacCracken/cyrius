@@ -806,7 +806,7 @@ fn _bx_pcmpe_ret(S): i64 {
 # convention) hands element 0 back in the return register: it is the bool return.
 fn _bx_pcmpe_mret(S, k): i64 {
     var t = GTI(S);
-    _mret_sval(S, t);   # PCMPE + 6.7.16's D90: a struct value over 8 B is no element
+    if (_istr_erdx(S, k) == 0) { _mret_sval(S, k, t); }   # PCMPE + 6.7.16's D90: a struct value over 8 B is no element
     _mret_f32_round(S, k, t);   # 6.7.21 (D8)
     _ppd_mret(S, k, t);   # 6.8.6 (D1)
     if (_cur_fn_ix < 0) { return 0; }
@@ -893,7 +893,7 @@ fn _bx_pcmpe_ret_fwd(S): i64 {
 # (its name is the header's address), a tuple and a dyn keep their own paths. Not in an #inline replay (the definition
 # reported), not under --syntax-only. The element at token `t` is parsed with the argument's struct-value records armed
 # (`_expr_struct_sid`), which stand a whole tuple / dyn field's own refusal down: said here instead. CHANGELOG [6.7.16]
-fn _mret_sval(S, t): i64 {
+fn _mret_sval(S, k, t): i64 {
     if (GIDEP(S) != 0) { PCMPE(S); return 0; }
     if (_syntax_only == 1) { PCMPE(S); return 0; }
     var asid = _expr_struct_sid(S, t);
@@ -901,7 +901,7 @@ fn _mret_sval(S, t): i64 {
     if (asid <= 0) { return _mret_vval(S, t); }   # 6.7.17 (D25): a vector value
     if (asid >= 2048) { return _mret_vval(S, t); }
     if (_dx_plain(S, asid) == 0) { return _mret_fld_rchk(S, asid); }
-    if (STRUCTSZ(S, asid - 1) <= 8) { return 0; }
+    if (STRUCTSZ(S, asid - 1) <= 8) { if (_ppd_esid(S, k) <= 0) { return 0; } }   # 6.8.8: its word is no pointer
     if (_mret_hdl(S, t) == 1) { return 0; }
     return _mret_sval_err(S, t, asid);
 }

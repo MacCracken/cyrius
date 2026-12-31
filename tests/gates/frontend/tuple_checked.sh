@@ -960,7 +960,7 @@ TL5='    var t = (1, 2);\n    return t;\n}\n'
 refused r14a "$RT$RTD" "R14a (S6): an undeclared fn's \`return t;\`, refused once" "fn g() {\n${TL5}syscall(60, g());\n"
 refused r14b "$RT$RTD" "R14b: a scalar fn" "fn g(): i64 {\n${TL5}syscall(60, g());\n"
 refused r14c "$RT$RTD" "R14c: an 8-byte struct fn (its value class)" "struct Q { a; }\nfn g(): Q {\n${TL5}syscall(60, 0);\n"
-refused r14d "is returned in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it" "R14d: a 9-16 B struct fn: its own class refuses \`t\` (once)" "${P}fn g(): P {\n${TL5}syscall(60, 0);\n"
+refused r14d "returns it in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it" "R14d: a 9-16 B struct fn: its own class refuses \`t\` (once)" "${P}fn g(): P {\n${TL5}syscall(60, 0);\n"
 refused r14e "struct-return: identifier type != fn ret_sid" "R14e: a retptr struct fn: \`_ret_struct_big\` reports first" "struct P3 { a; b; c; }\nfn g(): P3 {\n    var t = (1, 2, 3);\n    return t;\n}\nsyscall(60, 0);\n"
 refused r14f "$RT$RTD" "R14f: a vector fn" "fn g(): f64v2 {\n${TL5}syscall(60, 0);\n"
 refused r14g "$RT from 'g' - it returns (i64, i64, i64)" "R14g: an arity mismatch" "fn g(): (i64, i64, i64) {\n${TL5}syscall(60, 0);\n"

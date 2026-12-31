@@ -188,7 +188,7 @@ said() {   # <a code of the tables> -> its words
         "FCOPY "*) _w=${1#FCOPY }; echo "cannot copy '${_w% *}' into a struct field of a different struct type: '${_w##* }'" ;;
         DECL) echo "fn return struct-id differs from declared var type" ;;
         SHORT) echo "missing struct field in initializer" ;;
-        "RET9 "*) _w=${1#RET9 }; echo "a fn returning the 9-16 byte struct \`${_w%% *}\` is returned in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it — got \`${_w#* }\`" ;;
+        "RET9 "*) _w=${1#RET9 }; echo "a fn returning the 9-16 byte struct \`${_w%% *}\` returns it in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it — got \`${_w#* }\`" ;;
         "RETD "*) _w=${1#RETD }; _v=${_w#* }; echo "a fn returning the struct \`${_w%% *}\` takes a value of that struct, or a pointer to one — got \`${_v%% *}\` (a \`${_v#* }\`)" ;;
         RETID) echo "struct-return: identifier type != fn ret_sid" ;;
         RETNS) echo "struct-return: identifier is not struct-typed" ;;

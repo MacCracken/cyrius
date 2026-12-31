@@ -1,10 +1,10 @@
 # ================================================================
-# The compiler's heap-region bases and caps — ONE copy for the six drivers.
+# The compiler's heap-region bases and caps — ONE copy for the seven native drivers.
 # ================================================================
 # Included by src/main.cyr, main_aarch64.cyr, main_aarch64_native.cyr,
-# main_aarch64_macho.cyr, main_win.cyr and main_x86_macho.cyr, right after their
+# main_aarch64_macho.cyr, main_riscv64.cyr, main_win.cyr and main_x86_macho.cyr, right after their
 # `alloc_init(); rp_vec = vec_new();` — it needs the arena base `S` and a live
-# allocator. This block was hand-copied into all six and had stayed identical
+# allocator. This block was hand-copied into six of them and had stayed identical
 # only by care; a text include is the same splice, so every fork's compiler is
 # byte-identical to before. main_cx.cyr keeps its own block: cx's bytecode buffer is its
 # own fixed 4 MiB alloc (6.7.12) and its fixup table is 0x150B000 (see main_cx.cyr).

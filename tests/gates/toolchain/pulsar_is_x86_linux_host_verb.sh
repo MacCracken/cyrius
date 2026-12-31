@@ -168,6 +168,7 @@ W="$D/w"; mkdir -p "$W/src" "$W/build"
 cp "$CC" "$W/build/cycc"
 printf 'fn main(): i64 { return 0; }\n' > "$W/src/main.cyr"
 printf 'fn main(): i64 { return 0; }\n' > "$W/src/main_aarch64_native.cyr"
+: > "$W/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
 printf 'fn main(): i64 { return 0; }\n' > "$W/src/main_riscv64.cyr"
 echo "0.0.0-probe" > "$W/VERSION"
 

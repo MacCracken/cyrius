@@ -166,6 +166,7 @@ echo "== S: the self-host verifiers, cyrius self and cyrius soak =="
 # runs is the stub again: it logs MARK_none and exits 0.
 SV="$T/s"; mkstub "$SV"; mkdir -p "$SV/tests/tcyr"
 echo '# MARK_self' > "$SV/src/main.cyr"
+: > "$SV/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
 echo '# MARK_utest' > "$SV/tests/tcyr/u.tcyr"
 rc=0
 (cd "$SV" && inherit STUBLOG="$T/s_self.log" HOME="$T/home" CYRIUS_HOME="$T/home/.cyrius" PATH=/usr/bin:/bin \

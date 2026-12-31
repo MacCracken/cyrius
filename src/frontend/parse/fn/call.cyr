@@ -641,6 +641,14 @@ fn _fnc_route(S, fi, noff): i64 {
     }
     return r;
 }
+# 6.8.8: the `_ptr` sibling that a call of an UNKNOWN name with an `&x` first is routed to, else -1. The name was entered in the fn table before
+# the routing, and nothing defines or calls it: "undefined function 'f32v8_lane7'" stood beside `f32v8_lane7(&v)`, which calls
+# `f32v8_lane7_ptr` and works (lib/simd.cyr has the pointer form alone). A call by an argument's name is `_fnc_route`'s to refuse.
+fn _fnc_ptr_only(S, noff): i64 {
+    if (PEEKT(S) != 27) { return 0 - 1; }
+    if (_pd_named_at(S, GTI(S) - 1) == 1) { return 0 - 1; }
+    return _fnc_ptr_sib(S, noff);
+}
 # The `<base>_ptr` sibling of the fn named `noff`, or -1 (v5.10.39, above). Out of `_fnc_route` so
 # C10 asks the same question (6.7.7).
 fn _fnc_ptr_sib(S, noff): i64 {
@@ -706,12 +714,16 @@ fn PARSE_FNCALL(S, noff): i64 {
     STI(S, GTI(S) + 1);  # consume (
     # Check for inline candidate
     var fi = FINDFN(S, noff);
-    if (fi < 0) { fi = REGFN(S, noff); }
-    # 6.6.10: a generic callee — infer a struct type argument (-> its instance) or refuse a scalar
-    # call of a stub generic. See _gen_call_head.
-    var _gfi = _gen_call_head(S, fi, noff);
-    if (_gfi != fi) { fi = _gfi; noff = L64(_fnt_names + fi * 8); }
-    var _rfi = _fnc_route(S, fi, noff);   # 6.7.7: the routing, out of this body
+    var _rfi = 0 - 1;
+    if (fi < 0) { _rfi = _fnc_ptr_only(S, noff); }   # 6.8.8
+    if (_rfi < 0) {
+        if (fi < 0) { fi = REGFN(S, noff); }
+        # 6.6.10: a generic callee — infer a struct type argument (-> its instance) or refuse a scalar
+        # call of a stub generic. See _gen_call_head.
+        var _gfi = _gen_call_head(S, fi, noff);
+        if (_gfi != fi) { fi = _gfi; noff = L64(_fnt_names + fi * 8); }
+        _rfi = _fnc_route(S, fi, noff);   # 6.7.7: the routing, out of this body
+    }
     if (_rfi >= 0) { fi = _rfi; noff = L64(_fnt_names + fi * 8); }
     # v5.6.4: #deprecated call-site warning, with the `private` check (see
     # _callee_site_checks). It names the first token after the `(` we just consumed,

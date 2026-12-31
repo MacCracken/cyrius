@@ -162,7 +162,7 @@ _HEAP_INIT_SCRATCH(S);
 # pre-declared `rp_vec` global. Same shape as src/main.cyr.
 alloc_init();
 rp_vec = vec_new();
-# The region bases + caps, shared by six drivers. CHANGELOG [6.6.20]
+# The region bases + caps, shared by the seven native drivers. CHANGELOG [6.6.20]
 include "src/common/heap_regions.cyr"
 
 # A TypeScript mode's `<file>` argument, else stdin. CHANGELOG [6.7.15]

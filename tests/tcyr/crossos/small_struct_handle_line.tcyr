@@ -26,8 +26,8 @@
 #   A handle's consumers take its STRUCT, as over 8 B: a by-value argument (`take8(a)`,
 #   `take8((a))`, a method's, a generic's, from a closure), `return a` / `return (a)`, an operator's
 #   right operand, an if-expression branch, `q = a` / `a = q` (copied through the address; handle
-#   <- handle REBINDS at any type, but a closure's CAPTURED handle is a source the copy goes through,
-#   as at 16 B), `a = mk()` / `a = b.dbl()` / `a = b + b` / `a = if ..` / `a = w.s`
+#   <- handle REBINDS, 6.8.8: one of the same struct, or a word of no type; but a closure's CAPTURED
+#   handle is a source the copy goes through, as at 16 B), `a = mk()` / `a = b.dbl()` / `a = b + b` / `a = if ..` / `a = w.s`
 #   (copied into the object), `w.s = a`, a nested literal element, a closure capture (the env word is
 #   the address), defer, match and #regalloc bodies. A handle into a `*T` parameter, an untyped
 #   parameter, a closure's parameter, a `self: *T` receiver or a dyn passes its address, and `&a` is
@@ -401,7 +401,8 @@ fn c_rbt_8() {
     a.v = 5;
     var u: U8 = alloc(8);
     u.u = 3;
-    a = u;
+    var w = u;   # 6.8.8: `a = u;` of a handle of another struct is refused
+    a = w;
     a.v = 8;
     return load64(x) * 10 + u.u;
 }
@@ -411,7 +412,8 @@ fn c_rbt_h() {
     a.v = 5;
     var u: UH = alloc(16);
     u.u = 3;
-    a = u;
+    var w = u;   # 6.8.8: `a = u;` of a handle of another struct is refused
+    a = w;
     a.v = 8;
     return load64(x) * 10 + u.u;
 }
@@ -1270,7 +1272,7 @@ assert_eq(c_aout_8(), 7, "consumer: a = q copies into the object");
 assert_eq(c_aout_8(), c_aout_h(), "  = its 16 B twin");
 assert_eq(c_rb_8(), 58, "consumer: handle <- handle rebinds");
 assert_eq(c_rb_8(), c_rb_h(), "  = its 16 B twin");
-assert_eq(c_rbt_8(), 58, "consumer: handle <- handle of another type rebinds");
+assert_eq(c_rbt_8(), 58, "consumer: handle <- the word of another struct's handle, by an untyped name, rebinds");
 assert_eq(c_rbt_8(), c_rbt_h(), "  = its 16 B twin");
 assert_eq(c_acall_8(), 7, "consumer: a = mk() copies into the object");
 assert_eq(c_acall_8(), c_acall_h(), "  = its 16 B twin");

@@ -905,7 +905,7 @@ psrc RK1 'fn ru(p: *P3) { return *p; }
 fn rpd(pp: **P3): *P3 { return *pp; }
 fn rp1(p: *S1): *P2 { return *p; }
 fn rp1u(p: *S1): *u8 { return *p; }
-fn rss(s: *Str): *P2 { return *s; }
+fn rss(s: *Str): *u8 { return *s; }
 fn rc(p: *P3): *P2 { var c = |k| { return *p; }; return fncall1(c, 0); }
 fn rgo<T>(p: *P3): *T { return *p; }
 fn rnv<T>(p: *P3): *T { return *p; }
@@ -919,7 +919,7 @@ fn main(): i64 {
     var r = (ru(p) == 10) + (rpd(&p) == p) + (rp1(p1) == 5) + (rp1u(p1) == 5) + (rss(s) == s.data);
     return r + (rc(p) == 10) + (rgo<P3>(p) == p) + 35;
 }'
-runs RK1 42 "kept: an untyped return of *p is the first word; *pp of a **P3 from a *P3 fn is the pointer; a 1-word struct's and a *Str's *p keep their word, as the element does; a closure's return is its own; a generic's *T at T = P3 is p and an uncalled one compiles (a regression row)"
+runs RK1 42 "kept: an untyped return of *p is the first word; *pp of a **P3 from a *P3 fn is the pointer; a 1-word struct's *p keeps its word, as the element does, and a *Str's into a *u8 (6.8.8: into a *P2 it is refused); a closure's return is its own; a generic's *T at T = P3 is p and an uncalled one compiles (a regression row)"
 psrc RK5 'fn rnd<T>(p: *P3): *T { return *p; }
 fn rnd<T>(p: *P3): *T { return p; }
 fn main(): i64 { alloc_init(); var p: *P3 = mkp(); return (rnd<P3>(p) == p) + 41; }'

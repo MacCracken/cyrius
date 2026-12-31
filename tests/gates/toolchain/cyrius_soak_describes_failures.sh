@@ -39,6 +39,7 @@ bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }
 
 # The CLI resolves cycc beside itself, so this run uses THIS compiler.
 mkdir -p "$D/bin" "$D/proj/src"
+: > "$D/proj/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
 cp "$CY" "$D/bin/cyrius" && cp "$CC" "$D/bin/cycc" && chmod +x "$D/bin/cyrius" "$D/bin/cycc" \
     || { echo "SKIP: cyrius_soak_describes_failures: could not stage the CLI and compiler"; exit 77; }
 soak() {   # soak <src/main.cyr body>

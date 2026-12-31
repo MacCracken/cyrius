@@ -71,12 +71,18 @@ printf 'fn main(): i64 { var a = 10.0; var b = 4.0; var r = 0; if (f64_gt(a, b))
 rc=0; "$CYR" run "$T/fc.cyx" >/dev/null 2>&1 || rc=$?
 [ "$rc" = "3" ] || { echo "FAIL: cx f64 compare in conditionals exit $rc (want 3)"; exit 1; }
 
-# (5) transcendentals still fail loud (f64_sin — no libm opcodes yet).
-printf 'fn main(): i64 { var x = 1.0; var y = f64_sin(x); return 0; }\nvar e = main();\nsyscall(60, e);\n' > "$T/ts.cyr"
-if "$CYR" build --target=cx "$T/ts.cyr" "$T/ts.cyx" >/dev/null 2>"$T/ts.err"; then
-    echo "FAIL: f64_sin compiled on cx — transcendentals must fail loud"; exit 1
+# (5) f64_sin needs lib/math.cyr on cx, as everywhere: refused by name without it, and with it sin(1.0) * 100 is 84 (6.8.8; cx refused
+# all seven such builtins).
+printf 'fn main(): i64 { var x = 1.0; var y = f64_sin(x) * 100.0; return f64_to(y); }\nvar e = main();\nsyscall(60, e);\n' > "$T/ts.cyr"
+if "$CYR" build --no-deps --target=cx "$T/ts.cyr" "$T/ts.cyx" >/dev/null 2>"$T/ts.err"; then
+    echo "FAIL: f64_sin compiled on cx without lib/math.cyr"; exit 1
 fi
-grep -q "not yet supported on the cx bytecode target" "$T/ts.err" || { echo "FAIL: wrong transcendental error:"; cat "$T/ts.err"; exit 1; }
+grep -qF 'f64_sin on cx requires include "lib/math.cyr" (provides _f64_sin_polyfill)' "$T/ts.err" || { echo "FAIL: wrong error for f64_sin:"; cat "$T/ts.err"; exit 1; }
+mkdir -p "$T/sin" && ln -s "$ROOT/lib" "$T/sin/lib"
+{ echo 'include "lib/math.cyr"'; cat "$T/ts.cyr"; } > "$T/sin/tsm.cyr"
+( cd "$T/sin" && "$CYR" build --no-deps --target=cx tsm.cyr "$T/tsm.cyx" ) >/dev/null 2>"$T/ts.err" || { echo "FAIL: f64_sin with lib/math.cyr does not build for cx:"; cat "$T/ts.err"; exit 1; }
+rc=0; "$CYR" run "$T/tsm.cyx" >/dev/null 2>&1 || rc=$?
+[ "$rc" = "84" ] || { echo "FAIL: cx sin(1.0) * 100: exit $rc (want 84)"; exit 1; }
 
 # (6) cx arc C: the guest syscall path (0x70) does real I/O — a .cyx that WRITES
 # to stdout, and exits with the guest write()'s byte count. Proves the pointer-arg
@@ -187,4 +193,4 @@ deps_of
 deps_of --target=cx
 [ "$got" = "dep_cx.cyr " ] || { echo "FAIL: (9) the deps of --target=cx are [$got] (want dep_cx.cyr; rc $rc): $(grep -m1 error "$T/p.out" || true)"; exit 1; }
 
-echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; transcendentals fail loud; guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21); cxvm is built for this host, and --target=cx compiles what the host's build does (6.8.2)"
+echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; f64_sin calls lib/math.cyr and is refused without it (6.8.8); guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21); cxvm is built for this host, and --target=cx compiles what the host's build does (6.8.2)"

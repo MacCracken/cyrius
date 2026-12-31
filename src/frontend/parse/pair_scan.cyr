@@ -784,7 +784,7 @@ fn _tok_pp_arg(S, a, i, at, d): i64 {
     var t = TOKTYP(S, at);
     if (t == 27) {
         if (_gsc_name_end(S, at + 1) == 0) { return 0; }
-        return _tpl_name(S, a, i, TOKVAL(S, at + 1), 1, d);
+        return _tpl_name(S, a, i, at + 1, 1, d);
     }
     if (t == 8) {   # 6.8.0 (a23): `*ppp` (`*` k times) through d stars is its operand through d + k (`_ic_pp_arg`)
         var b = _gs_dref_at(S, at);
@@ -793,7 +793,7 @@ fn _tok_pp_arg(S, a, i, at, d): i64 {
     }
     if (_tok_callee(S, at) == 0) { return 0; }
     var nt = TOKTYP(S, at + 1);
-    if (nt == 31 || nt == 11) { return _tpl_name(S, a, i, TOKVAL(S, at), 0, d); }
+    if (nt == 31 || nt == 11) { return _tpl_name(S, a, i, at, 0, d); }
     if (nt == 41) {
         var e = _tok_chain_end(S, at);
         if (TOKTYP(S, e) != 31) { if (TOKTYP(S, e) != 11) { return 0; } }
@@ -819,7 +819,7 @@ fn _tok_pp_arith(S, a, i, b, e, d): i64 {
         return _tok_pp_arith(S, a, i, b, k, d);
     }
     if (TOKTYP(S, b) == 2) {
-        if (e == b + 1) { return _tpl_name(S, a, i, TOKVAL(S, b), 0, d); }
+        if (e == b + 1) { return _tpl_name(S, a, i, b, 0, d); }
         if (TOKTYP(S, b + 1) == 41) { if (_tok_chain_end(S, b) == e) {
                 var c = _tpl_chain(S, a, i, b, e, d);
                 if (c > 0) { return c; }
@@ -843,7 +843,7 @@ fn _tok_pp_opnd(S, a, i, b, e, d): i64 {
         }
         if (TOKTYP(S, b) != 27) { return _tok_pp_arith(S, a, i, b, e, d); }
         if (e != b + 2) { return 0; }
-        return _tpl_name(S, a, i, TOKVAL(S, b + 1), 1, d);
+        return _tpl_name(S, a, i, b + 1, 1, d);
     }
     var h = _mch_hend(S, b);
     if (h > e) { return 0; }
@@ -857,19 +857,18 @@ fn _tok_pp_opnd(S, a, i, b, e, d): i64 {
     if (_tok_callee(S, b) == 0) { return 0; }
     return _tpl_call(S, a, i, b, d);
 }
-# The name noff (`amp` 1: `&name`) by scope from token i: a local's or a parameter's annotation with d - amp stars, else
-# a global's word (`_ic_pp_name` / `_ic_pp_addr`).
-fn _tpl_name(S, a, i, noff, amp, d): i64 {
+# The name at token at (`amp` 1: `&name`) by scope from token i: a local's or a parameter's annotation with d - amp stars (an array's:
+# its element's), else a global's word (`_ic_pp_name` / `_ic_pp_addr`).
+# 6.8.8: `&pa` of a global array of pointers is read from the array's declaration, as a local one's, wherever it stands: `return
+# gpp(&gpa).rg(3);` below its caller was no pair, so the `?` above it took the tag for a box (SIGSEGV). CHANGELOG [6.8.8]
+fn _tpl_name(S, a, i, at, amp, d): i64 {
+    var noff = TOKVAL(S, at);
     var dt = _tok_name_decl(S, a, i, noff);
     if (dt >= 0) {
         if (TOKTYP(S, dt + 1) != 49) { return 0; }
-        var k = dt + 2;
-        var n = amp;
-        while (TOKTYP(S, k) == 8) { n = n + 1; k = k + 1; }
-        if (n != d) { return 0; }
-        if (TOKTYP(S, k) != 2) { return 0; }
-        return 0 - (k + 1);
+        return _tpl_ann(S, dt + 2, amp, d);
     }
+    if (amp == 1) { if (_arr_gelem_toks(S, at) == 1) { return _tpl_ann(S, _aet_s, 1, d); } }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     var r = 0;
@@ -878,6 +877,13 @@ fn _tpl_name(S, a, i, noff, amp, d): i64 {
     else { r = _gv_ptr_sid(S, vi); }
     if (r <= 0) { return 0; }
     return r;
+}
+# ... the type written from token k, `*..*NAME` with d - n stars: `0 - (its token + 1)`, else 0.
+fn _tpl_ann(S, k, n, d): i64 {
+    while (TOKTYP(S, k) == 8) { n = n + 1; k = k + 1; }
+    if (n != d) { return 0; }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    return 0 - (k + 1);
 }
 # A whole field chain [at, e): its leaf field's word read d stars down (`_tok_ta_chain_to`'s walk).
 fn _tpl_chain(S, a, i, at, e, d): i64 {
@@ -1061,12 +1067,13 @@ fn _tok_ta_pderef(S, a, i, at): i64 {
     if (GSTP(S, r - 1) != 0) { return 0; }
     return r;
 }
-# `*name` (token at on the name, the whole operand) through `x: T`: the struct a name declared `*S` points at.
+# `*E` (token at on E, the whole operand) through `x: T`: the struct a name declared `*S`, or a struct handle's name, points at.
+# 6.8.8: ... or any other E that is a pointer to one, as `p: *T` reads it: `*(p + 0)`, `**pp`, `*w.p`, `*gpf()`, `*(&g)`. `return
+# idv(*(p + 0)).rg(3);` below its caller was no pair, so the `?` above it took the tag for a box (SIGSEGV). CHANGELOG [6.8.8]
 fn _tok_ta_deref(S, a, i, at): i64 {
-    if (_gsc_name_end(S, at) == 0) { return 0; }
-    var r = _tok_ta_decl(S, a, i, TOKVAL(S, at));
-    if (_ttd_ptr == 0) { return 0; }
-    return r;
+    if (_gsc_name_end(S, at) == 1) { return _tok_ta_decl(S, a, i, TOKVAL(S, at)); }
+    if (_gz_split(S, at - 1, _arg_next(S, at - 1)) != 0 - 1) { return 0; }
+    return _tok_ta_arg(S, a, i, at, 1);
 }
 # A whole field chain `x.f .. .p` at token at through `p: *T`: what its LEAF field declared `*S` points at, each hop
 # through an inline struct field or a `*T` field (`_gs_fld_sid`) from the head's struct, as `_gsc_chain` walks it.
@@ -1531,6 +1538,14 @@ fn _tok_sc_ann(S, d, g, f): i64 {
 # bound per instance — still has ONE answer when every struct's `T_m` agrees on the pair flag: the
 # receiver's struct, whichever it is, must define `T_m` or the call does not compile. That fn (the
 # first), or -1 when no struct defines `_m` or two of them disagree.
+# How many registers a fn with the flags `fl` gives: 1 the pair, 2 the tag alone, 0 one word. (`return None();` beside `return Some(v);`
+# leaves both flags.)
+fn _fl_regs(fl): i64 {
+    if ((fl & 256) != 0) { return 1; }
+    if ((fl & 512) != 0) { return 2; }
+    return 0;
+}
+var _tma_ek = 0;   # 6.8.8: 1 = the methods that it answered for give different enums (`_enum_q_kind`)
 fn _tok_method_any(S, mnoff): i64 {
     var sc = GSTC(S);
     var r = 0 - 1;
@@ -1539,7 +1554,8 @@ fn _tok_method_any(S, mnoff): i64 {
         var f = FINDFN(S, BUILD_METHOD_NAME(S, i, mnoff));
         if (f >= 0) {
             if (r < 0) { r = f; }
-            elif ((GFLG(S, f) & 256) != (GFLG(S, r) & 256)) { return 0 - 1; }
+            elif (_fl_regs(GFLG(S, f)) != _fl_regs(GFLG(S, r))) { return 0 - 1; }
+            elif ((GFLG(S, f) & 0xE000000) != (GFLG(S, r) & 0xE000000)) { _tma_ek = 1; }
         }
         i = i + 1;
     }
@@ -1637,9 +1653,16 @@ fn _tok_iself(S, a, t): i64 {
 #
 # 1 = the call at token t, in the unit starting at token a, of fn `fi` (`_tok_ret_callee`'s answer) returns a pair.
 fn _tok_fn_pair(S, a, t, fi): i64 {
-    if ((GFLG(S, fi) & 256) != 0) { return 1; }
-    if (GFTP(S, fi) == 0) { return 0; }
-    return _tok_gen_pair(S, a, t, fi);
+    if ((_tok_fn_flags(S, a, t, fi) & 256) == 0) { return 0; }
+    return 1;
+}
+# ... the flags that say what it returns: 256 a pair, 512 the tag alone of a variant without a field; and of which enum (`_enum_q_kind`),
+# 0x10000000 when it hands on what a call through a variable gives.
+fn _tok_fn_flags(S, a, t, fi): i64 {
+    var fl = GFLG(S, fi) & _qk_mask;
+    if (GFTP(S, fi) == 0) { return fl; }
+    if ((fl & 256) != 0 && _qk_on == 0) { return fl; }
+    return fl | _tok_gen_pair(S, a, t, fi);
 }
 var _gpb_tp = 0;   # the generic being judged: its type parameters (GFTP's word) and the struct each is bound to, 0 = none
 var _gpb_c0 = 0;
@@ -1651,9 +1674,10 @@ fn _gpb_sid(noff): i64 {
     if (((_gpb_tp >> 32) & 0xFFFFFFFF) == noff + 1) { return _gpb_c1; }
     return 0;
 }
-# What is known of a generic at a binding, one entry a pair of them: the fn, the two structs, the answer (2 while it is
-# being judged: a recursive call adds nothing to it), the round it was made in, and the fn's next entry + 1. A 1 stands; a
-# 0 is asked again in a later round, when more fns carry the flag. A list per fn (`_gpb_m`, by its name).
+# What is known of a generic at a binding, one entry a pair of them: the fn, the two structs, the answer (the flags of
+# `_tok_fn_flags`; 2 while it is being judged: a recursive call adds nothing to it), the round it was made in, and the fn's next
+# entry + 1. A pair stands; any other answer is asked again in a later round, when more fns carry the flag. A list per fn
+# (`_gpb_m`, by its name).
 var _gpb_m = 0;
 var _gpb_v = 0;
 var _gpb_rnd = 0;
@@ -1673,8 +1697,9 @@ fn _tok_gen_pair(S, a, t, fi): i64 {
     if (_gpb_m == 0) { _gpb_m = _nm_new(64); _gpb_v = vec_new(); }
     var b = _gpb_find(S, fi, c0, c1);
     if (b >= 0) {
-        if (vec_get(_gpb_v, b + 3) != 0) { return vec_get(_gpb_v, b + 3) & 1; }
-        if (vec_get(_gpb_v, b + 4) == _gpb_rnd) { return 0; }
+        var v = vec_get(_gpb_v, b + 3);
+        if ((v & 256) != 0 && _qk_on == 0) { return v & _qk_mask; }
+        if (v == 2 || vec_get(_gpb_v, b + 4) == _gpb_rnd) { return v & _qk_mask; }
     } else {
         var nm = L64(_fnt_names + fi * 8);
         b = vec_len(_gpb_v);
@@ -1696,7 +1721,7 @@ fn _tok_gen_pair(S, a, t, fi): i64 {
 fn _gpb_first(b): i64 {
     var i = 0;
     while (i < b) {
-        if (vec_get(_gpb_v, i) == vec_get(_gpb_v, b) && vec_get(_gpb_v, i + 3) == 1) { return 0; }
+        if (vec_get(_gpb_v, i) == vec_get(_gpb_v, b) && (vec_get(_gpb_v, i + 3) & 256) != 0) { return 0; }
         i = i + 6;
     }
     return 1;
@@ -1776,72 +1801,97 @@ fn _tok_async_fn(S, i): i64 {
     if (TOKTYP(S, i - 1) != 134) { return 0; }
     return 1;
 }
+# The pass itself, in rounds until one marks nothing. 6.8.8: every other round goes from the last fn to the first, and there is no
+# bound on them. There were six, each from the first fn, and a round marks one link of a chain of forwarders that stand above what
+# they forward: with eight of them `f1()?` took the tag for the address of a box (SIGSEGV). CHANGELOG [6.8.8]
+# After the first round only the fns that hand something on are read again (`_pair_dep`): 400 forwarders in a random order among 4,000
+# plain fns took as many rounds over all of them, four times the whole compile.
+var _pair_fs = 0;   # the top-level fns (`_pair_units`), four words each: the entry, its `fn` token, its body's `{`, 1 = it hands something on
 fn _pair_prescan(S): i64 {
-    var n = GTCNT(S);
-    var round = 0;
-    while (round < 6) {
-        var changed = 0;
+    _pair_units(S);
+    var n = vec_len(_pair_fs);
+    var back = 0;
+    var go = 1;
+    var all = 1;
+    while (go == 1) {
+        go = 0;
         _gpb_rnd = _gpb_rnd + 1;
-        var d = 0;
         var i = 0;
-        var br = _br_new();
         while (i < n) {
-            var t0 = TOKTYP(S, i);
-            if (br != 0) { d = d - _br_left(S, i, br); }   # 6.8.2: a fn below a literal with no `}` is at depth 0 too
-            if (t0 == 13) { d = d + 1; }
-            elif (t0 == 14) { d = d - 1; }
-            elif (t0 == 32) {
-                # Only TOP-LEVEL definitions. Depth > 0 is a nested/closure fn or an `impl`
-                # method (whose registered name is mangled), and registering a bare name for
-                # either would mint a spurious fn-table entry.
-                if (d == 0) {
-                    if (TOKTYP(S, i + 1) == 2 && _tok_async_fn(S, i) == 0) {
-                        # ⛔ THIS PASS MUST NEVER REGISTER A FN, and an earlier cut of it did.
-                        # `REGFN` here mints a fn-table entry that no definition ever fills in
-                        # (a fn defined AFTER a top-level expression statement is registered by a
-                        # different path), and the undefined-call check then reports it: bayan's
-                        # zero-warning CI gate went red with 17 `undefined function` warnings for
-                        # helpers that were defined right there in the file. Measured: 17 with the
-                        # REGFN, 0 without, and every axis of the lossy-context gate — including
-                        # the forward-reference ones this pass exists for — passes without it.
-                        # The registration was never what made forward references work; the
-                        # invalidation on each new `: stack` ctor is. Skip what is not registered:
-                        # a fn nothing has referenced yet cannot be the subject of a pending query.
-                        var pnoff = TOKVAL(S, i + 1);
-                        # 6.7.23 (D9): the definition's name and its body's calls are read in its own file, whose
-                        # `mod` may own them, not in the one the parser stands in (a short `f(..)?` of a module's
-                        # own pair was taken for a box and its tag dereferenced: rc 139)
-                        _mod_rti = i + 1;
-                        var pfi = FINDFN(S, pnoff);
-                        if (pfi >= 0) {
-                            if ((GFLG(S, pfi) & 256) == 0) {
-                                var j = i + 2;
-                                var lim = i + 512;
-                                while (j < n) {
-                                    if (TOKTYP(S, j) == 13) { break; }
-                                    if (TOKTYP(S, j) == 5) { break; }   # `;` — declaration only
-                                    if (j > lim) { break; }
-                                    j = j + 1;
-                                }
-                                if (j < n) {
-                                    if (TOKTYP(S, j) == 13) {
-                                        if (_pair_body_scan(S, i, j) == 1) {
-                                            SFLG(S, pfi, GFLG(S, pfi) | 256);
-                                            changed = 1;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        _mod_rti = 0 - 1;
-                    }
-                }
+            var u = i;
+            if (back == 1) { u = n - 4 - i; }
+            if (all == 1 || vec_get(_pair_fs, u + 3) == 1) {
+                if (_pair_scan_fn(S, vec_get(_pair_fs, u), vec_get(_pair_fs, u + 1), vec_get(_pair_fs, u + 2)) == 1) { go = 1; }
             }
-            i = i + 1;
+            i = i + 4;
         }
-        if (_pair_prescan_impls(S) == 1) { changed = 1; }   # 6.7.11: the impl methods
-        if (changed == 0) { round = 6; } else { round = round + 1; }
+        all = 0;
+        if (_pair_prescan_impls(S) == 1) { go = 1; }   # 6.7.11: the impl methods
+        back = 1 - back;
     }
+    return 0;
+}
+# Fn `fi`, whose `fn` is token a and whose body opens at token j: 1 when it is newly flagged 256 or 512.
+fn _pair_scan_fn(S, fi, a, j): i64 {
+    var fl = GFLG(S, fi);
+    if ((fl & 256) != 0 && _qk_on == 0) { return 0; }
+    var b = fl | _pair_body_scan(S, a, j);
+    if (b == fl) { return 0; }
+    SFLG(S, fi, b);
+    return 1;
+}
+# The top-level fns with a body, into `_pair_fs`. Only TOP-LEVEL definitions: depth > 0 is a nested / closure fn or an `impl`
+# method (whose registered name is mangled), and registering a bare name for either would mint a spurious fn-table entry.
+# ⛔ THIS PASS MUST NEVER REGISTER A FN, and an earlier cut of it did. `REGFN` here mints a fn-table entry that no definition ever
+# fills in (a fn defined AFTER a top-level expression statement is registered by a different path), and the undefined-call check
+# then reports it: bayan's zero-warning CI gate went red with 17 `undefined function` warnings for helpers that were defined
+# right there in the file. The registration was never what made forward references work. Skip what is not registered: a fn nothing
+# has referenced yet cannot be the subject of a pending query.
+fn _pair_units(S): i64 {
+    if (_pair_fs == 0) { _pair_fs = vec_new(); }
+    vec_truncate(_pair_fs, 0);
+    var n = GTCNT(S);
+    var sv = _mod_rti;
+    var d = 0;
+    var i = 0;
+    var br = _br_new();
+    while (i < n) {
+        var t0 = TOKTYP(S, i);
+        if (br != 0) { d = d - _br_left(S, i, br); }   # 6.8.2: a fn below a literal with no `}` is at depth 0 too
+        if (t0 == 13) { d = d + 1; }
+        elif (t0 == 14) { d = d - 1; }
+        elif (t0 == 32) { if (d == 0) { _pair_unit(S, i); } }
+        elif (_pair_dep(S, i) == 1) { if (vec_len(_pair_fs) > 0) { vec_set(_pair_fs, vec_len(_pair_fs) - 1, 1); } }
+        i = i + 1;
+    }
+    _mod_rti = sv;
+    return 0;
+}
+# 1 = token i is a `?`, or a `return` whose value may be a call: what the fn around it gives hangs on another fn.
+fn _pair_dep(S, i): i64 {
+    var t = TOKTYP(S, i);
+    if (t == 124) { return 1; }
+    if (t != 33) { return 0; }
+    var j = i + 1;
+    if (TOKTYP(S, j) == 2) { j = i + 2; }   # `return f(`, `g<T>(`, `x.m(`; else `(`, an if-expression, `callptr`
+    t = TOKTYP(S, j);
+    if (t == 10 || t == 19 || t == 41 || t == 15 || t == 137) { return 1; }
+    return 0;
+}
+# ... the fn whose `fn` is token i. 6.7.23 (D9): the definition's name is read in its own file, whose `mod` may own it, not in the
+# one the parser stands in (a short `f(..)?` of a module's own pair was taken for a box and its tag dereferenced: rc 139).
+fn _pair_unit(S, i): i64 {
+    if (TOKTYP(S, i + 1) != 2) { return 0; }
+    if (_tok_async_fn(S, i) == 1) { return 0; }
+    _mod_rti = i + 1;
+    var fi = FINDFN(S, TOKVAL(S, i + 1));
+    if (fi < 0) { return 0; }
+    var j = _tok_body_open(S, i + 2);
+    if (j < 0) { return 0; }
+    vec_push(_pair_fs, fi);
+    vec_push(_pair_fs, i);
+    vec_push(_pair_fs, j);
+    vec_push(_pair_fs, 0);
     return 0;
 }
 # ⛔ 6.7.11 — AN impl METHOD IS A DEFINITION THIS PASS VISITS. The walk above looks at depth 0 only,
@@ -1887,11 +1937,11 @@ fn _pair_scan_defaults(S, ii): i64 {
     }
     return ch;
 }
-# Impl `ii`'s method `m`, defined at `fn` token p: 1 when its entry is newly flagged 256.
+# Impl `ii`'s method `m`, defined at `fn` token p: 1 when its entry is newly flagged 256 or 512.
 fn _pair_scan_method(S, ii, m, p): i64 {
     var fi = _impl_method_entry(S, ii, m, p);
     if (fi < 0) { return 0; }
-    if ((GFLG(S, fi) & 256) != 0) { return 0; }
+    if ((GFLG(S, fi) & 256) != 0 && _qk_on == 0) { return 0; }
     var o = _tr_paren(S, p);
     if (o < 0) { return 0; }
     var j = _tok_body_open(S, _call_close(S, o) + 1);
@@ -1899,11 +1949,9 @@ fn _pair_scan_method(S, ii, m, p): i64 {
     _pbs_iself = 0;
     var isf = GFISELF(S, fi);
     if (isf > 0) { _pbs_iself = FINDSTRUCT(S, isf - 1); }
-    var r = _pair_body_scan(S, p, j);
+    var r = _pair_scan_fn(S, fi, p, j);
     _pbs_iself = 0;
-    if (r == 0) { return 0; }
-    SFLG(S, fi, GFLG(S, fi) | 256);
-    return 1;
+    return r;
 }
 # The fn-table entry that impl `ii`'s method `m` (its `fn` token p) defines — `T_m`, or `T_Trait_m`
 # on a collision (`_tr_prefix`'s cached prefix) — matched on its name AND its definition's start
@@ -1928,9 +1976,12 @@ fn _tok_body_open(S, i): i64 {
     }
     return 0 - 1;
 }
-# 1 = the body whose `{` is token j (of the fn whose `fn` token is a — the unit `_tok_ret_callee`
+# 256 = the body whose `{` is token j (of the fn whose `fn` token is a — the unit `_tok_ret_callee`
 # resolves names in) has a `return f(..)` / `return g<..>(..)` / `return x.m(..)` whose callee is
-# flagged 256: it forwards a `: stack` pair. Closure bodies are their own units, skipped, as is a
+# flagged 256: it forwards a `: stack` pair. 512 (6.8.8) = it returns a variant without a field, and no pair: the tag alone is
+# what such a fn gives, so `none()?` of `fn none(): i64 { return None(); }` took the tag for the address of a box (SIGSEGV). Else 0.
+# With an Option or an Either in the program the whole body is read, for the enums that its `return`s and `?`s name (`_enum_q_kind`).
+# Closure bodies are their own units, skipped, as is a
 # refused nested fn. `_pair_prescan`'s scan of one fn, and (6.7.8) the dyn pair check's of a slot
 # method whose body pass 2 has not reached (`_dyn_slot_pair`, parse/types/dyn_call.cyr).
 # ⛔ 6.7.14 — A `?` ON A PAIR CALL IS A PAIR ROUTE TOO (`_tok_q_is_pair`): pass 2 flags the fn 256
@@ -1953,6 +2004,7 @@ fn _pair_body_scan(S, a, j): i64 {
 fn _pair_body_walk(S, a, j): i64 {
     var n = GTCNT(S);
     var bd = 0;
+    var fl = 0;
     var k = j;
     while (k < n) {
         _mod_rti = k;
@@ -1963,23 +2015,100 @@ fn _pair_body_walk(S, a, j): i64 {
         }
         elif (t == 14) {
             bd = bd - 1;
-            if (bd == 0) { return 0; }
+            if (bd == 0) { return fl; }
         }
         elif (t == 32) { k = _skip_nested_body(S, k); }   # a refused nested fn (header)
         elif (t == 33) {                  # `return`
-            var rf = _tok_ret_callee(S, a, k + 1);   # `return f(`, `return g<..>(`, `return x.m(` (6.6.16)
-            if (rf >= 0) { if (_tok_fn_pair(S, a, k + 1, rf) == 1) { return 1; } }
+            fl = fl | _tok_ret_flags(S, a, k + 1);   # `return f(`, `return g<..>(`, `return x.m(` (6.6.16)
         }
         elif (t == 124) {                 # `f(..)?` on a pair: pass 2's `?` flag, seen before the body
-            if (_tok_q_is_pair(S, a, k) == 1) { return 1; }   # CHANGELOG [6.7.14]
+            fl = fl | _tok_q_flags(S, a, k);   # CHANGELOG [6.7.14]
         }
         elif (t == 35 || t == 54) {       # a brace-less closure's `?` is its own
             var ce = _tok_closure_expr_end(S, k);
             if (ce > k) { k = ce - 1; }
         }
+        if ((fl & 256) != 0 && _qk_on == 0) { return fl; }
         k = k + 1;
     }
-    return 0;
+    return fl;
+}
+# What the return value that starts at token t hands on, in the unit starting at token a (`_tok_fn_flags`): 0 for a value that is no
+# whole call. `return None;`, the variant's bare name, is its tag as `return None();` is.
+fn _tok_ret_flags(S, a, t): i64 {
+    var b = _ret_bare(S, a, t);
+    if (b != 0) { return b; }
+    b = _tok_call_flags(S, a, t);
+    if (b != 0) { if (_ret_more(S, t) == 1) { return 0; } }
+    return b;
+}
+# 0x10000000 when the call at token t goes through a callee held in a variable: what it gives nobody knows here. `t` is unwrapped, and no
+# fn, `&f` or method was found for it.
+fn _q_unk(S, t): i64 {
+    if (_icall_open_at(S, t) < 0) { return 0; }
+    if (_pc_shape(S, t) >= 0) { return 0; }   # a method of what it gives
+    return 0x10000000;
+}
+# The flags (`_tok_fn_flags`) of a `return` value at token t that is a variant without a field, by its name and not by a call of it: `None;`,
+# and, as each reached `h()?` as a word that was read as the address of a box (SIGSEGV), `Option.None;`, a member that is declared without
+# parentheses, any of them in parentheses, and an if-expression whose every branch gives such a variant. 512 and the enum's; else 0. `a` is
+# the first token of the unit that the names are read in (-1: the parser asks, by its own scope). CHANGELOG [6.8.8]
+fn _ret_bare(S, a, t): i64 {
+    if (_enum_stk == 0) { return 0; }
+    var b = t;
+    while (TOKTYP(S, b) == 10) { b = b + 1; }
+    var e = 0 - 1;
+    if (TOKTYP(S, b) == 15) { e = _pa_iend(S, b); }
+    elif (TOKTYP(S, b) == 2) {
+        e = b + 1;
+        if (TOKTYP(S, e) == 41) { e = b + 3; }
+    }
+    if (e <= 0 || _pair_unwrap_k(S, e, b - t, b) < 0) { return 0; }
+    if (TOKTYP(S, e + b - t) != 5) { return 0; }
+    return _ret_tag(S, a, b, e);
+}
+# ... of the value [b, e), a call that gives the tag alone among them (a branch's).
+fn _ret_tag(S, a, b, e): i64 {
+    b = _ie_unparen(S, b, e);
+    e = _ie_pe;
+    if (TOKTYP(S, b) == 15) {
+        if (_pa_iend(S, b) != e) { return 0; }
+        var fl = 0;
+        while (b < e) {
+            var o = _pa_iopen(S, b);
+            var c = _pa_brace(S, o);
+            var r = _ret_tag(S, a, o + 1, c);
+            if (r == 0) { return 0; }
+            fl = fl | r;
+            b = c + 1;
+        }
+        return fl;
+    }
+    if (TOKTYP(S, b) != 2) { return 0; }
+    if (e == b + 1) { return _ret_tagv(S, a, b, b); }
+    if (e == b + 3 && TOKTYP(S, b + 1) == 41) { return _ret_tagv(S, a, b, b + 2); }
+    var co = _pair_lead_open(S, b);
+    if (co < 0) { return 0; }
+    if (_call_close(S, co) + 1 != e) { return 0; }
+    var cf = 0;
+    if (a < 0) { cf = _callee_flags_at(S, b); } else { cf = _tok_call_flags(S, a, b); }
+    if (_fl_regs(cf) != 2) { return 0; }
+    return cf;
+}
+# ... the name at token v, after the enum's at token q (q == v: alone), that no variable hides.
+fn _ret_tagv(S, a, q, v): i64 {
+    var n = TOKVAL(S, q);
+    if (a < 0) { if (FINDLOCAL(S, n) >= 0 || _hl_capn(S, n) == 1) { return 0; } }
+    elif (_tok_name_decl(S, a, q, n) >= 0) { return 0; }
+    var vi = _findvar_at(S, n, q);
+    if (q != v) {
+        if (vi >= 0) { return 0; }
+        vi = _enum_variant_in(S, n, TOKVAL(S, v));
+    }
+    if (vi < 0) { return 0; }
+    var k = _var_ctor_get(vi);
+    if (k != 4 && k != 5) { return 0; }
+    return (512 | _enum_vi_kind(S, vi)) & _qk_mask;
 }
 # The token that ends the EXPRESSION body of the closure literal whose `|` / `||` is token k (its depth-0 `;`
 # `,` or unmatched closer, `_tok_expr_end`), or -1: k opens no literal (`_cl_lit_pos`, `_cl_lit_end`: a bitwise

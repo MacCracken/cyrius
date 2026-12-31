@@ -101,6 +101,11 @@ and `_b` for two that you do not use.
 `Result`, `Option`, `Either` and every `enum Name: stack` come back as a tag and a value. `var r = f();` would lose the
 value, so it is refused. Write `var tag, val = f();`, test the tag (`is_ok(tag)`) and use `val`. `f()?` hands both on.
 
+### "`?` cannot tell whether a call through a variable gives an Option or a Result"
+The two have their good case on different tags, and what `callptr(p, x)` gives is not known while the program is compiled
+(6.8.8). Call the function by its name or as `callptr(&f, x)?`, or bind both. For a box, name it first:
+`var r = callptr(p, x); var v = r?;`.
+
 ### The compiler's tables
 `cyrius capacity --check src/main.cyr` says how full each table is. These grow as they need to, up to:
 
@@ -108,7 +113,7 @@ value, so it is refused. Write `var tag, val = f();`, test the tag (`is_ok(tag)`
 |---|---|
 | functions | 131,072 |
 | globals, enum members and arrays outside functions | 1,048,576 |
-| places to be filled in with an address (*fixups*) | 67,108,864 (`capacity` measures against 1,048,576) |
+| places to be filled in with an address (*fixups*) | 67,108,864 |
 | machine code | 64 MiB |
 
 For bytecode (`--target=cx`) the last two do not grow: 1,048,576 places and 4 MiB of code. A program that is too large

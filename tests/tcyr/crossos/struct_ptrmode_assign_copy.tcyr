@@ -27,7 +27,7 @@
 # must not move.
 #
 # ⭐ THE ANTI-VACUOUS GROUP IS LOAD-BEARING. handle <- handle is a REBIND (b = a, a `*T`
-# parameter, a pointer-mode global, two different struct types); the DECLARATION `var q: Pt = a;`
+# parameter, a pointer-mode global; 6.8.8: of one struct, two of different ones are refused); the DECLARATION `var q: Pt = a;`
 # stays the documented alias (it takes its storage class from the source, an assignment cannot
 # change the destination's); `Str` is a heap handle whose rebind the stdlib relies on; a <= 8 B
 # handle copies both ways as a wide one does (6.7.10). A fix keyed on "pointer-mode struct" without
@@ -433,11 +433,13 @@ fn rebind_local() {
     a.x = 1;
     return b.x * 10 + b.y;
 }
-# ... at ANY pair of struct types (status quo — it compiles, and binds).
+# ... of ONE struct: `b = a;` of a P3's handle into a Q3's is refused since 6.8.8 (the user's E2). Through an untyped
+# name it compiles, with a warning, and binds.
 fn rebind_different_types() {
     var a: P3 = alloc(24); a.x = 7; a.y = 8; a.z = 1;
     var b: Q3 = alloc(24); b.a = 0; b.b = 0; b.c = 0;
-    b = a;
+    var w = a;
+    b = w;
     a.x = 1;
     return b.a * 10 + b.b;
 }
@@ -470,14 +472,17 @@ fn handle_from_untyped_ptr() {
     a = p;
     return a.x * 10 + a.y;
 }
-# A call returning a struct HANDLE (`Str`, the address in rax) into a handle: a rebind.
+# A call returning a struct HANDLE (`Str`, the address in rax) into a handle, by an untyped name: a rebind.
+# `a = str_from(..)` itself is refused since 6.8.8, as `var a: P3 = s;` of a `Str` handle s is.
 # 6.7.3: read back through an UNTYPED name — `str_len(a)` passed the P3 itself to a `: Str`
 # parameter, which the argument type check now refuses (CHANGELOG [6.7.3]). A copy would have
 # left `a` on its own block, so the rebind is also pinned by address.
 fn handle_from_str_call() {
     var a: P3 = alloc(24);
     var blk = a;
-    a = str_from("abcd");
+    var w = 0;
+    w = str_from("abcd");
+    a = w;
     var u = a;
     if (u == blk) { return 0 - 1; }
     return str_len(u);
@@ -560,12 +565,12 @@ assert_eq(closure_handle_from_capture(), 12, "in a closure: handle <- captured s
 assert_eq(closure_inl_from_local_handle(), 34, "in a closure: inline <- closure-local handle copies");
 
 assert_eq(rebind_local(), 18, "b = a between two handles is a REBIND");
-assert_eq(rebind_different_types(), 18, "a rebind between handles of two struct types compiles and binds");
+assert_eq(rebind_different_types(), 18, "a handle <- another struct's handle, by an untyped name, binds");
 assert_eq(rebind_globals(), 56, "global / local handle rebinds");
 assert_eq(tptr_rebind(), 512, "q = a, *Pt parameter <- pointer-mode local: a rebind, the caller untouched");
 assert_eq(tptr_tptr(), 1254, "a = b between two *Pt parameters: a rebind");
 assert_eq(handle_from_untyped_ptr(), 34, "a handle <- an untyped pointer binds");
-assert_eq(handle_from_str_call(), 4, "a handle <- a Str-returning call binds");
+assert_eq(handle_from_str_call(), 4, "a handle <- a Str-returning call's word, by an untyped name, binds");
 assert_eq(decl_alias(), 16, "the declaration var q: Pt = a; is an alias");
 assert_eq(str_inline_pun(), 5, "var t: Str; t = a; copies a's header: str_len(t) reads t's own (D20 (a))");
 assert_eq(str_inline_copy(), 52, "inline Str <- Str handle is a copy: t.len 5, and a write to a leaves t");

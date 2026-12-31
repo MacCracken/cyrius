@@ -1455,6 +1455,12 @@ _chk_gate "$ROOT/tests/gates/frontend/spelling_twins.sh"
 # every target.
 _chk_gate "$ROOT/tests/gates/frontend/refused_in_every_spelling.sh"
 
+# 6.8.8 (the user's E8): `expr?` asks which enum the called fn gives. On an `Option` it returns the `None` and goes on with the
+# value of a `Some`; it compared the tag with 0 and did the opposite. An `Either`, and what cannot be known, are refused by name.
+# `none()?`, the enum below its use and the eighth forwarder of a chain read through the tag (SIGSEGV). Every target;
+# crossos/option_propagation.tcyr on real machines.
+_chk_gate "$ROOT/tests/gates/frontend/propagation_by_enum.sh"
+
 # 6.8.6: the first store behind a `case` or a `default` is judged as any other. Right behind the label a vector's first
 # lane and a struct's first word were stored or added with no message, where the line below it is refused.
 _chk_gate "$ROOT/tests/gates/frontend/store_after_switch_label.sh"
@@ -3260,6 +3266,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_includes_all_used.sh"
 # a real status) through `_raw_fail_describe`, never the raw `_self_host_step` return as an
 # "exit". Exit 77 with no compiler or CLI.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrius_soak_describes_failures.sh"
+# 6.8.8 — in a project that is no compiler's an iteration of `cyrius soak` is the project's tests, as `cyrius test` runs
+# them. It took src/main.cyr for a compiler and failed. Exit 77 with no compiler.
+_chk_gate "$ROOT/tests/gates/toolchain/soak_in_a_project.sh"
 # 6.6.11 (B10: S2) — a named dep's THIN PROFILE of a package the consumer declares as a stdlib
 # leaf (bote → libro → sigil-mldsa) is neither vendored nor auto-included; the fold is the
 # package and the build succeeds on it alone. 6.8.5: in every order of the tables, and by the unit in the test scope.

@@ -2678,6 +2678,12 @@ fn _cst_str_tok(S, ti): i64 {
     if (TOKTYP(S, ti) != 2) { return 0; }
     var nt = TOKTYP(S, ti + 1);
     if (nt != 31) { if (nt != 11) { return 0; } }
+    return _cst_str_nm(S, ti);
+}
+# ... the name at token ti, whatever follows it.
+fn _cst_str_nm(S, ti): i64 {
+    if (_cst_n == 0) { if (_lc_n == 0) { return 0; } }
+    if (TOKTYP(S, ti) != 2) { return 0; }
     var noff = TOKVAL(S, ti);
     if (_lc_n > 0) {
         var lc = _lc_find(S, noff);

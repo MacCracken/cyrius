@@ -178,6 +178,36 @@ fn element(): i64 {
     assert_eq(n, 70000, "... of its width");
     return 0;
 }
+fn pick(c, o: *A40, p: *A40): i64 { *o = if (c == 1) { &g40 } elif (c == 2) { p } else { o }; return 0; }
+fn chosen(): i64 {
+    test_group("an if-expression of addresses is the pointer it gives");
+    var c = 1;
+    var s3 = A3 { 5, 6, 7 };
+    var t3 = A3 { 1, 2, 3 };
+    var w3: W3;
+    w3.k = 4;
+    w3.z = 9;
+    w3.s = if (c) { &s3 } else { &t3 };
+    assert_eq(w3.k * 10000 + w3.s.a * 1000 + w3.s.b * 100 + w3.s.c * 10 + w3.z, 45679, "3 bytes into a field, and both neighbours stay");
+    var o = A16 { 1, 2 };
+    var o2 = A16 { 5, 6 };
+    var p2: *A16 = &o2;
+    o = if (c) { p2 } else { &g16 };
+    o2.a = 9;
+    assert_eq(o.a * 10 + o.b, 56, "16 bytes, a copy");
+    var far = A40 { 9, 8, 7, 6, 5 };
+    var x = A40 { 0, 0, 0, 0, 0 };
+    pick(1, &x, &far);
+    assert_eq(x.a * 10000 + x.b * 1000 + x.c * 100 + x.d * 10 + x.e, 12345, "40 bytes through a pointer, the first branch");
+    pick(2, &x, &far);
+    assert_eq(x.a * 10000 + x.b * 1000 + x.c * 100 + x.d * 10 + x.e, 98765, "... the second");
+    pick(3, &x, &far);
+    assert_eq(x.a * 10000 + x.b * 1000 + x.c * 100 + x.d * 10 + x.e, 98765, "... itself");
+    var h: A16 = &o;
+    h = if (c) { &h16 } else { &o };
+    assert_eq((&h16 == load64(&h)) * 10 + o.a, 15, "a handle is rebound");
+    return 0;
+}
 fn rebound(): i64 {
     test_group("what is rebound, as before");
     var o2 = A16 { 5, 6 };
@@ -203,6 +233,7 @@ small();
 big();
 others();
 element();
+chosen();
 rebound();
 test_group("at top level");
 var t16 = A16 { 1, 2 };

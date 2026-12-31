@@ -252,7 +252,7 @@ fn g(): i64 { var s: S8 = f(); return s.v; }
 syscall(60, g());
 '
 # The 9-16 B twin keeps its own class's refusal (unchanged).
-refuse "R1b r16.cyr: the 9-16 B twin (unchanged)" "is returned in two registers, so .return. takes a local, a global or a field of that struct, or a call returning it — got .k." 'struct H { a; b; }
+refuse "R1b r16.cyr: the 9-16 B twin (unchanged)" "returns it in two registers, so .return. takes a local, a global or a field of that struct, or a call returning it — got .k." 'struct H { a; b; }
 struct K { c; d; }
 fn f(): H { var k: K; k.c = 3; k.d = 4; return k; }
 fn g(): i64 { var s: H = f(); return s.a; }
@@ -812,7 +812,7 @@ PM='
 fn main(): i64 { var s: Q; var r: Q = mk(&s); return r.v; }
 syscall(60, main());
 '
-PR='a fn returning the 9-16 byte struct `Q` is returned in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got'
+PR='a fn returning the 9-16 byte struct `Q` returns it in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got'
 UZ="undefined variable 'zz' (missing include or enum?)"
 errs4 "P1 the filed repro verbatim (pr2): return zz;" 'struct Q { v; w; }
 fn mk(q: *Q): Q { return zz; }

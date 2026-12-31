@@ -467,7 +467,7 @@ fn _stmt_paren_field(S): i64 {
     if (_pf_read_stmt(S, st, x) == 1) { return 1; }   # 6.7.15 (D60): `(s).a;` refused as `s.a;` is
     _mcall_last = 0 - 1;
     var pair = 0;
-    if (TOKTYP(S, x) == 124) { pair = _callee_returns_pair_at(S, st); }   # read before the call is parsed
+    if (TOKTYP(S, x) == 124) { pair = _q_how(S, st); }   # read before the call is parsed
     PARSE_FACTOR(S);
     if (_mcall_last >= 0) { if (PEEKT(S) == 5) { _must_use_warn(S, L64(_fnt_names + _mcall_last * 8)); } }
     # `(s).m(x)?;` propagates as `s.m(x)?;` does (it was "expected ';', got '?'"); only a chain ENDING at a call takes
@@ -904,7 +904,7 @@ fn _stmt_call_field(S): i64 {
 # while `s.me().chk(x)?;`, the expression `var y = mk().chk(x)?;` and (6.7.20) its parenthesised twin `(mk()).chk(x)?;`
 # propagate (the guide: `?` is valid as a bare statement, `expr?;`). Only a chain ENDING at a call takes it
 # (`_qs_tail_ok`, the user's D12): `mk().a?;` stays "expected ';', got '?'". This is the `?`'s pair flag, read before
-# the call is parsed as the other statement forms read theirs (`_callee_returns_pair_at`: the chain's last method) and
+# the call is parsed as the other statement forms read theirs (`_q_how`: the chain's last method) and
 # only when a `?` ends the chain (no lookup otherwise). Cursor past the callee token `st`. CHANGELOG [6.7.20]
 fn _scf_qpair(S, st): i64 {
     var o = GTI(S);
@@ -916,7 +916,7 @@ fn _scf_qpair(S, st): i64 {
     if (TOKTYP(S, o) != 10) { return 0; }
     var x = _pf_chain_end(S, _call_close(S, o) + 1);
     if (TOKTYP(S, x) != 124) { return 0; }
-    return _callee_returns_pair_at(S, st);
+    return _q_how(S, st);
 }
 # ⛔ 6.7.14 — `callptr(&gp, 5).b = 40;` WAS "expected ';', got '='": a `callptr` statement went to PCMPE, which reads
 # `.b` as a value, while `fncall1(&gp, 5).b = 40;` (an IDENT) reaches the call statement's field arms — D8 (a)'s store

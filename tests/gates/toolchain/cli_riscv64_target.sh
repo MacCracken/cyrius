@@ -285,12 +285,14 @@ echo "soak:"
 soak() { # <row> <selector>
     cy soak 1 "$2"
     is "$1 soak $2: refused before anything compiles" "1 1 0" \
-        "$RC $(grep -cxF "error: soak runs the compiler it builds, on this host, and $2 builds one for another target: run soak without it" "$T/err" || true) $(wc -c < "$T/out" | tr -d ' ')"
+        "$RC $(grep -cxF "error: soak runs what it builds, on this host, and $2 builds for another target: run soak without it" "$T/err" || true) $(wc -c < "$T/out" | tr -d ' ')"
 }
 soak S1 --riscv64
 soak S2 --aarch64
 soak S3 --target=aarch64-bare-metal-elf
+: > "$P/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
 cy soak 1
+rm "$P/src/main_cx.cyr"
 is "S4 a plain soak starts, and wants this host's compiler source" "1 1" \
     "$RC $(grep -cxF 'error: soak: the compiler source for this target is missing: src/main.cyr' "$T/err" || true)"
 

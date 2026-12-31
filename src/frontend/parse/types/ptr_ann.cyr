@@ -31,6 +31,7 @@ fn _pa_chk(S, fi, k, a, e): i64 {
     if (dw == 0) { dw = 1; }   # a by-value struct takes a `*S` of its own struct
     var sa = _pa_sid(S, a, e);
     if (sa <= 0) {   # 6.8.6: an if-expression whose branches differ, a handle no argument arm read
+        if (dw == 1 && sp == _STR_SID(S)) { if (_strl_err(S, a, e) == 1) { return 1; } }   # 6.8.8: a branch that is a string literal
         sa = _ppd_bad(S, a, e, sp, dw);
         if (_tn_has(_pa_b) == 1) { return 0; }   # said: its own refusal is at that token
         _pa_nt = 0 - 1;
@@ -126,6 +127,7 @@ fn _ppd_bad(S, ti, e, ds, dd): i64 {
     if (sa <= 0) {
         if (dd > 1) { return 0; }
         sa = _hl_hdl(S, b, be);
+        if (sa <= 0) { sa = _ppd_dstr(S, b, be); }
         if (sa <= 0) { return 0; }
         _pa_d = 1;
         _ppd_h = 1;
@@ -133,6 +135,17 @@ fn _ppd_bad(S, ti, e, ds, dd): i64 {
     if (sa >= 2048) { return 0; }
     if (sa == ds) { if (_pa_d == dd) { return 0; } }
     return sa;
+}
+# ⛔ 6.8.8 — `*p` OF A `*Str` (`*c` OF A HANDLE) IS THE `Str`, a handle of one: Str's struct, else 0. `take(*p)`, `o = *p;`, `o.s = *p;`,
+# `W { *p, 1 }` into a `*S` field, `return *p;` from a fn declared `: *S` and a branch `{ *p }` took the header's first word, the address of the
+# string's bytes, as another struct or as its address, in silence, where `var o: S = *p;`, `take(c)` and `*pz` of a third struct are refused.
+# CHANGELOG [6.8.8]
+fn _ppd_dstr(S, b, be): i64 {
+    if (TOKTYP(S, b) != 8) { return 0; }
+    if (_gz_split(S, b, be) != 0 - 1) { return 0; }
+    var s = _hl_dpsid(S, b + 1, be);
+    if (s <= 0 || s != _STR_SID(S)) { return 0; }
+    return s;
 }
 # ... an if-expression [b, be) (`if` at b): nothing, when its last `}` does not end the span.
 fn _ppd_ie(S, b, be, ds, dd): i64 {
@@ -147,11 +160,68 @@ fn _ppd_ie(S, b, be, ds, dd): i64 {
     }
     return 0;
 }
+# ⛔ 6.8.8 (AGENT DEFAULT b8) — A STRING LITERAL IS NO `Str`. `var s: Str = "abcd";` held the bytes' address, and `str_len(s)` read the length out
+# of the bytes after them, with no message: so did `s = "abcd";`, `w.st = "abcd";`, a literal's element, `*ps = "abcd";`, `return "abcd";`, a
+# string const and an if-expression's branch. (Into an inline `Str` the address went into t.data and t.len was left.) Each is refused, once, at
+# the literal. An argument is wrapped in `str_from` (`_try_push_str_literal_arg`), and so it is in parentheses. Into a `*Str` it stays an
+# address, as into every `*T` (the user's D53 and D59). CHANGELOG [6.8.8]
+# The literal's token when the value [ti, e) is one, or its address and one operand (`"abcd" + 1`), in any parentheses, or has a branch that is;
+# else -1.
+fn _strl_at(S, ti, e): i64 {
+    if (e <= ti) { return 0 - 1; }
+    var a = _ie_unparen(S, ti, e);
+    var be = _ie_pe;
+    if (TOKTYP(S, a) == 15) { return _strl_ie(S, a, be); }
+    while (TOKTYP(S, a) == 10) { a = a + 1; }
+    if (TOKTYP(S, a) != 30) { if (_cst_str_nm(S, a) == 0) { return 0 - 1; } }
+    var i = _strl_cl(S, a + 1);
+    var op = TOKTYP(S, i);
+    if (i < be) { if (op == 6 || op == 7) { if (TOKTYP(S, i + 1) == 1 || TOKTYP(S, i + 1) == 2) { i = _strl_cl(S, i + 2); } } }
+    if (i < be) { return 0 - 1; }
+    return a;
+}
+# The first token from i on that is no `)`.
+fn _strl_cl(S, i): i64 {
+    while (TOKTYP(S, i) == 11) { i = i + 1; }
+    return i;
+}
+fn _strl_ie(S, b, be): i64 {
+    if (_pa_iend(S, b) != be) { return 0 - 1; }
+    while (b < be) {
+        var o = _pa_iopen(S, b);
+        var e = _pa_brace(S, o);
+        var a = _strl_at(S, o + 1, e);
+        if (a >= 0) { return a; }
+        b = e + 1;
+    }
+    return 0 - 1;
+}
+# ... refused into a `Str` place. 1 = refused.
+fn _strl_err(S, ti, e): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    var a = _strl_at(S, ti, e);
+    if (a < 0) { return 0; }
+    _tp_refd_at = a;   # the line says no typed-pointer warning beside it (`_tp_warn`)
+    if (_tn_once(S, a) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": a string literal is the address of its bytes, no 'Str' (a {data, len} header): write str_from(");
+    if (TOKTYP(S, a) == 30) { PRSTR("\"..\""); } else { PRSTR(S + 0xEC00000 + TOKVAL(S, a)); }
+    PRSTR(")\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 1;
+}
 # The refusal of such a value [ti, e), once, at the value. `kind`: 0 a declaration, 1 an assignment or a literal's
 # element (`dn` the destination's name), 2 a return (`dn` 0, or the number of a multi-value return's element), 3 a store
 # whose destination is spelled by the tokens [`_ppd_ds`, `_ppd_de`) (`dn` the name when they have no spelling). In a
 # generic's base an error T may be the cause of is held (fn/held.cyr): `var r: *Bx<T> = b;` with `b: *Bx<P>` is right at
 # P. Another depth is wrong at every T. 1 = refused.
+# 6.8.8: `kind` 4 = 2 into a handle of `ds`, a `Str`: its word is one star (`dd` 1), and it is spelled with none.
 var _ppd_ds = 0;
 var _ppd_de = 0;
 fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
@@ -172,14 +242,14 @@ fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     _ew("error:", 6);
     _err_head(S);
     if (kind == 0) { PRSTR(": cannot initialise '"); }
-    elif (kind == 2) { PRSTR(": cannot return '"); }
+    elif (kind == 2 || kind == 4) { PRSTR(": cannot return '"); }
     else { PRSTR(": cannot assign '"); }
     if (kind == 3) { dn = _src_span_nm(S, _ppd_ds, _ppd_de, dn); }
-    if (kind != 2) { _ppd_to(S, dn, ds, dd); }
+    if (kind != 2 && kind != 4) { _ppd_to(S, dn, ds, dd); }
     PRSTR(S + 0xEC00000 + _src_span_nm(S, b, pe, TOKVAL(S, pe - 1)));
     if (h == 1) { PRSTR("', a handle of '"); d = 0; } else { PRSTR("', a '"); }
     _pa_tyname(S, sa, d);
-    if (kind == 2) { _ppd_from(S, dn, ds, dd); }
+    if (kind == 2 || kind == 4) { _ppd_from(S, dn, ds, dd - (kind >> 2)); }
     _ppd_tail(S, d + h, dd);
     if (d + h == dd) { _tps_adv_at(S, b, pe); }
     PRSTR("\n");
@@ -324,11 +394,56 @@ fn _ppd_ret(S, st): i64 {
 # gives its first value that type. 1 = refused. CHANGELOG [6.8.6]
 fn _ppd_mret(S, k, t): i64 {
     if (_syntax_only == 1) { return 0; }
+    var ds = _ppd_esid(S, k);
+    if (ds <= 0) { return 0; }
+    var d = _ppd_d;
+    if (_ppd_h == 1 && GIDEP(S) == 0) { if (_strl_err(S, t, GTI(S)) == 1) { return 1; } }   # `: Str`, not `: *Str`
+    if (GIDEP(S) == 0) { if (_ppd_say(S, 2 + 2 * _ppd_h, t, GTI(S), ds, d, k + 1) == 1) { return 1; } }
+    if (d == 1 && ds == _STR_SID(S)) { return _istr_eret(S, t); }
+    return 0;
+}
+# ⛔ 6.8.8 — AN INLINE `Str` RETURNED AS ONE OF SEVERAL VALUES IS ITS HEADER'S ADDRESS where the fn declares `Str` or `*Str` there, as `return gt;`
+# has it (6.7.13's D7): `return (gt, 1);` from a fn declared `(Str, i64)` handed back the data word, and `str_len` of it read the string's
+# bytes; a frame's `t` is refused, and `*u` of a `Str` is u. A struct of 8 B or less went back as its word into a `*S` or a `Str`: refused
+# as a wider one is (`_mret_sval`). CHANGELOG [6.8.8]
+fn _istr_eret(S, t): i64 {
+    var r = _istr_at(S, t, GTI(S));
+    if (r == 1 && GIDEP(S) == 0) {
+        return _istr_esc(S, "cannot return the inline Str ",
+          " from a fn returning Str - its header lives in this frame and would dangle (return a handle: str_new(data, len))");
+    }
+    _istr_ra(S, r);
+    return 0;
+}
+# The struct that element `k` of the fn's declared values points at, `*S` or `Str` (`_ppd_eann`); else 0. In an `#inline` replay the
+# replayed fn's, whose own definition has said what is refused.
+fn _ppd_esid(S, k): i64 {
+    if (GIDEP(S) != 0) { return _ppd_cel(S, _inl_rfi, k); }
     var c = _vsc_rt_at(S);
     if (c < 0) { return 0; }
-    var ds = _ppd_ann(S, _ppd_el(S, c + 1, k));
-    if (ds <= 0) { return 0; }
-    return _ppd_say(S, 2, t, GTI(S), ds, _ppd_d, k + 1);
+    return _ppd_eann(S, _ppd_el(S, c + 1, k));
+}
+# 1 = the value at the cursor for that element, declared `Str`, is `*u` of a `Str`: parsed as u (`_psv_vdx`).
+fn _istr_erdx(S, k): i64 {
+    if (_psv_lead(S) == 0 || _syntax_only == 1) { return 0; }
+    var ds = _ppd_esid(S, k);
+    if (ds <= 0 || ds != _STR_SID(S) || _ppd_d != 1) { return 0; }
+    var ti = GTI(S);
+    return _istr_vdx(S, ti, _arg_next(S, ti));
+}
+# ... an element's annotation at token `ann` (0: none): `_ppd_ann`'s, or (6.8.8) `Str`, by its name or as a generic's T: a handle, `_ppd_h` 1
+# and `_ppd_d` 1.
+fn _ppd_eann(S, ann): i64 {
+    _ppd_h = 0;
+    var s = _ppd_ann(S, ann);
+    if (s > 0 || ann <= 0) { return s; }
+    if (TOKTYP(S, ann) != 2 || TOKTYP(S, ann + 1) == 19) { return 0; }
+    s = _tp_resolve(S, TOKVAL(S, ann));
+    if (s == 0) { s = FINDSTRUCT(S, TOKVAL(S, ann)); }
+    if (s <= 0 || s != _STR_SID(S)) { return 0; }
+    _ppd_h = 1;
+    _ppd_d = 1;
+    return s;
 }
 # The first token of element `k` of the return type at token a, `(T1, T2[, T3])`; a single type is its own element 0.
 # 0 = none.
@@ -346,8 +461,8 @@ fn _ppd_el(S, a, k): i64 {
     }
     return a;
 }
-# The struct value `k` of a call to multi-value fn `fi` points through to, by its declaration, `_ppd_d` its stars; else
-# 0 (`fi` -1: unknown). An instance's T is its own.
+# The struct value `k` of a call to multi-value fn `fi` points through to, by its declaration, `_ppd_d` its stars, `_ppd_h` 1 a `Str`, a
+# handle (6.8.8); else 0 (`fi` -1: unknown). An instance's T is its own.
 fn _ppd_cel(S, fi, k): i64 {
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
@@ -355,7 +470,7 @@ fn _ppd_cel(S, fi, k): i64 {
     if (o < 0) { return 0; }
     var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;
     _bind_inl_generic(S, fi, 0 - 8, 0 - 8);
-    var s = _ppd_ann(S, _ppd_el(S, _call_close(S, o) + 2, k));
+    var s = _ppd_eann(S, _ppd_el(S, _call_close(S, o) + 2, k));
     _tp_n0 = sv_n0; _tp_c0 = sv_c0; _tp_n1 = sv_n1; _tp_c1 = sv_c1;
     return s;
 }
@@ -365,22 +480,24 @@ fn _ppd_rfwd(S, st, a): i64 {
     var k = 0;
     var fi = 0 - 2;
     while (k < 3) {
-        var ds = _ppd_ann(S, _ppd_el(S, a, k));
+        var ds = _ppd_eann(S, _ppd_el(S, a, k));
         var dd = _ppd_d;
+        var dh = _ppd_h;
         if (ds > 0) {
             if (fi == 0 - 2) { fi = _ret_whole_call(S, st, _pw_lead(S, st)); }
-            if (_ppd_csay(S, st, fi, k, ds, dd, 0 - 1) == 1) { return 1; }
+            if (_ppd_csay(S, st, fi, k, ds, dd, dh, 0 - 1) == 1) { return 1; }
         }
         k = k + 1;
     }
     return 0;
 }
-# ... value `k` of the call to `fi` against a slot of `dd` stars to `ds`: the fn's own value k (`nm` -1), or the
-# variable `nm` of `a, b = g();`. Refused at token `at`, once: 1.
-fn _ppd_csay(S, at, fi, k, ds, dd, nm): i64 {
+# ... value `k` of the call to `fi` against a slot of `dd` stars to `ds` (`dh` 1: a handle's, one star that is not spelled): the fn's own
+# value k (`nm` -1), or the variable `nm` of `a, b = g();`. Refused at token `at`, once: 1.
+fn _ppd_csay(S, at, fi, k, ds, dd, dh, nm): i64 {
     if (_panic == 1) { return 0; }
     var sa = _ppd_cel(S, fi, k);
     var d = _ppd_d;
+    var h = _ppd_h;
     if (sa <= 0) { return 0; }
     if (sa == ds) { if (d == dd) { return 0; } }
     var w = 0;
@@ -395,16 +512,16 @@ fn _ppd_csay(S, at, fi, k, ds, dd, nm): i64 {
         PRSTR(": cannot assign '");
         PRSTR(S + 0xEC00000 + nm);
         PRSTR(": ");
-        _pa_tyname(S, ds, dd);
+        _pa_tyname(S, ds, dd - dh);
         PRSTR("' from ");
     }
     PRSTR("value ");
     PRNUM(k + 1);
     PRSTR(" of '");
     PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
-    PRSTR("', a '");
-    _pa_tyname(S, sa, d);
-    if (nm < 0) { _ppd_from(S, k + 1, ds, dd); }
+    if (h == 1) { PRSTR("', a handle of '"); } else { PRSTR("', a '"); }
+    _pa_tyname(S, sa, d - h);
+    if (nm < 0) { _ppd_from(S, k + 1, ds, dd - dh); }
     _ppd_tail(S, d, dd);
     PRSTR("\n");
     _err_excerpt(S);
@@ -415,6 +532,9 @@ fn _ppd_csay(S, at, fi, k, ds, dd, nm): i64 {
 }
 # ⛔ 6.8.6 (D1) — `a, b = g();` WITH `b: *Z` AND g DECLARED `(i64, *P)`: value 2 is a `*P`. The `n` targets from token
 # t0, one token between two, resolved (`_masg_ix`); the call's fn `fi`. 0. CHANGELOG [6.8.6]
+# ⛔ 6.8.8 (the user's D3) — AND INTO A HANDLE: `a, h = f();` with `h: S` and f declared `(i64, *Z)` bound h to the Z, in silence, where `h = pz;`
+# and a `q: *S` in its place are refused; a `Str` handle, a value declared `Str`, and what a fn returns as its `Str` value
+# (`_ppd_eann`) alike. CHANGELOG [6.8.8]
 fn _ppd_masg(S, t0, n, fi): i64 {
     if (_syntax_only == 1) { return 0; }
     var k = 0;
@@ -422,7 +542,13 @@ fn _ppd_masg(S, t0, n, fi): i64 {
         var t = t0 + k * 2;
         if (load64(&_masg_ix + k * 8) != 0 - 1) {
             var ds = _pa_sid(S, t, t + 1);
-            if (ds > 0) { if (ds < 2048) { _ppd_csay(S, t, fi, k, ds, _pa_d, TOKVAL(S, t)); } }
+            var dh = 0;
+            if (ds <= 0) {
+                ds = _hl_hdl(S, t, t + 1);
+                _pa_d = 1;
+                dh = 1;
+            }
+            if (ds > 0) { if (ds < 2048) { _ppd_csay(S, t, fi, k, ds, _pa_d, dh, TOKVAL(S, t)); } }
         }
         k = k + 1;
     }
@@ -904,6 +1030,8 @@ fn _ic_pp_chain(S, a): i64 {
 # (D24 A): through `d` stars past two, `&pps` of a `**S` binds S as a `***S` does (its pointee is pps's word).
 fn _ic_pp_addr(S, i, d): i64 {
     if (_gsc_name_end(S, i) == 0) { return 0 - 8; }
+    var aw = _amp_aw(S, i);
+    if (aw != 0) { return _ic_pp_aw(S, i, aw, d); }
     var noff = TOKVAL(S, i);
     if (d > 2) { return _ic_pp_deep(S, _ic_pp_name(S, noff), d - 1); }
     var li = FINDLOCAL(S, noff);
@@ -925,6 +1053,14 @@ fn _ic_pp_addr(S, i, d): i64 {
     if (vi < 0) { return 0 - 8; }
     if (_gv_ptr_sid(S, vi) <= 0) { return _ic_pscalar(_gv_ptr_word(S, vi)); }
     return _ic_pp_ok(S, _gv_ptr_sid(S, vi));
+}
+# ⛔ 6.8.8 — ... `&pa` OF AN ARRAY OF POINTERS BINDS WHAT ITS ELEMENTS POINT AT, as `&p` of one of them does: `wpp(&pa)` with
+# `pa: *S[2]` ran the i64 base (`sizeof(T)` 8). The array NAME at token i, `w` the step word of its element. CHANGELOG [6.8.8]
+fn _ic_pp_aw(S, i, w, d): i64 {
+    if (d > 2) { return _ic_pp_deep(S, w, d - 1); }
+    var s = _pa_aamp(S, i);
+    if (s > 0) { if (_pa_d == 2) { return _ic_pp_ok(S, s); } return 0 - 8; }
+    return _ic_pscalar(w);
 }
 # The LEAF field of the whole-argument chain at token a (`_gsc_chain`'s walk): its struct's sid in the high word and
 # its field index in the low, 0 when the argument is no such chain. `_ic_pp_chain` reads the leaf's step word.

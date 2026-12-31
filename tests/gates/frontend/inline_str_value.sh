@@ -153,12 +153,13 @@
 # method, an operator, an if-expression, `fncall0(&mkq)`, an inline struct name or global, a field, a dereference, wrapped,
 # a for step, at top level — is refused by name with the words the same assignment into a `P` handle has (SH1-SH15 but
 # SH13 — a `*Str` name keeps 6.7.16's typed-pointer warning, typed_pointer_warn_sign.sh SC1 / SC6; SH1
-# the filed repro verbatim: it compiled and crashed — x86_64 139, cx 252, PE 5 — h holding Q1's word). A `Q2` handle
-# keeps the rebind, a `: Str` call its value (SHK1); a `*Q1` and a `: *Q1` call are refused since 6.8.7 (SH16, SH17). And at every other
+# the filed repro verbatim: it compiled and crashed — x86_64 139, cx 252, PE 5 — h holding Q1's word). A `: Str` call
+# keeps its value (SHK1); a `*Q1` and a `: *Q1` call are refused since 6.8.7 (SH16, SH17), a `Q2` handle since 6.8.8 (SH18). And at every other
 # `Str` slot (D18's class, met in the bite): a `Str` field (a local's, a global's, through a `*W`, a for step, top level), a literal's `Str`
 # element (in a fn, in the zone), a store through a `*Str` (`**pp` too) and `return` from a fn returning `Str` (a tail call
 # too) refuse it with the position's words, as a `P` there does (SP1-SP10; each stored or returned the struct's first
-# word); a `: Str` value, a handle and a `*Q1` keep their store (SPK1).
+# word); a `: Str` value and a `Str` handle keep their store (SPK1). A `*Q1` and a handle of another struct are refused there
+# since 6.8.8 (refused_in_every_spelling.sh, SF).
 #
 # 6.7.17 (the user's decision D19, 2026-10-22; the same issue's row 2): `*p` of a `*Str` as a nested struct field's
 # literal element reaching a `Str` first leaf — `O { *p, 1, 2 }` with O's first field a `WS { s: Str; n; }` — is p, as
@@ -224,7 +225,7 @@
 # D14a / D14b the copy from a `*Str` (D14), D15 the if-expression's one-word store (pinned); PP1 the copy from `*pp` of a
 # `**Str` (6.7.16); HD1 `h = *p` into a handle rebinds (6.7.16, D20); HF1 `w.s = *p` into a `Str` field is p (6.7.16); PL1 / PL3 a literal's `*Str` element takes an inline `Str`'s header, PL2 / PL2b / PL2c a frame's refused (6.7.16, D19); PD1 `var u: Str = *pp;` copies (6.7.16, D74); DS1 `*q = *p` stores p (6.7.16, D73); AMP1 `*(&t)` is t, X20-X28 a frame's refused through it, X29 `*(&t) += 1` refused (6.7.16, D71); X30 / X31 a frame's t returned from a fn returning `*Str` refused (6.7.16); FD1 / FD2 an inline `Str` into a `*Str` field
 # / through a `**Str`, X15-X19 a frame's refused there (6.7.16, D19); SH1-SH15 a struct value of another type into a
-# `Str` handle refused (no SH13), SHK1 its rebind controls, SH16 / SH17 a pointer to another struct (6.8.7), SP1-SP10 / SPK1 the other `Str` slots (6.7.17, D18); NS1 the D19 filed
+# `Str` handle refused (no SH13), SHK1 its rebind controls, SH16 / SH17 a pointer to another struct (6.8.7), SH18 a handle of one (6.8.8), SP1-SP10 / SPK1 the other `Str` slots (6.7.17, D18); NS1 the D19 filed
 # repro verbatim (10 on every leg), NS2 a `Str` value off the chain refused (6.7.17, D19), NS3 / NS4 a nested element's
 # `*(&t)` taken as t is (6.7.17, D71's rule), ND1-ND4 a `Str` name into a nested `Str` leaf (6.7.17, D98); CA1 the D20 filed repro verbatim (2 on every leg), CA2 another struct
 # refused there (6.7.17, D20), CA3 a captured t's `*(&t) += 1` refused (6.7.17); NM1 the D21 filed repro verbatim (4
@@ -1241,8 +1242,8 @@ row SH15 "$HQ"'
 fn go(): i64 { var w: WQ; var h: Str = str_from("x"); h = w.q; return str_len(h); }'
 refused SH15 "cannot copy 'q' into a variable of a different struct/vector type: 'h'" "a struct-typed field"
 row SHK1 "$HQ"'
-fn go(): i64 { var b[16]; var pb: *i64 = &b; var hq: Q2 = alloc(16); var h: Str = str_from("x"); h = pb; var a = 0; if (h == pb) { a = 1; } h = hq; if (h == hq) { a = a + 2; } h = &b; if (h == pb) { a = a + 4; } h = str_from("abc"); return a * 10 + str_len(h); }'
-runs SHK1 73 "controls: a \`*i64\`, a \`Q2\` handle and a buffer rebind a \`Str\` handle; a \`: Str\` call is its value"
+fn go(): i64 { var b[16]; var pb: *i64 = &b; var hq: Q2 = alloc(16); var h: Str = str_from("x"); h = pb; var a = 0; if (h == pb) { a = 1; } var un = hq; var hu: Str = un; if (hu == hq) { a = a + 2; } h = &b; if (h == pb) { a = a + 4; } h = str_from("abc"); return a * 10 + str_len(h); }'
+runs SHK1 73 "controls: a \`*i64\` and a buffer rebind a \`Str\` handle, an untyped name binds one to a \`Q2\`; a \`: Str\` call is its value"
 # 6.8.7 (the user's D3): a pointer to another struct is refused there, as `var h: Str = pq;` is; through 6.8.6 it was a control of SHK1
 row SH16 "$HQ"'
 fn go(): i64 { var q: Q1; var pq: *Q1 = &q; var h: Str = str_from("x"); h = pq; return str_len(h); }'
@@ -1250,6 +1251,10 @@ refused SH16 "cannot copy 'pq' into a variable of a different struct/vector type
 row SH17 "$HQ"'
 fn go(): i64 { var h: Str = str_from("x"); h = gpq(); return str_len(h); }'
 refused SH17 "cannot copy 'gpq()' into a variable of a different struct/vector type: 'h'" "a \`: *Q1\` call"
+# 6.8.8 (the user's E2): and a handle of another struct, as `var h: Str = hq;` is; through 6.8.7 it was a control of SHK1
+row SH18 "$HQ"'
+fn go(): i64 { var hq: Q2 = alloc(16); var h: Str = str_from("x"); h = hq; return str_len(h); }'
+refused SH18 "cannot copy 'hq' into a variable of a different struct/vector type: 'h'" "a \`Q2\` handle"
 # --- SP: 6.7.17 (D18 at every `Str` slot) a struct value of another type into a `Str` FIELD (a local's, a global's,
 # through a `*W`, a for step, top level), a literal's `Str` element, a store through a `*Str` (`*ps`, `**pp`), and `return` from a
 # fn returning `Str` (a tail call too) is refused with the position's words, as into a `P`; each stored or returned the
@@ -1303,8 +1308,8 @@ fn go(): i64 { var q: Q1; return f(r(&q)); }'
 refused SP10 "a fn returning the struct \`Str\` takes a value of that struct, or a pointer to one — got \`*pq\` (a \`Q1\`)" "\`return (*pq);\` from a fn returning \`Str\`"
 row SPK1 "$HQ"'
 fn r(): Str { return str_from("abcd"); }
-fn go(): i64 { var w: W = W { str_from("ab"), 1 }; w.s = str_from("abc"); var w2: W = W { w.s, 2 }; var h: Str = str_from("x"); var p: **Str = &h; *p = r(); var q: Q1; var pq: *Q1 = &q; w.s = pq; var a = 0; if (w.s == pq) { a = 1; } return a * 100 + str_len(w2.s) * 10 + str_len(h); }'
-runs SPK1 134 "controls: a \`: Str\` call / field into a \`Str\` field and a literal, through a \`**Str\` (6.7.17: \`&h\` of the handle is one, D107), a \`*Q1\` rebinding a field"
+fn go(): i64 { var w: W = W { str_from("ab"), 1 }; w.s = str_from("abc"); var w2: W = W { w.s, 2 }; var h: Str = str_from("x"); var p: **Str = &h; *p = r(); var q: Q1; var pq: *Q1 = &q; var un = pq; w.s = un; var a = 0; if (w.s == pq) { a = 1; } return a * 100 + str_len(w2.s) * 10 + str_len(h); }'
+runs SPK1 134 "controls: a \`: Str\` call / field into a \`Str\` field and a literal, through a \`**Str\` (6.7.17: \`&h\` of the handle is one, D107), a \`*Q1\` into a field by an untyped name (6.8.8: refused by its own)"
 # --- NS: 6.7.17 (the user's D19, 2026-10-22) `*p` of a `*Str` as a nested struct field's element reaching a `Str` first
 # leaf is p, as the direct literal `WS { *p, 1 }` stores it; it stored the header's data word (exit 50 on every target).
 # A `Str` value off the field's first-leaf chain is refused by name, as a `Str` name there is (NS2). ---
@@ -1669,7 +1674,7 @@ if [ -f lib/async.cyr ]; then
     runs AS1 177 "an async fn: f(t) and var h: Str = t across awaits (1*100 + 7*10 + 7)" "x86_64:CYRIUS_ASYNC=1"
 else echo "  SKIP AS1: no lib/async.cyr"; skips=$((skips + 1)); fi
 
-FLOOR_ROWS=134   # 6.8.7: + SH16, SH17; 6.7.17: + SH1-SH15 (no SH13), SHK1, SP1-SP10, SPK1 (D18), NS1, NS2 (D19), NS3, NS4, CA1, CA2 (D20), CA3, NM1-NM3 (D21), ZS1-ZS4 (D22), ND1-ND4 (D98); 6.7.16: + PP1 (2 rows), + HD1 (2 rows, D20), + X15-X19 / FD1 / FD2 (7 rows, D19), + SD2, + HF1 (2 rows), + PL1-PL3 (5 rows), + PD1 (D74), + DS1 (2 rows, D73), + X20-X29 / AMP1 (12 rows, D71), + X30 / X31; the floor is the count that runs
+FLOOR_ROWS=135   # 6.8.8: + SH18; 6.8.7: + SH16, SH17; 6.7.17: + SH1-SH15 (no SH13), SHK1, SP1-SP10, SPK1 (D18), NS1, NS2 (D19), NS3, NS4, CA1, CA2 (D20), CA3, NM1-NM3 (D21), ZS1-ZS4 (D22), ND1-ND4 (D98); 6.7.16: + PP1 (2 rows), + HD1 (2 rows, D20), + X15-X19 / FD1 / FD2 (7 rows, D19), + SD2, + HF1 (2 rows), + PL1-PL3 (5 rows), + PD1 (D74), + DS1 (2 rows, D73), + X20-X29 / AMP1 (12 rows, D71), + X30 / X31; the floor is the count that runs
 [ "$rows" -ge "$FLOOR_ROWS" ] || bad "only $rows rows ran (floor $FLOOR_ROWS) — rows were lost"
 echo "  $rows rows, $fails failed, $skips skipped"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails)"; exit 1; fi

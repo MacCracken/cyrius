@@ -3219,10 +3219,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     EFLLOAD(S, obj_slot);
     EPUSHR(S);
     var fc = GFCNT(S);
-    if (fc >= 1048576) {
-        _ew("error: fixup table full (1048576)\n", 34);
-        _die(1);
-    }
+    _fixup_full(fc);
     ELOAD_FN_ADDR(S, _fixup_base + fc * 16, fc, fi_impl);
     EPOPC(S);
     ESTORE64(S);

@@ -328,10 +328,7 @@ fn _pf_amp(S): i64 {
         _callee_site_checks_here(S, fni, anoff, 1);   # 6.6.16: and `#deprecated` — `&old_f` was silent
         _gen_addr_check(S, fni, anoff);   # 6.6.10: `&g` of a stub generic reaches the stub
         var fc = GFCNT(S);
-        if (fc >= 1048576) {
-            _ew("error: fixup table full (1048576)\n", 34);
-            _die(1);
-        }
+        _fixup_full(fc);
         # Register the function-address fixup (common to both
         # backends — only the placeholder bytes differ).
         var fnaddr = _fixup_base + fc * 16;
@@ -798,10 +795,7 @@ fn _pf_closure(S, typ): i64 {
         EFLLOAD(S, cl_obj_slot);
         EPUSHR(S);                       # push dest = obj + 0
         var clfc = GFCNT(S);
-        if (clfc >= 1048576) {
-            _ew("error: fixup table full (1048576)\n", 34);
-            _die(1);
-        }
+        _fixup_full(clfc);
         ELOAD_FN_ADDR(S, _fixup_base + clfc * 16, clfc, clfi);   # rax = fn addr
         EPOPC(S);                        # rcx = dest
         ESTORE64(S);                     # [obj+0] = fn addr
@@ -825,10 +819,7 @@ fn _pf_closure(S, typ): i64 {
         # Non-capturing closure: a bare fn pointer (same fixup-type-3 op as
         # `&fn_name`). v6.3.7-stable path.
         var clfc = GFCNT(S);
-        if (clfc >= 1048576) {
-            _ew("error: fixup table full (1048576)\n", 34);
-            _die(1);
-        }
+        _fixup_full(clfc);
         var clfaddr = _fixup_base + clfc * 16;
         ELOAD_FN_ADDR(S, clfaddr, clfc, clfi);
     }

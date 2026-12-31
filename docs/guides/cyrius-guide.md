@@ -754,7 +754,8 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
   one.
 - **It is evaluated once, at its definition**, in the top-level scope of the file that defines the fn. A caller's locals
   never reach it; a const or an enum declared further down is fine, and so is a `private` one of the defining file. A
-  default that names a parameter or a type parameter of its own fn (`fn g(a, b = a * 2)`) is refused.
+  default that names a parameter or a type parameter of its own fn (`fn g(a, b = a * 2)`) is refused. A field that
+  `offsetof(S, a)` names and the label of a named argument, `k(a: 3)`, are no parameter's name (6.8.8).
 - **The parameter's type decides what its default may be:**
 
   | Parameter | Its default may be |
@@ -1547,7 +1548,7 @@ callee gets its own copy; pass `&p` to a `q: *Point` and the callee works on `p`
 | `alloc(..)`, `&x`, an untyped value, a call that returns a `*S8` or an untyped value, a call through a fn pointer in a variable | a handle |
 | an integer | a handle to that address: `0` is the null handle, and `var a: Num = 1;` points at address 1 (write `Num { 1 }`) |
 | another handle | a second handle to the same struct |
-| the address of ANOTHER struct, a pointer to one, `&p` of a pointer or a handle | refused |
+| the address of ANOTHER struct, a pointer to one, a handle of one, `&p` of a pointer or a handle | refused |
 
 A byte buffer, a scalar and an array of numbers have no struct type, so `var q: S8 = &buf;` lays S8 over the buffer.
 With no initializer, `var p: Point;` is inline.
@@ -1581,23 +1582,26 @@ or less that the image holds from the start (a literal of constants) may stand b
 
 | Left | Right | What happens |
 |---|---|---|
-| a struct value: an inline variable, a by-value parameter, a struct-typed field, `*p` | a struct value, a handle, a `*P3` (a name, a field, a call, `p + 1`), `*p`, `&l`, the address of an array of the struct | the struct is copied |
+| a struct value: an inline variable, a by-value parameter, a struct-typed field, `*p` | a struct value, a handle, a `*P3` (a name, a field, a call, `p + 1`), `*p`, `&l`, the address of an array of the struct, an if-expression of these pointers | the struct is copied |
 | a handle, a `*P3` | a struct value | copied INTO the struct that the left side points at; it still points there |
-| a handle, a `*P3` | a handle, a `*P3`, `&l`, `alloc(..)`, an untyped address, `0` | rebound: it points at the other |
+| a handle, a `*P3` | a handle of a P3, a `*P3`, `&l`, `alloc(..)`, an untyped address, `0` | rebound: it points at the other |
 | a `*P3` slot reached through a dereference or a field, `*ppq`, `w.pq` | a struct value | copied into the struct that the slot points at |
 | a `*P3` DECLARED from an inline struct value, a literal's `*P3` element, `return s;` from a fn returning `*P3` | an inline struct value or a struct-typed field | takes its ADDRESS |
 
 - **It is so in a fn, at top level and in a `for` step.** At top level a call, method or operator result over 8 bytes
   has no frame to land in and is refused.
-- **Another struct's value or pointer is refused by name**: *cannot copy '&z' into a variable of a different
+- **Another struct's value, pointer or handle is refused by name**: *cannot copy '&z' into a variable of a different
   struct/vector type: 'q'*, *cannot copy 'mkq' into a struct field of a different struct type: 's'*. So is a pointer of
-  another depth: `&p` of a pointer or a handle, a `**P3`. A HANDLE of another struct still rebinds a handle. To lay a P3
-  over another struct's memory, go through an untyped name: `var w = &z; a = w;`.
+  another depth: `&p` of a pointer or a handle, a `**P3`. Through 6.8.7 a handle of another struct, `a = hz;`, was bound and
+  read the other struct's fields as its own (6.8.8). A `Str` and a call that returns one are handles too. To lay a P3 over
+  another struct's memory, go through an untyped name: `var w = hz; a = w;`.
 - **A call that returns several values is no struct**: *a multi-value call 'mk' is not assigned to struct 'P2' - bind it
   first*.
 - **What points at no struct is one word**, stored in the first field: the address of a scalar, a tuple, a vector or an
-  array of numbers, a `*i64`, an untyped word. ⚠ So is an if-expression of pointers: bind the pointer first,
-  `var p: *P3 = if (c) { &l } else { &m }; q = p;`.
+  array of numbers, a `*i64`, an untyped word.
+- **An if-expression whose every branch points at the struct is that pointer** (6.8.8): `q = if (c) { &l } else { p };` copies
+  the struct that is chosen. Through 6.8.7 the address went into the first field of `q`. With a branch that has no type (`0`,
+  an untyped word) the whole is one word.
 - **An address of the frame does not leave it.** `return l;` of an inline local, or of its field, from a fn returning
   `*P3` is refused: *cannot return the inline P3 'l' from a fn returning \*P3 - it lives in this frame and would dangle
   (return a handle: ..)*. An inline global's address is static and may be returned. A field of a call's result lives in
@@ -1628,10 +1632,14 @@ refused, and so is `*p += v`: write `*p = *p + b`. Any other value is stored as 
 `*p = 0` clears a 3-byte struct's 3 bytes, and a 16-byte struct's first 8.
 
 **A dereference of an address-of is the struct it names.** `*(&x)` is `x`, with x's type, wherever a value or a
-destination is wanted: an inline struct, an inline `Str`, a typed pointer (`**(&p)` is `*p`), an array of structs (its
-first element), and a scalar at its own width and type — a narrow integer, an `f64` / `f32`, a `bool` — a closure's
-captured copy too. `*(&x) OP= v` is judged as `x OP= v` is. `*(&h)` of a handle is the word in its slot. `&x + n` is a
-byte address, so `*(&x + 8)` is the word there.
+destination is wanted: an inline struct, an inline `Str`, a typed pointer (`**(&p)` is `*p`), an array of structs or of
+pointers (its first element), and a scalar at its own width and type — a narrow integer, an `f64` / `f32`, a `bool` — a
+closure's captured copy too. `*(&x) OP= v` is judged as `x OP= v` is. `*(&h)` of a handle is the word in its slot. `&x + n`
+is a byte address, so `*(&x + 8)` is the word there.
+
+With `var pa: *S[2]`, `*(&pa)` is a `*S`, as `*(&p)` is with `p: *S` (6.8.8): `(*(&pa)).b` is a field, `**(&pa)` the struct,
+`*(&pa) + 1` one S further, and a `**T` parameter of a generic takes S from `&pa`. The second element is a word,
+`load64(&pa + 8)`: `var h: S = load64(&pa + 8);` binds a handle to it.
 
 ### Returning a struct by value (v6.6.6)
 
@@ -1916,7 +1924,14 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `idv<i64>(t)`, `pick(1, t)`, `t` a struct over 8 bytes for a parameter `: U` that the call makes an integer | `w(t)` with `fn w(n: i64)` |
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct | `&z` |
 | `o = &z;`, `h = &z;`, `var x: P = if (c) { &z } else { .. };`, `z` another struct | `o = pz;` with `pz: *Z` |
+| `var q: *Z = *(&pa);`, `vz(**(&pa))`, `var n: i64 = **(&pa);`, `pa` an array of `*P` (6.8.8) | `*(&p)` with `p: *P` |
+| `h = hz;`, `var h: P = hz;`, `s = hz;`, a handle of another struct into one, a `Str`'s too (6.8.8) | `h = pz;` |
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
+| `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
+| `s = ("ab");`, `w.st = "ab";`, `W { KS, 1 }`, `return if (c) { s } else { "ab" };`, `(Str, i64)`'s `return ("ab", 1);`, `KS` a string const (6.8.8) | `var s: Str = "ab";` |
+| `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
+| `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, and for a pointer to another struct `H { *s, 1 }`, `return *s;`; `mks` returns a `Str`, `s` is one or a `*Str`, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
+| `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |
 | `var a, b, c = callptr(&two);`, `return callptr(&one);` in a fn declared `: (i64, i64)` | `= two()`, `return one();` |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `two` returns two values | `= two()`, `take(two())` |
 
@@ -2686,7 +2701,14 @@ var n = slen("abcde");        # = 5 — the compiler emits str_from("abcde")
 
 The CALLEE's `: Str` annotation decides, so the wrap happens on every target and in every call
 syntax: a direct call, a method `obj.m("lit")`, a tail call `return f("lit")`, a named argument, a
-vector-returning receive (`var v: f64v2 = f("lit", k)`). `f(str_from("abcde"))` is always correct too.
+vector-returning receive (`var v: f64v2 = f("lit", k)`). `f(str_from("abcde"))` is always correct too. The literal
+may stand in parentheses, `f(("abcde"))`, and a generic's `x: T` at `T = Str` takes it as `x: Str` does (6.8.8).
+
+**Anywhere else a literal is refused as a `Str`** (6.8.8): it is the address of its bytes, and a `Str` is a `{ data; len; }`
+header. `var s: Str = "abcd";`, `s = "abcd";`, `w.name = "abcd";`, `W { "abcd", 1 }`, `*ps = "abcd";`, `return "abcd";` from a
+fn declared `: Str` and `if (c) { s } else { "abcd" }` say *a string literal is the address of its bytes, no 'Str' (a
+{data, len} header): write str_from("..")*. So does the name of a string `const`. A `*Str` takes the address, as every
+pointer does.
 
 ### A `Str` passed to a `: cstring` parameter warns
 
@@ -2751,14 +2773,15 @@ header; a **handle** (a `Str` variable that is not inline, a `Str` field, a fn's
 | an inline `u` | a copy; ⚠ `var h: Str = u;` declares a handle | u's address (a frame's `u` only into a local) |
 | a handle `a`, a call or method declared `: Str` | a copy; `var h: Str = a;` declares a handle | `a` |
 | `p` or `*p`, of any `*Str`-typed expression (`**pp`, `*w.p`, `*gp()`) | a copy, in the declaration too | `p` |
+| `&u` of an inline `u`, the address of an array of `Str`, an if-expression of these or of `*Str`s (6.8.8) | a copy; `var h: Str = &u;` declares a handle | the address |
 | `*pp` | a copy, in the declaration too | the `*Str` that `*pp` reads |
 | `*a` of a handle | a copy, in the declaration too | `a` |
-| an untyped word, an if-expression among them | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
+| an untyped word, an if-expression of handles among them | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
 
 So after `t = a` a later `a.len = 2` leaves `t.len`, while after `h = *p` a later `h.len = 2` is seen
 through `p`. The same holds at top level, in the declaration zone and after the first statement. Notes:
 
-- **An if-expression is untyped** even when both branches are `Str` handles: `t = if (c) { a } else { b };`
+- **An if-expression of `Str` handles is untyped**: `t = if (c) { a } else { b };`
   stores the chosen handle's address in `t.data` (*assigning non-pointer to typed pointer*). Assign in each
   branch: `if (c) { t = a; } else { t = b; }`.
 - **Through a pointer** the slot is a `*Str` place: `*q = *p` with both `*Str` writes `p` over q's first
@@ -2766,14 +2789,14 @@ through `p`. The same holds at top level, in the declaration zone and after the 
   `q.data = p.data; q.len = p.len;`.
 - **An argument** follows the parameter: a `Str`, a `*Str` or a generic's `x: T` at `T = Str` is passed the
   address for `*p`, `**pp`, `*w.p` and `*a` (`str_len(*p)`, `h.eq(*p)`, `gg<Str>(*p)`), an untyped one the
-  first word. Through a callee held in a variable, `fncall1(g, *p)` passes the first word and warns.
+  first word. So does the right operand of an operator that takes a `Str`, `o - *p` (6.8.8). Through a callee held in a variable, `fncall1(g, *p)` passes the first word and warns.
 - **A nested struct literal's `Str` leaf** takes the handle: `O { a, 1, 2 }` with O's first field a
   `WS { s: Str; n; }` stores `a` in `o.v.s`. A frame's inline `t` is refused there, and so is a `Str` for a
   nested struct whose first leaf is no `Str`.
-- **Another struct** is refused: a struct value into a handle, and a pointer to one (`h = pq;` with
-  `pq: *Q`). A `Str` dereference into another struct's declaration is refused too (*cannot copy '\*u' into a
-  variable of a different struct/vector type: 'l'*); ⚠ the assignment `l = *u` only warns, and stores the
-  first word.
+- **Another struct** is refused: a struct value into a handle, a pointer to one (`h = pq;` with `pq: *Q`) and a
+  handle of one, into a `Str` variable, a `Str` field, a literal's element, through a `*Str` and from a fn that
+  returns `Str` (6.8.8; a field took any pointer before). A `Str` dereference into another struct is refused too
+  (*cannot copy '\*u' into a variable of a different struct/vector type: 'l'*), the assignment `l = *u` since 6.8.8.
 - **At top level** `var H: Str = gt;`, with `gt` an inline `Str` global above or below it, is a handle to
   gt's header. The untyped `var H = gt;` takes gt's first word there, so `f(H)` would read the string's
   bytes as a header: write the annotation. (In a fn, `var h = gt;` is the handle.)
@@ -2792,8 +2815,9 @@ struct the destination points at, as `h = l` does; only a `*Str` rebinds.
 
 `*p` of **another** struct is refused as an argument and, when it is over 8 bytes, as a literal's element and
 at a `return` of a typed pointer: *cannot return '\*p', which is the struct 'P3', from 'rpo', which returns
-'\*P2' - return it from a fn returning '\*P3', or bind a field*. ⚠ `*p` of a `*Str` is refused in none of the
-three: it gives the header's first word. A declaration `var h: *P2 = *p;` keeps the record's first word and
+'\*P2' - return it from a fn returning '\*P3', or bind a field*. `*p` of a `*Str` is a handle of a `Str`,
+refused wherever another struct or a pointer to one is wanted (6.8.8); into a `*u8` or an untyped place it is the
+header's first word, the data pointer. A declaration `var h: *P2 = *p;` of a `*P3` keeps the record's first word and
 warns (*assigning non-pointer to typed pointer*), and an untyped `var x = *p;` or an untyped fn's `return
 *p;` is the first word. To return the first field write `p.x`; to hand the record on as a pointer to no
 struct return `p`.
@@ -2894,8 +2918,10 @@ A body that reaches its closing `}` returns 0 for every value, on every target:
 **Each element of `return (a, b[, c]);` is one word**, in every multi-value fn, declared or not. A struct value
 over 8 bytes is refused there (*'mv' returns struct 'Pt' (16 bytes) as a multi-value element - return its
 pointer, or its fields as elements*), and so is a vector (its pointer, or its lanes). A struct of 8 bytes or
-less is one word and is returned whole. A handle's name is its pointer: with `var q: Pt = alloc(16);`,
-`return (q, 5);` hands back the address.
+less is one word and is returned whole; where the fn declares a `*S` or a `Str` it is refused as a wider one (6.8.8).
+A handle's name is its pointer: with `var q: Pt = alloc(16);`, `return (q, 5);` hands back the address. Where the fn
+declares a `Str` or a `*Str`, an inline `Str` global gives its header's address, `*u` of a `Str` u gives u, and a frame's
+inline `Str` is refused, as in `return t;` (6.8.8; its data word went back before).
 
 **A fn declared one type may still return several values**: `fn g2(): i64 { return (1, 2); }`. The declared type
 then types every value (a `: f64` fn's are each an f64), and a `: bool` fn's first value is checked as its bool.
@@ -3702,7 +3728,7 @@ numbers, as `0.0 / 0.0` is; aarch64 makes `0x7FF8000000000000` of that.
 ### `exp`, `ln`, `log2`, `exp2`, `sin`, `cos`, `atan`
 
 `f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2`, `f64_sin`, `f64_cos` and `f64_atan` promise the same on x86_64,
-aarch64 and riscv64: a finite result within **1 ulp** of the correctly rounded value, for **every** finite
+aarch64, riscv64 and cx: a finite result within **1 ulp** of the correctly rounded value, for **every** finite
 argument, and the IEEE-754 / C special values:
 
 - `ln` / `log2` of ±0 is -inf, of **any** negative number NaN, of +inf +inf; `log2(2^k)` is exactly `k`;
@@ -3713,9 +3739,8 @@ argument, and the IEEE-754 / C special values:
 
 **Where the code is.** `f64_sin` and `f64_cos` call `lib/math.cyr`'s `_f64_sin_polyfill` / `_f64_cos_polyfill`
 on every target, so they need `include "lib/math.cyr"` everywhere; without it the compile fails with a message
-naming the include. The other five are x87 instructions on x86_64, and the `_f64_*_polyfill` fns on aarch64 and
-riscv64, which need the include there. ⚠ cx has none of the seven builtins (`this float op is not yet
-supported on the cx bytecode target`): call the polyfills there.
+naming the include. The other five are x87 instructions on x86_64, and the `_f64_*_polyfill` fns on aarch64,
+riscv64 and cx, which need the include there (cx refused all seven before 6.8.8).
 
 **What is NOT promised is the same bits on every target** for those five: x87 and the polyfill are both within 1 ulp,
 but can land on different sides of a rounding boundary. When a program needs identical output everywhere (a
@@ -4704,8 +4729,10 @@ that file, `cyrius test <dir>` every `.tcyr` under the directory, and with sever
 that does not exist is refused, and a run that finds nothing exits 1. The suite forms, and every `bench` / `fuzz` / `smoke`
 form, end with an `N passed, M failed` tally of the files they ran.
 
-⚠ `cyrius soak` builds `src/main.cyr` as a compiler that must reproduce itself before it runs the `.scyr` harnesses. In
-any project but a compiler's that step fails, and so does the verb.
+`cyrius soak [N]` runs the project's tests N times (100 when no number is given), each time as a bare `cyrius test` does,
+`[test]` included, and then each `.scyr` harness once. It exits 1 when an iteration or a harness failed, or when there is
+neither a test nor a harness. In a cyrius checkout an iteration is the self-host check of this host's compiler and then
+`tests/tcyr`. Before 6.8.8 every project's `src/main.cyr` was taken for a compiler, and the verb failed.
 
 **What `cyrius test <file>` says.** It prints the test's own output (its `N passed, M failed (T
 total)` assert summary), and its exit status is the test's: non-zero, with a
@@ -5128,7 +5155,7 @@ cyrius coverage --programs 'programs/*_test.cyr' --per-entry   # RUN programs jo
 cyrius coverage --exec='programs/*_test.cyr' [--min <pct>]     # EXECUTION coverage: every .tcyr + these programs built instrumented and run
 cyrius capacity [--check] [src]          # report compiler capacity / CI gate
 cyrius self                              # self-host check: compile THIS HOST's compiler fork twice, cmp
-cyrius soak [N]                          # N-iter built-in self-host + tests/scyr/*.scyr
+cyrius soak [N]                          # the project's tests N times (in a cyrius checkout after a self-host), then the .scyr harnesses
 cyrius pulsar                            # x86-64 LINUX ONLY: rebuild cycc + cross bins + tools, then install
 cyrius lsp                               # build + install cyrius-lsp into ~/.cyrius/bin/
 ```
@@ -5148,10 +5175,10 @@ named with the path it was looked for at, rc 127.
 
 ### Notes on single verbs
 
-**`self` and `soak` compile the fork that belongs to the host they run on**, not
+**In a cyrius checkout `self` and `soak` compile the fork that belongs to the host they run on**, not
 `src/main.cyr`: that file is the x86-64 **Linux** fork. The forks are `main.cyr` / `main_aarch64_native.cyr` /
 `main_riscv64.cyr` / `main_aarch64_macho.cyr` / `main_x86_macho.cyr` / `main_win.cyr`, and a missing one is
-refused by name rather than substituted. `soak` RUNS the compiler it builds, so a selector of another
+refused by name rather than substituted. `soak` RUNS what it builds, there and in any project, so a selector of another
 target (`cyrius soak --aarch64` on x86_64, `--target=cx` on every host) is refused.
 
 **`capacity`** compiles the source it is given, or with no argument the host's compiler fork, or else `src/main.cyr` /
@@ -5707,7 +5734,8 @@ still refuses the file. The cost: such a name misspelled (or an include left out
 fn names, unclosed braces, a global's initializer that reads a later global, a bare array's overrun, a write's length, a
 test's lost summary, and the deferral markers. Each is below where it needs a word.
 
-`#skip-lint` on a line exempts it from every rule but the one about fn names. For a line that is long
+`#skip-lint` on the line that a warning names exempts it from every rule (6.8.8: a fn's name, a global that reads a later
+one and an unmatched `}` too; before, these three did not listen). For a line that is long
 only because of a string literal, split the literal instead
 ([string literals joined by `+`](#string-literals-joined-by--6719)),
 which keeps every other rule on. The rules read strings and comments as such: what stands inside a string literal, over
@@ -6339,8 +6367,9 @@ n = Silent();                        # the whole value again: tag 2, 24 bytes of
 
 ## `?` Propagation Operator
 
-`expr?` takes a `Result` apart. If it is `Ok`, the expression is the payload. If it is `Err`, the enclosing fn returns that
-same `Err`, its payload included. An enum of your own works the same way: the variant with tag 0 goes on, any other returns.
+`expr?` takes a `Result` or an `Option` apart. An `Ok` or a `Some` goes on: the expression is its payload. An `Err` or a `None`
+ends the enclosing fn, which returns that same `Err`, its payload included, or the `None`. An enum of your own works the same
+way: the variant with tag 0 goes on, any other returns.
 
 ```
 include "lib/alloc.cyr"
@@ -6362,14 +6391,35 @@ var t, v = chain(100, 4, 5);     # Ok(5)
 t, v = chain(100, 0, 5);         # Err(1), from the first ?
 ```
 
+An `Option` (since 6.8.8; before, `?` went by the tag alone, so a `None` went on and a `Some` was handed back):
+
+```
+include "lib/tagged.cyr"
+
+fn half(n) { if (n % 2 == 0) { return Some(n / 2); } return None(); }
+fn quarter(n) { return Some(half(half(n)?)?); }
+
+var t, v = quarter(12);          # Some(3)
+t, v = quarter(6);               # None(), from the second ?
+```
+
 - **It binds tighter than any other operator**: `foo()? * bar` is `(foo()?) * bar`, `3 * foo()?` is `3 * (foo()?)` and
   `-foo()?` is `-(foo()?)`. One exception: `*p?` is `(*p)?` and `&x?` is `(&x)?`.
 - **On a boxed enum** the `Err` path returns the box. `*rp?` loads the box that `rp` points at.
-- ⚠ **Not on an `Option` or an `Either`.** Tag 0 is `None` there, so `?` goes on with a `None`, whose payload nobody set, and
-  returns a `Some`. Test it: `if (is_none(t)) { return None(); }`.
-- ⚠ **Not on a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does. Its result is one
-  word, the tag, which `?` takes for the address of a box: the program crashes. With one `return Some(v);` in the fn it is a
-  pair, and `?` reads it as one.
+- **How it knows an `Option`**: from the `return`s of the fn that the operand calls, however that fn is declared and wherever
+  it stands, through a method, a generic, a `dyn`, and `callptr(&f, ..)`. An `Option` is the `: stack` enum of that name with a
+  `Some(v)`; the variant that goes on is `Some`.
+- **Refused where it cannot know**, in a program that has an `Option` or an `Either`: a call through a variable
+  (`callptr(p, x)?`, a closure held in one), a fn that only hands such a call on, a fn that gives an `Option` on one path and
+  another enum on another, one declared `: Option` that gives none, and one, a `dyn`'s method too, whose return type names
+  another enum than its `return`s. Bind both, or call the fn as `&f`. A box that comes through a variable takes a name first:
+  `var r = callptr(p, x); var v = r?;`.
+- **Not on an `Either`**, by name: neither `Left` nor `Right` is the case to go on with. Bind both.
+- ⚠ **Hand an enum on only to a fn that returns the same one.** A `None` that `?` hands on from a fn that returns a `Result` is
+  read as an `Ok`, for its tag is 0, and nothing is said. Turn it into an `Err`: `if (is_none(t)) { return Err(e); }`.
+- **On a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does, `?` tests the tag, which
+  is all that such a fn gives; one that goes on goes on with 0 (6.8.8). `return None;`, `return Option.None;` and an
+  if-expression of such variants are the same. `var t = none();` binds that tag.
 - **`expr?;` is a statement**, and drops the payload. Its operand ends in a call: `f(x)?;`, `s.m(x)?;`, `mk().chk(x)?;`. One
   that ends in a field is refused, as a field read is no statement: `s.a?;` (*expected '=', got '?'*), `mk().a?;` (*expected
   ';', got '?'*). As a value it may be a field: `var y = s.a?;`.
@@ -7915,7 +7965,7 @@ name one each. Two of them are refused before anything is compiled:
 
 ```text
 error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>
-error: soak runs the compiler it builds, on this host, and --target=cx builds one for another target: run soak without it
+error: soak runs what it builds, on this host, and --target=cx builds for another target: run soak without it
 error: run: prog.cyx is cx bytecode, and --aarch64 names another target: run it without that
 error: fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host
 ```

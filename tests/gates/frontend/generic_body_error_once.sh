@@ -422,7 +422,7 @@ fn gr<T>(x: T): Pt { var q: Pu; var pq: *Pu = &q; return *pq; }' 'return gr(1).x
 erows DW8 "$D/DW8.cyr" 1 "a struct return of another struct's pointer (3 before)" "a fn returning the struct \`Pt\` takes a value of that struct, or a pointer to one — got \`*pq\` (a \`Pu\`)"
 gbody DW9 'struct S9 { a; b; }
 fn gr<T>(x: T): S9 { return 5; }' 'return gr(1).a + gr(u).a + gr(w).a;'
-erows DW9 "$D/DW9.cyr" 1 "a 9-16 byte struct return of a number (3 before)" "a fn returning the 9-16 byte struct \`S9\` is returned in two registers"
+erows DW9 "$D/DW9.cyr" 1 "a 9-16 byte struct return of a number (3 before)" "a fn returning the 9-16 byte struct \`S9\` returns it in two registers"
 gbody DW10 'struct Big { a; b; c; }
 fn gr<T>(x: T): Big { return (1, 2); }' 'return gr(1).a + gr(u).a + gr(w).a;'
 erows DW10 "$D/DW10.cyr" 1 "a struct return of a tuple (3 before)" "a fn returning the struct \`Big\` returns that struct — \`(a, b)\` is a tuple, another type"

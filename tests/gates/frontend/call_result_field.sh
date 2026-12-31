@@ -310,7 +310,7 @@ var r = m(); syscall(60, r);
 refuse R1 "struct-return fn: return must be a local, a global or a field of the fn's struct" "${T}fn f3(): P3 { return mk3(1).a; }
 var r = 0; syscall(60, r);
 "
-refuse R2 "is returned in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it" "${T}fn fp(): Pt { return mkpt(1).x; }
+refuse R2 "returns it in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it" "${T}fn fp(): Pt { return mkpt(1).x; }
 var r = 0; syscall(60, r);
 "
 

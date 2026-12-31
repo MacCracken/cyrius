@@ -212,7 +212,7 @@
 # OR CALL OVER 8 B into a parameter declared an integer or a float (`_ssc_arg`), a builtin's argument, the left operand
 # of an operator that does not dispatch, a condition, an index, a range bound, a `match` subject (`_sop_rchk` from
 # PARSE_FACTOR, `_sop_ctx`), a `return` from a fn declared a scalar (`_ssc_ret`): SW0 the item's repro verbatim, SW1-
-# SW19, SWK1-SWK4 (an untyped parameter and fncall keep the word — guide § D5; an operand after an integer one and a
+# SW19, SWK1-SWK4 (an untyped parameter and fncall keep the word — guide § "A struct over 8 bytes is not a word"; an operand after an integer one and a
 # unary `-` / `!` — 6.7.11; a fn with no declared return forwards its pair), SWX SW0 / SW6 / SW9 on aarch64 / cx / PE.
 #   M-SW1 the tree before it (D107's assignment twin)   -> RED 29: SW0-SW19 (compiled: the first word), SWX x9
 #   M-SW2 `_sop_rchk` answering 0                       -> RED 13: SW4 SW5 SW9-SW16, SWX SW9 x3
@@ -2007,7 +2007,7 @@ echo "=== 6.7.17 (D111, agent default): a struct value or call over 8 B in the w
 # The vala review's second blocked item (D111, AGENT DEFAULT, the struct twin of D24 / D101): `take(q)`,
 # `take(mkp())` (x: i64), `syscall(60, q)`, `return q;` from `: i64`, `if (q)`, `b[q]`, `q == r` passed the first
 # word, silently. SW0 the item's repro verbatim (its first error: the panic latch), SW1-SW19 every slot and source;
-# SWK1-SWK4 what a written rule keeps: an untyped parameter and an indirect call's argument take the word (guide § D5),
+# SWK1-SWK4 what a written rule keeps: an untyped parameter and an indirect call's argument take the word (guide § "A struct over 8 bytes is not a word"),
 # an operand after an integer one and a unary `-` / `~` / `!` is word arithmetic (6.7.11; the user's 2026-10-13), a fn
 # with no declared return forwards; 8 B, a handle, a field of the value, `+ - * /` dispatch.
 SW0S='struct Q { a; b; }

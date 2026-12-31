@@ -664,7 +664,7 @@ accept "A6b &q (the declared Q) into b: *Q" \
     "${T}fn go(): i64 { return 7; } syscall(60, go());"
 accept "A7 Str handles: a local, a call, an untyped name" \
     "${TS}${T}fn sl(s: Str): i64 { return str_len(s); }
-fn go(): i64 { var s = str_from(\"abcd\"); var a: Q = alloc(24); a = str_from(\"xy\"); var u = a;
+fn go(): i64 { var s = str_from(\"abcd\"); var u = 0; u = str_from(\"xy\");
   return sl(s) + sl(str_from(\"abc\")) + sl(u); }
 syscall(60, go());" \
     9 \

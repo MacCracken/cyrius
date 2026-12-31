@@ -175,7 +175,7 @@ while IFS='|' read -r sel runs ops <&3; do
                 elif [ -n "$MISS" ]; then want=named; LEFT="$LEFT $sel"
                     if [ "$RC" != 0 ] && grep -qF "$MISS" "$T/err"; then got=named; fi
                 else want=0; fi ;;
-            soak) want="1 1"; got="$RC $(errs "error: soak runs the compiler it builds, on this host, and $sel builds one for another target: run soak without it")" ;;
+            soak) want="1 1"; got="$RC $(errs "error: soak runs what it builds, on this host, and $sel builds for another target: run soak without it")" ;;
             capacity|distlib|publish|deps)
                 if [ "$sel" = --target=js ]; then want="1 1"; got="$RC $(errs "$nojs")"
                 else want=taken; got=taken; ! grep -qE "nothing that runs|another target|unknown" "$T/err" || got=refused; fi ;;
@@ -203,11 +203,11 @@ is "R4 test --target=cx t.tcyr" 0 "$RC"
 cy check --target=cx a.cyr
 is "R5 check --target=cx a.cyr" "0 ok: a.cyr" "$RC $(cat "$T/out")"
 ln -s "$ROOT/lib" "$P/lib"
-printf 'include "lib/math.cyr"\nvar y = f64_sin(1.0);\nsyscall(60, 0);\n' > "$P/sin.cyr"
-cy check sin.cyr
+printf 'var y = f64_exp(1.0);\nsyscall(60, 0);\n' > "$P/exp.cyr"   # an instruction on x86_64, a library's fn on cx
+cy check exp.cyr
 c0=$RC
-cy check --target=cx sin.cyr
-is "R5 the verdict is cycc_cx's" "0 1 1" "$c0 $RC $(grep -c 'not yet supported on the cx bytecode target' "$T/err" || true)"
+cy check --target=cx exp.cyr
+is "R5 the verdict is cycc_cx's" "0 1 1" "$c0 $RC $(grep -c 'f64_exp on cx requires include' "$T/err" || true)"
 
 echo "T: the verbs under cx:"
 cat > "$P/dir/pass.tcyr" << 'EOF'
@@ -355,13 +355,15 @@ for v in distlib publish; do
     dl "$HOOK" $v --target=cx
     is "D1 $v: a fn the consumer supplies" "0 0 1 0 1" "$c0 $RC $(errs '  consumer_hook (every target)') $(grep -c 'error' "$T/err" || true) $(grep -c '^fn dl_f' "$T/d/dist/dl.cyr" || true)"
 done
-SIN='fn dl_g(x): f64 { return f64_sin(x); }\n'
-dl "$HOOK$SIN" distlib
+ASM='fn dl_g(x): i64 { asm { nop; } return x; }\n'
+dl "$HOOK$ASM" distlib
 c0=$RC
-dl "$HOOK$SIN" distlib --target=cx
-is "D2 a construct cx refuses, beside such a fn: it alone is named" "0 1 1 2" "$c0 $RC $(grep -c 'not yet supported on the cx bytecode target' "$T/err" || true) $(grep -c 'error' "$T/err" || true)"
-dl "include \"lib/math.cyr\"\\n$SIN" distlib --target=cx
-is "D2 the same construct alone" "1 1 2" "$RC $(grep -c 'not yet supported on the cx bytecode target' "$T/err" || true) $(grep -c 'error' "$T/err" || true)"
+dl "$HOOK$ASM" distlib --target=cx
+is "D2 a construct cx refuses, beside such a fn: it alone is named" "0 1 1 2" "$c0 $RC $(grep -c 'inline asm not supported in cyrius-x' "$T/err" || true) $(grep -c 'error' "$T/err" || true)"
+dl "$ASM" distlib --target=cx
+is "D2 the same construct alone" "1 1 2" "$RC $(grep -c 'inline asm not supported in cyrius-x' "$T/err" || true) $(grep -c 'error' "$T/err" || true)"
+dl 'fn dl_g(x): f64 { return f64_exp(x); }\n' distlib --target=cx
+is "D2 f64_exp, which needs lib/math.cyr on cx: the leaf is found (6.8.8)" "0 0 1" "$RC $(grep -c 'error' "$T/err" || true) $(grep -c '^math' "$T/d/dist/dl.deps" || true)"
 dl 'fn dl_f(): i64 { return payload(1); }\n' distlib --target=cx
 is "D3 a name the stdlib retired" "1 1" "$RC $(errs 'error: distlib: the bundle calls a RETIRED stdlib name: dist/dl.cyr')"
 

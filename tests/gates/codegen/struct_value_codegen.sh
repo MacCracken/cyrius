@@ -175,7 +175,8 @@
 #       SIGSEGV at tcyr O8); A6 green (cx has no 16-byte pair return)
 #   M-O4 `_op_big_take` without the top-level pair-call refusal -> RED O5 (BUILT)
 #   M-S1 `_fls_note` recording nothing                       -> RED S1-S8 (each BUILT)
-#   M-S2 `_fls_asg_check` without the handle exemption        -> RED S9 (the rebind refused)
+#   (6.8.8: S2, S3, S7 and S9 are refused by `_sdp_err` and S4 by `_fsc_pbad`, which read the field's name by its tokens: M-S4,
+#   M-S5, M-S8 and M-S9 leave them green. M-S2, the handle exemption of `_fls_asg_check`, went red at S9 while a handle of any struct rebound)
 #   M-S3 `_push_struct_expr_arg` without its `_fls` check     -> RED S1 S8 (BUILT)
 #   M-S4 `_sc_var_receive` without its `_fls` check           -> RED S2 (BUILT)
 #   M-S5 `_fsc_expr` without its `_fls` check                 -> RED S4 (BUILT)
@@ -476,14 +477,14 @@ HMK='alloc_init(); var h: H; h.name = str_from("abc"); h.k = 7;'
 SPC="to a parameter of a different struct type in a call to"
 SCP="into a variable of a different struct/vector type"
 refused s01 "cannot pass 'name' $SPC 'bq'" "S1: bq(h.name), fn bq(b: Q) (the filed repro: built)" "${HSQ}fn bq(b: Q): i64 { return b.c; }\nfn main(): i64 { $HMK return bq(h.name); }$E"
-refused s02 "cannot copy 'name' $SCP: 'q'" "S2: var q: Q = h.name; (the filed repro: built)" "${HSQ}fn main(): i64 { $HMK var q: Q = h.name; return q.c; }$E"
-refused s03 "cannot copy 'name' $SCP: 'q'" "S3: q = h.name; into an inline Q" "${HSQ}fn main(): i64 { $HMK var q = Q { 1, 2, 3 }; q = h.name; return q.c; }$E"
-refused s04 "cannot copy 'name' into a struct field of a different struct type: 'q'" "S4: o.q = h.name;" "${HSQ}fn main(): i64 { $HMK var o = O { 0, 1, 2, 3 }; o.q = h.name; return o.n; }$E"
+refused s02 "cannot copy 'h.name' $SCP: 'q'" "S2: var q: Q = h.name; (the filed repro: built)" "${HSQ}fn main(): i64 { $HMK var q: Q = h.name; return q.c; }$E"
+refused s03 "cannot copy 'h.name' $SCP: 'q'" "S3: q = h.name; into an inline Q" "${HSQ}fn main(): i64 { $HMK var q = Q { 1, 2, 3 }; q = h.name; return q.c; }$E"
+refused s04 "cannot copy 'h.name' into a struct field of a different struct type: 'q'" "S4: o.q = h.name;" "${HSQ}fn main(): i64 { $HMK var o = O { 0, 1, 2, 3 }; o.q = h.name; return o.n; }$E"
 refused s05 "cannot pass 'name' $SPC 'Q_add'" "S5: q + h.name, fn Q_add(a: Q, b: Q)" "${HSQ}fn Q_add(a: Q, b: Q): i64 { return a.c + b.c; }\nfn main(): i64 { $HMK var q = Q { 1, 2, 3 }; return q + h.name; }$E"
 refused s06 "cannot pass 'name' $SPC 'b1'" "S6: b1(h.name), an 8-byte by-value parameter" "${HSQ}fn b1(b: S1): i64 { return b.v; }\nfn main(): i64 { $HMK return b1(h.name); }$E"
-refused s07 "cannot copy 'name' (a Str field) into a global of a different struct type" "S7: var GQ: Q = GH.name; at top level" "${HSQ}var GH: H = H { 0, 7 };\nvar GQ: Q = GH.name;\nsyscall(60, GQ.c);\n"
+refused s07 "cannot copy 'GH.name' $SCP: 'GQ'" "S7: var GQ: Q = GH.name; at top level" "${HSQ}var GH: H = H { 0, 7 };\nvar GQ: Q = GH.name;\nsyscall(60, GQ.c);\n"
 refused s08 "cannot pass 'name' $SPC 'bq'" "S8: bq((h.name)), fn bq(b: *Q)" "${HSQ}fn bq(b: *Q): i64 { return b.c; }\nfn main(): i64 { $HMK return bq((h.name)); }$E"
-exits s09 0 "S9: a handle Q rebinds to h.name (6.6.16 C2), untouched" "${HSQ}fn main(): i64 { $HMK var q: Q = alloc(24); q = h.name; return 0; }$E"
+refused s09 "cannot copy 'h.name' $SCP: 'q'" "S9: q = h.name; into a handle Q (6.8.8, the user's E2; a rebind before)" "${HSQ}fn main(): i64 { $HMK var q: Q = alloc(24); q = h.name; return 0; }$E"
 exits s10 12 "S10: u = h.name; o.s = h.name; into Str destinations" "${HSQ}struct OS { n; s: Str; }\nfn main(): i64 { $HMK var u: Str = str_from(\"x\"); u = h.name; var o: OS; o.n = 0; o.s = h.name; var w: Str = (h.name); return str_len(u) * 4 + str_len(o.s) - str_len(w); }$E"
 exits p06 21 "P6: sz(((a)) + (b)): a double wrap that is only the left operand" "${P3S}fn P3_add(a: *P3, b: *P3): P3 { var t: P3 = P3 { a.x + b.x, a.y + b.y, a.z + b.z }; return t; }\nfn sz(p: P3) { return p.x + p.y + p.z; }\nfn main() { var a: P3 = P3 { 1, 2, 3 }; var b: P3 = P3 { 4, 5, 6 }; return sz(((a)) + (b)) + rd3(((b))) - 6; }$E"
 
@@ -553,7 +554,7 @@ exits r28 127 "R28: a generic fn's return (a, b); replayed in a P3 fn still buil
 # mk2's stale second word (the filed repro: 41). The call must END the value (`_call_ends_at`): refused by name,
 # once ('got `mk2`'), as `return mk2(1).x;` is. `return mk2(1);` (the tail call), its wrap and a dispatching
 # `mk2(1) + p` are unchanged.
-RPR='a fn returning the 9-16 byte struct `Pt` is returned in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got `mk2`'
+RPR='a fn returning the 9-16 byte struct `Pt` returns it in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got `mk2`'
 RPH='struct Pt { x; y; }\nfn mk2(v): Pt { var t: Pt = Pt { v, v + 40 }; return t; }\n'
 RPM="fn main(): i64 { var p: Pt = Pt { 1, 2 }; var q: Pt = g(p); return q.x * 100 + q.y; }$E"
 refused_file r16 "$RPR" "R16: return mk2(1) == p; from a Pt fn (the filed repro, verbatim: 41, q.y = mk2's y)" "$ROPR-5-pair-return-leading-call-operator.cyr"

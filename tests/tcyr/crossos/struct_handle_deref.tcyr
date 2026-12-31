@@ -327,7 +327,7 @@ fn rxu(p: *P3) { return *p; }
 fn rxd(pp: **P3): *P3 { return *pp; }
 fn rx1(p: *S1): *P2 { return *p; }
 fn rx1u(p: *S1): *u8 { return *p; }
-fn rxs(s: *Str): *P2 { return *s; }
+fn rxs(s: *Str): *u8 { return *s; }
 fn rxc(p: *P3): *P2 { var c = |k| { return *p; }; return fncall1(c, 0); }
 fn rxg<T>(p: *T): *T { return *p; }
 fn rxo<T>(p: *P3): *T { return *p; }
@@ -343,7 +343,7 @@ fn run_rx(): i64 {
     assert_eq(rxd(&p), p, "return *pp; of a **P3 from a *P2 fn is the pointer *pp (kept)");
     assert_eq(rx1(p1), 5, "a 1-word struct's *p into a *P2 return keeps its word, as the element does (kept)");
     assert_eq(rx1u(p1), 5, "... into a *u8 return");
-    assert_eq(rxs(s), s.data, "a *Str's *s into a *P2 return keeps its first word, as the element and the argument do");
+    assert_eq(rxs(s), s.data, "a *Str's *s into a *u8 return is its first word, the data pointer (6.8.8: into a *P2 it is refused)");
     assert_eq(rxc(p), 10, "a closure's return *p; in a fn returning *P2 is the closure's own (the first word)");
     assert_eq(rxg<P3>(p), p, "a generic's return *p; at T = P3 is p (a24)");
     assert_eq(rxo<P3>(p), p, "a generic's *T return of a *P3's *p at T = P3 is p (a24)");

@@ -474,7 +474,7 @@ fn _mva_err(S, vi): i64 {
     _err_head(S);
     PRSTR(": a match arm names a variant, and `");
     PRSTR(S + 0xEC00000 + _src_span_nm(S, _mva_q, _mva_c + 1, TOKVAL(S, _mva_v)));
-    if (ctor == 0) { PRSTR("` is a call - write `"); } else { PRSTR("` calls its constructor - write `"); }
+    if (ctor == 0 || ctor == 4) { PRSTR("` is a call - write `"); } else { PRSTR("` calls its constructor - write `"); }
     if (_mva_q == _mva_v) { if (_findvar_core(S, TOKVAL(S, _mva_v)) != vi) {   # 6.8.2: V alone is a later definition's
             PRSTR(S + 0xEC00000 + GENUMNM(S, GVENUMID(S, vi) - 1));
             PRSTR(".");
@@ -577,10 +577,9 @@ fn PARSE_SWITCH(S): i64 {
     }
     STI(S, save_ti);
     _panic = pl;   # 6.8.6: said; the bodies above that label have errors of their own
-    # Decide: jump table if >= 4 cases, density >= 1/3, and range < 256.
+    # Decide: jump table if >= 4 cases, density >= 1/3, and range < 1024.
     # v4.8.2 lowered threshold from 50% (*2) to 33% (*3) — more real-world
     # enum-like switches with a few gaps now hit the O(1) dispatch path.
-    # The 256-byte range cap keeps the jump table itself small.
     var range = case_max - case_min;
     var use_table = 0;
     if (case_count >= 4) {

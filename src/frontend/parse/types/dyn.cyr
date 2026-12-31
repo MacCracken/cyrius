@@ -1486,10 +1486,7 @@ fn _dyn_fill(S, ii): i64 {
         var fi = _dyn_slot_fi(S, ii, k0 + j);
         if (fi >= 0) {
             var fc = GFCNT(S);
-            if (fc >= 1048576) {
-                _ew("error: fixup table full (1048576)\n", 34);
-                _die(1);
-            }
+            _fixup_full(fc);
             ELOAD_FN_ADDR(S, _fixup_base + fc * 16, fc, fi);
             EPUSHR(S);
             EVADDR_X1(S, vt);

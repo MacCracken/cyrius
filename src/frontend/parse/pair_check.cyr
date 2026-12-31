@@ -55,6 +55,8 @@ var _mixed_warned = 0;
 # anything but a name is plain. CHANGELOG [6.7.13]
 fn _ret_is_variant(S, a, t): i64 {
     if (_ret_q_plain(S, t) == 1) { return 1; }   # 6.7.17: `return f(x)?;` is the unwrapped value
+    if (_ret_bare(S, a, t) != 0) { return 0; }
+    if (_ret_more(S, t) == 1) { return 1; }   # 6.8.8: so is `return f(x) == 0;`
     t = _pair_unwrap(S, t);
     if (t < 0) { return 1; }
     if (_pc_mchain(S, t) == 1) { return _riv_chain(S, a, t); }   # 6.7.16: a method chain, any receiver
@@ -75,7 +77,6 @@ fn _ret_is_variant(S, a, t): i64 {
         if ((fl & 256) != 0) { return 0; }
         if ((fl & 512) != 0) { return 0; }
     }
-    if (nt == 5) { if ((fl & 512) != 0) { return 0; } }
     return 1;
 }
 # ⛔ 6.7.17 (met reviewing D26) — `return f(x)?;` RETURNS THE UNWRAPPED VALUE, ONE WORD: 1 = the return value starting
@@ -100,6 +101,18 @@ fn _ret_q_plain(S, t): i64 {
         t = t + 1;
     }
     return 0;
+}
+# ⛔ 6.8.8 — `return f(x) == 0;` RETURNS ONE VALUE, as the guide has it (*A call that stands later is an operand and gives its tag*): 1 = the
+# return value starting at token t begins with a call and goes on behind it. It was taken for a forwarded pair by its first call, so
+# `var r = g(4);` of `fn g(n): i64 { return f(n) == 0; }` was refused, *bind both*, and a comparison returned beside `return Ok(x);` was not
+# warned about. CHANGELOG [6.8.8]
+fn _ret_more(S, t): i64 {
+    var a = _pair_unwrap(S, t);
+    if (a < 0) { return 0; }
+    var o = _pair_lead_open(S, a);
+    if (o < 0) { return 0; }
+    if (TOKTYP(S, _call_close(S, o) + 1 + a - t) == 5) { return 0; }   # past the parentheses around it
+    return 1;
 }
 # 6.7.16 — `return w.p.m(..)`, `return f(..).m(..)`, `return (*pw).m(..)`: the chain's last method as the tokens resolve
 # it (`_tok_mch_fn`) — a pair, a nullary variant, else plain; unresolved, a `.m(` is unknown (not plain), and a
@@ -140,10 +153,20 @@ fn _riv_icall(S, a, t): i64 {
 # pair-returning (flag 256)? The test PARSE_RETURN and the term's `?` apply while parsing
 # (`_pair_callee_at`), read here with FINAL flags.
 fn _tok_call_is_pair(S, a, t): i64 {
+    if ((_tok_call_flags(S, a, t) & 256) == 0) { return 0; }
+    return 1;
+}
+fn _tok_call_flags(S, a, t): i64 {
     if (t < 0) { return 0; }
+    t = _pair_unwrap(S, t);
+    if (t < 0) { return 0; }
+    _tma_ek = 0;
     var rf = _tok_ret_callee(S, a, t);
-    if (rf < 0) { return 0; }
-    return _tok_fn_pair(S, a, t, rf);   # 6.7.23: a generic's at the binding this call makes
+    var ek = _tma_ek;
+    if (rf < 0) { return _q_unk(S, t); }
+    var fl = _tok_fn_flags(S, a, t, rf);   # 6.7.23: a generic's at the binding this call makes
+    if (ek == 1) { return fl & 768; }
+    return fl;
 }
 
 # The `<` opening the type-argument list whose closing `>` / `>>` / `>>>` is token e, or -1.
@@ -171,9 +194,23 @@ fn _tok_wrap_open(ct): i64 {
 # 256)? Walks back to the `(` that matches the `)` before it, then to the call's first token.
 # 6.6.16: a method or explicit generic call was never a pair here, as it was not to the term's `?`;
 # both now are, so both are here. CHANGELOG [6.6.16]
+# 6.8.8: nor was a call that gives a tag alone (flag 512), whose `?` hands that tag on: the fn around it returns a variant too.
 fn _tok_q_is_pair(S, a, q): i64 {
-    if (q < 1) { return 0; }
-    if (TOKTYP(S, q - 1) != 11) { return 0; }
+    if (_tok_q_flags(S, a, q) == 0) { return 0; }
+    return 1;
+}
+# ... what it makes of the fn around it: a pair (256) of the callee's enum, whose failing variant it hands on. 0: no such call.
+fn _tok_q_flags(S, a, q): i64 {
+    var c = _tok_q_call(S, q);
+    if (c < 0) { return 0; }
+    var fl = _tok_call_flags(S, a, c);
+    if ((fl & 768) == 0) { return 0; }
+    return (fl & _qk_mask & (0 - 513)) | 256;
+}
+# The first token of the call that the `?` at token q follows, or -1.
+fn _tok_q_call(S, q): i64 {
+    if (q < 1) { return 0 - 1; }
+    if (TOKTYP(S, q - 1) != 11) { return 0 - 1; }
     var d = 0;
     var p = q - 1;
     while (p > 0) {
@@ -184,16 +221,14 @@ fn _tok_q_is_pair(S, a, q): i64 {
             if (d == 0) {
                 var c = p - 1;
                 var ct = TOKTYP(S, c);
-                if (_tok_wrap_open(ct) == 1) { return _tok_call_is_pair(S, a, p); }   # 6.7.13: `(f(..))?`
+                if (_tok_wrap_open(ct) == 1) { return p; }   # 6.7.13: `(f(..))?`
                 if (ct == 20 || ct == 39 || ct == 152) { c = _tok_targs_open(S, c) - 1; }
-                c = _tok_chain_back(S, c);   # 6.7.16: a method chain's head (`w.p.m(..)?`, `f(..).m(..)?`)
-                var r = _tok_call_is_pair(S, a, c);
-                return r;
+                return _tok_chain_back(S, c);   # 6.7.16: a method chain's head (`w.p.m(..)?`, `f(..).m(..)?`)
             }
         }
         p = p - 1;
     }
-    return 0;
+    return 0 - 1;
 }
 # ⛔ 6.7.16 — the head of the method chain whose step's name is token c, back over `. name`, `. name(..)` and
 # `. name<..>(..)` steps: the name, the call (its name, or `fncallN` / `callptr`) or the parenthesised head before
@@ -271,7 +306,7 @@ fn _warn_closure_walk(S, k, n, encl, a): i64 {
         elif (t == 33) {
             var nt = TOKTYP(S, j + 1);
             if (_ret_q_plain(S, j + 1) == 1) { if (plain < 0) { plain = j; } }   # 6.7.17: `return f(x)?;`, one value
-            elif (_tok_call_is_pair(S, a, j + 1) == 1) { pair = 1; }
+            elif (_tok_call_is_pair(S, a, j + 1) == 1 && _ret_more(S, j + 1) == 0) { pair = 1; }
             elif (nt != 5) { if (_ret_is_variant(S, a, j + 1) == 1) { if (plain < 0) { plain = j; } } }
         }
         j = j + 1;
@@ -283,6 +318,7 @@ fn _warn_closure_walk(S, k, n, encl, a): i64 {
 fn _warn_mixed_pair_returns(S): i64 {
     if (_mixed_warned == 1) { return 0; }
     _mixed_warned = 1;
+    if (_enum_stk == 0) { return 0; }   # 6.8.8: nothing gives a pair
     _gpb_rnd = _gpb_rnd + 1;   # 6.7.23: every fn is parsed and flagged now: a generic's binding is judged again
     var n = GTCNT(S);
     var d = 0;
@@ -325,7 +361,7 @@ fn _warn_mixed_gens(S): i64 {
     if (_gpb_v == 0) { return 0; }
     var b = 0;
     while (b < vec_len(_gpb_v)) {   # a judgement may add entries
-        if (vec_get(_gpb_v, b + 3) == 1) { if (_gpb_first(b) == 1) { _gpb_judge(S, vec_get(_gpb_v, b), vec_get(_gpb_v, b + 1), vec_get(_gpb_v, b + 2), 1); } }
+        if ((vec_get(_gpb_v, b + 3) & 256) != 0) { if (_gpb_first(b) == 1) { _gpb_judge(S, vec_get(_gpb_v, b), vec_get(_gpb_v, b + 1), vec_get(_gpb_v, b + 2), 1); } }
         b = b + 6;
     }
     return 0;
@@ -472,7 +508,7 @@ fn _warn_mixed_method(S, ii, m, p, tn): i64 {
 
 # Run the propagation once, on first demand. Cheap on every call after the first.
 fn _ensure_pair_flags(S): i64 {
-    if (_pair_prescan_done == 1) { return 0; }
+    if (_pair_prescan_done == 1 || _enum_stk == 0) { return 0; }
     _pair_prescan_done = 1;
     _pair_prescan(S);
     return 0;
@@ -689,13 +725,127 @@ fn _recv_sid(S, noff): i64 {
     return _gv_ptr_sid(S, _findvar_core(S, noff));
 }
 fn _callee_returns_pair_at(S, ti): i64 {
+    if ((_callee_flags_at(S, ti) & 256) == 0) { return 0; }
+    return 1;
+}
+# What the call at token ti returns, by its fn's flags: 256 a `: stack` pair, 512 the tag alone of a variant without a field, 0 one
+# word or no call that the compiler knows.
+# 6.8.8: and of which enum, with an Option or an Either in the program (`_tok_fn_flags`); `_cfa_fi` the fn, -1 none.
+var _cfa_fi = 0 - 1;
+fn _callee_flags_at(S, ti): i64 {
+    _cfa_fi = 0 - 1;
     ti = _pair_unwrap(S, ti);
     if (ti < 0) { return 0; }
     var _cra = _pair_call_fn(S, ti);   # 6.7.17 (D26): `callptr(&f, ..)` / `fncallN(&f, ..)` too
-    if (_cra < 0) { return 0; }
+    if (_cra < 0) { return _q_unk(S, ti); }
     _ensure_pair_flags(S);
-    if ((GFLG(S, _cra) & 256) == 0) { return 0; }
-    return 1;
+    _cfa_fi = _cra;
+    return GFLG(S, _cra) & _qk_mask;
+}
+# How `?` takes the value of the call at token ti apart: 1 two registers, 2 the tag alone, 0 the address of a box; 4 more for an
+# `Option`, whose `Some` goes on (`_q_split`). 16 and up: it cannot say, or there is no good case; `_q_ok` refuses it (`_q_no`).
+# ⛔ 6.8.8 (the user's E8, with AGENT DEFAULT b5) — `?` compared the tag with 0 whatever the enum, and in an `Option` tag 0 is the
+# `None`: `half(n)?` went on with it, its payload set by nobody, and handed a `Some` back. The callee's `return`s name the enum, however
+# the fn is declared; its return type speaks where they do not. A callee that nobody knows here is never taken for a `Result` in silence. CHANGELOG [6.8.8]
+fn _q_how(S, ti): i64 {
+    var fl = _callee_flags_at(S, ti);
+    var r = _fl_regs(fl);
+    var fi = _cfa_fi;
+    if (r == 2 && (fl & 0x10000000) != 0) { return _q_no(5, fi); }   # `return No();` beside `return callptr(p, n);`: a payload, or none
+    if (_qk_on == 0) { return r; }
+    var d = 0;
+    if (fi >= 0) { d = GFRS(S, fi); }   # 0 - 17 `: Option`, 0 - 16 `: Result`, 0 - 18 `: Tagged`
+    if (d == 0 - 17 && _qk_opt == 0) { d = 0 - 18; }   # the program's own, with other cases
+    var k = fl & 0xE000000;
+    if (k != 0 && fi >= 0) {
+        var m = _dyn_enum_odd(S, fi, k);   # through a `dyn`: what the slot's fns give
+        if (m >= 0) { return _q_no(6, m); }
+    }
+    if (k == 0x2000000 && d != 0 - 16) { return r + 4; }
+    if (k == 0x8000000 && d != 0 - 17) { return r; }
+    if (k == 0x4000000) { return _q_no(1, fi); }
+    if (k == 0x2000000 || k == 0x8000000) { return _q_no(6, fi); }
+    if (k != 0) { return _q_no(2, fi); }
+    if (r == 0 && (fl & 0x10000000) != 0) { return _q_no(5, fi); }   # declared `: Result` too: a pair or a box
+    if (d == 0 - 17) {
+        if (r == 1) { return 5; }
+        return _q_no(3, fi);
+    }
+    if (d == 0 - 16) { return r; }
+    if (r != 0) {
+        if (d == 0 - 18) { return r; }
+        return _q_no(4, fi);   # a net: every receiver that the parser types, the pass over the bodies has read so far
+    }
+    return 0;
+}
+# ... 0 under --syntax-only (lint reads one file alone) for what a sibling file's fn, unknown there, would answer (3 and 4).
+fn _q_no(why, fi): i64 {
+    if (_syntax_only == 1) { if (why == 3 || why == 4) { return 0; } }
+    return ((fi + 1) << 8) + (why << 4);
+}
+# `how` (`_q_how`) when `?` may go on, else 0 after the refusal at the `?` (the token before the cursor): once there, whatever an instance
+# binds, with the statement parsed on.
+fn _q_ok(S, how): i64 {
+    if (how < 16) { return how; }
+    if (_panic == 1) { return 0; }
+    var q = GTI(S) - 1;
+    if (_tn_once(S, q) == 0) { _had_error = 1; return 0; }
+    var sv = GTI(S);
+    var why = (how >> 4) & 15;
+    var fi = (how >> 8) - 1;
+    STI(S, q);
+    _ew("error:", 6);
+    _err_head(S);
+    if (why == 1) {
+        PRSTR(": `?` takes a Result or an Option apart, and ");
+        _q_fnm(S, fi);
+        PRSTR(" gives an Either: neither of its two cases is the one to go on with - bind both: `var tag, val = f();`\n");
+    } elif (why == 2) {
+        PRSTR(": `?` cannot tell which case goes on: ");
+        _q_fnm(S, fi);
+        PRSTR(" gives an Option in one place and another enum in another - give one enum on every path\n");
+    } elif (why == 3) {
+        PRSTR(": `?` finds no Option: ");
+        _q_fnm(S, fi);
+        PRSTR(" is declared `: Option`, and no `return` in it gives one - return `Some(v)` or `None()`\n");
+    } elif (why == 6) {
+        PRSTR(": `?` cannot tell which case goes on: ");
+        _q_fnm(S, fi);
+        if (GFRS(S, fi) == 0 - 17) { PRSTR(" is declared `: Option`"); } else { PRSTR(" is declared `: Result`"); }
+        PRSTR(", and its `return`s give another enum - declare the one that they give\n");
+    } elif (why == 4) {
+        PRSTR(": `?` cannot tell whether ");
+        _q_fnm(S, fi);
+        PRSTR(" gives an Option or another enum - declare it `: Option`, `: Result` or `: Tagged`\n");
+    } else {
+        PRSTR(": `?` cannot tell whether ");
+        if (fi >= 0) { _q_fnm(S, fi); PRSTR(", which hands on a call through a variable,"); } else { PRSTR("a call through a variable"); }
+        PRSTR(" gives an Option or a Result - call the fn by its name or as `&f`, or bind both: `var tag, val = f();`\n");
+    }
+    _err_excerpt(S);
+    _had_error = 1;
+    _err_n = _err_n + 1;
+    STI(S, sv);
+    return 0;
+}
+fn _q_fnm(S, fi): i64 {
+    PRSTR("'");
+    PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+    PRSTR("'");
+    return 0;
+}
+# `return` hands on what its call gives (the cursor on the value): the flags of the fn being parsed. The pass over the tokens has done
+# it for a fn that the source defines; a generic's instance and a closure are marked here, while their body is parsed.
+fn _ret_mark(S): i64 {
+    if (_cur_fn_ix < 0 || GIDEP(S) != 0) { return 0; }
+    var ti = GTI(S);
+    var b = _ret_bare(S, 0 - 1, ti);
+    if (b == 0) {
+        b = _callee_flags_at(S, ti);
+        if (b == 0) { return 0; }
+        if (_ret_more(S, ti) == 1) { return 0; }
+    }
+    return SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | b);
 }
 # v6.6.0 — does a `?` immediately follow the call whose `(` is at token index `ti`? Scans the
 # balanced parens and looks at the token after the closing one.
@@ -948,15 +1098,4 @@ fn _refuse_single_pair_bind(S): i64 {
     if (_callee_returns_pair_at(S, vi) == 0) { return 0; }
     if (_call_is_propagated(S, vi) == 1) { return 0; }
     return _pair_refuse_in_sync(S);
-}
-
-fn _callee_returns_pair(S): i64 {
-    var _crp = _callee_returns_pair_at(S, GTI(S));
-    if (_crp == 0) { return 0; }
-    # ⚠ NO propagation check here either — `_callee_returns_pair_at` answers `_PARSE_TERM_IMPL`'s `?`,
-    # telling it whether it holds a pair. Both helpers answer "does this callee return a pair",
-    # nothing more; whether a `?` then CONSUMES that pair is the binding site's question, and it
-    # is asked there (parse/decl.cyr). Putting it in either helper silently routes `?` into the
-    # boxed lowering, which dereferences the tag as a pointer.
-    return 1;
 }

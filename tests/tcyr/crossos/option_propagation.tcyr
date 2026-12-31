@@ -1,0 +1,132 @@
+# option_propagation.tcyr — 6.8.8 — `expr?` by the enum that the called fn gives
+#
+# `?` on an `Option` returns the `None` early and goes on with the value of a `Some` (the user's decision, 2026-12-30). It compared the
+# tag with 0 whatever the enum, and in an `Option` tag 0 is the `None`: the `Some` was handed back and the `None` went on. A `Result` and
+# an enum of the program's own keep tag 0 as the good case.
+# issues/archived/2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md; what is refused, and each program with four
+# enums: tests/gates/frontend/propagation_by_enum.sh.
+#
+#   O*  an Option: how the callee is declared, where it stands and how it is reached change nothing
+#   R*  the same with a Result, and an enum of the program's own declared below its use (SIGSEGV through 6.8.7)
+#   N*  a fn whose every `return` is a variant without a field gives the tag alone: `none()?` read through it (SIGSEGV)
+#   C*  a chain of forwarders, each above what it forwards: SIGSEGV from the eighth on
+#
+# CROSS-HOST: the tag and the payload travel in two registers of each backend. CHANGELOG [6.8.8]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/tagged.cyr"
+include "lib/assert.cyr"
+
+struct OpS { a: i64; }
+struct OpQ { a: i64; }
+trait OpT { fn dy(self, n: i64): Option; fn df(self, n): Option { return op_half(n); } }
+impl OpT for OpS { fn dy(self, n: i64): Option { return op_half(n); } }
+impl OpS { fn h(self, n) { return op_half(n); } fn me(self): *OpS { return self; } }
+impl OpQ { fn h(self, n) { return op_res(n); } }
+var op_s: OpS = OpS { 1 };
+fn op_p(): *OpS { return &op_s; }
+
+# 1000 + the value of a Some, 50 for a None
+fn op_of(t, v): i64 { if (t == Some) { return 1000 + v; } return 50; }
+
+fn op_above(n) { return op_below(n); }
+fn op_typed(n: i64): Option { return op_half(n); }
+fn op_word(n: i64): i64 { return op_half(n); }
+fn op_gen<T>(x: T) { return op_half(x); }
+fn op_by<T>(x: T, n) { return x.h(n); }
+fn op_ptr(n) { return callptr(&op_half, n); }
+fn op_rec<T>(x: T, k) { if (k > 0) { var v = op_rec(x, k - 1)?; return Some(v + 1); } return op_half(x); }
+
+fn o1(n) { var v = op_half(n)?; return Some(v + 100); }
+fn o2(n) { return Some(op_above(n)? + 100); }
+fn o3(n) { var v = 0; v = op_typed(n)?; v += op_word(n)?; return Some(v); }
+fn o4(n) { var i: i32 = n; return Some(op_gen(i)? * op_gen<i64>(n)?); }
+fn o5(n) { return Some(op_s.h(n)? + op_p().me().h(n)? * 10 + (*op_p()).h(n)? * 100); }
+fn o6(n) { return Some(op_ptr(n)? + callptr(&op_half, n)? * 10 + fncall1(&op_half, n)? * 100); }
+fn o7(n) { var i: i32 = n; var v = op_rec(i, 3)?; return Some(v); }
+fn o8(n) { op_half(n)?; op_s.h(n)?; (op_s).h(n)?; op_p().h(n)?; op_gen<i32>(n)?; fncall1(&op_half, n)?; return Some(7); }
+fn op_dy(o: dyn OpT, n) { var v = o.dy(n)?; return Some(v + 100); }
+fn o9(n) { return op_dy(&op_s, n); }
+fn o10(n) { var f = |x| { var v = op_half(x)?; return Some(v + 100); }; var t, v = fncall1(f, n); return op_of(t, v); }
+fn o11(n) { var v = op_by(op_s, n)?; return Some(v + op_s.df(n)? * 10); }
+fn o12(n) { if (n % 2) { None()?; } var v = Some(n)?; return Some(v * 2); }
+fn op_below(n) { return op_half(n); }
+fn op_half(n) { if (n % 2 == 0) { return Some(n / 2); } return None(); }
+
+# R: tag 0 goes on
+fn op_res(n) { if (n % 2 == 0) { return Ok(n / 2); } return Err(n); }
+fn r1(n) { var v = op_res(n)?; return Ok(v + 100); }
+fn r2(n) { var q = OpQ { 1 }; var v = op_by(q, n)?; return Ok(v + 100); }
+fn r3(n) { var v = op_own(n)?; return OpGo(v + 100); }
+fn r4(n) { op_own(n)?; return OpGo(callptr(&op_own, n)?); }
+fn op_own(n) { if (n % 2 == 0) { return OpGo(n / 2); } if (n == 7) { return OpNo(); } return OpBad(n); }
+enum OpE: stack { OpGo(v); OpNo(); OpBad(e); }
+
+# N: the tag alone
+fn op_none() { return None(); }
+fn op_none2() { return op_none(); }
+fn op_no() { return OpNo; }
+enum OpF: stack { OpFine(); OpNot(e); }
+fn op_fine() { return OpFine(); }
+fn op_three(a, b, c) { return OpFine(); }
+fn n1() { var v = op_none()?; return Some(v + 1); }
+fn n2() { op_none2()?; return Some(1); }
+fn n3() { var v = callptr(&op_no)?; return OpGo(v); }
+fn n4() { var v = op_fine()?; return OpNot(v + op_three(7, 8, 9)? + 5); }
+enum OpG: stack { OpIn(v), OpOut, OpOff }
+fn op_out() { return OpG.OpOut; }
+fn op_off(n) { return if (n) { (OpOff) } else { op_out() }; }
+fn n7(n) { op_off(n)?; op_out()?; return OpIn(4); }
+fn n5(n) { if (n) { return Some(n); } return op_none(); }
+
+# C: ten forwarders
+fn c0(n) { var v = c1(n)?; return Some(v + 100); }
+fn c1(n) { return c2(n); }
+fn c2(n) { return c3(n); }
+fn c3(n) { return c4(n); }
+fn c4(n) { return c5(n); }
+fn c5(n) { return c6(n); }
+fn c6(n) { return c7(n); }
+fn c7(n) { return c8(n); }
+fn c8(n) { return c9(n); }
+fn c9(n) { return c10(n); }
+fn c10(n) { return op_half(n); }
+
+alloc_init();
+test_group("O an Option");
+{ var t, v = o1(10); assert_eq(op_of(t, v), 1105, "O1 op_half(10)?, a Some goes on"); }
+{ var t, v = o1(7); assert_eq(t, None, "O2 op_half(7)?, a None ends the fn"); }
+{ var t, v = o2(10); var a, b = o2(7); assert_eq(op_of(t, v) + op_of(a, b), 1155, "O3 through a forwarder above its callee"); }
+{ var t, v = o3(10); var a, b = o3(7); assert_eq(op_of(t, v) + op_of(a, b), 1060, "O4 declared : Option, and : i64"); }
+{ var t, v = o4(10); var a, b = o4(7); assert_eq(op_of(t, v) + op_of(a, b), 1075, "O5 a generic, inferred and with its list"); }
+{ var t, v = o5(10); var a, b = o5(7); assert_eq(op_of(t, v) + op_of(a, b), 1605, "O6 a method, on a name, a chain, (*p)"); }
+{ var t, v = o6(10); var a, b = o6(7); assert_eq(op_of(t, v) + op_of(a, b), 1605, "O7 through &f: callptr, fncall1, and in a fn"); }
+{ var t, v = o7(10); var a, b = o7(7); assert_eq(op_of(t, v) + op_of(a, b), 1058, "O8 a generic that calls itself"); }
+{ var t, v = o8(10); var a, b = o8(7); assert_eq(op_of(t, v) + op_of(a, b), 1057, "O9 six statements"); }
+{ var t, v = o9(10); var a, b = o9(7); assert_eq(op_of(t, v) + op_of(a, b), 1155, "O10 through a dyn"); }
+assert_eq(o10(10) + o10(7), 1155, "O11 in a closure");
+{ var t, v = o11(10); var a, b = o11(7); assert_eq(op_of(t, v) + op_of(a, b), 1105, "O12 by a type parameter's method, and a trait's default"); }
+{ var t, v = o12(10); var a, b = o12(7); assert_eq(op_of(t, v) + op_of(a, b), 1070, "O13 on the variants themselves"); }
+
+test_group("R a Result, and an enum of the program's own");
+{ var t, v = r1(10); var a, b = r1(7); assert_eq(t * 10000 + v * 100 + a * 10 + b, 10517, "R1 an Ok goes on, an Err keeps its code"); }
+{ var t, v = r2(10); var a, b = r2(7); assert_eq(t * 10000 + v * 100 + a * 10 + b, 10517, "R2 one method name, an Option's fn beside it"); }
+{ var t, v = r3(10); var a, b = r3(7); var c, d = r3(9); assert_eq(t * 10000 + v * 100 + a * 10 + c + d, 10521, "R3 an enum declared below its use"); }
+{ var t, v = r4(10); var a, b = r4(9); assert_eq(t * 1000 + v * 100 + a * 10 + b, 529, "R4 as a statement, and through &f"); }
+
+test_group("N the tag alone");
+{ var t, v = n1(); assert_eq(t, None, "N1 none()?"); }
+{ var t, v = n2(); assert_eq(t, None, "N2 none()?; through a forwarder"); }
+{ var t, v = n3(); assert_eq(t, OpNo, "N3 through &f, the bare name returned"); }
+{ var t, v = n4(); assert_eq(t * 10 + v, 15, "N4 a tag that goes on goes on with 0"); }
+{ var t, v = n5(4); var a, b = n5(0); assert_eq(op_of(t, v) + op_of(a, b), 1054, "N5 returned beside a Some"); }
+var op_x = op_none();
+assert_eq(op_x, None, "N6 one name takes it");
+{ var t, v = n7(1); var a, b = n7(0); assert_eq(t * 10 + a, 21, "N7 members without parentheses, OpG.OpOut, an if-expression of them"); }
+
+test_group("C a chain of forwarders");
+{ var t, v = c0(10); var a, b = c0(7); assert_eq(op_of(t, v) + op_of(a, b), 1155, "C1 ten of them"); }
+
+var r = assert_summary();
