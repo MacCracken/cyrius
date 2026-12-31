@@ -123,6 +123,12 @@
 # mutant: tuple_operand_is_a_word src/frontend/parse/fn/call_args.cyr _op_mv_arg "    if (_tup_is(S, ps) == 1) { return _op_mv_tup(S, fi, ps, rb); }" => "    if (_tup_is(S, ps) == 1) { return 0; }" -> "OPt (x86"
 # mutant: constant_operand_is_a_tuple src/frontend/parse/fn/call_args.cyr _op_mv_tup "    if (lk == 0) { return 0; }" => "    return 0;" -> "OPk (x86"
 # mutant: method_of_two_is_a_word src/frontend/parse/fn/call_args.cyr _op_mv_tup "    if (_tup_arg_mrc(S, fi, 1, a, e) == 1) { return 1; }\n" => "" -> "OPw (x86"
+# mutant: struct_operand_is_a_word_of_a_pointer src/frontend/parse/fn/call_agg.cyr _op_rhs "{ if (fi >= 0) { _op_rhs_kind(S, fi, rb); } }" => "{ }" -> "OPi (x86"
+# mutant: struct_operand_behind_a_star_unsaid src/frontend/parse/fn/call_agg.cyr _op_rhs_kind "    else { _op_sval_err(S, fi, _src_span_nm(S, a, l + 1, TOKVAL(S, a))); }" => "" -> "OPj (x86"
+# mutant: field_operand_unjudged src/frontend/parse/fn/call_agg.cyr _op_rhs_kind "{ _sarg_type_err(S, fi, 1, sid, TOKVAL(S, l)); }" => "{ }" -> "OPf (x86"
+# mutant: number_operand_is_a_cstring src/frontend/parse/fn/call_agg.cyr _op_rhs_arg "    if (_pm_cstr(fi, 1) != 0) { _op_cstr(S, fi, rb); }\n" => "" -> "OPn (x86"
+# mutant: array_operand_is_a_pointer src/frontend/parse/fn/call_agg.cyr _op_rhs_kind "    _arr_parg(S, fi, 1, rb);\n" => "" -> "OPy (x86"
+# mutant: vector_operand_is_a_word src/frontend/parse/fn/call_agg.cyr _op_rhs_arg "{ _op_vec_err(S, fi); return 0; }" => "{ return 0; }" -> "OPv (x86"
 # mutant: sum_is_a_call src/frontend/parse/fn/call_args.cyr _op_mv_tup "    if (o >= 0) { if (_call_close(S, o) + 1 == e) {" => "    if (o >= 0) { if (1) {" -> "K19 (x86"
 # mutant: named_constant_is_no_address src/frontend/parse/fn/call_args.cyr _op_mv_tup "        while (a < e) { if (TOKTYP(S, a) == 2) { lk = 0; } a = a + 1; }" => "" -> "K19 (x86"
 # mutant: dereferenced_operand_is_a_word src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (fi >= 0) { _sarg_dx(S, fi, 1, rb); }" => "" -> "OPd (x86"
@@ -1431,6 +1437,34 @@ syscall(60, m(&gz));'
 with OPu "... of a Str, over 8 bytes" "$(OPD '*u' P_add)" "$OPF"'
 fn m(u: Str): i64 { var o = P { 1, 2 }; var r = P_add(o, @@*u); r = o + @@*u; return r.a; }
 syscall(60, m(0));'
+with OPi "a struct value for a pointer of another kind, by its name" "cannot pass 's' to a parameter that is not a pointer to its struct type in a call to 'Z_sub' - pass &s for its address" 'fn Z_sub(x: Z, y: *i64): i64 { return load64(y); }
+fn m(z: Z): i64 { var s = P { 1, 2 }; return Z_sub(z, @@s) + (z - @@s) + (z - (@@s)); }
+syscall(60, m(gz));'
+with OPj "... by a field, a dereference, a call" "cannot pass '*p' to a parameter that is not a pointer to its struct type in a call to 'Z_sub' - a struct value is no address" 'fn Z_sub(x: Z, y: *i64): i64 { return load64(y); }
+fn m(z: Z, p: *P): i64 { return Z_sub(z, @@*p) + (z - @@*p); }
+syscall(60, m(gz, &g));'
+with OPf "a field of another struct, for a Str and for a struct of 8 bytes" "$(OPD z Q_add)" "$OPF"'
+struct X { z: Z; }
+fn m(x: *X): i64 { var q = Q { 1 }; var r = q + @@x.z; r = q + (@@x.z); return r.a; }
+syscall(60, m(0));'
+with OPn "a number for a cstring" "passing integer literal 7 to 'Z_mul' which expects a cstring (a POINTER, not a number)" 'fn Z_mul(x: Z, y: cstring): i64 { return strlen(y); }
+fn m(z: Z): i64 { return Z_mul(z, @@7) + z * @@7; }
+syscall(60, m(gz));'
+with OPy "an array by its name, for a pointer" "cannot pass array 'a' to pointer parameter 'y' of 'Z_sub' - an array's name is its first element; pass &a for its address" 'fn Z_sub(x: Z, y: *Z): i64 { return load64(y); }
+fn m(z: Z): i64 { var a: i64[2]; a[0] = 1; return Z_sub(z, @@a) + (z - @@a); }
+syscall(60, m(gz));'
+with OPv "a vector: the dispatch passes two words" "an operator passes no vector, and 'Z_sub' takes one - call it by its name" 'include "lib/simd.cyr"
+fn Z_sub(x: Z, y: f64v2): i64 { return f64_to(f64v2_hi(y)); }
+fn m(z: Z): i64 { var v: f64v2 = f64v2_make(1.0, 2.0); return Z_sub(z, v) + (z - @@7); }
+syscall(60, m(gz));'
+with OPx "a dyn: what its fn refuses to form one from" "no \`impl Tr for f64\` - a dyn Tr is formed only from a type that implements Tr" 'trait Tr { fn t(self): i64; }
+impl Tr for i64 { fn t(self): i64 { return self; } }
+fn Z_sub(x: Z, y: dyn Tr): i64 { return y.t(); }
+fn m(z: Z): i64 { return Z_sub(z, @@2.5) + (z - @@2.5); }
+syscall(60, m(gz));'
+with OPo "a tuple of another type, by its name" "cannot pass 't' to a parameter of a different struct type in a call to 'P_mul'" "$OPF"'
+fn m(): i64 { var o = P { 1, 2 }; var t = (3, 4, 5); var n = P_mul(o, @@t); return n + o * @@t; }
+syscall(60, m());'
 with OPz "at top level" "$(OPE two "struct 'Q'")" "$OPF"'
 var r = gq + @@two();
 gq.a = 1;
@@ -1452,7 +1486,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=2149   # 307 programs on 7 targets
+floor=2205   # 315 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

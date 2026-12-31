@@ -28,6 +28,8 @@
 #       inside an if; a handle rebinds, and `var x: S = if ..` declares the handle it did. Every size: the same crossos test
 #   IR  `return if (c) { &a } else { p };` from a fn of a struct of 8 bytes or less is the struct (6.8.8), as `return &a;`: its address before
 #   OS  `o - *u` with an operator fn that takes a `Str` is `S_sub(o, *u)` (6.8.8): it passed the data word as the header
+#   OA  an operator's right operand is made into its fn's argument (6.8.8, the agent default b18): `o + "abcd"` with a `Str` parameter and
+#       `o * t`, t a tuple, were refused where the call takes them, and `o - &s` into a `dyn Tr` passed the address for the dyn (SIGSEGV)
 #   ME  an inline `Str`, and `*u`, among the values of a fn declared `(Str, i64)` is its header (6.8.8), as `return gt;`: the data word before
 #   EL  `*(&az)` of an array of structs is its first element, as `*p` of `var p: *P = &az;` is: the declaration read the element's
 #       first word as an address (SIGSEGV), `*(&az) = o;` stored one word
@@ -120,6 +122,12 @@
 # mutant: known_callee_of_two_stars_unread src/frontend/parse/pair_scan.cyr _tpl_call "        return _gu_okc(_ic_pp_deep(S, _fn_ret_ps(kf), d));\n" => "        return 0;\n" -> "C3+c2 (x86"
 # mutant: double_pointer_operand_is_a_name src/frontend/parse/pair_scan.cyr _tok_pp_arith "    return _tok_pp_opnd(S, a, i, b, e, d);" => "    return 0;" -> "C3+c (x86"
 # mutant: address_of_a_pointer_unread src/frontend/parse/pair_scan.cyr _tok_pp_opnd "        return _tpl_name(S, a, i, b + 1, 1, d);" => "        return 0;" -> "C3+d (x86"
+# mutant: literal_operand_is_an_address src/frontend/parse/fn/call_agg.cyr _op_rhs_arg "    if (_op_strl(S, fi, rb) == 1) { return 1; }\n" => "" -> "OA (x86"
+# mutant: tuple_operand_is_no_address src/frontend/parse/fn/call_agg.cyr _op_td "    if (_tup_is(S, s) == 1) { return 1; }\n" => "" -> "OA+b (x86"
+# mutant: tuple_literal_operand_is_refused src/frontend/parse/fn/call_agg.cyr _op_rhs_arg "    if (lp >= 0) {" => "    if (lp < 0 - 9) {" -> "OA+b (x86"
+# mutant: dyn_operand_is_an_address src/frontend/parse/fn/call_agg.cyr _op_td "    return _dyn_is(S, s);" => "    return 0;" -> "OA+c (x86"
+# mutant: dyn_operand_takes_the_rest src/frontend/parse/types/dyn.cyr _dyn_sarg_to "if (opd == 1) { _fac_q(S); } else { PCMPE(S); }" => "PCMPE(S);" -> "OA+d (x86"
+# mutant: dereferenced_operand_is_a_strs_bytes src/frontend/parse/fn/call_agg.cyr _op_rhs " | _mv_pstr(S, fi, 1);" => ";" -> "OA+a (x86"
 # mutant: pointer_arrays_element_is_a_word src/frontend/parse/expr/deref.cyr _amp_pw "    return _amp_aw(S, b + 1);" => "    return 0;" -> "AP (x86"
 # mutant: pointer_arrays_element_has_no_struct src/frontend/parse/decl/handle.cyr _hl_amp_psid "    s = _pa_aamp(S, b + 1);" => "    s = 0;" -> "AP (x86"
 # mutant: double_pointer_arrays_element_is_a_pointer src/frontend/parse/decl/handle.cyr _hl_amp_psid "    if (_pa_d != 2) { return 0; }\n" => "" -> "AP+m (x86"
@@ -606,6 +614,62 @@ opstr OS+a "*(&i) and *&i of an inline Str" 'var r = o - *(&i); return r.a + (t 
 opstr OS+b "a *Str, a field, a call, **pps, in parentheses, at 8 bytes" 'var pps: **Str = &ps; var w: W; w.n = 0; w.st = u; var r = o - *ps; r.a += t - (*w.st); r.a += t - *mks(6); r.a += t - (**pps); return r.a - 168;'
 opstr OS+c "before another operator, whose left operand it is not" 'var r = o - *u - *ps; return (r.a - 6) / 10 + (t - *u) - (o.b - 1) - 56 + (t - *ps) * 0 + 0 + r.b * 0;'
 
+# ── OA ── an operand that its fn takes as an argument is made into one: a string literal, a tuple, a dyn
+opa() {   # <id> <what> <the program below its operator fns>: 56
+    { cat <<'P'; printf '%s\nalloc_init();\nsyscall(60, m());\n' "$3"; } > "$T/opa"
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct S { a: i64; b: i64; }
+struct Q { a: i64; }
+struct R { a: i64; b: i64; c: i64; }
+struct W { t: (i64, i64); }
+trait Tr { fn tr(self): i64; }
+impl Tr for S { fn tr(self): i64 { return self.a + self.b; } }
+impl Tr for i64 { fn tr(self): i64 { return self + 1; } }
+fn S_add(o: S, s: Str): i64 { return o.a * 10 + str_len(s); }
+fn S_mul(o: S, t: (i64, i64)): i64 { return o.a * 100 + t.0 * 10 + t.1; }
+fn S_sub(o: S, d: dyn Tr): i64 { return o.a * 10 + d.tr(); }
+#inline
+fn Q_add(o: Q, s: Str): Q { var r = Q { o.a + str_len(s) }; return r; }
+#inline
+fn Q_mul(o: Q, t: (i64, i64)): Q { var r = Q { o.a * t.0 + t.1 }; return r; }
+fn Q_sub(o: Q, s: *Str): i64 { return o.a * 10 + s.len; }
+fn R_add(o: R, s: Str): R { var r = R { o.a + str_len(s), o.b + 1, o.c }; return r; }
+fn R_mul(o: R, t: (i64, i64)): R { var r = R { o.a * t.0, o.b * t.1, o.c }; return r; }
+fn R_sub(o: R, d: dyn Tr): R { var r = R { o.a - d.tr(), o.b, o.c }; return r; }
+const KS = "abc";
+var gt: (i64, i64) = (3, 4);
+var gs: S = S { 1, 2 };
+P
+    row "$1" 56 "$2" < "$T/opa"
+}
+opa OA "o + \"abcd\", S_add(o, \"abcd\")" 'fn m(): i64 { var o = S { 1, 2 }; return (o + "abcd") + (S_add(o, "abcd") == 14) * 42; }'
+opa OA+a "a const, in parentheses, joined, and a step; a *Str" 'fn m(): i64 { var o = S { 0, 2 }; var q = Q { 1 }; var p: *Str = str_from("xy"); return (o + KS) + (o + ("abcd")) + (o + ("ab" + "cd")) + (o + ("abcd" + 1)) + (q - "abcde") + (q - *p) + (o + "abcd" + 1) + 10; }'
+opa OA+b "o * t by a local, a global, a parameter, a capture, in parentheses, a literal and a field" 'fn g(o: S, t: (i64, i64)): i64 { return o * t; }
+fn m(): i64 {
+    var o = S { 1, 2 }; var t = (3, 4); var w: W; w.t = t;
+    var f = |k| { var z = S { 1, 2 }; return z * t + k; };
+    var n = (o * t == 134) + (o * gt == 134) * 2 + (g(o, t) == 134) * 4 + (fncall1(f, 1) == 135) * 8 + (o * ((t)) == 134) * 16 + (o * (3, 4) == 134) * 32 + (o * w.t == 134) * 64 + (o * ((3, 4)) == 134) * 128;
+    t.0 = 5;
+    return (n == 255) * 50 + (o * t == 154) * 6;
+}'
+opa OA+c "o - &s, a scalar, a dyn and a field of one, into a dyn" 'fn m(): i64 {
+    var o = S { 1, 2 }; var s = S { 3, 4 }; var k: i64 = 6; var d: dyn Tr = &s; var p: *S = &s;
+    return (o - &s == 17) * 10 + (o - k == 17) * 10 + (o - d == 17) * 10 + (o - p == 17) * 10 + (o - k + (o - d) == 34) * 10 + (o - 6 == 17) * 6;
+}'
+opa OA+d "chains of a struct over 8 bytes (two literals in a row are one), at 8 bytes inlined, and through a pointer" 'fn m(): i64 {
+    var r = R { 20, 1, 1 }; var t = (3, 4); var q = Q { 1 }; var p: *R = &r;
+    var x = r - &gs - &gs; var y = r + "abcd" + "xyz" + KS; var z = r * t * (2, 2) + "a"; var w = *p * t + "ab"; q = (q * t + "ab") * (2, 1);
+    return (x.a == 14) * 10 + (y.a == 30 && y.b == 3) * 10 + (z.a == 121 && z.b == 9) * 10 + (w.a == 62 && w.b == 5) * 10 + (q.a == 19) * 16;
+}'
+opa OA+e "at top level, in a closure and in a generic" 'var r1 = gs + "abcd";
+var r2 = gs * gt;
+fn g<T>(o: T): i64 { return o + "abcd"; }
+fn m(): i64 { var f = |k| { return (gs + "ab") + k; }; return r1 + (r2 == 134) * 14 + g(gs) + fncall1(f, 2); }'
+
 # ── ME ── a `Str` among the values that a fn returns
 val() {   # <id> <what> <the program below the includes>: 56
     { cat <<'P'; printf '%s\n' "$3"; } > "$T/val"
@@ -962,7 +1026,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=900   # 128 programs on 7 targets, 5 compiles in seconds
+floor=976   # 138 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

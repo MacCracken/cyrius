@@ -17,6 +17,12 @@ fn _try_push_str_literal_arg(S, fi, argc): i64 {
     if (_strl_arg(S, GTI(S)) == 0) { return 0; }
     var sf_fi = FINDFN(S, _STR_FROM_NOFF(S));
     PCMPE(S);
+    _strl_wrap(S, sf_fi);
+    EPUSHR(S);
+    return 1;
+}
+# ... rax, a literal's address, is `str_from` (fn `sf_fi`) of it.
+fn _strl_wrap(S, sf_fi): i64 {
     EPUSHR(S);
     ECALLPOPS(S, 1);
     if (sf_fi >= 0) {
@@ -25,8 +31,7 @@ fn _try_push_str_literal_arg(S, fi, argc): i64 {
         else { ECALLFIX(S, sf_fi); }
     }
     ECALLCLEAN(S, 1);
-    EPUSHR(S);
-    return 1;
+    return 0;
 }
 
 # The criterion, of the argument at token ti: a string literal first (`"ab"`, `"ab" + 1`), a string const (6.7.2), or, 6.8.8, either of them

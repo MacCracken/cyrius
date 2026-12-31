@@ -615,6 +615,10 @@ fn _try_push_struct_addr_arg(S, fi, argc, tail): i64 {
     # 6.6.6 (bite 14 review): any other expression — a method call or an operator returning the
     # struct takes its temp's address; everything else is pushed as its value. CHANGELOG [6.6.6]
     if (nx != 31) { if (nx != 11) { return _push_struct_expr_arg(S, fi, argc, tail); } }
+    return _sarg_nm(S, fi, argc, tail);
+}
+# ... the name at the cursor, the whole argument: a struct's address, or the pointer that it holds, pushed (1).
+fn _sarg_nm(S, fi, argc, tail): i64 {
     var li = 0 - 1;
     if (GINFN(S) == 1) { li = FINDLOCAL(S, PEEKV(S)); }
     if (li < 0) {
@@ -1975,6 +1979,11 @@ fn _tup_sarg_lit(S, fi, argc, tail): i64 {
     if (lp < 0) { return 0; }
     var e = TOKTYP(S, _pw_end);
     if (e != 31) { if (e != 11) { return 0; } }
+    return _tup_sarg_put(S, fi, argc, tail, lp);
+}
+# ... that literal, its `(` at token lp, in any parentheses from the cursor on.
+fn _tup_sarg_put(S, fi, argc, tail, lp): i64 {
+    var st = GTI(S);
     var ps = GFPSID(S, fi, argc);
     var ok = 1;
     if (_tup_is(S, ps) == 0) {

@@ -1659,13 +1659,19 @@ fn _dyn_sarg(S, fi, argc, tail): i64 {
     if (_dyn_nx == 0) { return 0; }
     var ps = GFPSID(S, fi, argc);
     if (_dyn_is(S, ps) == 0) { return 0; }
-    var st = GTI(S);
-    var en = _arg_next(S, st);
-    var c = _dyn_src(S, st, en, ps, 1);
+    return _dyn_sarg_to(S, fi, argc, tail, _arg_next(S, GTI(S)), 0);
+}
+# ... the source from the cursor to token `en`, with `opd` 1 an operator's operand: one factor. 0: a copy of a dyn, the struct paths'.
+fn _dyn_sarg_to(S, fi, argc, tail, en, opd): i64 {
+    var ps = GFPSID(S, fi, argc);
+    var c = _dyn_src(S, GTI(S), en, ps, 1);
     if (c == 0) { return 0; }
     if (c == 1) {
         var t = _agg_temp(S, ps);
-        _dyn_emit(S, ps, 0 - 2 - t);
+        var ii = _dsr_ii;   # as `_dyn_emit`
+        if (opd == 1) { _fac_q(S); } else { PCMPE(S); }
+        EPUSHR(S);
+        _dyn_build(S, ii, ps, 0 - 2 - t);
         _sarg_escapes(fi, argc, tail);
         EFLADDR(S, t);
     } else {

@@ -161,7 +161,7 @@
 #   M7b the local / temp element stores through EFLSTORE -> AS1 and A3 (CYRIUS_IR=3: the swap reads 0)
 #   M12 a non-tuple annotation's literal taken as `(i64 x n)` -> R9d-R9g, PW4 (BUILT, or a cascade). The
 #       plan's M12 shape (`var t: T = 5;` built) is T2's M10b, the pointer-mode refusal, already measured.
-#   M20 `_tup_lit_stray` removed -> R8g, R9a, R9b, R9d-R9i, R9l-R9n, R9p-R9r, PW4, PW5, PW7-PW9, X4
+#   M20 `_tup_lit_stray` removed -> R8g, R9a, R9b, R9d-R9i, R9l-R9n, R9p-R9r, PW4, PW5, PW7, PW8, X4
 #       ("expected ')', got ','", or a second error after the named one)
 #   M21 `_tup_commas` without the closure / generic steps (`_tok_item_end` alone) -> C1-C4
 # THE EVIDENCE BEYOND THESE ROWS (T4, 2026-10-09): every .cyr / .tcyr / .fcyr / .bcyr in src lib programs cbt
@@ -918,7 +918,7 @@ refused r10c "a tuple literal stored at top level has no frame to be built in - 
 # `_asg_paren`, `_fsc_paren`, `_sarg_paren` (accept: S1; refuse: R9k R9o R9c wrapped below),
 # `_gci_src` / `_gci_take` (the zone fold claims first: S1), `_sci_pname` / `_scv_peel` (`_tup_var`
 # claims first), `_ret_peel` (both struct-return classes) and `_ret_expr_head`, `_op_big_arm` /
-# `_op_rhs_pair_call` (an operator's right operand: the factor's refusal).
+# `_op_rhs_pair_call` (an operator's right operand: the factor's refusal; into a tuple parameter the argument, `_op_rhs_arg`).
 B3='struct B3 { a; b; c; }\n'
 refused pw1 "cannot assign a tuple literal to 'p' - it is not a tuple" "PW1: \`p = ((1, 2));\`, a struct variable (_asg_paren)" "${TG}    var p: P;\n    p = ((1, 2));${TE}"
 refused pw2 "cannot store a tuple literal into field 'q' - it is not a tuple" "PW2: \`h.q = ((1, 2));\` (_fsc_paren)" "${TG}    var h: HP;\n    h.q = ((1, 2));${TE}"
@@ -928,7 +928,7 @@ refused pw5 "$RR" "PW5: \`return ((1, 2));\` from a 16-byte \`: P\` fn (_ret_pee
 refused pw6 "struct-return fn: return must be a local, a global or a field of the fn's struct" "PW6: \`return ((1, 2));\` from a 24-byte \`: B3\` fn (_ret_peel, the retptr class: its own refusal)" "${B3}fn mk(): B3 { return ((1, 2)); }\nfn f(): i64 {\n    var p: B3 = mk();\n    return p.a;\n}\nsyscall(60, f());\n"
 refused pw7 "$RR" "PW7: \`return ((1, 2)) + 1;\` (_ret_expr_head)" 'fn mk(): i64 { return ((1, 2)) + 1; }\nsyscall(60, mk());\n'
 refused pw8 "$S9" "PW8: \`p + (1, 2)\`, a by-value struct operand (_op_big_arm)" "${P}fn P_add(a: P, b: P): P {\n    var r: P;\n    r.a = a.a + b.a;\n    r.b = a.b + b.b;\n    return r;\n}\nfn f(): i64 {\n    var p = P { 1, 2 };\n    var q = p + (1, 2);\n    return q.a;\n}\nsyscall(60, f());\n"
-refused pw9 "$S9" "PW9: \`p + ((1, 2))\` into a tuple operand (_op_rhs_pair_call)" "${P}fn P_add(a: P, b: (i64, i64)): P {\n    var r: P;\n    r.a = a.a + b.0;\n    r.b = a.b + b.1;\n    return r;\n}\nfn f(): i64 {\n    var p = P { 1, 2 };\n    var q = p + ((1, 2));\n    return q.a;\n}\nsyscall(60, f());\n"
+exits pw9 2 "PW9: \`p + ((1, 2))\` into a tuple operand is P_add(p, (1, 2)) (6.8.8: refused before)" "${P}fn P_add(a: P, b: (i64, i64)): P {\n    var r: P;\n    r.a = a.a + b.0;\n    r.b = a.b + b.1;\n    return r;\n}\nfn f(): i64 {\n    var p = P { 1, 2 };\n    var q = p + ((1, 2));\n    return q.a;\n}\nsyscall(60, f());\n"
 
 # SEC — `secret var t = (..);` is wiped at the epilogue, all 8n bytes (the struct rule: the slot delta
 # PARSE_VAR's literal reserved). The frame-reuse scan of tests/tcyr/lang/secret.tcyr; the plain control

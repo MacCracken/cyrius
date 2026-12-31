@@ -409,6 +409,13 @@ fn s1(): i64 {
     u.len = 7;
     return str_len(t) * 10 + u.len;
 }
+trait TwTr { fn twv(self): i64; }
+impl TwTr for TwS { fn twv(self): i64 { return self.a + self.b; } }
+fn TwS_mul(x: TwS, t: (i64, i64)): i64 { return x.a * 100 + t.0 * 10 + t.1; }
+fn TwS_div(x: TwS, d: dyn TwTr): i64 { return x.a * 10 + d.twv(); }
+fn s11(): i64 { var o = TwS { 1, 2 }; return (o - "abcd") * 100 + (o - ("ab")) * 10 + (TwS_sub(o, "abc")); }
+fn s12(): i64 { var o = TwS { 1, 2 }; var t = (3, 4); var f = |k| { var z = TwS { 1, 2 }; return z * t + k; }; return (o * t == 134) + (o * (3, 4) == 134) * 2 + (fncall1(f, 1) == 135) * 4; }
+fn s13(): i64 { var o = TwS { 1, 2 }; var s = TwS { 3, 4 }; var d: dyn TwTr = &s; return (o / &s) * 100 + (o / d) - o / &o; }
 fn s2(): i64 { var o = TwS { 1, 2 }; var u = tw_mkn(7); return (o - u) * 10 + (o - *u); }
 fn s3(): i64 {
     var o = TwS { 1, 2 };
@@ -538,6 +545,9 @@ assert_eq(s7(1) * 1000 + s7(0), 123456, "S7 ... of 3 bytes");
 assert_eq(s8(), 554, "S8 a string literal in parentheses for a Str parameter is the Str");
 assert_eq(s9(), 54, "S9 ... for a T at a Str");
 assert_eq(s10(), 7, "S10 ... of a call that is returned");
+assert_eq(s11(), 423, "S11 o - a string literal, with an operator fn of a Str");
+assert_eq(s12(), 7, "S12 o * t, o * (3, 4), and of a captured tuple");
+assert_eq(s13(), 1704, "S13 o / &s, o / d, with an operator fn of a dyn");
 
 test_group("W a step on what a generic method returns");
 assert_eq(w1(), 44, "W1 the plain ones: tw_w(o.mp(&n)), tw_w(tw_id(&n) + 1)");

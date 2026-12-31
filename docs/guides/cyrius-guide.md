@@ -1879,7 +1879,9 @@ fn f() { var h: H; h.v = 5; return h + 3; }
   and `+` is pointer arithmetic.
 - **Without the fn** the build fails, *refusing to emit binary with 1 reachable undefined function(s)*, naming `H_add`.
 - **An operator fn takes exactly two parameters.** Each operand meets its parameter's rules as an argument of the call
-  does. A struct over 8 bytes is passed by address: a write through a `*T` first parameter reaches the field or the
+  does, and is made into one: `o + "abcd"` with a `s: Str` passes the `Str`, `o * t` and `o * (3, 4)` a tuple, `o - &s` forms
+  the `dyn` (6.8.8). Two literals in a row are one, so `o + "ab" + "cd"` is `o + "abcd"`. A vector is no operand: call the fn
+  by its name. A struct over 8 bytes is passed by address: a write through a `*T` first parameter reaches the field or the
   pointee. ⚠ An UNTYPED parameter takes the address too, where the call `P3_add(a, b)` passes the first word: declare
   it, `a: P3`.
 - **Operators group as they do on numbers**: `*` and `/` before `+` and `-`, a chain left to right. Each result picks
