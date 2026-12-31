@@ -296,7 +296,7 @@ fn _emit_sym_dump(S, base, skip): i64 {
     return 0;
 }
 
-# The count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP / CYRIUS_DSE_CAP): `dflt`
+# The count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_FZ_OFF / _CAP / _FROM): `dflt`
 # when `name` is unset, else the value's leading decimal digits (0 when it starts with none — so
 # `-1` reads as 0: no sign is read). The driver spelled this loop four times; a byte below `0`
 # ended it, but a byte above `9` (a letter, `:` ...) set its index to 99999 and tested the byte
@@ -334,7 +334,7 @@ fn _ra_knobs(): i64 {
 }
 
 # v6.3.3 #5: parse a "0x<hex>" env string -> i64 (0 on empty / missing 0x / a bad
-# digit / more than 64 bits hold, 6.8.5). The only 0x-hex env parser in the compiler (CYRIUS_DCE_CAP is decimal);
+# digit / more than 64 bits hold, 6.8.5). The only 0x-hex env parser in the compiler (the count knobs are decimal);
 # CYRIUS_KERNEL_BASE (and the `[sections] base` manifest key that funnels into it)
 # uses it to set the kernel load/link base. Loads + arithmetic only — no fn calls,
 # no tail call — so cybs derives it cleanly (seed-derive gate).

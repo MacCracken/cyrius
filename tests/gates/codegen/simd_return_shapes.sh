@@ -120,7 +120,7 @@
 # silently (x86_64 / IR=3 / aarch64 0, cx 154, PE 195; 161 is right) — and `return mkg<i64>(a, b)` from a `: f64v2` fn
 # was refused. One recogniser (`_vcall_fi`: `_gcall_open` + `_gen_resolve_call`) now serves the receives, the
 # declared-type check, the return rule, PE's own call (`_vcall_enter`) and D27's `*V` argument (`_svc_rs`); a vector
-# annotation is never reset. Rows E (accepted; x86_64 / IR=3 / cx / aarch64 / PE) and Z (refused once, by name):
+# annotation is never reset. Rows E (accepted; x86_64 / RELEASE / cx / aarch64 / PE) and Z (refused once, by name):
 #   E1 the filed repro verbatim (161)   E2 the declaration with lanes(v)   E3 the declaration read through load64(&v)
 #   (the silent one)   E4 `return mkg<i64>(a, b)`   E5 the inferred `mkg(41, 7)` (the control, always 161)   E6 the
 #   unannotated `var v = mkg<i64>(..)` (inferred, as `var v = mkv(..)` is)   E7 `rd(mkg<i64>(42, 7))` into `*f64v2`
@@ -154,7 +154,7 @@
 # address) and `return callptr(&mkv, a, b);` from a `: f64v2` fn (refused ".. got `this expression`"). Each is taken now:
 # the method by the receive (`_vmc_fi`; on PE its hidden result pointer is the local's address, `_sc_vbeg`), the untyped
 # declaration as the callee's vector (`_vrcv_ity`), the return by the rule (`_ret_vicall`; PE `_ret_vicall_pe`). Rows C
-# (accepted, 161 on x86_64 / IR=3 / cx / aarch64 / PE): C1-C3 the three filed repros verbatim, C4 the method assignment
+# (accepted, 161 on x86_64 / RELEASE / cx / aarch64 / PE): C1-C3 the three filed repros verbatim, C4 the method assignment
 # with `s` intact afterwards (PE: the pointer goes before `self`), C5 `return fncall2(&mkv, a, b)` in a tail position.
 # Rows Q (refused once): Q1 `var v: f64v4 = s.mv()` (an f64v2 method) "vector return type does not match the declared
 # type", Q2 `w = s.mv()` into an f64v4 ".. the assigned variable", Q3 an unannotated `var v = callptr(fp, ..)` through a
@@ -203,7 +203,7 @@
 # (6.7.10 decision 6): `_vrcv_src` kind 4 (`_vrcv_dsrc`: a whole `* E`, any wrap), `_vrcv_demit` (E parsed, its step
 # word's vector read: `ty`'s copied through a hidden temp; another vector refused by name; an untyped word keeps the
 # receive refusal). Refused since 6.7.11 ("got `*p`"); through 6.7.10 one word, the high lanes stale (x86_64 210, aarch64
-# 74, cx 98, PE 146). Rows P (accepted, 161 on x86_64 / IR=3 / cx / aarch64 / PE): P1 the filed repro verbatim, P2 its
+# 74, cx 98, PE 146). Rows P (accepted, 161 on x86_64 / RELEASE / cx / aarch64 / PE): P1 the filed repro verbatim, P2 its
 # `v = *p;` twin, P3 `(*p)` declared and assigned from a `p: *f64v2` parameter, P4 an f64v4 (lanes 0 and 3), P5 `**pp` of
 # a `**f64v2` in a for step. Rows K (refused once, on host / cx / aarch64 / PE): K1 `var v: f64v2 = *q;` with `q: *i32v4`
 # (the same size) and K2 `v = *q;` with `q: *f64v4` — "cannot copy 'q' into a variable of a different struct/vector
@@ -287,7 +287,7 @@
 # `var v = s.mv();` is a V local (`_vrcv_ity` -> `_vmc_whole`; one word before: x86_64 / IR=3 / aarch64 1, cx 155, PE
 # 195), `var x: i64 = s.mv();` / `x = s.mv();` are refused in the by-name call's words (`_vrcv_mscal`, `_vasg_mscal`;
 # they stored 0 / 41), and `return s.mv();` from a `: V` fn is taken (`_ret_vmc`; Win64 `_ret_vmc_pe` through the
-# method arm's hidden-pointer hook; refused "got `s`" before). Rows M (run, 161, host / host IR=3 / cx / aarch64 /
+# method arm's hidden-pointer hook; refused "got `s`" before). Rows M (run, 161, host / host RELEASE / cx / aarch64 /
 # win64): M1 / M2 the filed repros 1 and 3 verbatim, M3 untyped f32v4 / f64v4 / generic / `*Mv` receiver (self intact),
 # M4 the return from f64v2 / f32v4 / f64v4 fns, a generic method's, a local receiver's, M5 a scalar method unchanged.
 # Rows MK (refused once, four legs): MK1 the filed repro 2 verbatim, MK2 `x = s.m2(1)`, MK3 a for step, MK4 a struct

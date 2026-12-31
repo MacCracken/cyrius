@@ -1299,7 +1299,6 @@ if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) {
     _TARGET_EFI_APPLICATION = 1;
 }
 
-
 # Pass 1: Pre-scan to register all global vars and structs (no fn bodies)
 _tl_pass1(S, 1);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/frontend/parse/fn/def.cyr)
 _prof_lap(&_prof_scan_ns);

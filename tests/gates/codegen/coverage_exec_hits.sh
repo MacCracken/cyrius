@@ -56,7 +56,7 @@
 #   A2  H1-H3 under CYRIUS_RELEASE=1 / DCE=1 / PIE=1 / STACK_ARRAYS=0
 #   A4  the argument shapes (a 7-argument fn, Win64's 4, `#regalloc`, a capturing closure, a >16 B
 #       struct return, a coroutine counted once across four forces): every result right (exit 50)
-#       and the program's records exact — x86, IR=3, aarch64 (qemu), PE (wine)
+#       and the program's records exact — x86, CYRIUS_RELEASE=1, aarch64 (qemu), PE (wine)
 #   B1  the highest fn indexes (generic instances minted in pass 2, after the dump's own fns) count
 #   M3  tests/tcyr/compiler/large_source.tcyr, verbatim, compiles and dumps ONE block (through its own
 #       last line, `syscall(60, r);` — the exit hook, group E)

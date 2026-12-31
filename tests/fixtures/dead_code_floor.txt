@@ -9,7 +9,7 @@
 #   a64m = src/main_aarch64_macho.cyr
 #   rv64 = src/main_riscv64.cyr
 #   cx = src/main_cx.cyr
-# Each is live in another fork that compiles the same file (IR passes only the x86 backend drives, PE- or
+# Each is live in another fork that compiles the same file (what only x86's compaction asks for, PE- or
 # Mach-O-only emitters, ...).
 EADD_RSP_IMM8 x86m
 EMOV_RCX_R14 x86m

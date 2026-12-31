@@ -353,7 +353,8 @@ PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
 # the same point of the compile, so for the same source and environment this compiler writes cycc's
 # bytes: CYRIUS_PIE (and --pie, in both argv walks above), the register allocator's knobs,
 # CYRIUS_KERNEL / CYRIUS_KERNEL_BASE, CYRIUS_FRAMETRIM, CYRIUS_RELOADELIM, CYRIUS_TARGET_AGNOS's
-# `_TARGET_AGNOS` (the landing's agnos park, EEXIT's agnos exit), CYRIUS_ELF64_KERNEL. In PE mode CYRIUS_PIE / CYRIUS_KERNEL mean what they mean in cycc's
+# `_TARGET_AGNOS` (the landing's agnos park, EEXIT's agnos exit) and CYRIUS_ELF64_KERNEL. In PE mode CYRIUS_PIE /
+# CYRIUS_KERNEL mean what they mean in cycc's
 # CYRIUS_TARGET_WIN=1 build. This fork read none of them: asked for an agnos ELF, a PIE or a kernel
 # image it wrote the plain image, rc 0, without a word. The Windows CLI still refuses --agnos and --pie
 # (cbt/cli_args.cyr). pe_hosted_elf_object.sh rows 9 – 12. CHANGELOG [6.7.21]

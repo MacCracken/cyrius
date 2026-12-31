@@ -64,7 +64,7 @@
 # 32-byte routing in both scans (mask code 2; Win64's 32-byte copy-in); the mask has no fourth code, so the argument
 # check reads the parameter's own type from the definition (`_pv32_param`), on Win64's address push too
 # (`_sarg_pe_v32`; 6.7.14: folded into `_sarg_pe_vform`, the Win64 value-form gate below).
-#   V8  the filed repro verbatim: exit 38 on x86_64 / IR=3 / aarch64 / cx / PE (0 before)
+#   V8  the filed repro verbatim: exit 38 on x86_64 / RELEASE / aarch64 / cx / PE (0 before)
 #   VY1 / VY2 an f64v4 local into `v: f32v8`, an f32v8 local into `v: f64v4`: one error line, "value-form SIMD arg type
 #      mismatch (callee expects f32v8 / f64v4)"; VYw1 / VYw2 the same on PE (both compiled there: Win64 checked no
 #      value-form vector argument); VY3 VY1 through an `#inline` fn (the replay's own check)
@@ -1169,7 +1169,7 @@ fi
 # replay) and `_sarg_pe_vform` read the source inside `_pwrap_in`'s parentheses.
 # Filed: docs/development/issues/archived/2026-10-16-parenthesised-argument-into-value-form-vector-parameter.md
 #   VP1 / VP2 the filed repro verbatim (`lanesn((v))`) and its call form (`lanesn((mkv(4, 2)))`): exit 42 on x86_64 /
-#      IR=3 / aarch64 / cx / PE
+#      RELEASE / aarch64 / cx / PE
 #   VP3 `lanesn(((v)))`, an `#inline` fn's `li((v))` / `li(((mkv(4, 2))))`, a wrapped f64v4 local and call, two wrapped
 #      arguments between integers, `lanesn(((v))) + li(((v)))`: exit 7 (each row adds one) on the same legs
 #   VPY1-VPY4 refused once on x86_64 / aarch64 / cx, and on PE word for word as x86_64: `lanesn((e))` (an f64v4 local
@@ -1429,7 +1429,7 @@ exit_rows VCi5 "$D/vci5.cyr" 57 "11 + 23 + 23"
 #      VZa2 `lanes((&w))` the same
 #   VZa3 `f64v2_add(&a, &b)` / `f64v4_add(&p, &q)` into `var c: f64v2 =`, `d =`, a wrapped initialiser, a D30 call temp
 #      (`lanes(f64v2_add(&a, &b))`) and PARSE_RETURN's arm (`return f64v2_add(&a, &b);`, f64v4 too): exit 7 on x86_64 /
-#      IR=3 / aarch64 / cx / PE (the `_ptr` form everywhere)
+#      RELEASE / aarch64 / cx / PE (the `_ptr` form everywhere)
 #   VZa4 `var c: f64v2 = vadd(&a, &b);` with no `vadd_ptr`: x86_64's two refusals, word for word, on PE
 #   VZa5 the six corpus files whose receives broke on PE when 6.7.13's D30 bite refused `&x` there (the regression set):
 #      each builds for PE and runs green under wine ("N passed, 0 failed")
