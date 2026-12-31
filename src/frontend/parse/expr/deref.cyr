@@ -269,13 +269,15 @@ fn _deref_small(S, d): i64 {
 # temp — the left operand's address, or its struct, is read from it (`_opd_lhs_sv`). 1 = parked. A
 # dereference no operator follows is untouched, unless it starts an address-passed argument or right
 # operand (`_dro_want`, ops-5: its pointer is passed when it is the whole of it). CHANGELOG [6.7.10]
+# 6.8.8: and a `Str`'s, where an operator takes one (`_op_rhs`). CHANGELOG [6.8.8]
 fn _dlo_park(S, d): i64 {
-    if (_dlo_opnext(S, d) == 0) { if (d != _dro_want) { return 0; } }
+    var ds = d == 0 - 2 - _dro_want;
+    if (_dlo_opnext(S, d) == 0) { if (d != _dro_want && ds == 0) { return 0; } }
     if (d == _dro_vt) { if (_dlo_vec(S, d) == 1) { return 1; } }   # 6.7.12 (D27)
     var sid = _hl_dpsid(S, d + 1, GTI(S));
     if (sid <= 0) { if (d == _dro_want) { sid = _dlo_ppsid(S, d); } }   # 6.7.13: `take(**pps)`
     if (sid <= 0) { return 0; }
-    if (sid == _STR_SID(S)) { return 0; }
+    if (sid == _STR_SID(S)) { if (ds == 0) { return 0; } }
     if (_tup_is(S, sid) == 1) { return 0; }
     if (_dyn_is(S, sid) == 1) { return 0; }
     if (_hl_dstep(_ps_step(GPSC(S)), STRUCTSZ(S, sid - 1)) == 0) { return 0; }   # 6.7.13: zero-size steps 8, `&x` 1

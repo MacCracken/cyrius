@@ -2775,7 +2775,7 @@ through `p`. The same holds at top level, in the declaration zone and after the 
   `q.data = p.data; q.len = p.len;`.
 - **An argument** follows the parameter: a `Str`, a `*Str` or a generic's `x: T` at `T = Str` is passed the
   address for `*p`, `**pp`, `*w.p` and `*a` (`str_len(*p)`, `h.eq(*p)`, `gg<Str>(*p)`), an untyped one the
-  first word. Through a callee held in a variable, `fncall1(g, *p)` passes the first word and warns.
+  first word. So does the right operand of an operator that takes a `Str`, `o - *p` (6.8.8). Through a callee held in a variable, `fncall1(g, *p)` passes the first word and warns.
 - **A nested struct literal's `Str` leaf** takes the handle: `O { a, 1, 2 }` with O's first field a
   `WS { s: Str; n; }` stores `a` in `o.v.s`. A frame's inline `t` is refused there, and so is a `Str` for a
   nested struct whose first leaf is no `Str`.

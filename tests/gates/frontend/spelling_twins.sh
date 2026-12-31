@@ -26,6 +26,7 @@
 #   IE+ ... a field, `*q`, a global, a for step, with captured names, at top level, in a generic; a `*S` in any spelling as a branch, an if
 #       inside an if; a handle rebinds, and `var x: S = if ..` declares the handle it did. Every size: the same crossos test
 #   IR  `return if (c) { &a } else { p };` from a fn of a struct of 8 bytes or less is the struct (6.8.8), as `return &a;`: its address before
+#   OS  `o - *u` with an operator fn that takes a `Str` is `S_sub(o, *u)` (6.8.8): it passed the data word as the header
 #   EL  `*(&az)` of an array of structs is its first element, as `*p` of `var p: *P = &az;` is: the declaration read the element's
 #       first word as an address (SIGSEGV), `*(&az) = o;` stored one word
 #   EL+ ... in the declaration zone, an array declared below its use or in another module by the same name, a module's by the name that
@@ -84,6 +85,8 @@
 # mutant: if_of_addresses_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }\n" => "" -> "IE (x86"
 # mutant: branches_step_alike src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    _hl_psamp = 1;" => "    _hl_psamp = 0;" -> "IE+b (x86"
 # mutant: returned_if_is_an_address src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "{ return _hl_pval_ra(S, _cur_fn_ret_sid); }" => "{ return 0; }" -> "IR (x86"
+# mutant: str_operand_is_its_first_word src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (str == 1) { _dro_want = 0 - 2 - (rb + _op_wrap(S, rb)); }" => "" -> "OS (x86"
+# mutant: inline_str_operand_is_its_first_word src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_istr_am == 1) { _istr_ra(S, ik); return 0 - 1; }" => "" -> "OS+a (x86"
 # mutant: arrays_element_is_a_word src/frontend/parse/decl/handle.cyr _hl_dpsid "_hl_amp_es(S, b + 1)" => "_hl_amp_sid(S, TOKVAL(S, b + 1))" -> "EL (x86"
 # mutant: array_declared_below_has_no_type src/frontend/parse/decl/vector.cyr _arr_elem_toks "    return _arr_gelem_toks(S, n);" => "    return 0;" -> "EL+b (x86"
 # mutant: arrays_of_two_modules_are_one src/frontend/parse/decl/vector.cyr _arr_gdecl "    while (d >= 0) {" => "    while (0 == 1) {" -> "EL+m (x86"
@@ -541,6 +544,28 @@ fn m(): i64 { var q = Q { 6 }; var x = f(1, &q); var y = f(0, &q); var z = k(2, 
 syscall(60, m());
 P
 
+# ── OS ── a `Str` operand by its dereference
+opstr() {   # <id> <what> <the body of m>: 56
+    { cat <<'P'; printf 'fn m(): i64 { var o = S { 5, 1 }; var t = T { 5 }; var u = str_new("abcdefgh", 6); var ps: *Str = u; var i = Str { "abcdef", 6 }; %s }\nalloc_init();\nsyscall(60, m());\n' "$3"; } > "$T/ops"
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct S { a: i64; b: i64; }
+struct T { a: i64; }
+struct W { n: i64; st: Str; }
+fn S_sub(x: S, y: Str): S { var r = S { x.a * 10 + str_len(y), x.b }; return r; }
+fn T_sub(x: T, y: Str): i64 { return x.a * 10 + y.len; }
+fn mks(n): Str { return str_new("abcdefgh", n); }
+P
+    row "$1" 56 "$2" < "$T/ops"
+}
+opstr OS "o - *u of a handle, by the operator and by name" 'var r = o - *u; var s = S_sub(o, *u); return r.a + s.a - 56;'
+opstr OS+a "*(&i) and *&i of an inline Str" 'var r = o - *(&i); return r.a + (t - *&i) - 56;'
+opstr OS+b "a *Str, a field, a call, **pps, in parentheses, at 8 bytes" 'var pps: **Str = &ps; var w: W; w.n = 0; w.st = u; var r = o - *ps; r.a += t - (*w.st); r.a += t - *mks(6); r.a += t - (**pps); return r.a - 168;'
+opstr OS+c "before another operator, whose left operand it is not" 'var r = o - *u - *ps; return (r.a - 6) / 10 + (t - *u) - (o.b - 1) - 56 + (t - *ps) * 0 + 0 + r.b * 0;'
+
 # ── EL ── the first element of an array of structs, `*(&az)`
 el() {   # <id> <what> <the program below the structs>: 56
     { cat <<'P'; printf '%s\n' "$3"; } > "$T/el"
@@ -675,7 +700,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=467   # 66 programs on 7 targets, 5 compiles in seconds
+floor=495   # 70 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
