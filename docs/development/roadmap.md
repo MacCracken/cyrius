@@ -87,6 +87,10 @@ take a key off the stack](issues/2026-12-30-setting-a-local-to-0-does-not-wipe-a
 sweep of that day added two (the user: "caught for repair in 6.8.8"): [`none()?` crashes](issues/2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md), and [its
 small finds](issues/2026-12-30-small-finds-of-the-documentation-sweep.md).
 
+**6.8.9** — the first repair release after it, before the closeout (the user, 2026-12-31: "makes sense to get it in before closeout"): [64 MiB of source, the tables
+that would be the next limit with it, and a warning before a limit is reached](issues/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
+("lets get it to 64MB for time being"). What else it holds is the user's, at its open.
+
 The rest of S3 waits for a size from the user
 (neither was chosen for 6.8.5, 2026-12-25).
 

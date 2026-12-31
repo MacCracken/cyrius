@@ -120,6 +120,10 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments](2026-12-30-small-finds-of-the-documentation-sweep.md)
 - [`**(&pa)` with `pa: *S[2]` crashes: the address of an array of pointers has no type](2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md)
 
+**6.8.9** (1)
+
+- [A program built from many libraries reaches the 24 MiB source limit, and nothing warns before it](2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
+
 **7.0.0** (2)
 
 - [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
