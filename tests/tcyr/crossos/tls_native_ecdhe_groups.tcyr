@@ -496,8 +496,17 @@ fn _gx_ok(label, group, hrr): i64 {
 
 # A row with no shared group: the server refuses with handshake_failure and the client reads it.
 fn _gx_none(label): i64 {
-    assert_eq(_gx_obs[2], TLS_ERR_HANDSHAKE_FAILED, label);
-    assert_eq(_gx_obs[12], TLS_AD_HANDSHAKE_FAILURE, "  the server's alert: handshake_failure");
+    return _gx_refused(label, TLS_ERR_HANDSHAKE_FAILED, TLS_AD_HANDSHAKE_FAILURE,
+      "  the server's alert: handshake_failure");
+}
+# A row with no version in common: refused with protocol_version, which tells the client that it may try TLS 1.2 (6.8.8;
+# it was handshake_failure, as for a group or a suite).
+fn _gx_no_version(label): i64 {
+    return _gx_refused(label, TLS_ERR_VERSION, TLS_AD_PROTOCOL_VERSION, "  the server's alert: protocol_version");
+}
+fn _gx_refused(label, err, alert, alabel): i64 {
+    assert_eq(_gx_obs[2], err, label);
+    assert_eq(_gx_obs[12], alert, alabel);
     assert_eq(_gx_obs[0], TLS_ERR_ALERT, "  the client reads it: TLS_ERR_ALERT");
     assert_eq(_gx_obs[11], 0, "  no HelloRetryRequest");
     assert_eq(_gx_obs[8], 1, "  the client holds no ephemeral secret");
@@ -630,11 +639,11 @@ fn test_version_default(): i64 {
     _gx_s13only = 0;
     _gx_s12only = 1;
     _gx_row(0, 0);
-    _gx_none("a client with the range 1.2 .. 1.3, a TLS 1.2-only server: refused, no 1.2 was offered");
+    _gx_no_version("a client with the range 1.2 .. 1.3, a TLS 1.2-only server: refused, no 1.2 was offered");
     assert_eq(_gx_ch_13_alone(), 1, "  its ClientHello lists TLS 1.3 and nothing else");
     _gx_cwide = 0;
     _gx_row(0, 0);
-    _gx_none("a default client, a TLS 1.2-only server: refused");
+    _gx_no_version("a default client, a TLS 1.2-only server: refused");
     _gx_row(1, 0);
     _gx_ok("a client pinned to TLS 1.2, a TLS 1.2-only server", GX_X, 0);
     _gx_s12only = 0;

@@ -10,6 +10,8 @@
 #
 # GROUPS
 #   S   the server's answer to one ClientHello: marked or not, refused or not
+#   V   which clients get TLS 1.2 at all, and that the others are told protocol_version (70). ⛔ Ours never asked for the
+#       version: a client with TLS 1.3 alone read handshake_failure (40), one with TLS 1.1 got a TLS 1.2 ServerHello
 #   C   the client: whom the call is for, the bytes of its hello
 #   T   whole handshakes, client and server, and somebody between them
 # Everything runs in this process over a transport in memory with a fixed source of random bytes, so it is the same on
@@ -198,6 +200,51 @@ assert_eq(_fb_server(_FB_BOTH), TLS_ERR_BAD_HANDSHAKE, "S10 a byte behind the ex
 assert_eq(_fb_alert(), TLS_AD_DECODE_ERROR, "S10 decode_error");
 
 # ================================================================
+test_group("V: a TLS 1.2 handshake is for a client that can do TLS 1.2");
+# ================================================================
+# The TLS 1.2 hello with `ver` for its client_version and, with `list` not 0, a supported_versions of the `n` bytes
+# there, to a server of `kind`: what it answers.
+fn _v_ask(kind, ver, list, n): i64 {
+    _fb_inn = _fb_hello(1, 0);
+    var m = _fb_ch + 5;
+    _tn_be16_w(m + 4, ver);
+    if (list != 0) {
+        var at = 4 + 2 + 32 + 1 + 2 + 12 + 2;          # the length of the extensions: no session id, six suites
+        var end = _fb_inn - 5;
+        _tn_be16_w(m + end, TLS_EXT_SUPPORTED_VERSIONS);
+        _tn_be16_w(m + end + 2, n);
+        memcpy(m + end + 4, list, n);
+        _tn_be16_w(m + at, _tn_be16_r(m + at) + 4 + n);
+        _fb_inn = _fb_inn + 4 + n;
+        _tn_be24_w(m + 1, _fb_inn - 9);
+        _tn_be16_w(_fb_ch + 3, _fb_inn - 5);
+    }
+    _fb_in = _fb_ch;
+    _fb_at = 0;
+    _fb_outn = 0;
+    return _fb_server(kind);
+}
+# 1 when the last answer was `r`, and protocol_version was all the client was told.
+fn _v_refused(r): i64 {
+    if (r != TLS_ERR_VERSION || _fb_outn != 7) { return 0; }
+    return _fb_alert() == TLS_AD_PROTOCOL_VERSION;
+}
+assert_eq(_v_refused(_fb_ask(_FB_12, 0, 0)), 1, "V1 TLS 1.3 alone, to a server set to TLS 1.2: protocol_version");
+assert_eq(_v_refused(_fb_ask(_FB_DOOR12, 0, 0)), 1, "V2 the same through tls_native_accept_12");
+assert_eq(_v_ask(_FB_12, 0x0303, "\x04\x03\x04\x03\x03", 5), TLS_ERR_IO,
+  "V3 TLS 1.3 and 1.2, to a server set to TLS 1.2");
+assert_neq(_fb_tail(), 0, "V3 gets a ServerHello");
+assert_eq(_v_refused(_v_ask(_FB_BOTH, 0x0303, "\x02\x03\x02", 3)), 1, "V4 a list with TLS 1.1 alone: protocol_version");
+assert_eq(_v_refused(_v_ask(_FB_DOOR12, 0x0303, "\x02\x03\x02", 3)), 1, "V4 and through tls_native_accept_12");
+assert_eq(_v_refused(_v_ask(_FB_BOTH, 0x0302, 0, 0)), 1, "V5 no list and client_version TLS 1.1: protocol_version");
+assert_eq(_v_ask(_FB_BOTH, 0x0302, "\x02\x03\x03", 3), TLS_ERR_IO, "V6 a list with TLS 1.2 goes before client_version");
+assert_neq(_fb_tail(), 0, "V6 gets a ServerHello");
+assert_eq(_v_ask(_FB_BOTH, 0x0304, 0, 0), TLS_ERR_IO, "V7 no list and a client_version above TLS 1.2");
+assert_eq(_fb_tail(), _FB_MARK_12, "V7 gets TLS 1.2, marked");
+assert_eq(_v_ask(_FB_DOOR12, 0x0303, "\x03\x03\x03", 3), TLS_ERR_BAD_HANDSHAKE, "V8 a list that does not add up");
+assert_eq(_fb_alert(), TLS_AD_DECODE_ERROR, "V8 decode_error");
+
+# ================================================================
 test_group("C: the call is for a client that is set to TLS 1.2");
 # ================================================================
 assert_eq(tls_native_set_fallback(0), TLS_ERR_INVALID_PARAM, "C1 no ctx");
@@ -303,6 +350,8 @@ fn _t_alert(side): i64 {
 # ================================================================
 test_group("T: a second try ends well at a server without TLS 1.3");
 # ================================================================
+assert_eq(_t_talk(TLS_VERSION_1_3, 0, _FB_12, 0), TLS_ERR_ALERT, "T0 the first try, TLS 1.3, is refused there");
+assert_eq(tls_native_get_peer_alert(_t_ctx[0]), TLS_AD_PROTOCOL_VERSION, "T0 with protocol_version");
 assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_12, 0), TLS_OK, "T1 announced: the handshake finishes");
 assert_eq(_t_rc[1], TLS_OK, "T1 on the server too");
 assert_eq(tls_native_get_version(_t_ctx[0]), TLS_VERSION_1_2, "T1 TLS 1.2");

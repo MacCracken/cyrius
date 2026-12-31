@@ -20,6 +20,7 @@
 # mutant: no_scsv lib/tls_native_hs12.cyr tls_native_12_build_client_hello "    var again = load64(ctx + TLS_CTX_OFF_LOWERED);\n" => "    var again = 0;\n" -> "C5 "
 # mutant: no_mark lib/tls_native_hs12.cyr _tn_12_server_hs "    if (load64(ctx + TLS_CTX_OFF_LOWERED) == 1) { memcpy(srand + 24, \"DOWNGRD\\x01\", 8); }\n" => "" -> "S1 "
 # mutant: second_try_served lib/tls_native_conn.cyr _tn_accept_hs "        if (load64(ctx + TLS_CTX_OFF_MAX_VER) == TLS_VERSION_1_3) { store64(ctx + TLS_CTX_OFF_LOWERED, 1); }\n" => "" -> "S2 "
+# mutant: version_unasked lib/tls_native_hs12.cyr _tn_12_parse_client_hello "    if (v12 == 0) { return _tn_hs_fail(ctx, TLS_AD_PROTOCOL_VERSION, TLS_ERR_VERSION); }\n" => "" -> "S7 "
 # mutant: alert_after lib/tls_native_hs13.cyr _tn_open_alert "    if (d == TLS_ERR_ALERT) { _tn_keep_alert(ctx, out, n); }\n" => "" -> "C7 "
 # CHANGELOG [6.8.8]
 set -u
@@ -230,8 +231,10 @@ case "$GOT" in *"end=$MARK"*) row "S5 and not marked" "marked: $GOT" "not marked
 server b -tls1_3 -verify_return_error
 row "S6 the client's word on a certificate it does not trust, under the handshake keys: unknown_ca" "$GOT" \
     "ok=0 " "err=-17 " "alert=48 "
+server 2 -tls1_3
+row "S7 TLS 1.2 alone, a client with TLS 1.3 alone: protocol_version (it was handshake_failure)" "$GOT" "ok=0 " "told=70 "
 
-FLOOR=14
+FLOOR=15
 if [ "$NROWS" -lt "$FLOOR" ]; then echo "  FAIL: $G: only $NROWS rows ran (floor $FLOOR)"; FAILS=$((FAILS + 1)); fi
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS failure(s) in $NROWS rows"; exit 1; fi
 echo "PASS: $G: $NROWS rows"
