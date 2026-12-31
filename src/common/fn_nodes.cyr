@@ -64,8 +64,9 @@ enum FzVreg { V_DEF = 0; V_USES = 8; V_LAST = 16; V_LOC = 24; V_FROM = 32; V_TO 
 #
 # A BLOCK is the nodes [B_FIRST, B_END); B_OLD where its old code starts, B_NEW where the new code does, B_S0 and B_S1
 # what may follow it (B_S0 the block behind it; -1 none; B_S1 is a code position until `_fz_blocks`), B_DEPTH how many
-# loops it is in, B_RAX what it does with A: 1 it reads it before it writes it, 2 it writes it (in node B_RAX >> 8), 4
-# it is wanted after the block, 8 it is wanted where the block starts.
+# loops it is in, B_RAX what it does with A: 1 it reads it before it writes it, 2 it writes it (in the node of bits 8 to
+# 31), 4 it is wanted after the block, 8 it is wanted where the block starts; and from bit 32 on, a bit for each global
+# from A on, the ones that do not have what their register or pushed place holds where the block ends (`_fz_bend`).
 enum FzBlock {
     B_FIRST = 0; B_END = 8; B_OLD = 16; B_NEW = 24; B_S0 = 32; B_S1 = 40; B_DEPTH = 48; B_RAX = 56;
 }
@@ -193,6 +194,7 @@ fn _fz_whytext(w): i64 {
     if (w == 3 || w == 4 || w == 5 || w == 6 || w == 73) { return "a value that is not known is used"; }
     if (w == 16) { return "an argument that is not known"; }
     if (w == 19 || w == 20 || w == 21) { return "float code reads a register whose value is not known"; }
+    if (w == 88) { return "a register is read behind a jump or a landing, and was not kept for it"; }
     if (w == 42 || w == 79) { return "a value is read where it may not have been written"; }
     if (w == 72) { return "a register is read that holds nothing known"; }
     if (w == 13) { return "a condition on flags that are not known"; }
@@ -253,7 +255,7 @@ fn _fz_use(v, i): i64 {
     store64(p + V_LAST, i);
     if (v == _z(Z_A)) {
         var b = _zb(_z(Z_NB) - 1) + B_RAX;
-        if (load64(b) == 0) { store64(b, 1); }
+        if ((load64(b) & 3) == 0) { store64(b, load64(b) | 1); }
     }
     return 0;
 }
@@ -760,7 +762,7 @@ fn _fz_blocks(): i64 {
     b = 0;
     while (b < nb) {
         var g = load64(_zb(b) + B_RAX);
-        if ((g & 6) == 2) { _fz_undo(g >> 8); }
+        if ((g & 6) == 2) { _fz_undo((g >> 8) & 0xFFFFFF); }
         b = b + 1;
     }
     return 1;
@@ -835,6 +837,17 @@ fn _fz_live(): i64 {
                 k = k + 8;
             }
         }
+    }
+    # ⛔ What a block did not hand on is wanted by none behind it, for its global has an older value.
+    var aw = (_z(Z_A) >> 6) * 8;
+    var as = _z(Z_A) & 63;
+    b = 0;
+    while (b < _z(Z_NB)) {
+        var wq = _fzs + Z_LIVE + b * st + W * 24 + aw;
+        var wl = load64(wq) >> as;
+        if (as > 41) { wl = wl | (load64(wq + 8) << (64 - as)); }
+        if ((wl & (load64(_zb(b) + B_RAX) >> 32)) != 0) { _fz_bail(88); return 0; }
+        b = b + 1;
     }
     b = _z(Z_A) + 1;             # nothing but a slot may be wanted where the fn starts
     while (b < _z(Z_NG)) {

@@ -16,7 +16,8 @@
 #   W <fn>      each reason that a small program can have, by its name: asm, #naked, a closure, defer, secret var, .. And a
 #               vector loop, whose jumps are in no registry: read, it would be code that nobody comes back to.
 #   F <fn>      `(a && b) || c`: the value of `a && b` is tested where its two ways meet, by the flags that both left. And
-#               what stands behind an `if` with a `return` in both arms makes no node, though a jump lands there.
+#               what stands behind an `if` with a `return` in both arms makes no node, though a jump lands there. A call's
+#               second result is kept for the place where the arms of a replayed body meet (its third is not: W w_meet).
 #   S <target>  a system call has the registers that were set for it, the number's among them, and no others.
 #   A <fn>      each shape of an address, of a call's arguments and of a callee that x86-64's emitters write, as the nodes
 #               have it: the operation, the value, the width, the index, its scale, the displacement, the arguments in order.
@@ -30,6 +31,7 @@
 # mutant: a_register_too_many src/backend/x86/emit.cyr ESCPOPS "_fz_cnote(S, 2048 + n);" => "_fz_cnote(S, 2049 + n);" -> "S "
 # mutant: macos_errors_unknown src/backend/x86/fn_read.cyr _fz_sysc "0xD8F7480373" => "0xD8F7480374" -> "C macos"
 # mutant: jumps_not_in_the_registry src/common/fn_nodes.cyr _fz_to "    if (load32(_fz_mark(tcp)) == 0) { return _fz_bail(87); }\n" => "" -> "W f64v2_add_ptr"
+# mutant: second_result_not_kept src/backend/x86/fn_read.cyr _fz_bend2 "FZ_GDX) < 0) { return 0; }" => "FZ_GDX) != 0) { return 0; }" -> "F r_meet"
 # mutant: number_at_run_time_is_a_call src/backend/x86/fn_read.cyr _fz_onereg "if (_fz_i32(q) == 0 - 5) { return _fz_bail(85); }" => "" -> "W m_number"
 # mutant: a_shape_unlearned src/backend/x86/fn_read.cyr _fz_onem "    if (o == 0x69 || o == 0x6B) {" => "    if (o == 0x69) {" -> "L "
 # mutant: callee_run_unknown src/backend/x86/fn_read.cyr _fz_macro "0x4DD3430F4DE38949" => "0x4DD3430F4DE38948" -> "C linux"
@@ -164,6 +166,13 @@ fn w_switch(a): i64 {
 fn w_three(a): i64 { return (a, a + 1, a + 2); }
 fn w_takes_three(a): i64 { var x, y, z = w_three(a); return x + y + z; }
 async fn w_await(a) { var x = await async_sleep_ms(1); return x + a; }
+fn w_two(a): (i64, i64) { return (a, a + 1); }
+#inline
+fn in_two(a): (i64, i64) { if (a > 3) { return w_two(a); } return w_two(a + 9); }
+#inline
+fn in_three(a): i64 { if (a > 3) { return w_three(a); } return w_three(a + 9); }
+fn r_meet(a, b, c): i64 { var x, y = in_two(a); return x + y + b + c; }
+fn w_meet(a, b, c, d, e): i64 { var x, y, z = in_three(a); return x + y + z + b + c + d + e; }
 fn m_number(n, a): i64 { return syscall(n, a); }
 fn r_and(a, b): i64 { if ((a > 1 && b > 2) || a == 7) { return 5; } return 6; }
 fn r_nested(a, b): i64 { if (a == 9 || ((a > 1 && (b > 2 || a == 7)) || b == 4)) { return 5; } return 6; }
@@ -180,7 +189,7 @@ report w "$T/w.cyr" CYRIUS_ASYNC=1 || bad "W: the program does not build: $(grep
 why() { sed -n "s/^fz: left alone: $2 at [0-9]* of [0-9]* bytes: \(.*\)/\1/p" "$T/$1.r"; }
 for w in "w_asm 81, inline asm" "w_naked 82, #naked" "w_closure 83, a closure in it" "w_defer 84, a \`defer\` or a \`secret var\`" \
          "w_secret 84, a \`defer\` or a \`secret var\`" "w_struct 61, a hidden return pointer" "w_switch 63, the jump table of a \`switch\`" \
-         "w_three 80, a third result, in r8" "w_takes_three 80, a third result, in r8" "w_many 15, more than 120 values pushed"; do
+         "w_three 80, a third result, in r8" "w_takes_three 80, a third result, in r8" "w_many 15, more than 120 values pushed" "w_meet 88, a register is read behind a jump or a landing, and was not kept for it"; do
   g=$(why w "${w%% *}")
   if [ "$g" = "reason ${w#* }" ]; then ok "W ${w%% *}: $g"; else bad "W ${w%% *}: '$g', not 'reason ${w#* }'"; fi
 done
@@ -195,7 +204,7 @@ report wn "$T/w.cyr" CYRIUS_ASYNC=1 CYRIUS_REGALLOC_AUTO_CAP=0 || bad "W: the pr
 g=$(why wn r_and)
 if [ "$g" = "reason 60, no register picker" ]; then ok "W r_and without a picker: $g"; else bad "W r_and without a picker: '$g'"; fi
 
-for f in r_and r_nested r_loop r_words; do
+for f in r_and r_nested r_loop r_words r_meet; do
   g=$(why w $f)
   if [ -s "$T/w.n" ] && [ -z "$g" ]; then ok "F $f is read"; else bad "F $f: ${g:-no report}"; fi
 done

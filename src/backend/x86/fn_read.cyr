@@ -93,12 +93,22 @@ fn _fz_loose(g): i64 {
 
 # ---- where a block ends, and where the next starts ----
 # What the register of argument i holds goes to that register's global. (Not a remainder that nobody has read: made here
-# it would be a second division, and its operands may be others by now.)
+# it would be a second division, and its operands may be others by now.) 1 when that global has it now.
 fn _fz_bendr(i): i64 {
     var r = _fz_areg(i);
     var k = load64(_fzs + Z_REGS + r * 16);
     if (k == 0 || k == 5) { return 0; }
-    return _fz_wg(_z(Z_A) + 17 + i, k, _sv(r));
+    _fz_wg(_z(Z_A) + 17 + i, k, _sv(r));
+    return 1;
+}
+# The same for rdx where it is a second result: the fn's own, or that of a call right before. (A replayed `#inline` body
+# may return f(x) in two arms: who asks for the results stands behind the place where they meet.)
+fn _fz_bend2(): i64 {
+    if (_z(Z_TWO) == 0) {
+        if (load64(_fzs + Z_REGS + 32) != 1) { return 0; }
+        if (_sv(2) != _z(Z_A) + 19) { if (_fz_def(1, _sv(2), FZ_GDX) < 0) { return 0; } }
+    }
+    return _fz_bendr(2);
 }
 # The block being read ends here: what the next one may want goes to its globals.
 fn _fz_bend(): i64 {
@@ -112,17 +122,22 @@ fn _fz_bend(): i64 {
         i = i + 1;
     }
     if (_z(Z_NB) == 1) { pn = 6; }
+    var lost = 0x7E0000;      # as in B_RAX: the six argument registers but those that are kept
     i = 0;
-    while (i < pn) { _fz_bendr(i); i = i + 1; }
-    if (pn < 3 && _z(Z_TWO) != 0) { _fz_bendr(2); }
+    while (i < pn) { if (_fz_bendr(i) == 1) { lost = lost ^ (0x20000 << i); } i = i + 1; }
+    if (pn < 3) { if (_fz_bend2() == 1) { lost = lost ^ 0x80000; } }
     if (_z(Z_SD) > 16) { return _fz_bail(10); }
     i = 0;
     while (i < _z(Z_SD)) {
         var k = load64(_fzs + Z_PUSHED + i * 16);
         if (k != 0) { _fz_wg(_z(Z_A) + 1 + i, k, load64(_fzs + Z_PUSHED + i * 16 + 8)); }
+        else { lost = lost | (2 << i); }
         i = i + 1;
     }
     var a = _z(Z_A);
+    if (_sk(0) == 0) { lost = lost | 1; }
+    var f = _zb(_z(Z_NB) - 1) + B_RAX;
+    store64(f, load64(f) | (lost << 32));
     if (_sk(0) == 0) { return 0; }
     if (_sk(0) == 1 && _sv(0) == a) { return 0; }
     _fz_loose(a);
@@ -132,8 +147,7 @@ fn _fz_bend(): i64 {
         _fz_repl(a, 1, t);
     }
     var m = _fz_nd(FZ_AMOV, a, _sk(0), _sv(0), 0, 0);
-    var f = _zb(_z(Z_NB) - 1) + B_RAX;
-    store64(f, (load64(f) & 1) | 2 | (m << 8));
+    store64(f, (load64(f) & 1) | 2 | (m << 8) | (lost << 32));
     return 0;
 }
 # A block starts that more than one other may come from: every register holds its global, or nothing known.
