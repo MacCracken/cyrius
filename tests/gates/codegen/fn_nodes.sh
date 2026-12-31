@@ -25,10 +25,10 @@
 # mutant: two_words_are_one src/common/fn_nodes.cyr - "Z_WI = 0x150;" => "Z_WI = 0x148;" -> "L words"
 # mutant: table_into_the_next src/common/fn_nodes.cyr - "Z_VREGS = 0x603000;" => "Z_VREGS = 0x503000;" -> "L tables"
 # mutant: switch_not_read src/backend/x86/fixup.cyr _fz_knobs "    store64(_fzs + Z_ON, 1);" => "    store64(_fzs + Z_ON, 0);" -> "R f"
-# mutant: position_not_kept src/common/fn_nodes.cyr _fz_nd "store64(p + N_CP, _z(Z_P));" => "store64(p + N_CP, _z(Z_LO));" -> "C "
+# mutant: position_not_kept src/common/fn_nodes.cyr _fz_nd "store64(p + N_CP, load64(z + Z_P));" => "store64(p + N_CP, load64(z + Z_LO));" -> "C "
 # mutant: remainder_where_read src/backend/x86/fn_read.cyr _pd_get "    store64(_fzs + Z_P, _z(Z_PD_P));\n" => "" -> "C "
 # mutant: remainder_at_a_block_s_end src/backend/x86/fn_read.cyr _fz_bendr "    var k = load64(_fzs + Z_REGS + r * 16);" => "    var k = _sk(r);" -> "R f_quot"
-# mutant: room_not_asked src/backend/x86/fn_write.cyr _fe_room "    return _fz_bail(50);" => "    return 1;" -> "S src/main.cyr"
+# mutant: room_not_asked src/backend/x86/fn_write.cyr _fe_room "    return 0;" => "    return 1;" -> "S src/main.cyr"
 # mutant: old_passes_left_out src/frontend/parse/fn/def.cyr - "    if (_gk_on == 0 && nodes == 0) {" => "    if (_gk_on == 0 && _z(Z_ON) == 0) {" -> "S "
 # mutant: a_kernel_is_written src/backend/x86/fixup.cyr _fz_here "L64(S + 0x18FCA0) != 0" => "L64(S + 0x18FCA0) > 9" -> "S a kernel"
 # CHANGELOG [6.8.8]

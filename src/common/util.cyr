@@ -29,7 +29,15 @@ fn _wcopy(dst, src, n): i64 {
 }
 fn _wzero(dst, n): i64 {
     var i = 0;
-    var nw = n & (0 - 8);
+    var nw = n & (0 - 32);
+    while (i < nw) {      # four words a round: the pass on whole fns clears 8 bytes for each byte of code
+        store64(dst + i, 0);
+        store64(dst + i + 8, 0);
+        store64(dst + i + 16, 0);
+        store64(dst + i + 24, 0);
+        i = i + 32;
+    }
+    nw = n & (0 - 8);
     while (i < nw) { store64(dst + i, 0); i = i + 8; }
     while (i < n) { store8(dst + i, 0); i = i + 1; }
     return 0;

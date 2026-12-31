@@ -42,7 +42,7 @@
 # mutant: quotient_landing src/backend/riscv64/emit.cyr _bow_div "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "C wide"
 # mutant: byval_not_copied src/frontend/parse/fn/ret_agg.cyr _sptr_params_localize "{ if (_pending_coro == 0) {" => "{ if (_pending_coro == 5) {" -> "X wide"
 # mutant: await_order src/frontend/parse/expr/stamp.cyr _await_unspill "        EFLLOAD(S, s0 + i);" => "        EFLLOAD(S, s0 + d - 1 - i);" -> "X coro"
-# mutant: rdx_not_spent src/backend/x86/fn_write.cyr _fz_clobs "elif (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { _fz_spend(i, 5); }" => "elif (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { _fz_spend(i, 1); }" -> "N div"
+# mutant: rdx_not_spent src/backend/x86/fn_write.cyr _fz_clobn "if (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { return _fz_spend(i, 5); }" => "if (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { return _fz_spend(i, 1); }" -> "N div"
 # mutant: own_slot_of_a_wide_local src/common/fn_nodes.cyr _fz_taint "if (s >= 0 && s < 256) { store8(_fzs + Z_MEMNOW + s, 1); }" => "" -> "N wide"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

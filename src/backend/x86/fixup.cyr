@@ -2645,6 +2645,7 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     store64(_fzs + Z_NS, n);
     store64(_fzs + Z_A, n);
     store64(_fzs + Z_NG, n + 23);
+    store64(_fzs + Z_W, (n + 23 + 63) >> 6);
     store64(_fzs + Z_BIG, _fz_big(S));
     if (_fz_settle(S) == 0) { return 0; }
     if (_fz_blocks() == 0) { return 0; }

@@ -54,7 +54,7 @@
 # mutant: node_read_behind src/common/fn_nodes.cyr _fz_wipe "            if (_fz_ways(i, b, d, 1) == 0) { return 0; }" => "            return 0;" -> "W x86.f asked"
 # mutant: node_first_store src/common/fn_nodes.cyr _fz_wipe "_fz_stat(_zn(f - 1))" => "f" -> "W x86.f round_struct"
 # mutant: node_next_round src/common/fn_nodes.cyr _fz_wayin "{ return 1 + _wz_among(_fz_stat(p), _wz_tb + 8192); }" => "{ return 2; }" -> "W x86.f round_asked"
-# mutant: node_last_store src/common/fn_nodes.cyr _fz_dst "load64(q + V_TO) < 0" => "0" -> "W x86.f copied"
+# mutant: node_last_store src/common/fn_nodes.cyr _fz_dst "_fz_wipe(i, p, b, d, 0, load64(q + V_TO) < 0)" => "_fz_wipe(i, p, b, d, 0, 0)" -> "W x86.f copied"
 # mutant: node_store_lost src/common/fn_nodes.cyr _fz_behind "    store32(a, (load32(a) & 0xFFFFF) | (c << 20));\n" => "" -> "O counter.f"
 # mutant: node_flags_are_keys src/common/fn_nodes.cyr _fz_held "    if (f == 0) { return 0; }" => "    if (f == 0) { return 1; }" -> "O flag.f"
 # mutant: node_declared_is_a_wipe src/common/fn_nodes.cyr _fz_wnotes "(m & 3) == 3" => "(m & 1) == 1" -> "O declared.f"
