@@ -2753,14 +2753,15 @@ header; a **handle** (a `Str` variable that is not inline, a `Str` field, a fn's
 | an inline `u` | a copy; ⚠ `var h: Str = u;` declares a handle | u's address (a frame's `u` only into a local) |
 | a handle `a`, a call or method declared `: Str` | a copy; `var h: Str = a;` declares a handle | `a` |
 | `p` or `*p`, of any `*Str`-typed expression (`**pp`, `*w.p`, `*gp()`) | a copy, in the declaration too | `p` |
+| `&u` of an inline `u`, the address of an array of `Str`, an if-expression of these or of `*Str`s (6.8.8) | a copy; `var h: Str = &u;` declares a handle | the address |
 | `*pp` | a copy, in the declaration too | the `*Str` that `*pp` reads |
 | `*a` of a handle | a copy, in the declaration too | `a` |
-| an untyped word, an if-expression among them | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
+| an untyped word, an if-expression of handles among them | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
 
 So after `t = a` a later `a.len = 2` leaves `t.len`, while after `h = *p` a later `h.len = 2` is seen
 through `p`. The same holds at top level, in the declaration zone and after the first statement. Notes:
 
-- **An if-expression is untyped** even when both branches are `Str` handles: `t = if (c) { a } else { b };`
+- **An if-expression of `Str` handles is untyped**: `t = if (c) { a } else { b };`
   stores the chosen handle's address in `t.data` (*assigning non-pointer to typed pointer*). Assign in each
   branch: `if (c) { t = a; } else { t = b; }`.
 - **Through a pointer** the slot is a `*Str` place: `*q = *p` with both `*Str` writes `p` over q's first

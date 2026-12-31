@@ -20,6 +20,8 @@
 #   AD  `o = &o2;` of two structs of one type copies o2, as `o = o2;` and `o = p;` do (the user's D4): it stored the address in
 #       o's first field. The filed program asks for that address, 1 before
 #   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
+#   ADs ... and of an inline `Str` (6.8.8): `t = &u;` put the address in t.data, with no message, where `t = p;` with `p: *Str` and `&names`
+#       of an array of `Str` copy the header
 #   IE  `o = if (c) { &o2 } else { &o3 };` copies too (6.8.8, the user's E1): 2 before, the address in o's first field
 #   IE+ ... a field, `*q`, a global, a for step, with captured names, at top level, in a generic; a `*S` in any spelling as a branch, an if
 #       inside an if; a handle rebinds, and `var x: S = if ..` declares the handle it did. Every size: the same crossos test
@@ -76,7 +78,8 @@
 # mutant: address_is_no_source src/frontend/parse/assign.cyr _hl_psrc_copy "_hl_psrc_asg(S, a, e)" => "_hl_psrc(S, a, e)" -> "AD+a (x86"
 # mutant: address_steps_a_byte src/frontend/parse/assign.cyr _hl_psrc_copy "    if (_hl_psamp == 0) { if" => "    if (0 == 0) { if" -> "AD+a (x86"
 # mutant: address_is_no_fields_source src/frontend/parse/decl/field.cyr _fsc_psrc "_hl_psrc_asg(S, a, pe)" => "_hl_psrc(S, a, pe)" -> "AD+b (x86"
-# mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_hl_amp_es(S, a + 1)" => "_hl_amp_sid(S, TOKVAL(S, a + 1))" -> "AD+c (x86"
+# mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_pa_amp(S, a + 1, e)" => "_hl_amp_sid(S, TOKVAL(S, a + 1))" -> "AD+c (x86"
+# mutant: str_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_pa_amp(S, a + 1, e);" => "_hl_amp_es(S, a + 1);" -> "ADs (x86"
 # mutant: if_of_addresses_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }\n" => "" -> "IE (x86"
 # mutant: branches_step_alike src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    _hl_psamp = 1;" => "    _hl_psamp = 0;" -> "IE+b (x86"
 # mutant: arrays_element_is_a_word src/frontend/parse/decl/handle.cyr _hl_dpsid "_hl_amp_es(S, b + 1)" => "_hl_amp_sid(S, TOKVAL(S, b + 1))" -> "EL (x86"
@@ -435,6 +438,31 @@ adr AD+b "var w: W; w.s = &o2; return w.s.a * 10 + w.s.b;"
 adr AD+c "var az: TT[2]; store64(&az, 5); store64(&az + 8, 6); o = &az; return o.a * 10 + o.b;"
 adr AD+d "var h: TT = &o; h = &o2; o2.a = 5; return h.a * 10 + h.b + (o.a - 1);"
 
+row ADs 56 "t = &u; of two inline Strs: a local, a parameter's copy, a global at top level, a captured one, a branch" <<'P'
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+var gt: Str = Str { "abcdefgh", 8 };
+var gu: Str = Str { "xy", 2 };
+fn m(): i64 {
+    var t = Str { "abcde", 5 }; var u = Str { "12", 2 };
+    var r = (gt.len == 2) + (load8(gt.data) == 120);
+    t = &u; u.len = 9;
+    r += str_len(t) * 10 + load8(t.data) - 49;
+    var f = |n| { var l = Str { "abc", 3 }; l = &t; return l.len; };
+    r += fncall1(f, 1) * 10;
+    for (var i = 0; i < 1; t = &gu) { i += 1; }
+    r += (t.data == gu.data);
+    t = if (r) { &u } else { &gu };
+    return r + t.len + (t.data == u.data) * 4;
+}
+alloc_init();
+gt = &gu;
+syscall(60, m());
+P
+
 # ── IE ── an if-expression of such addresses, or of pointers, assigned to a struct
 row IE 6 "o = if (o.a) { &o2 } else { &o3 };" <<'P'
 struct S { a: i64; b: i64; }
@@ -633,7 +661,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=453   # 64 programs on 7 targets, 5 compiles in seconds
+floor=460   # 65 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
