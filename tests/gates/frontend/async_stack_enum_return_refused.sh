@@ -19,7 +19,7 @@
 #   C  the constructors: Ok, Err, Some, Left, a program's own, in parentheses
 #   F  a forwarded call: undeclared, `: Result`, `: Option`, `: Tagged`, defined below, a method, a chain's method, a trait's
 #      default, a dyn global's member, a generic (inferred, explicit, a pair at this binding alone), a library helper, a
-#      callee written `&f`
+#      callee written `&f`. F6 (6.8.8): the `async fn` opens the file, so no body before it has asked which fns give a pair
 #   B  a coroutine (not on cx, which has none), a loop, a switch, a match arm, a fn with a `defer`, a declared return type
 #   Q  `?` on a call that gives such a value: in an expression, as a statement, in a condition, after an await
 #   O  one mistake is one error: the value's own error, the return type's, a caller that keeps the Future
@@ -31,7 +31,7 @@
 # mutant: enum_not_asked src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "    if (asy == 1) { if (_ret_stk_pair(S, fi) == 1) { return st + k; } }\n" => "" -> "V1 "
 # mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "        if (_icall_open_at(S, st + k) >= 0) { fi = 0 - 1; }\n" -> "F5 "
 # mutant: callee_of_part_of_the_value src/frontend/parse/fn/call_agg.cyr _ret_ic_fn "    if (TOKTYP(S, e + k) != 5) { return 0 - 1; }\n" => "" -> "K6 "
-# mutant: flags_not_ready src/frontend/parse/fn/call_agg.cyr _ret_stk_pair "    _ensure_pair_flags(S);\n" => "" -> "F2 "
+# mutant: flags_not_ready src/frontend/parse/fn/call_agg.cyr _ret_stk_pair "    _ensure_pair_flags(S);\n" => "" -> "F6 "
 # mutant: refused_before_the_value src/frontend/parse/fn/ret.cyr PARSE_RETURN "    if (_err_n == en) {" => "    if (1 == 1) {" -> "O1 "
 # mutant: ret2_before_its_arguments src/frontend/parse/expr/intrin.cyr PARSE_SIMD_EXT "if (_err_n == r2en) { _refuse_async_mv_body(S, r2ti, 2); }" => "_refuse_async_mv_body(S, r2ti, 2);" -> "O6 "
 # mutant: constructor_is_a_pair src/frontend/parse/pair_scan.cyr _tok_async_fn "    if (TOKTYP(S, i - 1) != 134) { return 0; }\n    return 1;" => "    return 0;" -> "O3 "
@@ -230,6 +230,16 @@ async fn g5(a) { return callptr(&gn, a); }   #R
 async fn g6(a) { return callptr(&at).div(a); }   #R
 async fn g7(a) { return fncall0(&at).div(a); }   #R
 EOP
+h=$H; H=""
+refused F6 "an async fn that opens the file, its callee, the enum and the library below it" <<'EOP'
+async fn g1(a) { return below(a); }   #R
+fn below(b) { return below2(b); }
+fn below2(b) { return V1(b); }
+enum U: stack { N0(); V1(x); }
+include "lib/alloc.cyr"
+include "lib/async.cyr"
+EOP
+H=$h
 
 echo "B. where the return stands"
 refused B1 "a coroutine, before its await and after it" cx <<'EOP'
