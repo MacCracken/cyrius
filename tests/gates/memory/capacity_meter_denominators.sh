@@ -33,6 +33,14 @@
 # block planted in src/main_x86_macho.cyr -> axis 3 RED; the `_capacity_warnings` call dropped
 # from src/main_aarch64_macho.cyr -> axis 3 RED. The printed meter per driver is
 # capacity_spawn_argv.sh M1-M4 and the cross-OS legs' CAP rows (ecb, ach, pi).
+# 6.8.8 — THE FIXUP TABLE'S TWO CAPS. It grows to 67,108,864 entries on every native target since 6.2.0, and is 1,048,576 on cx, whose
+# table is fixed. The meter and the 85 % warning measured against 1,048,576 everywhere (`cyrius capacity --check` failed a program at 2 %
+# of its table), and `&f`, a closure, a dyn and an async fn refused a program there that a call let pass. This gate read its cap off one of
+# those stale checks, so it was green. `_fixup_max` says both now; axis 4 runs a program past the old cap.
+# mutant: meter_shows_the_first_size src/common/util.cyr _capacity_stats "PRNUM(_fixup_max());" => "PRNUM(1048576);" -> "axis 1"
+# mutant: warned_against_the_first_size src/common/util.cyr _capacity_warnings "if (GFCNT(S) * 100 / _fixup_max() >= 85) {" => "if (GFCNT(S) * 100 / 1048576 >= 85) {" -> "axis 2"
+# mutant: address_refused_at_the_first_size src/frontend/parse/expr/factor.cyr _pf_amp "        _fixup_full(fc);" => "        if (fc >= 1048576) { _ew(\"error: fixups\\n\", 14); _die(1); }" -> "axis 4"
+# mutant: cx_table_never_full src/common/util.cyr _fixup_full "    _die(1);\n" => "" -> "axis 1: _fixup_full"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -43,7 +51,9 @@ num() { grep -oE "$2" "$ROOT/$1" | grep -oE '[0-9]+' | tail -1; }
 CAP_FN=$(num      src/frontend/parse/fn/table.cyr  'if \(nc > [0-9]+\)')
 GUARD_ID=$(num    src/frontend/lex/lex.cyr       'if \(npos >= [0-9]+\)')
 CAP_VAR=$(num     src/common/util.cyr        'if \(_var_cap \* 2 > [0-9]+\)')
-CAP_FIX=$(num     src/frontend/parse/expr/factor.cyr 'fixup table full \([0-9]+\)')
+fnbody() { awk -v h="fn $1(" 'index($0, h) == 1 { f = 1 } f { print } f && /^}/ { exit }' "$ROOT/src/common/util.cyr"; }
+CAP_FIX=$(fnbody _fixup_max | sed -n 's/^    return \([0-9]*\);$/\1/p')                     # the native targets'
+CAP_FIXCX=$(fnbody _fixup_max | sed -n 's/^    if (_fixup_cap == 0) { return \([0-9]*\); }$/\1/p')   # cx's
 CAP_STR=$(num     src/frontend/lex/lex.cyr       'if \(spos >= [0-9]+\)')
 # ⚠ NOT via num(): `_capacity_warnings(S, 67108864, 1)` contains TWO numbers and num()'s
 # `tail -1` picks the trailing `1`, silently deriving a cap of 1. Take the first argument.
@@ -53,7 +63,7 @@ CAP_CODE=$(grep -oE '_capacity_warnings\(S, [0-9]+, 1\)' "$ROOT/src/main.cyr" \
 # pool size is guard + 272. Derived, not transcribed.
 CAP_ID=$(( GUARD_ID + 272 ))
 
-for pair in "fn:$CAP_FN" "id:$CAP_ID" "var:$CAP_VAR" "fix:$CAP_FIX" "str:$CAP_STR" "code:$CAP_CODE"; do
+for pair in "fn:$CAP_FN" "id:$CAP_ID" "var:$CAP_VAR" "fix:$CAP_FIX" "fixcx:$CAP_FIXCX" "str:$CAP_STR" "code:$CAP_CODE"; do
     v=${pair#*:}
     [ -n "$v" ] && [ "$v" -gt 0 ] 2>/dev/null \
         || fail "could not derive the ${pair%%:*} cap from its enforcement site — the gate is blind, not the meter correct"
@@ -63,8 +73,9 @@ done
 # Extracted positionally from the meter, in the order it prints them. 6.7.20: the meter is ONE
 # fn, `_capacity_stats` (src/common/util.cyr), which every driver reaches through
 # `_capacity_warnings`; until then it was an inline block in src/main.cyr and src/main_win.cyr
-# only. Its five table denominators are literals; code_size prints the caller's own code-region
-# cap (`PRNUM(codebuf_cap)`), checked here as the shape and in axis 3 as every driver's value.
+# only. Four table denominators are literals; fixup_table prints `_fixup_max()` (6.8.8), which its two refusals
+# compare with, and code_size the caller's own code-region cap (`PRNUM(codebuf_cap)`), checked here as the shape and in
+# axis 3 as every driver's value.
 # ⚠ Anchored on the emitted STRING LITERALS (`" / N\n"`), not on a sed line-range: a comment
 # in this very block mentioned 67108864 while explaining the v6.4.73 fix, and a range ending at
 # /67108864/ stopped on the COMMENT and silently dropped the real code_size denominator. (It did
@@ -73,8 +84,16 @@ MBODY=$(awk '/^fn _capacity_stats\(/{f=1} f{print} f && /^}/{exit}' "$ROOT/src/c
 [ -n "$MBODY" ] || fail "axis 1: no fn _capacity_stats in src/common/util.cyr — the meter moved and this gate can no longer read it"
 STATS=$(printf '%s\n' "$MBODY" | grep -oE '"[[:space:]]/[[:space:]][0-9]+' | grep -oE '[0-9]+' | head -6)
 set -- $STATS
-[ "$#" -eq 5 ] || fail "axis 1: expected 5 literal denominators in _capacity_stats, found $# — the meter changed shape and this gate can no longer read it"
-M_FN=$1; M_ID=$2; M_VAR=$3; M_FIX=$4; M_STR=$5
+[ "$#" -eq 4 ] || fail "axis 1: expected 4 literal denominators in _capacity_stats, found $# — the meter changed shape and this gate can no longer read it"
+M_FN=$1; M_ID=$2; M_VAR=$3; M_STR=$4
+printf '%s\n' "$MBODY" | grep -A1 'fixup_table:' | grep -q 'PRNUM(_fixup_max());' \
+    || fail "axis 1: _capacity_stats does not print fixup_table against _fixup_max()"
+fnbody _fixup_grow | grep -qF 'if (nc > _fixup_max()) {' || fail "axis 1: _fixup_grow does not refuse past _fixup_max()"
+FULL=$(fnbody _fixup_full | tr -d '\n')
+case $FULL in *'|| fc < _fixup_max()) { return 0; }'*"fixup table full ($CAP_FIXCX)"*'_die(1);'*) ;;
+    *) fail "axis 1: _fixup_full does not refuse cx's table at _fixup_max(), $CAP_FIXCX" ;; esac
+n=$(grep -rn 'fixup table full (' "$ROOT/src" --include=*.cyr | grep -c '_ew(' || true)
+[ "$n" = 1 ] || fail "axis 1: $n places refuse a full fixup table, want _fixup_full alone"
 printf '%s\n' "$MBODY" | grep -A1 'code_size:' | grep -q 'PRNUM(codebuf_cap)' \
     || fail "axis 1: _capacity_stats does not print code_size against its codebuf_cap argument"
 M_CODE=$CAP_CODE
@@ -85,7 +104,6 @@ chk() {  # chk <label> <meter> <enforced>
 chk fn_table    "$M_FN"   "$CAP_FN"
 chk identifiers "$M_ID"   "$CAP_ID"
 chk var_table   "$M_VAR"  "$CAP_VAR"
-chk fixup_table "$M_FIX"  "$CAP_FIX"
 chk string_data "$M_STR"  "$CAP_STR"
 chk code_size   "$M_CODE" "$CAP_CODE"
 
@@ -93,16 +111,16 @@ chk code_size   "$M_CODE" "$CAP_CODE"
 # Two independent hand-maintained copies of the same six facts. They DID disagree at 6.5.40 —
 # the warning had been updated to the new pool and the meter had not — so a build could warn
 # "identifier buffer at 87%" while the meter serenely reported 2%.
-W=$(grep -oE 'GFNC\(S\) \* 100 / [0-9]+|GNPOS\(S\) \* 100 / [0-9]+|GVCNT\(S\) \* 100 / [0-9]+|GFCNT\(S\) \* 100 / [0-9]+|GSPOS\(S\) \* 100 / [0-9]+' "$ROOT/src/common/util.cyr" \
+W=$(grep -oE 'GFNC\(S\) \* 100 / [0-9]+|GNPOS\(S\) \* 100 / [0-9]+|GVCNT\(S\) \* 100 / [0-9]+|GSPOS\(S\) \* 100 / [0-9]+' "$ROOT/src/common/util.cyr" \
      | grep -oE '[0-9]+$' | awk '!seen[NR%2]++ || 1' | awk 'NR%2==1')
 set -- $W
-[ "$#" -ge 5 ] || fail "axis 2: expected 5 _capacity_warnings denominators, found $#"
+[ "$#" -ge 4 ] || fail "axis 2: expected 4 _capacity_warnings denominators, found $#"
+[ "$(fnbody _capacity_warnings | grep -c 'GFCNT(S) \* 100 / _fixup_max()')" = 2 ] || fail "axis 2: _capacity_warnings does not measure fixup_table against _fixup_max()"
 chkw() { [ "$2" = "$3" ] || fail "axis 2: _capacity_warnings uses $2 for $1 but the meter prints $3 — the two user-facing numbers disagree"; }
 chkw fn_table    "$1" "$M_FN"
 chkw identifiers "$2" "$M_ID"
 chkw var_table   "$3" "$M_VAR"
-chkw fixup_table "$4" "$M_FIX"
-chkw string_data "$5" "$M_STR"
+chkw string_data "$4" "$M_STR"
 
 # ── axis 3: ONE meter, reached by every driver ─────────────────────────────────────
 # No driver carries its own "cyrius stats:" block (a second copy is how the denominators drifted
@@ -120,4 +138,33 @@ for drv in "$ROOT"/src/main.cyr "$ROOT"/src/main_*.cyr; do
 done
 [ "$(grep -c '"cyrius stats:' "$ROOT/src/common/util.cyr")" = 1 ] || fail "axis 3: src/common/util.cyr does not hold exactly one meter"
 
-echo "PASS: capacity_meter_denominators (all 6 meter denominators equal the enforced caps: fn=$CAP_FN id=$CAP_ID var=$CAP_VAR fix=$CAP_FIX str=$CAP_STR code=$CAP_CODE; one meter, every driver reaches it)"
+# ── axis 4: a program past the fixup table's first size (6.8.8) ────────────────────────
+# 1,060,000 reads of a global, a fixup each, and behind them the address of a fn, a closure with a capture and one without, a dyn and an
+# async fn: each refused the program. What it prints is the meter's line, and what it gives is 3+1 + 2+1 + 2+5 + 9 + 4 = 27.
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC=$(pwd)/$CC ;; esac
+[ -x "$CC" ] || fail "axis 4: no compiler at $CC"
+T=$(mktemp -d) && [ -d "$T" ] || fail "mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"
+trap 'rm -rf "$T"' EXIT
+awk 'BEGIN {
+    print "include \"lib/alloc.cyr\"\ninclude \"lib/fnptr.cyr\"\ninclude \"lib/syscalls.cyr\"\ninclude \"lib/async.cyr\""
+    print "struct P { a: i64; }\ntrait Tr { fn t(self): i64; }\nimpl Tr for P { fn t(self): i64 { return self.a; } }\nvar g = 1;"
+    n = 0
+    while (n < 1060000) {
+        printf "fn r%d(): i64 { var s = 0;\n", n
+        for (l = 0; l < 10; l++) { printf "s = s + g"; for (j = 0; j < 1000; j++) { printf "+g"; n++ } print ";" }
+        print "return s; }"
+    }
+    print "async fn job(x): i64 { return x + 1; }\nfn f(x): i64 { return x + 1; }"
+    print "fn m(): i64 { var k = 5; var o = P { 9 }; var p = &f; var c = |x| x + 1; var e = |x| x + k; var d: dyn Tr = &o; var u = job(3);"
+    print "return callptr(p, 3) + callptr(c, 2) + fncall1(e, 2) + d.t() + future_force(u); }\nalloc_init();\nsyscall(60, m());"
+}' > "$T/big.cyr"
+( cd "$ROOT" && CYRIUS_ASYNC=1 CYRIUS_STATS=1 "$CC" < "$T/big.cyr" > "$T/big" 2> "$T/big.err" ) || fail "axis 4: refused: $(grep '^error' "$T/big.err" | head -2 | tr '\n' ' ')"
+used=$(sed -n "s|^  fixup_table: \([0-9]*\) / $CAP_FIX\$|\1|p" "$T/big.err")
+[ -n "$used" ] && [ "$used" -gt "$CAP_FIXCX" ] || fail "axis 4: want over $CAP_FIXCX of $CAP_FIX fixups: $(grep 'fixup_table' "$T/big.err")"
+chmod +x "$T/big"; rc=0; "$T/big" || rc=$?
+[ "$rc" = 27 ] || fail "axis 4: the program ends $rc, want 27"
+( cd "$ROOT" && "$CC" < src/main_cx.cyr > "$T/cx" 2> /dev/null ) && chmod +x "$T/cx" || fail "axis 4: src/main_cx.cyr does not build"
+echo 'syscall(60, 0);' | CYRIUS_STATS=1 "$T/cx" 2>&1 > /dev/null | grep -q "^  fixup_table: 0 / $CAP_FIXCX\$" || fail "axis 4: cx does not measure against its fixed table, $CAP_FIXCX"
+
+echo "PASS: capacity_meter_denominators (all 6 meter denominators equal the enforced caps: fn=$CAP_FN id=$CAP_ID var=$CAP_VAR fix=$CAP_FIX (cx $CAP_FIXCX) str=$CAP_STR code=$CAP_CODE; one meter, every driver reaches it; $used fixups in one program)"

@@ -634,10 +634,7 @@ fn ECALLFIX(S, fnidx): i64 {
     var poff = GCP(S);
     CX_EMIT(S, 96, 0, 0, 0);  # call +0 (placeholder)
     var fc = GFCNT(S);
-    if (fc >= 1048576) {
-        _ew("error: fixup table full (1048576)\n", 34);
-        _die(1);
-    }
+    _fixup_full(fc);
     var faddr = _fixup_base + fc * 16;
     S64(faddr, poff);
     S64(faddr + 8, (2 << 56) | fnidx);
@@ -880,10 +877,7 @@ fn EPATCH(S, off): i64 {
 # Variable load/store via fixup
 fn RECFIX(S, idx): i64 {
     var fc = GFCNT(S);
-    if (fc >= 1048576) {
-        _ew("error: fixup table full (1048576)\n", 34);
-        _die(1);
-    }
+    _fixup_full(fc);
     var addr = _fixup_base + fc * 16;
     S64(addr, GCP(S));
     S64(addr + 8, idx);
@@ -1370,10 +1364,7 @@ fn ERETPTR(S, stash_disp): i64 {
 fn ESADDR(S, soff): i64 {
     CX_MOVI(S, 0, 0);  # placeholder
     var fc = GFCNT(S);
-    if (fc >= 1048576) {
-        _ew("error: fixup table full (1048576)\n", 34);
-        _die(1);
-    }
+    _fixup_full(fc);
     var faddr = _fixup_base + fc * 16;
     S64(faddr, GCP(S));
     S64(faddr + 8, (1 << 56) | soff);
@@ -1423,10 +1414,7 @@ fn ETAILJMP(S, fnidx): i64 {
     var poff = GCP(S);
     CX_EMIT(S, 80, 0, 0, 0);      # jmp +0 (placeholder, patched by the ftype-2 fixup)
     var fc = GFCNT(S);
-    if (fc >= 1048576) {
-        _ew("error: fixup table full (1048576)\n", 34);
-        _die(1);
-    }
+    _fixup_full(fc);
     var faddr = _fixup_base + fc * 16;
     S64(faddr, poff);
     S64(faddr + 8, (2 << 56) | fnidx);

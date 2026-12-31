@@ -113,7 +113,7 @@ The two have their good case on different tags, and what `callptr(p, x)` gives i
 |---|---|
 | functions | 131,072 |
 | globals, enum members and arrays outside functions | 1,048,576 |
-| places to be filled in with an address (*fixups*) | 67,108,864 (`capacity` measures against 1,048,576) |
+| places to be filled in with an address (*fixups*) | 67,108,864 |
 | machine code | 64 MiB |
 
 For bytecode (`--target=cx`) the last two do not grow: 1,048,576 places and 4 MiB of code. A program that is too large
