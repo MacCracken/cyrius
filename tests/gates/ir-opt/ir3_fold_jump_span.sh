@@ -40,13 +40,14 @@ check() {
 # sub rax, 1` (the constant-operand fold), 6 bytes, and its value needs the 10-byte movabs, so the pass
 # leaves it — the axis read 99 with nothing folded. `70000 * 3` (`mov eax, 70000; mov ecx, 3; imul
 # rcx`, 13 bytes -> `mov eax, 210000`, the parser's own fold declining past 0xFFFF) is folded, and the
-# axis now also asks the "ir:" line for the fold.
+# axis now also asks the "ir:" line for the fold. 6.8.8: the emitters work out every pair of constants of 32 bits
+# (x86/opnd.cyr `_kk`), so the left one is wider here.
 # Mutation: move either ir_emit call in jump.cyr back below its EB() bytes → RED (6.7.20: EJMP0's -> 139,
 # the span's NOP-fill taking the jmp's opcode; 61 when it takes the whole jmp).
 cat > "$D/fold.cyr" <<'EOF'
-fn f(n) { if (n > 0) { return 70000 * 3; } return 42; }
+fn f(n) { if (n > 0) { return 0x700000063 & 255; } return 42; }
 var x = f(1);
-syscall(60, x - 209901);
+syscall(60, x);
 EOF
 run() { cat "$D/fold.cyr" | env $1 "$CC" > "$D/f.bin" 2>"$D/f.err"; chmod +x "$D/f.bin" 2>/dev/null; "$D/f.bin" >/dev/null 2>&1; echo $?; }
 echo "axis 1 — fold must not erase the following jump (99 = correct, 61 = fell through):"

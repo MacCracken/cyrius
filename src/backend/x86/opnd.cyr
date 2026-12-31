@@ -102,6 +102,10 @@ fn _rx_ins_w(S, q, o): i64 {
     }
     if (o == 0xC1) { if (x == 4 || x == 5 || x == 7) { return 4; } return 0; }   # shl / shr / sar r, imm8
     if (o == 0xF7) { if (x == 2 || x == 3) { return 3; } }            # not r, neg r
+    if (o == 0xC7 && x == 0) {                                        # mov r, imm32 with its sign
+        _rx_rd = 0;
+        return 7;
+    }
     return 0;
 }
 # 1 when row `r` of the ALU opcodes is one that leaves its result in the register and reads no flag: add 0, or 1, and
@@ -364,7 +368,7 @@ fn _rx_from(st): i64 {
     _rx_xk = 0 - 1;
     var k = load64(r + 16);
     if (k == 0) {
-        if (_kmv_at(st) == 1) { _rx_kv = _kmv_v; }
+        if (_kmv_at(st) == 1 && _kmv_v >= 0) { _rx_kv = _kmv_v; }
         return 0;
     }
     if (k == 1 && load64(r + 40) != 0) {                              # a constant ends the sum
@@ -496,7 +500,7 @@ fn _rx_kmul(S): i64 {
 # else -1. A range `for` asks it of its end: a constant one is written into the compare on each pass and takes no
 # slot, which would take a register from a local of the loop.
 fn EKONST_BACK(S, st): i64 {
-    if (_kmv_st != st || _kmv_at(GCP(S)) == 0) { return 0 - 1; }
+    if (_kmv_st != st || _kmv_at(GCP(S)) == 0 || _kmv_v < 0) { return 0 - 1; }
     if (_ir_enabled != 0) { _ir_back(S, st); }
     SCP(S, st);
     _kmv_st = 0 - 1;
@@ -524,6 +528,49 @@ fn _rx_op(S, op): i64 {
     }
     _rx_void(S, _rx_st, hi);
     return 1;
+}
+
+# ================================================================
+# AN OPERATOR ON TWO CONSTANTS (6.8.8)
+# ================================================================
+# The parser works out what it can of two constants, below 65,536 and nothing negative (parse/expr/term.cyr, pexpr.cyr). The
+# rest is here, where every constant is a move to rax whatever it was written as: `0 - 5`, `70000 * 3`, `-10 / 3`, `~7`,
+# `A * B` of two names. rax holds one and the right side, just folded (`_kfold_pop`), another: the result is a constant
+# again, so it can be the next operator's. Both fit in 32 bits with their sign; the result is any 64-bit value, in the
+# arithmetic of the program, which wraps. 1 = done.
+var _KK_DIV = 1000;
+var _KK_MOD = 1001;
+fn _kk(S, op): i64 {
+    var st = _kfold_st;
+    if (st < 0 || _ps_tb == 0) { return 0; }
+    var b = _kfold_v;
+    var k = load64(_ps_r + 144);                                      # where the left one's move begins (`_kmv_st` at the push)
+    if (k < 1 || k >= st || GCP(S) != st + _kimm_len(b)) { return 0; }
+    if (_kfold_shape(st, b) == 0 || _sa_const(k, st - k) == 0) { return 0; }
+    var a = _sa_v;
+    if (op == IR_ADD) { a = a + b; }
+    elif (op == IR_SUB) { a = a - b; }
+    elif (op == IR_MUL) { a = a * b; }
+    elif (op == IR_AND) { a = a & b; }
+    elif (op == IR_OR) { a = a | b; }
+    elif (op == IR_XOR) { a = a ^ b; }
+    elif (op == IR_SHL) { a = a << (b & 63); }
+    elif (op == IR_SHR) { a = a >> (b & 63); }
+    elif (op == IR_ASHR) { if (a < 0) { a = ~(~a >> (b & 63)); } else { a = a >> (b & 63); } }
+    else {
+        if (b == 0) { return 0; }                                     # the program stops there
+        if (op == _KK_DIV) { a = a / b; } else { a = a % b; }
+    }
+    return _kk_mov(S, k, a) + 1;
+}
+# The code from `k` on made a constant: it goes, and `v` is loaded there.
+fn _kk_mov(S, k, v): i64 {
+    var c = GCP(S);
+    if (_ir_enabled != 0) { _ir_back(S, k); }
+    SCP(S, k);
+    _rx_void(S, k, c);
+    EMOVI(S, v);
+    return 0;
 }
 
 # ================================================================
@@ -827,6 +874,13 @@ fn _dv_pow(S): i64 {
     while (v > 1) { v = v >> 1; k = k + 1; }
     return k;
 }
+# 1 when the last emit is the constant right side 1, taken back now: x / 1 is x (6.8.8).
+fn _dv_one(S): i64 {
+    if (_kfold_v != 1) { return 0; }
+    if (_kfold_take(S, IR_RAW_EMIT) == 0) { return 0; }
+    _flags_reflect_rax = 0;
+    return 1;
+}
 # rdx = 2^k - 1 when rax is negative, else 0; rax += rdx. For k = 1 that is the sign bit alone, taken from a copy.
 fn _dv_bias(S, k): i64 {
     if (k == 1) { E3(S, 0xC28948); }                                  # mov rdx, rax
@@ -895,6 +949,7 @@ fn _dv_rec(S, rem): i64 {
     return 1;
 }
 fn EDIVR(S): i64 {
+    if (_kk(S, _KK_DIV) == 1 || _dv_one(S) == 1) { return 0; }
     var k = _dv_pow(S);
     if (k == 0) {
         if (_dv_rec(S, 0) == 1) { return 0; }
@@ -909,6 +964,8 @@ fn EDIVR(S): i64 {
     return 0;
 }
 fn EMODR(S): i64 {
+    if (_kk(S, _KK_MOD) == 1) { return 0; }
+    if (_dv_one(S) == 1) { EB(S, 0x31); EB(S, 0xC0); _flags_set(S); return 0; }   # xor eax, eax
     var k = _dv_pow(S);
     if (k == 0) {
         if (_dv_rec(S, 1) == 1) { return 0; }
@@ -1156,6 +1213,11 @@ fn _sa_const(p, n): i64 {
     if (n == 2) {
         if (load8(b) != 0x31 || load8(b + 1) != 0xC0) { return 0; }
         _sa_v = 0;
+        return 1;
+    }
+    if (n == 7) {
+        if ((load32(b) & 0xFFFFFF) != 0xC0C748) { return 0; }
+        _sa_v = load32(b + 3) - 0x100000000;                          # EMOVI writes no other than a negative one so
         return 1;
     }
     if (n != 5 || load8(b) != 0xB8) { return 0; }

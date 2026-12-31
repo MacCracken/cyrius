@@ -454,7 +454,7 @@ fn _fx_insn(S, i): i64 {
     if (o == 0x63 || o == 0x69 || o == 0x6B || o == 0x8D) { return _fx_rm(S, p + 1, rex, 1); }   # movsxd imul lea
     if (o == 0x84 || o == 0x85) { return _fx_rm(S, p + 1, rex, 1); }   # test
     if (o >= 0x88 && o <= 0x8B) { return _fx_rm(S, p + 1, rex, 1); }   # mov
-    if (o == 0x81 || o == 0x83 || o == 0xC1 || o == 0xD1 || o == 0xD3 || o == 0xF7) { return _fx_rm(S, p + 1, rex, 0); }
+    if (o == 0x81 || o == 0x83 || o == 0xC1 || o == 0xC7 || o == 0xD1 || o == 0xD3 || o == 0xF7) { return _fx_rm(S, p + 1, rex, 0); }
     return 0;
 }
 # The 0F map, `p` at the byte after it: setcc, cmovcc, movzx / movsx, imul, the bit group; and the scalar float
@@ -1917,6 +1917,7 @@ fn _fx_wrax(at): i64 {
     }
     if (o == 0x48) {
         if (o1 == 0xB8) { return 1; }                                     # movabs rax, imm64
+        if (o1 == 0xC7 && m == 0xC0) { return 1; }                        # mov rax, imm32 with its sign
         if (o1 == 0x8B || o1 == 0x8D) { if (m == 0x85) { return 1; } }    # mov / lea rax, [rbp+disp32]
     }
     if (o1 == 0x89 && o != 0x49) { if ((m & 0xC7) == 0xC0) { if (m != 0xC0 || o == 0x4C) { return 1; } } }   # mov rax, r

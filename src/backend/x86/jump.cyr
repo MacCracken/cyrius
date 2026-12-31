@@ -139,8 +139,7 @@ fn EPATCH(S, off): i64 {
 # replayed `#inline` body (`_jie_push`, parse/fn/inline.cyr) are dropped and each body's range, its landing included, is
 # recorded as code whose every offset may be a target (`_jir_push`), which is what a generic instance's is since 6.7.16.
 # The count left. So a fn that compiled with its helpers called compiles with them inlined, however many there are.
-# `_push_jtc` compares counts to learn whether a target came since the last push: no count before this one means
-# anything now. CHANGELOG [6.7.23]
+# CHANGELOG [6.7.23]
 fn _jt_evict(S): i64 {
     var n = L64(S + 0x19E000);
     if (_jie_t == 0) { return n; }
@@ -160,6 +159,5 @@ fn _jt_evict(S): i64 {
     vec_truncate(_jie_v, _jie_lo);
     _jie_t = 0;
     S64(S + 0x19E000, m);
-    _push_jtc = 0 - 1;
     return m;
 }

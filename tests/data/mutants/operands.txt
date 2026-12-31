@@ -55,3 +55,10 @@ parked_offset_lost src/backend/x86/opnd.cyr _rx_store "    if (r == 11) { _ea_d 
 parked_load_unmoved src/backend/x86/opnd.cyr _rx_park "    if (_pk_k != 0 && m > 0) { _pk_disp(S, m); }\n" => "" -> crossos/store_shapes.tcyr "a float is stored"
 zero_kept_by_its_reader src/frontend/parse/stmt.cyr _stmt_drop "    if (GINFN(S) == 1 && _fo_asm == 0) { EZERO_BACK(S); }" => "    EZERO_BACK(S);" -> tests/gates/codegen/operands_without_the_stack.sh "X "
 pointer_in_a_float_register src/frontend/parse/fn/body_pass.cyr _fr_fty "{ return 1 - GLPTRP(S, li); }" => "{ return 1; }" -> tests/gates/codegen/operands_without_the_stack.sh "L fmul"
+# ... and an operator between two constants is worked out by the compiler, a constant below 0 is the operator's own (6.8.8)
+pair_left_to_the_program src/backend/x86/opnd.cyr _kk "    return _kk_mov(S, k, a) + 1;" => "    return 0;" -> tests/gates/codegen/const_rhs_fold.sh "(7) t1"
+pair_shifted_without_its_sign src/backend/x86/opnd.cyr _kk "if (a < 0) { a = ~(~a >> (b & 63)); }" => "if (a < 0) { a = a >> (b & 63); }" -> crossos/constant_operands.tcyr "pairs of constants"
+byte_past_its_sign src/backend/x86/emit.cyr _kfold_op "if (v < 128 && v >= 0 - 128) {" => "if (v < 128) {" -> crossos/constant_operands.tcyr "past a byte, past 32 bits"
+negative_constant_in_ten_bytes src/backend/x86/emit.cyr EMOVI "    elif (v >= 0 - 0x80000000) {" => "    elif (v > 0) {" -> tests/gates/codegen/const_rhs_fold.sh "(7) n1"
+shifted_once_too_often src/backend/x86/emit.cyr _kfold_mul "    var k = 0;" => "    var k = 1;" -> crossos/constant_operands.tcyr "inverted, 0, 1 and names"
+divided_by_one src/backend/x86/opnd.cyr _dv_one "    if (_kfold_v != 1) { return 0; }" => "    return 0;" -> tests/gates/codegen/const_rhs_fold.sh "(7) m2"

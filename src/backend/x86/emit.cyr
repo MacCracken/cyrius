@@ -138,6 +138,14 @@ fn EMOVI(S, v): i64 {
             _flags_reflect_rax = 0;   # mov doesn't set flags; rax changed
             return 0;
         } }
+    elif (v >= 0 - 0x80000000) {
+        # mov rax, imm32 with its sign (7 bytes, 6.8.8): -1 is a constant as short as an operator's
+        _kmv_st = GCP(S); _kmv_v = v;
+        E3(S, 0xC0C748);
+        _kimm32(S, v);
+        _flags_reflect_rax = 0;
+        return 0;
+    }
     E2(S, 0xB848);
     E8(S, v);
     _flags_reflect_rax = 0;
@@ -168,7 +176,6 @@ fn EPUSHR(S): i64 {
     if (_IR_REC0(S, IR_PUSH) == 1) { return 0; }
     EB(S, 0x50);
     _last_push_cp = GCP(S);
-    _push_jtc = L64(S + 0x19E000);
     _rx_note(S);
     return 0;
 }
@@ -185,7 +192,7 @@ fn EPOPC(S): i64 {
 fn EPOPR(S): i64 {
     _xdepth = _xdepth - 1;
     var pp = _rx_take(S);
-    if (_kfold_pop(S) == 1) { _ll_st = load64(_ps_r + 8); return 0; }   # 6.7.20: `push; mov eax, K; mov rcx, rax; pop rax` -> `mov ecx, K`
+    if (_kfold_pop(S, pp) == 1) { _ll_st = load64(_ps_r + 8); return 0; }   # 6.7.20: `push; mov eax, K; mov rcx, rax; pop rax` -> `mov ecx, K`
     if (_rx_pop(S, pp) == 1) { return 0; }  # 6.8.7: the same for any right side made in rax alone (x86/opnd.cyr)
     if (_IR_REC0(S, IR_POP_RAX) == 1) { return 0; }
     if (GCP(S) == _last_push_cp) {
@@ -240,8 +247,7 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
 # `xor eax, eax`) to put K in rcx — 27,464 sites in cycc at 6.7.20's G3 (every `x == K`, `x - K`, `x >> K`,
 # `x / K` ...), and 12,077 more that the commutative combine had made `push; mov eax, K; pop rcx`.
 # `_kfold_pop` (called by EPOPR): when those four are the last emit, exactly as EPUSHR / EMOVI / EMOVCA
-# wrote them, with no landing since the push (EPATCH and `_cg_landing_reset` clear the record, and the
-# jump-target count is the push's), they are taken back for `mov ecx, K` / `xor ecx, ecx` — rax, rcx,
+# wrote them, with no landing since the constant (EPATCH and `_cg_landing_reset` clear the record), they are taken back for `mov ecx, K` / `xor ecx, ecx` — rax, rcx,
 # the stack, `_xdepth` and the flags (`xor ecx, ecx` sets what `xor eax, eax` did) as they were, so
 # whatever follows reads the same state. Under CYRIUS_IR the four nodes become one IR_LOAD_IMM_X1, so
 # CYRIUS_IR=1 still emits the default build's bytes. CHANGELOG [6.7.20]
@@ -254,20 +260,21 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
 # after the op (ESETCC's own cmp was the one second reader, and 6.7.20 dropped the ECMPR emitted before it).
 # Under CYRIUS_IR the IR_LOAD_IMM_X1 node goes and the op's is recorded with flags 1 and a2 = K (ir_const_fold
 # reads them). CHANGELOG [6.7.20]
-var _push_jtc = 0;
-fn _kfold_pop(S): i64 {
+# 6.8.8: `pp` is the position after the push (EPOPR's `_rx_take`), not that of the last one: a constant that the compiler
+# worked out itself (`_kk`: `x == 0 - 5`) had pushes of its own in it.
+fn _kfold_pop(S, pp): i64 {
     var cp = GCP(S);
     if (cp != _last_emovca_cp) { return 0; }
     var st = _kmv_st;
-    if (st < 1 || st != _last_push_cp) { return 0; }
+    if (st < 1 || st != pp) { return 0; }
     var v = _kmv_v;
     if (st + _kimm_len(v) + 3 != cp) { return 0; }
-    if (L64(S + 0x19E000) != _push_jtc) { return 0; }
     if (_kmv_shape(st, v) == 0) { return 0; }
     if (_ir_enabled != 0) { if (_kfold_ir_take(S, st, v) == 0) { return 0; } }
     SCP(S, st - 1);
     if (_ir_enabled != 0) { ir_emit(S, IR_LOAD_IMM_X1, 0, 0, v); }
     if (v == 0) { EB(S, 0x31); EB(S, 0xC9); }
+    elif (v < 0) { E3(S, 0xC1C748); _kimm32(S, v); }
     else { EB(S, 0xB9); _kimm32(S, v); }
     _kmv_st = 0 - 1;
     _kfold_st = st - 1;
@@ -285,7 +292,7 @@ fn _kfold_op(S, op, d): i64 {
     var v = _kfold_v;
     if (d == 7 && v == 0) { E3(S, 0xC08548); return 1; }   # test rax, rax
     EB(S, 0x48);
-    if (v < 128) { EB(S, 0x83); EB(S, 0xC0 | (d << 3)); EB(S, v); return 1; }
+    if (v < 128 && v >= 0 - 128) { EB(S, 0x83); EB(S, 0xC0 | (d << 3)); EB(S, v & 0xFF); return 1; }
     EB(S, (d << 3) | 5);
     _kimm32(S, v);
     return 1;
@@ -312,13 +319,25 @@ fn _sh_note(S, n): i64 {
     return 0;
 }
 # A multiply by K: `imul rax, rax, imm8 / imm32` (48 6B C0 ib / 48 69 C0 id), rax's low 64 bits as
-# `imul rcx` left them. The one-operand form also wrote rdx (the high half), which no caller reads.
+# `imul rcx` left them. The one-operand form also wrote rdx (the high half), which no caller reads. 6.8.8: by a power of
+# two it is a shift, whatever the constant was written as (a literal is one in the parser), by 1 nothing, by 0 a zero.
 fn _kfold_mul(S): i64 {
-    if (_kfold_take(S, IR_MUL) == 0) { return 0; }
-    return _imul_k(S, _kfold_v);
+    var v = _kfold_v;
+    var op = IR_MUL;
+    if (v >= 0) { if ((v & (v - 1)) == 0) { op = IR_RAW_EMIT; } }
+    if (_kfold_take(S, op) == 0) { return 0; }
+    if (op == IR_MUL) { return _imul_k(S, v); }
+    if (v == 0) { EB(S, 0x31); EB(S, 0xC0); }
+    if (v < 2) { return 1; }
+    var k = 0;
+    while (v > 1) { v = v >> 1; k = k + 1; }
+    E3(S, 0xE0C148);
+    EB(S, k);
+    _sh_note(S, k);
+    return 1;
 }
 fn _imul_k(S, v): i64 {
-    if (v < 128) { EB(S, 0x48); EB(S, 0x6B); EB(S, 0xC0); EB(S, v); return 1; }
+    if (v < 128 && v >= 0 - 128) { EB(S, 0x48); EB(S, 0x6B); EB(S, 0xC0); EB(S, v & 0xFF); return 1; }
     EB(S, 0x48); EB(S, 0x69); EB(S, 0xC0);
     _kimm32(S, v);
     return 1;
@@ -343,19 +362,27 @@ fn _kfold_take(S, op): i64 {
     return 1;
 }
 # 1 when the fold's `mov ecx, v` / `xor ecx, ecx` is at `st`.
-fn _kfold_shape(st, v): i64 {
-    var p = _codebuf_base + st;
-    if (v == 0) {
-        if (load8(p) != 0x31 || load8(p + 1) != 0xC9) { return 0; }
-        return 1;
-    }
-    if (load8(p) != 0xB9 || load32(p + 1) != v) { return 0; }
-    return 1;
-}
-# The length of EMOVI's (and the fold's) form for 0 <= v < 2^31: `xor` 2, `mov r32, imm32` 5.
+fn _kfold_shape(st, v): i64 { return _kimm_is(_codebuf_base + st, v, 1); }
+# The length of EMOVI's (and the fold's) form for -2^31 <= v < 2^31: `xor` 2, `mov r32, imm32` 5, and 7 for a negative one
+# (6.8.8), `mov r64, imm32`, which keeps the sign.
 fn _kimm_len(v): i64 {
     if (v == 0) { return 2; }
+    if (v < 0) { return 7; }
     return 5;
+}
+# 1 when that form of `v`, for register `r` (0 rax, 1 rcx), stands at address `p`.
+fn _kimm_is(p, v, r): i64 {
+    if (v == 0) {
+        if (load8(p) != 0x31 || load8(p + 1) != 0xC0 + r * 9) { return 0; }
+        return 1;
+    }
+    if (v < 0) {
+        if (load8(p) != 0x48 || load8(p + 1) != 0xC7 || load8(p + 2) != 0xC0 + r) { return 0; }
+        if (load32(p + 3) != (v & 0xFFFFFFFF)) { return 0; }
+        return 1;
+    }
+    if (load8(p) != 0xB8 + r || load32(p + 1) != v) { return 0; }
+    return 1;
 }
 fn _kimm32(S, v): i64 {
     EB(S, v & 0xFF); EB(S, (v >> 8) & 0xFF);
@@ -365,14 +392,8 @@ fn _kimm32(S, v): i64 {
 # 1 when `push rax` ends at `st` and `mov eax, v` / `xor eax, eax`, then `mov rcx, rax`, follow it.
 fn _kmv_shape(st, v): i64 {
     var p = _codebuf_base + st;
-    if (load8(p - 1) != 0x50) { return 0; }
-    if (v == 0) {
-        if (load8(p) != 0x31 || load8(p + 1) != 0xC0) { return 0; }
-        p = p + 2;
-    } else {
-        if (load8(p) != 0xB8 || load32(p + 1) != v) { return 0; }
-        p = p + 5;
-    }
+    if (load8(p - 1) != 0x50 || _kimm_is(p, v, 0) == 0) { return 0; }
+    p = p + _kimm_len(v);
     if (load8(p) != 0x48 || load8(p + 1) != 0x89 || load8(p + 2) != 0xC1) { return 0; }
     return 1;
 }
@@ -405,6 +426,7 @@ fn _kfold_ir_take(S, st, v): i64 {
 }
 # A sum is noted: a load right after it takes it for its address (6.8.7, x86/opnd.cyr).
 fn EADDR(S): i64 {
+    if (_kk(S, IR_ADD) == 1) { return 0; }
     if (_rx_kadd(S) == 1) { return 0; }
     var st = _kfold_st;
     var how = _alu_rr(S, IR_ADD, 0);
@@ -695,11 +717,13 @@ fn _x86_efi_main_call(S): i64 {
     return 0;
 }
 fn ESUBR(S): i64 {
+    if (_kk(S, IR_SUB) == 1) { return 0; }
     var st = _kfold_st;
     if (_alu_rr(S, IR_SUB, 5) == 1) { return _ea_imm(S, st, 0 - _kfold_v); }   # 6.8.8: `p - 8` is an address too
     return 0;
 }
 fn EIMUL(S): i64 {
+    if (_kk(S, IR_MUL) == 1) { return 0; }
     if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; }
     if (_rx_kmul(S) == 1) { return 0; }
     _rx_b2a(S);
@@ -957,14 +981,19 @@ fn EZERO_BACK(S): i64 {
     return 0;
 }
 # Bitwise
-fn EANDR(S): i64 { _alu_rr(S, IR_AND, 4); return 0; }
-fn EORR(S): i64 { _alu_rr(S, IR_OR, 1); return 0; }
-fn EXORR(S): i64 { _alu_rr(S, IR_XOR, 6); return 0; }
-fn ENOTR(S): i64 { if (_IR_REC0(S, IR_NOT) == 1) { return 0; } E3(S, 0xD0F748); return 0; }
-fn ESHLCL(S): i64 { if (_kfold_sh(S, IR_SHL, 4) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
-fn ESHRCL(S): i64 { if (_kfold_sh(S, IR_SHR, 5) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }
+fn EANDR(S): i64 { if (_kk(S, IR_AND) == 0) { _alu_rr(S, IR_AND, 4); } return 0; }
+fn EORR(S): i64 { if (_kk(S, IR_OR) == 0) { _alu_rr(S, IR_OR, 1); } return 0; }
+fn EXORR(S): i64 { if (_kk(S, IR_XOR) == 0) { _alu_rr(S, IR_XOR, 6); } return 0; }
+fn ENOTR(S): i64 {
+    if (_kmv_at(GCP(S)) == 1) { return _kk_mov(S, _kmv_st, ~_kmv_v); }   # 6.8.8: `x & ~7`
+    if (_IR_REC0(S, IR_NOT) == 1) { return 0; }
+    E3(S, 0xD0F748);
+    return 0;
+}
+fn ESHLCL(S): i64 { if (_kk(S, IR_SHL) == 1) { return 0; } if (_kfold_sh(S, IR_SHL, 4) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
+fn ESHRCL(S): i64 { if (_kk(S, IR_SHR) == 1) { return 0; } if (_kfold_sh(S, IR_SHR, 5) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }
 # `>>>` arithmetic shift: sar rax, cl (48 D3 F8). `>>` stays logical (shr). CHANGELOG [6.4.46].
-fn EASHRCL(S): i64 { if (_kfold_sh(S, IR_ASHR, 7) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_ASHR) == 1) { return 0; } E3(S, 0xF8D348); _flags_reflect_rax = 0; return 0; }
+fn EASHRCL(S): i64 { if (_kk(S, IR_ASHR) == 1) { return 0; } if (_kfold_sh(S, IR_ASHR, 7) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_ASHR) == 1) { return 0; } E3(S, 0xF8D348); _flags_reflect_rax = 0; return 0; }
 # v5.6.7 O2: shift rax by immediate (1..63). Encoding: 48 C1 E0 imm8
 # for shl; 48 C1 E8 imm8 for shr. Used by strength-reduction peephole
 # (x * 2^n → shl rax, n and x / 2^n → shr rax, n for unsigned).
@@ -977,13 +1006,7 @@ fn EASHRCL(S): i64 { if (_kfold_sh(S, IR_ASHR, 7) == 1) { _flags_reflect_rax = 0
 # read 1 byte past F, not 8. CHANGELOG [6.8.7]
 # A constant in rax is shifted here, not there: `p[3]` is `[p + 24]`, not `mov eax, 3; shl rax, 3` and a sum.
 fn ESHLIMM(S, n): i64 {
-    if (_kmv_at(GCP(S)) == 1) { if ((_kmv_v << n) < 0x80000000) {
-            var v = _kmv_v << n;
-            SCP(S, _kmv_st);
-            if (_ir_enabled != 0) { _ir_back(S, _kmv_st); }
-            EMOVI(S, v);
-            return 0;
-        } }
+    if (_kmv_at(GCP(S)) == 1) { return _kk_mov(S, _kmv_st, _kmv_v << n); }
     _IR_REC(S, IR_SHL, 1, 0, n);
     EB(S, 0x48); EB(S, 0xC1); EB(S, 0xE0); EB(S, n & 0x3F);
     if (n > 0) { _flags_set(S); }
@@ -996,15 +1019,7 @@ fn _kmv_at(c): i64 {
     return _kmv_is(_kmv_st, _kmv_v);
 }
 # 1 when EMOVI's form of `v` stands at `st`.
-fn _kmv_is(st, v): i64 {
-    var p = _codebuf_base + st;
-    if (v == 0) {
-        if (load8(p) != 0x31 || load8(p + 1) != 0xC0) { return 0; }
-        return 1;
-    }
-    if (load8(p) != 0xB8 || load32(p + 1) != v) { return 0; }
-    return 1;
-}
+fn _kmv_is(st, v): i64 { return _kimm_is(_codebuf_base + st, v, 0); }
 # v5.8.56: ESHRIMM removed — sibling of ESHLIMM (heavily used at
 # parse/expr/intrin.cyr) that never got a call site. Re-add when a
 # parser path actually needs `shr rax, imm`.

@@ -427,8 +427,9 @@ ASM='asm { 0xF4; 0xF4; 0xF4; 0xF4; }\n'
 # 6.7.15: a baked struct literal's stores are dropped too (issues/archived/2026-10-16-zone-struct-literal-baked-and-stored.md) —
 # KS's (KD, KF) and KN's (KG, KH) leaves keep their data copy and lose their code form: +0 (through 6.7.14 +1, the
 # stores' `movabs rax, imm64` beside the bake); the S rows below count the two forms apart.
+# 6.8.8: KX4's `KE.KC | 4` is worked out by the compiler in the control as well, whose store loads it (-1 `mov eax, K`): +0.
 row K '' "kernel;\n$PRE$DECL$ASM" "kernel;\n$PRE$ASM$DECL" \
-    -1 ' 0d f0 ad 0b de c0 17 5a ' 0 ' 90 89 7a 6b 5c 4d 3e 2f ' 1 ' 0d f1 ad 0b de c0 17 5a ' 1 ' d4 9b 57 13 ' \
+    -1 ' 0d f0 ad 0b de c0 17 5a ' 0 ' 90 89 7a 6b 5c 4d 3e 2f ' 1 ' 0d f1 ad 0b de c0 17 5a ' 0 ' d4 9b 57 13 ' -1 ' b8 d4 9b 57 13 ' \
     0 ' 08 07 06 05 04 03 02 01 ' 0 ' 18 17 16 15 14 13 12 11 ' 0 ' 28 27 26 25 24 23 22 21 ' \
     0 ' 38 37 36 35 34 33 32 31 ' 0 ' 48 47 46 45 44 43 42 41 ' \
     0 ' 58 57 56 55 54 53 52 51 ' 0 ' 68 67 66 65 64 63 62 61 '
