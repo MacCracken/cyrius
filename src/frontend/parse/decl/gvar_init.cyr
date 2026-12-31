@@ -935,41 +935,68 @@ fn _tp_warn(S, st): i64 {
     if (_unseen == 1) { return 0; }   # 6.7.22: --syntax-only, a value of another file's (`_synonly_unseen`)
     if (_tp_exempt(S, st) == 1) { return 0; }
     if (_tp_refd_at >= st) { if (_tp_refd_at <= GTI(S)) { return 0; } }
+    if (_tp_held(S, st) == 1) { return 0; }
     WARN(S, "assigning non-pointer to typed pointer", 38);
     return 0;
 }
-# ⛔ 6.8.7 — AN IF-EXPRESSION WHOSE EVERY BRANCH IS A POINTER IS ONE. `q = if (c) { p } else { &l };` into a `*P` or a handle warned: the
-# step of `p` is P's size and that of `&l` one, so the value kept neither, and a value with no step is a "non-pointer" to this check. Each
-# branch of the value at `st` (the cursor past it) is asked what it would be alone (`_tp_br`). A struct that holds its bytes is not asked
-# (`_tp_warn_asg`): there the word is stored, and the warning is right. Warning text only. CHANGELOG [6.8.7]
-fn _tp_ie_ptr(S, st): i64 {
-    var a = _ie_unparen(S, st, GTI(S));
-    if (TOKTYP(S, a) != 15) { return 0; }
-    return _tp_br_all(S, a, _ie_pe);
-}
-fn _tp_br_all(S, a, e): i64 {
-    if (_pa_iend(S, a) != e) { return 0; }
-    while (a < e) {
-        var o = _pa_iopen(S, a);
-        a = _pa_brace(S, o);
-        if (_tp_br(S, o + 1, a) == 0) { return 0; }
-        a = a + 1;
-    }
+# 6.8.8 — ... held in a generic's base that nothing uses yet, where the value at `st` is typed by T (a mix's rule, `_gtw_hold`): `s = x;` with
+# `x: T` is right at a `Str`, the only type it was called at, and the i64 base warned. 1 = held. CHANGELOG [6.8.8]
+fn _tp_held(S, st): i64 {
+    var fi = _gtw_base(S);
+    if (fi < 0) { return 0; }
+    if (_gtw_used(fi) == 1) { return 0; }
+    if (_gtd_dep(S, _gtw_tf(fi), st, GTI(S)) == 0) { return 0; }
+    _gtw_push(fi, GTI(S), 64);
     return 1;
 }
-# 1 = the value [a, e) is a pointer: an address `&x`, a string, either plus or minus n, a typed pointer (`_hl_pw`), a closure literal, the
-# literal 0, or such an if-expression.
+# ⛔ 6.8.7 — AN IF-EXPRESSION WHOSE EVERY BRANCH IS A POINTER IS ONE. `q = if (c) { p } else { &l };` into a `*P` or a handle warned: the
+# step of `p` is P's size and that of `&l` one, so the value kept neither, and a value with no step is a "non-pointer" to this check. Each
+# branch is asked what it would be alone (`_tp_br`, `_tp_same`). Warning text only. CHANGELOG [6.8.7]
+# 1 = the value [a, e) is a pointer: an address `&x`, a string, either plus or minus n, a typed pointer (`_hl_pw`), a closure literal or the
+# literal 0.
 fn _tp_br(S, a, e): i64 {
     a = _ie_unparen(S, a, e);
     e = _ie_pe;
     var t = TOKTYP(S, a);
-    if (t == 15) { return _tp_br_all(S, a, e); }
     if (t == 35 || t == 54) { return 1; }
     if (_gz_split(S, a, e) == 0 - 2) { return 0; }   # a comparison, whatever it compares: `&l + 8 == p`
     if (t == 1) { if (e == a + 1) { if (TOKVAL(S, a) == 0) { return 1; } } }
     if (t == 30) { if (e == a + 1 || _hl_addop(S, a, e) > a) { return 1; } }
     if (t == 27) { if (e == a + 2 || _hl_addop(S, a, e) > a) { return 1; } }
     if (_hl_pw(S, a, e) > 0) { return 1; }
+    return 0;
+}
+# ⛔ 6.8.8 — A VALUE OF THE DESTINATION'S OWN TYPE IS NO "non-pointer". The check asks for a step, and a handle has none, nor has a struct:
+# `s = callptr(&mks);` and `s = if (c) { p } else { &u };` into a `Str` handle warned where `s = mks();` and `s = p;` do not, `s = x;` with `x: T`
+# at T = `Str` and `o = *p;` with `p: *T` at T = S where the plain fn's do not, and `var p: *S = pa;` with `pa: *S[2]`, whose name is a `*S`.
+# 1 = the value [st, cursor), into a pointer or a handle of struct `sid` (0: of no struct) with the step word `w`, is by its tokens a handle of
+# it, a pointer to it or an array's name whose element has that step word; of an if-expression every branch is, or is a pointer alone
+# (`_tp_br`). Not asked for a struct that holds its bytes (`_tp_warn_asg`): there the word is stored, and the warning is right. Warning text
+# only. CHANGELOG [6.8.8]
+fn _tp_same(S, st, sid, w): i64 { return _tp_same_h(S, st, GTI(S), sid, w); }
+fn _tp_same_h(S, a, e, sid, w): i64 {
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    if (TOKTYP(S, a) == 15) {
+        if (_pa_iend(S, a) != e) { return 0; }
+        while (a < e) {
+            var o = _pa_iopen(S, a);
+            a = _pa_brace(S, o);
+            if (_tp_br(S, o + 1, a) == 0) { if (_tp_same_h(S, o + 1, a, sid, w) == 0) { return 0; } }
+            a = a + 1;
+        }
+        return 1;
+    }
+    var k = _anm_pw(S, a, e);
+    if (k != 0) {
+        if (k == w) { return 1; }
+        if (_pa_ael(S) == sid) { if (_pa_d == 2) { return 1; } }   # a handle's word
+        return 0;
+    }
+    if (sid <= 0) { return 0; }
+    if (_hl_hdl(S, a, e) == sid) { return 1; }
+    if (_gz_split(S, a, e) == 0 - 2) { return 0; }   # a comparison is a number (`_tp_br`)
+    if (_pa_sid(S, a, e) == sid) { if (_pa_d == 1) { return 1; } }
     return 0;
 }
 # The declaration zone's replay (cursor past the initialiser at `st`): the global `slot` is a `*T` (GVTYPE `0 - step`).
@@ -982,7 +1009,7 @@ fn _tp_warn_gv(S, slot, st): i64 {
     if (_scv_err == 1) { return 0; }
     if (_tn_seen_at(S, st) == 1) { return 0; }
     if (_tp_call_pointee(S, st, _gv_ptr_sid(S, slot)) == 1) { return 0; }   # 6.7.16: a `: Str` call into a `*Str`
-    if (_tp_ie_ptr(S, st) == 1) { return 0; }   # 6.8.7
+    if (_tp_same(S, st, _gv_ptr_sid(S, slot), _gv_ptr_word(S, slot)) == 1) { return 0; }
     return _tp_warn(S, st);
 }
 # The `var` of the zone declaration whose initializer starts at token `st` (st itself when none is met first).
@@ -1006,7 +1033,9 @@ fn _tp_warn_decl(S, ann, st, ps): i64 {
     if (_scv_err == 1) { return 0; }
     if (GPSC(S) != 0) { return _tps_warn(S, st, GTI(S), _ptr_ann_sid_tp(S, ann), _ps_step(ps)); }
     if (_tp_call_pointee(S, st, _ptr_ann_sid_tp(S, ann)) == 1) { return 0; }   # 6.7.16: a `: Str` call into a `*Str`
-    if (_tp_ie_ptr(S, st) == 1) { return 0; }   # 6.8.7
+    var w = 0;
+    if (TOKTYP(S, ann) == 8) { w = _pp_word_at(S, ann, 0 - 1, 0 - 1); }
+    if (_tp_same(S, st, _ptr_ann_sid_tp(S, ann), w) == 1) { return 0; }
     return _tp_warn(S, st);
 }
 # `_PARSE_STMT_IMPL`'s assignment to a `*T` global `gvi` (the value at `st`, the cursor past it): the warning, unless
@@ -1015,20 +1044,15 @@ fn _tp_warn_decl(S, ann, st, ps): i64 {
 fn _tp_warn_gasg(S, gvi, st, aps): i64 {
     if (aps != 0) { return _tps_warn_g(S, gvi, st); }
     if (_tp_call_pointee(S, st, _gv_ptr_sid(S, gvi)) == 1) { return 0; }
-    if (_tp_ie_ptr(S, st) == 1) { return 0; }   # 6.8.7
+    if (_tp_same(S, st, _gv_ptr_sid(S, gvi), _gv_ptr_word(S, gvi)) == 1) { return 0; }
     return _tp_warn(S, st);
 }
 # ... and to a `*T` local or parameter `li` (6.7.21: `aps` as above).
 fn _tp_warn_asg(S, li, st, aps): i64 {
     if (aps != 0) { return _tps_warn_loc(S, li, st); }
-    if (_tp_ie_ptr(S, st) == 1) {   # 6.8.7: a `*T` or a handle, no struct that holds its bytes
-        if (GLPTRP(S, li) == 1) { return 0; }
-        if (GLAGG(S, li) == 0) {
-            _agc_pp = 0;
-            _agc_handle_local(S, li);
-            if (_agc_pp == 2) { return 0; }
-        }
-    }
+    var h = GLPTRP(S, li);
+    if (GLAGG(S, li) == 0) { h = 1; }   # 6.8.7: a `*T` or a handle, no struct that holds its bytes
+    if (h == 1) { if (_tp_same(S, st, 0 - GLTYPE(S, li), _slot_ptr_word(S, li)) == 1) { return 0; } }
     return _tp_warn(S, st);
 }
 # ⛔ 6.7.21 — A `*T` STEPPED AND STORED INTO A `*U` OF ANOTHER RECORD WARNS (issues/2026-12-02-field-offset-advice-is-
@@ -1151,15 +1175,10 @@ fn _tps_warn_g(S, gvi, st): i64 {
 # of those and the call under parentheses that wrap the value whole (`(h.name)`, `(str_from(..))` — in the local too).
 # 1 = the value from `st` to its `;` is one primary the local's arm types as the destination's pointee (`_tpv_sid`,
 # parse/assign_copy.cyr: the same reader) and that pointee is `Str`. A field of any other type (`h.n`) is still warned
-# about. 6.8.5: or the name of a handle of the pointee, any struct's: `var p: *P3 = GH;`, `GP = GH;` with a `GH: P3` that
-# holds an address, and with a captured handle, warned where a handle local did not. CHANGELOG [6.8.5]
+# about. (6.8.5's handle of any struct, `var p: *P3 = GH;`, is `_tp_same`'s since 6.8.8.)
 fn _tp_call_pointee(S, st, psid): i64 {
     if (st < 0) { return 0; }
-    if (psid <= 0) { return 0; }
-    if (psid != _STR_SID(S)) {
-        if (_hl_hst(S, st, GTI(S)) == psid) { return 1; }   # 6.8.5: another struct's handle, by its name
-        return 0;
-    }
+    if (psid <= 0 || psid != _STR_SID(S)) { return 0; }
     if (_tp_hdl_name(S, st) == 1) { return 1; }   # 6.7.16: a `Str` handle's name
     if (_tpv_sid(S, st) == psid) { return 1; }
     return 0;

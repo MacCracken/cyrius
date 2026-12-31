@@ -144,6 +144,8 @@
 # mutant: tuple_field_through_f src/frontend/parse/decl/field.cyr _tup_fsc_call "_dt_call_open_cp(S)" => "_dt_call_open(S)" -> "MVk (x86"
 # mutant: literal_str_through_f src/frontend/parse/decl/struct_lit.cyr _spi_mvc "_dt_call_open_cp(S)" => "_dt_call_open(S)" -> "MVu (x86"
 # mutant: counted_callee_in_a_pointer_is_refused src/frontend/parse/deref_store.cyr _psv_not "    if (_icall_open_at(S, a) >= 0) { fi = _hl_ic_fi(S, a); }" => "    if (_icall_open_at(S, a) >= 0) { return 0; }" -> "K13 (x86"
+# mutant: array_of_pointers_is_no_pointer_to_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_bad "            sa = _pa_ael(S);" => "            sa = 0;" -> "APp (x86"
+# mutant: array_of_pointers_is_said_twice src/frontend/parse/decl/vector.cyr _arr_parg_err "    _tn_once(S, a);" => "" -> "APv (x86"
 # mutant: named_double_pointers_element_takes_any src/frontend/parse/types/ptr_ann.cyr _ppd_der "        dd = _pa_d - 2;" => "        dd = 0;" -> "APo (x86"
 set -u
 G=refused_in_every_spelling
@@ -701,13 +703,35 @@ syscall(60, m());"
 syscall(60, m());"
     with APn "**X; $D" "cannot dereference '*X': it is an inline struct value (struct 'P'), not a pointer - use '*X' itself" "fn m(): i64 { $D store64(&X, &g); return @@**X; }
 syscall(60, m());"
+    with APp "var q: *Z = X;, in a fn, a closure, at top level; $D" "cannot initialise 'q: *Z' from 'X', a '*P' $DT" "$D
+fn m(): i64 { $D var q: *Z = @@X; var f = |n| { var q: *Z = @@X; return n; }; return fncall1(f, 1); }
+g.a = 1;
+var q: *Z = @@X;
+syscall(60, m());"
+    with APq "q = X;, in parentheses, a for step; $D" "cannot assign 'q: *Z' from 'X', a '*P' $DT" "fn m(): i64 { $D var q: *Z = 0; q = @@X; q = (@@X); for (var i = 0; i < 1; q = @@X) { i += 1; } return q.w; }
+syscall(60, m());"
+    with APr "w.q = X; $D" "cannot assign 'w.q: *Z' from 'X', a '*P' $DT" "fn m(): i64 { $D var w: W; w.q = @@X; return 1; }
+syscall(60, m());"
+    with APs "return X; $D" "cannot return 'X', a '*P', from 'm', which returns '*Z' $DT" "$D
+fn m(): *Z { return @@X; }
+syscall(60, m().w);"
+    with APt "vz(X), a struct by value; $D" "cannot pass 'X' to a parameter of a different struct type in a call to 'vz'" "fn m(): i64 { $D store64(&X, &g); return vz(@@X); }
+syscall(60, m());"
+    with APu "var q: **P = X; $D" "cannot initialise 'q: **P' from 'X', a '*P' - a pointer of another depth" "fn m(): i64 { $D var q: **P = @@X; return 1; }
+syscall(60, m());"
     D2="var Y: **P$x;"
     with APo "*Y = &gz; $D2" "cannot assign '*Y: *P' from '&gz', a '*Z' $DT" "var gp: *P = &g;
 fn m(): i64 { $D2 store64(&Y, &gp); *Y = @@&gz; return 1; }
 syscall(60, m());"
     with K20 "control: its own struct's places, and a word where a word is wanted; $D" 73 "fn m(): i64 { $D store64(&X, &g); var q: *P = *(&X); var a = *(&X); var h: P = *(&X); var z: Z = a; *(&X) = 0; *(&X) = a; return (q == a) + (h.b == 2) * 2 + (z.x == 1) * 4 + (**(&X)).b * 33; }
 syscall(60, m());"
+    with K24 "control: X in the places of its own type, and in a word's; $D" 20 "$D
+fn r(): *P { return X; }
+fn m(): i64 { store64(&X, &g); var q: *P = X; var n = q.b; q = X; n += q.b; var h: P = X; n += h.b; h = X; n += h.b; n += r().b; var i: i64 = X; n += (i == q) * 10; return n; }
+syscall(60, m());"
 done
+with APv "an array of pointers for a pointer to another struct: said once" "cannot pass array 'pa' to pointer parameter 'p' of 'tz' - an array's name is its first element; pass &pa for its address" 'fn m(): i64 { var pa: *P[2]; return tz(@@pa); }
+syscall(60, m());'
 with K9n "control: the names of such arrays stay words" 40 'fn m(): i64 { var a: i64[2]; var n = 9; a[0] = &n; var b[16]; store64(&b, &n); return *a + *b + load64(a) + *(a + 0) + (load64(b) == 9) * 4; }
 syscall(60, m());'
 with K9 "control: an array of integers, a byte array and a scalar of the name in a block stay words" 25 'fn m(): i64 { var a: i32[2]; a[0] = 4; var b[16]; store64(&b, 9); var az: P[2]; if (g.a) { var az = 5; return *(&a) + *(&b) + *(&az) + 7; } return load64(&az); }
@@ -1535,7 +1559,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=2296   # 328 programs on 7 targets
+floor=2401   # 343 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

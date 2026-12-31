@@ -1940,6 +1940,7 @@ fn _arr_name_at(S, t, e): i64 {
 fn _arr_parg_err(S, a, pn, fnoff, ord): i64 {
     if (_panic == 1) { return 0; }
     if (_derr_seen(a, "_arr_parg_err", ord, 0) == 1) { return 0; }
+    _tn_once(S, a);   # 6.8.8: its one refusal (`_pa_chk` types an array of `*S`'s name too)
     var sv = GTI(S);
     STI(S, a);
     _ew("error:", 6);

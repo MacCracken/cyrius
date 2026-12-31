@@ -1235,8 +1235,12 @@ an assignment, a `for` step, in a fn and at top level. Never warned are
 - a string literal, alone, in parentheses, or plus or minus one integer operand (`"abc" + 1`);
 - `&x`, and a pointer;
 - an if-expression each of whose branches is one of these;
-- into a `*Str`, every value whose declared type is `Str`: a call, a method, a field, a name;
-- into a `*S`, a handle of the struct `S`.
+- into a `*Str` and a `Str` handle, every value whose declared type is `Str`: a call, through `&f` too, a method, a field, a
+  name;
+- into a `*S`, a handle of the struct `S`, and the name of an array of `*S`, which is its first element.
+
+A generic's body is asked at the types that it is called with: `s = x;` with `x: T` and `s` a `Str` says nothing until
+something calls it at an `i64` (6.8.8).
 
 An untyped name that holds an address warns: declare it, or take the warning as what it says, that a type is given up.
 
@@ -2788,7 +2792,8 @@ header; a **handle** (a `Str` variable that is not inline, a `Str` field, a fn's
 | `&u` of an inline `u`, the address of an array of `Str`, an if-expression of these or of `*Str`s (6.8.8) | a copy; `var h: Str = &u;` declares a handle | the address |
 | `*pp` | a copy, in the declaration too | the `*Str` that `*pp` reads |
 | `*a` of a handle | a copy, in the declaration too | `a` |
-| an untyped word, an if-expression of handles among them | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
+| an untyped word | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
+| an if-expression of handles | the same, with a warning | the handle it gives |
 
 So after `t = a` a later `a.len = 2` leaves `t.len`, while after `h = *p` a later `h.len = 2` is seen
 through `p`. The same holds at top level, in the declaration zone and after the first statement. Notes:

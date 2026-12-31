@@ -125,6 +125,12 @@ fn _ppd_bad(S, ti, e, ds, dd): i64 {
     if (TOKTYP(S, b) == 15) { return _ppd_ie(S, b, be, ds, dd); }
     var sa = _pa_sid(S, b, be);
     if (sa <= 0) {
+        if (_anm_pw(S, b, be) != 0) {   # 6.8.8: `var q: *Z = pa;`, pa an array of `*S`: its name is its first element
+            sa = _pa_ael(S);
+            _pa_d = _pa_d - 1;
+        }
+    }
+    if (sa <= 0) {
         if (dd > 1) { return 0; }
         sa = _hl_hdl(S, b, be);
         if (sa <= 0) { sa = _ppd_dstr(S, b, be); }
