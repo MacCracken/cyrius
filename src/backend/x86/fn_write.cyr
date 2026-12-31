@@ -51,10 +51,16 @@ fn _fz_clob0(): i64 {
 }
 fn _fz_clobn(i, p, op): i64 {
     if (op <= FZ_SAR) { if (load64(p + N_BK) == 1) { _fz_spend(i, 2); } return 0; }
-    if (op == FZ_CALL || op == FZ_CALLI || op == FZ_SYSC) { return _fz_spend(i, 15); }
+    if (op == FZ_CALL || op == FZ_CALLI || op == FZ_SYSC) {
+        # one that never comes back: what it spends is wanted by nobody. (The slice it is about is in memory, so the fn has
+        # room in its frame, and rsp is at a multiple of 16 without `_fz_odd`.)
+        if (load64(p + N_SC) == 2) { return 0; }
+        return _fz_spend(i, 15);
+    }
     if (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { return _fz_spend(i, 5); }
     if (op == FZ_GDX) { return _fz_spend(i, 4); }
     if (op == FZ_BLOB) { return _fz_spend(i, load64(p + N_X) & 3); }
+    if (op == FZ_GR8) { _fz_iadd(8, i * 2 - 1, i * 2); }      # from the call before it on r8 is taken
     return 0;
 }
 # 1 when a value in register r would not live through [s, e].
@@ -592,7 +598,7 @@ fn _fe_epi(tail): i64 {
 # for a result that is an f32 may be widened there, and an f64 goes to xmm0.
 fn _fz_onway(op): i64 {
     if (op <= FZ_MOV || op == FZ_JMP || op == FZ_RET || op == FZ_BLOB) { return 1; }
-    if (op == FZ_AMOV || op == FZ_XG || op == FZ_GX || op == FZ_GDX) { return 1; }
+    if (op == FZ_AMOV || op == FZ_XG || op == FZ_GX || op == FZ_GDX || op == FZ_GR8) { return 1; }
     return 0;
 }
 # 1 when node i makes a call's result, or what float code made of it, and the fn may hand on the others: `return f(x);`,
@@ -604,6 +610,7 @@ fn _fz_lastcall(i): i64 {
         i = i - 1;
         op = load64(_zn(i) + N_OP);
     }
+    if (load64(_zn(i) + N_SC) == 2) { return 0; }
     while (op != FZ_JMP && op != FZ_RET) {
         i = i + 1;
         if (i >= _z(Z_N)) { return 1; }
@@ -699,7 +706,8 @@ fn _fz_burnt(S, fn_start): i64 {
         i = i - 1;
         var v = _fz_nval(i);
         if (v == 0 - 4) { is = 1; }
-        elif (v == 0 - 1 || v == 0 - 2) { set = 0xEC2; }
+        elif (v == 0 - 1) { set = 0xEC2; }
+        elif (v == 0 - 2) { if (_fz_third(i) == 1) { set = 0xEC2; } }
     }
     if (is == 0) { return 0; }
     var p = fn_start;
@@ -732,8 +740,10 @@ fn _fz_tail(S): i64 {
     SCP(S, c + _z(Z_O));
     return 0;
 }
-# The return. With two results rdx goes first, and the one that is in rdx already waits in r11.
+# The return. With two results rdx goes first, and the one that is in rdx already waits in r11; three are moved as
+# arguments are.
 fn _fe_ret(p): i64 {
+    if (load64(p + N_X) == 3) { _fe_args(p); _fe_clear(0, 0, 0); _fe_epi(0); return _o1(0xC3); }
     var k = load64(p + N_AK);
     var v = load64(p + N_AV);
     var two = load64(p + N_BK);
@@ -846,6 +856,7 @@ fn _fe_node(i): i64 {
     if (d < 0) { return 0; }
     if (op == FZ_AMOV) { return _fe_mov(d, load64(p + N_AK), load64(p + N_AV)); }
     if (op == FZ_GDX) { return _o_put(d, 2); }
+    if (op == FZ_GR8) { return _o_put(d, 8); }
     if (op == FZ_MULH) {
         _o_rl(0x8B, 11, _fl(load64(p + N_BV)));
         _o_get(0, 1, load64(p + N_AV));

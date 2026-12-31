@@ -2652,6 +2652,12 @@ fn _fz_settle(S): i64 {
     }
     return _fz_bail(67);
 }
+# The fn read, and what each block wants: 1, or 0 with a reason.
+fn _fz_whole(S): i64 {
+    if (_fz_settle(S) == 0) { return 0; }
+    if (_fz_blocks() == 0) { return 0; }
+    return _fz_live();
+}
 # The fn: its prologue ends at save_cp, where it saves the callee-saved registers, and what is read begins at
 # fn_start, behind them. Its vregs get registers, and it is written again. The answer is `_fz_hook`'s.
 fn _fz_run(S, save_cp, fn_start): i64 {
@@ -2669,9 +2675,13 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     store64(_fzs + Z_NG, n + 23);
     store64(_fzs + Z_W, (n + 23 + 63) >> 6);
     store64(_fzs + Z_BIG, _fz_big(S));
-    if (_fz_settle(S) == 0) { return 0; }
-    if (_fz_blocks() == 0) { return 0; }
-    if (_fz_live() == 0) { return 0; }
+    store64(_fzs + Z_GET8, 0);
+    while (_fz_whole(S) == 0) {      # r8 read behind a call that gave it no value: once more, with one at each call
+        if (_z(Z_GET8) != 0) { return 0; }
+        if (_z(Z_WHY) != 80 && _z(Z_WHY) != 88) { return 0; }
+        store64(_fzs + Z_GET8, 1);
+        store64(_fzs + Z_WHY, 0);
+    }
     _fz_back();
     _fz_alloc();
     if (_z(Z_WHY) != 0) { return 0; }

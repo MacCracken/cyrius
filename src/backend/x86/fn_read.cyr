@@ -17,9 +17,13 @@
 # The register of a call's argument i (System V).
 #inline
 fn _fz_areg(i): i64 { return (0x981267 >> (i * 4)) & 15; }
-# The register of argument i of node p: a call's, or a system call's, whose first one is the number.
+# The register of argument i of node p: a call's, or a system call's, whose first one is the number, or result i of a
+# return with three.
 fn _fz_argr(p, i): i64 {
-    if (load64(p + N_OP) != FZ_SYSC) { return _fz_areg(i); }
+    if (load64(p + N_OP) != FZ_SYSC) {
+        if (load64(p + N_OP) == FZ_RET) { return (0x820 >> (i * 4)) & 15; }
+        return _fz_areg(i);
+    }
     if (i == 0) { return 0; }
     if (i == 1) { return 7; }
     if (i == 2) { return 6; }
@@ -140,14 +144,20 @@ fn _fz_bend(): i64 {
         i = i + 1;
     }
     if (_z(Z_NB) == 1) { pn = 6; }
+    var k = 0;
     var lost = 0x7E0000;      # as in B_RAX: the six argument registers but those that are kept
     i = 0;
     while (i < pn) { if (_fz_bendr(i) == 1) { lost = lost ^ (0x20000 << i); } i = i + 1; }
     if (pn < 3) { if (_fz_bend2() == 1) { lost = lost ^ 0x80000; } }
+    if (pn < 5) {      # r8 where the fn takes a third result, or where it has its global already: a slice's index in a first block
+        k = load64(_fzs + Z_REGS + 128);
+        if (k == 1 && _sv(8) == _z(Z_A) + 21) { lost = lost ^ 0x200000; }
+        elif (_z(Z_GET8) != 0) { if (_fz_bendr(4) == 1) { lost = lost ^ 0x200000; } }
+    }
     if (_z(Z_SD) > 16) { return _fz_bail(10); }
     i = 0;
     while (i < _z(Z_SD)) {
-        var k = load64(_fzs + Z_PUSHED + i * 16);
+        k = load64(_fzs + Z_PUSHED + i * 16);
         if (k != 0) { _fz_wg(_z(Z_A) + 1 + i, k, load64(_fzs + Z_PUSHED + i * 16 + 8)); }
         else { lost = lost | (2 << i); }
         i = i + 1;
@@ -209,6 +219,21 @@ fn _fz_fresh(): i64 {
     }
     store64(_fzs + Z_RSET, 0);
     store64(_fzs + Z_FK, 0);
+    return 0;
+}
+
+# A slice's index waits in r8 for the slice's length, past a compare whose way out is a call that never comes back
+# (`_sl_at`, expr/subscript.cyr). So what the registers and the pushed values hold at that compare's jump goes along to code
+# position t, when no other way leads there (`_fz_land`): the values in them live on past the call between, which spends
+# nothing that is wanted again. The rest of the fn does without: what stands behind an ordinary jump reads its locals
+# where they are.
+fn _fz_keep(t): i64 {
+    if (t < _z(Z_P)) { return 0; }
+    if ((load32(_fzs + Z_DEPTHS + (t - _z(Z_LO)) * 4) & 0x8000) != 0) { return 0; }
+    _wcopy(_fzs + Z_OUT, _fzs + Z_REGS, 192);
+    _wcopy(_fzs + Z_OUT + 192, _fzs + Z_PUSHED, _z(Z_SD) * 16);
+    if (load64(_fzs + Z_OUT + 32) == 5) { store64(_fzs + Z_OUT + 32, 0); }
+    store64(_fzs + Z_KEEP, t);
     return 0;
 }
 
@@ -288,14 +313,29 @@ fn _fz_cmpops(cc): i64 {
     store64(_fzs + Z_FBV, bv);
     return cc;
 }
-# A jump to code position tcp on condition cc; `next` is behind it.
+# 1 when the flags are of two constants, and condition cc is not so: `s[3]` asks whether 3 is below 0.
+fn _fz_never(cc): i64 {
+    var fk = _z(Z_FK);
+    var a = _z(Z_FAV);
+    var b = 0;
+    if (fk == 1) { if (_z(Z_FBK) != 2) { return 0; } b = _z(Z_FBV); }
+    elif (fk != 2) { return 0; }
+    if (cc == 0x8C) { if (a >= b) { return 1; } }
+    if (cc == 0x8D) { if (a < b) { return 1; } }
+    if (cc == 0x84) { if (a != b) { return 1; } }
+    if (cc == 0x85) { if (a == b) { return 1; } }
+    return 0;
+}
+# A jump to code position tcp on condition cc; `next` is behind it. What `alive` is then (`_fz_lift`): 2 where a jump lands
+# at `next`, else 1. A jump that is never taken is no node, and its block goes on.
 fn _fz_jcc(cc, tcp, next): i64 {
+    if (_z(Z_FAK) == 2) { if (_fz_never(cc) == 1) { return 1; } }
     var said = _fz_said();
     _fz_bend();
     _fz_to(tcp, said);
     if (load32(_fz_mark(next)) != 0) { _fz_to(next, said); }
     cc = _fz_cmpops(cc);
-    if (_z(Z_WHY) != 0) { return 0; }
+    if (_z(Z_WHY) != 0) { return 1; }
     var op = FZ_CBR;
     var av = _z(Z_FAV);
     var bk = _z(Z_FBK);
@@ -322,9 +362,11 @@ fn _fz_jcc(cc, tcp, next): i64 {
     store64(_zn(_fz_nd(op, 0 - 1, 1, av, bk, bv)) + N_X, cc);
     _fz_close(_z(Z_NB), tcp);
     store64(_fzs + Z_FK, 0);
+    if (load64(_fzs + Z_REGS + 128) != 0) { _fz_keep(tcp); }
     # The block behind has this one entry, unless a jump lands there: what the registers hold stands in it.
-    if (load32(_fz_mark(next)) == 0) { _fz_open(next); }
-    return 0;
+    if (load32(_fz_mark(next)) != 0) { return 2; }
+    _fz_open(next);
+    return 1;
 }
 
 # ---- pops, pushes and calls ----
@@ -367,7 +409,7 @@ fn _fz_arg(a, k, v, nd, r): i64 {
     return 0;
 }
 # The note of the call or the system call at p, the last one up to it: its low 12 bits, or -1; 4096 more when the note
-# before it says that the callee is `#naked`.
+# before it says that the callee is `#naked`, 8192 when it never comes back.
 fn _fz_note(p): i64 {
     var n = 0 - 1;
     var nk = 0;
@@ -375,7 +417,7 @@ fn _fz_note(p): i64 {
         var v = _fz_nval(_z(Z_CI));
         if (v >= 0) { n = (v & 4095) + nk; }
         nk = 0;
-        if (v == 0 - 3) { nk = 4096; }
+        if (v == 0 - 3) { nk = 4096; } elif (v == 0 - 6) { nk = 8192; }
         store64(_fzs + Z_CI, _z(Z_CI) + 1);
     }
     return n;
@@ -414,7 +456,7 @@ fn _fz_args(n, nd): i64 {
         while (i < 6) {
             var g = _fz_areg(i);
             if (i < n) { _fz_arg(a + i * 16, _sk(g), _sv(g), nd, g); }
-            elif (g > 5 && (_z(Z_RSET) & (1 << g)) != 0) { _fz_bail(17); }
+            elif (g > 5 && (_z(Z_RSET) & (1 << g)) != 0) { if (g != 8 || _z(Z_TWO) != 2) { _fz_bail(17); } }
             i = i + 1;
         }
         store64(_fzs + Z_NP, _z(Z_NP) + 1);
@@ -465,11 +507,21 @@ fn _fz_sysc(p): i64 {
 # A call: tk 3 with the fixup tv, 6 to the code position tv, 1 through the vreg tv. What the registers held is spent.
 fn _fz_call(p, tk, tv): i64 {
     var n = _fz_nargs(p);
+    if (n > 8191) {
+        _fz_args(n, _fz_nd(FZ_CALL, 0 - 1, 0, 0, tk, tv));
+        return _fz_close(0 - 1, 0 - 1);
+    }
     var t = _fz_tmp();
     var nd = _fz_nd(FZ_CALL, t, 0, 0, tk, tv);
     if (tk == 1) { store64(_zn(nd) + N_OP, FZ_CALLI); }
     _fz_args(n, nd);
     _fz_spent(t);
+    if (_z(Z_GET8) != 0) {      # right behind the call: `_fz_clobn`
+        t = _fz_tmp();
+        _fz_nd(FZ_GR8, t, 0, 0, 0, 0);
+        store64(_zv(t) + V_HINT, 8);
+        _ss(8, 1, t);
+    }
     t = _fz_tmp();
     _fz_nd(FZ_GDX, t, 0, 0, 0, 0);
     store64(_zv(t) + V_HINT, 2);
@@ -1164,8 +1216,27 @@ fn _fz_isret(t): i64 {
     if (load16(_codebuf_base + t + _cur_fn_regalloc * 4) == 0xC3C9) { return 1; }
     return 0;
 }
-# The fn returns here.
+# The fn returns here, with three results.
+fn _fz_ret3(): i64 {
+    if (_z(Z_NP) >= 16300) { return _fz_bail(18); }
+    _sk(2);
+    var nd = _fz_nd(FZ_RET, 0 - 1, 0, 0, 0, 0);
+    var q = _zn(nd);
+    store64(q + N_X, 3);
+    store64(q + N_Y, _z(Z_NP));
+    var i = 0;
+    while (i < 3) {
+        var a = _fzs + Z_ARGS + _z(Z_NP) * 96 + i * 16;
+        var r = _fz_argr(q, i);
+        if (_sk(r) == 0) { store64(a, 0); } else { _fz_arg(a, _sk(r), _sv(r), nd, r); }
+        i = i + 1;
+    }
+    store64(_fzs + Z_NP, _z(Z_NP) + 1);
+    return _fz_close(0 - 1, 0 - 1);
+}
+# ... with one or two.
 fn _fz_ret(): i64 {
+    if (_z(Z_TWO) > 1) { return _fz_ret3(); }
     var ak = _sk0();
     var bk = 0; var bv = 0;
     if (_z(Z_TWO) != 0) { bk = _sk(2); bv = _sv(2); }
@@ -1179,8 +1250,8 @@ fn _fz_ret(): i64 {
 # reaches itself (what follows an `if` with a `return` in both arms).
 fn _fz_land(p, alive): i64 {
     var a = _fzs + Z_DEPTHS + (p - _z(Z_LO)) * 4;
-    if (alive == 0 && load32(a) == 0) { return 0; }
-    var d = load32(a) & 0xFFFF;
+    if (alive == 0 && (load32(a) | 0x8000) == 0x8000) { return 0; }
+    var d = load32(a) & 0x7FFF;
     if (alive == 0) {
         store64(_fzs + Z_SD, 0);
         if (d != 0) { store64(_fzs + Z_SD, d - 1); }
@@ -1190,8 +1261,15 @@ fn _fz_land(p, alive): i64 {
         _fz_bend();
         _fz_close(_z(Z_NB), 0 - 1);
     }
-    if ((load32(a) & 0xFFFF) == 0) { store32(a, load32(a) | 1 | FZ_NOFL); }      # only a jump back comes here
+    if ((load32(a) & 0x7FFF) == 0) { store32(a, load32(a) | 1 | FZ_NOFL); }      # only a jump back comes here
     _fz_open(p);
+    if (alive == 0 && _z(Z_KEEP) == p) {
+        _wcopy(_fzs + Z_REGS, _fzs + Z_OUT, 192);
+        _wcopy(_fzs + Z_PUSHED, _fzs + Z_OUT + 192, _z(Z_SD) * 16);
+        store64(_fzs + Z_RSET, 0);
+        store64(_fzs + Z_FK, 0);
+        return 1;
+    }
     _fz_fresh();
     if ((load32(a) & FZ_NOFL) == 0) { _rset(1, _z(Z_A)); _fz_fl(4, 0, p); }
     return 1;
@@ -1251,12 +1329,13 @@ fn _fz_lift0(S): i64 {
     store64(_fzs + Z_FX, _z(Z_FX0));
     store64(_fzs + Z_TWO, 0);
     store64(_fzs + Z_BARE, 2);
+    store64(_fzs + Z_KEEP, 0);
     var i = _z(Z_NN);
     while (i > 0 && _fz_npos(i - 1) >= _z(Z_LO)) {
         i = i - 1;
         var v = _fz_nval(i);
-        if (v == 0 - 2) { store64(_fzs + Z_P, _fz_npos(i)); return _fz_bail(80); }
-        elif (v == 0 - 1) { store64(_fzs + Z_TWO, 1); }
+        if (v == 0 - 1) { if (_z(Z_TWO) == 0) { store64(_fzs + Z_TWO, 1); } }
+        elif (v == 0 - 2) { if (_fz_third(i) == 1) { store64(_fzs + Z_TWO, 2); store64(_fzs + Z_GET8, 1); } }
     }
     store64(_fzs + Z_CI, i);
     _fz_nextwide(i);
@@ -1275,8 +1354,10 @@ fn _fz_lift0(S): i64 {
         if (src > _z(Z_LO) && load8(_codebuf_base + src - 1) != 0xE8) {
             var tg = src + 4 + _fz_i32(src);
             if (tg >= _z(Z_LO) && tg < _z(Z_HI)) {
+                var dw = _fzs + Z_DEPTHS + (tg - _z(Z_LO)) * 4;
+                if (load32(_fz_mark(tg)) != 0) { store32(dw, load32(dw) | 0x8000); }
                 store32(_fz_mark(tg), 1);
-                if (tg < src) { store32(_fzs + Z_DEPTHS + (tg - _z(Z_LO)) * 4, 0x40000); }
+                if (tg < src) { store32(dw, load32(dw) | 0x40000); }
             }
         }
         i = i + 1;
@@ -1323,9 +1404,7 @@ fn _fz_lift(S): i64 {
                     alive = 0;
                 } elif ((w & 0xF0FF) == 0x800F) {
                     len = 6;
-                    _fz_jcc((w >> 8) & 255, p + 6 + _fz_i32(p + 2), p + 6);
-                    alive = 2;
-                    if (load32(lands + p * 4 + 24) != 1) { alive = 1; }
+                    alive = _fz_jcc((w >> 8) & 255, p + 6 + _fz_i32(p + 2), p + 6);
                 } else {
                     # `mov r, [rbp + a byte]` is a restore: a slot has four bytes of displacement.
                     if ((w & 0xC7FFFB) == 0x458B48) {
@@ -1334,6 +1413,8 @@ fn _fz_lift(S): i64 {
                     if (alive != 0) {
                         len = _fz_one(p);
                         if (len == 0) { _fz_bail(1000 + o * 65536 + (w & 0xFF00) + ((w >> 16) & 255)); }
+                        # the call has ended its block: it never comes back
+                        if (o == 0xE8) { if (load64(_zb(_z(Z_NB) - 1) + B_END) >= 0) { alive = 0; } }
                     }
                 }
             }

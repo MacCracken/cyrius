@@ -17,10 +17,12 @@
 #               vector loop, whose jumps are in no registry: read, it would be code that nobody comes back to.
 #   F <fn>      `(a && b) || c`: the value of `a && b` is tested where its two ways meet, by the flags that both left. And
 #               what stands behind an `if` with a `return` in both arms makes no node, though a jump lands there. A call's
-#               second result is kept for the place where the arms of a replayed body meet (its third is not: W w_meet).
+#               second result is kept for the place where the arms of a replayed body meet, and its third where one is asked for.
 #   S <target>  a system call has the registers that were set for it, the number's among them, and no others.
 #   A <fn>      each shape of an address, of a call's arguments and of a callee that x86-64's emitters write, as the nodes
-#               have it: the operation, the value, the width, the index, its scale, the displacement, the arguments in order.
+#               have it: the operation, the value, the width, the index, its scale, the displacement, the arguments in order. Of a
+#               slice's element the two compares and the call that comes back to nobody, how many ways end, and how many values
+#               have a place that a call keeps: the index is no third result, and it does not live to the next call.
 #   T           the report adds up, and it changes no byte (CYRIUS_FZ=1 has none); a program for Windows, a kernel, an object: no fn is read.
 #
 # mutant: a_reason_by_luck src/backend/x86/fixup.cyr _fz_unlike "    if (_cur_fn_has_defer != 0) { return 84; }\n" => "" -> "W w_"
@@ -38,9 +40,13 @@
 # mutant: callee_run_spends_rcx src/backend/x86/fn_read.cyr _fz_blobrun "if ((w & 2) != 0) { _ss(1, 0, 0); }" => "if (w != 0) { _ss(1, 0, 0); }" -> "A a_callee"
 # mutant: float_moves_by_their_bytes src/backend/x86/fn_read.cyr _fz_blobrun "    if ((load8(b) & 0xFE) == 0xF2) {" => "    if (load8(b) == 0) {" -> "A a_f64"
 # mutant: f32_as_f64 src/backend/x86/fn_read.cyr _fz_xmov "== 0xF3) {" => "== 0) {" -> "A a_f32"
+# mutant: a_trap_that_comes_back src/backend/x86/fn_read.cyr _fz_note "elif (v == 0 - 6) { nk = 8192; }" => "" -> "A a_slice"
+# mutant: an_index_is_a_result src/common/fn_nodes.cyr _fz_third "if (_fz_nval(i - 1) == 0 - 5) { return 0; }" => "" -> "A a_slice"
+# mutant: an_index_not_kept src/backend/x86/fn_read.cyr _fz_jcc "    if (load64(_fzs + Z_REGS + 128) != 0) { _fz_keep(tcp); }\n" => "" -> "A a_slice"
+# mutant: third_not_asked_again src/backend/x86/fixup.cyr _fz_run "        store64(_fzs + Z_GET8, 1);\n" => "        return 0;\n" -> "F w_takes_three"
 # mutant: scale_forgotten src/backend/x86/fn_read.cyr _fz_gaddr "if (_z(Z_G_SC) > 0)" => "if (_z(Z_G_SC) > 3)" -> "A a_elem"
 # mutant: displacement_without_sign src/backend/x86/fn_read.cyr _fz_modrm "dp = _fz_i8(q + n);" => "dp = load8(_codebuf_base + q + n);" -> "A a_byte"
-# mutant: dead_arms_are_read src/backend/x86/fn_read.cyr _fz_land "    if (alive == 0 && load32(a) == 0) { return 0; }\n" => "" -> "F r_dead"
+# mutant: dead_arms_are_read src/backend/x86/fn_read.cyr _fz_land "    if (alive == 0 && (load32(a) | 0x8000) == 0x8000) { return 0; }\n" => "" -> "F r_dead"
 # mutant: way_out_keeps_its_pushes src/backend/x86/fn_read.cyr _fz_jmp "        store64(_fzs + Z_SD, 0);\n" => "" -> "P crossos/question_operand_precedence"
 # mutant: count_of_one_reason src/common/fn_nodes.cyr _fz_count "    store64(p + 8, load64(p + 8) + 1);" => "    store64(p + 8, 1);" -> "T "
 # CHANGELOG [6.8.8]
@@ -172,7 +178,7 @@ fn in_two(a): (i64, i64) { if (a > 3) { return w_two(a); } return w_two(a + 9); 
 #inline
 fn in_three(a): i64 { if (a > 3) { return w_three(a); } return w_three(a + 9); }
 fn r_meet(a, b, c): i64 { var x, y = in_two(a); return x + y + b + c; }
-fn w_meet(a, b, c, d, e): i64 { var x, y, z = in_three(a); return x + y + z + b + c + d + e; }
+fn r_third(a, b, c, d, e): i64 { var x, y, z = in_three(a); return x + y + z + b + c + d + e; }
 fn m_number(n, a): i64 { return syscall(n, a); }
 fn r_and(a, b): i64 { if ((a > 1 && b > 2) || a == 7) { return 5; } return 6; }
 fn r_nested(a, b): i64 { if (a == 9 || ((a > 1 && (b > 2 || a == 7)) || b == 4)) { return 5; } return 6; }
@@ -189,7 +195,7 @@ report w "$T/w.cyr" CYRIUS_ASYNC=1 || bad "W: the program does not build: $(grep
 why() { sed -n "s/^fz: left alone: $2 at [0-9]* of [0-9]* bytes: \(.*\)/\1/p" "$T/$1.r"; }
 for w in "w_asm 81, inline asm" "w_naked 82, #naked" "w_closure 83, a closure in it" "w_defer 84, a \`defer\` or a \`secret var\`" \
          "w_secret 84, a \`defer\` or a \`secret var\`" "w_struct 61, a hidden return pointer" "w_switch 63, the jump table of a \`switch\`" \
-         "w_three 80, a third result, in r8" "w_takes_three 80, a third result, in r8" "w_many 15, more than 120 values pushed" "w_meet 88, a register is read behind a jump or a landing, and was not kept for it"; do
+         "w_many 15, more than 120 values pushed"; do
   g=$(why w "${w%% *}")
   if [ "$g" = "reason ${w#* }" ]; then ok "W ${w%% *}: $g"; else bad "W ${w%% *}: '$g', not 'reason ${w#* }'"; fi
 done
@@ -204,7 +210,7 @@ report wn "$T/w.cyr" CYRIUS_ASYNC=1 CYRIUS_REGALLOC_AUTO_CAP=0 || bad "W: the pr
 g=$(why wn r_and)
 if [ "$g" = "reason 60, no register picker" ]; then ok "W r_and without a picker: $g"; else bad "W r_and without a picker: '$g'"; fi
 
-for f in r_and r_nested r_loop r_words r_meet; do
+for f in r_and r_nested r_loop r_words r_meet r_third w_three w_takes_three; do
   g=$(why w $f)
   if [ -s "$T/w.n" ] && [ -z "$g" ]; then ok "F $f is read"; else bad "F $f: ${g:-no report}"; fi
 done
@@ -223,6 +229,7 @@ done
 # xmm register, 26 an indirect call, 31 a system call; op22 float code, or the run that makes a callee's address.
 cat > "$T/a.cyr" <<'CYR'
 include "lib/syscalls.cyr"
+include "lib/slice.cyr"
 struct P { a: i64; b: i64; e: f64; g: f32; }
 var g_f: f64;
 fn o(x): i64 { return x; }
@@ -240,17 +247,21 @@ fn a_f64(p: *f64, i, x: f64): i64 { p[i + 1] = x * 2.0; return 0; }
 fn a_f64s(p: *f64, i, x: f64): i64 { p[i] += x; return 0; }
 fn a_f32(p: *P, x: f32): i64 { p.g = x * x; return 0; }
 fn a_f32s(p: *f32, i, x: f32): i64 { p[i + 1] = p[i] * x; return 0; }
+fn a_slice(p, i): i64 { var s: [i64] = 0; store64(&s, p); store64(&s + 8, 5); return s[i + 1] - o(s[i]) * s[i + 2]; }
 fn a_callee(f, x, y): i64 { return callptr(f, x, y, 7); }
 fn a_sys(fd, p, n): i64 { return syscall(1, fd, p, load64(p + n * 8)); }
 fn a_sys6(a, p): i64 { return syscall(9, a, 1, load64(p), 3, a, load64(p + a * 8)); }
 syscall(60, 0);
 CYR
 CYRIUS_FZ=3 "$CC" < "$T/a.cyr" 2>&1 > /dev/null | awk '
-  function out() { if (f ~ /^a_/) print f " " r }
-  /^fz: fn / { out(); f = $5; r = ""; next }
+  function out() { if (f == "a_slice") { m = 0; for (v in kept) m++; r = r "; " e " ends, " m " kept" }; if (f ~ /^a_/) print f " " r }
+  /^fz: fn / { out(); f = $5; r = ""; e = 0; split("", kept); next }
+  /^B[0-9]+ -> -1, -1 / { e++ }
   /^  [0-9]+ at / {
+    if (match($0, / v[0-9]+@(3|1[2-5]|10[0-9][0-9]) =/)) kept[substr($0, RSTART, RLENGTH)] = 1
     sub(/^  [0-9]+ at [0-9]+ \([0-9 ]*\): /, ""); gsub(/@-?[0-9]+/, ""); sub(/ dp0/, "")
-    if ($1 ~ /^op(14|15|22|26|29|30|31)$/) { gsub(/ v[2-9][0-9]/, " t"); r = r (r == "" ? "" : "; ") $0 }
+    if (f == "a_slice" && $1 ~ /^op(17|19|21)$/) { gsub(/ v[2-9][0-9]/, " t"); gsub(/(&|fp)[0-9]+/, "\\&"); r = r (r == "" ? "" : "; ") $0 }
+    if (f != "a_slice" && $1 ~ /^op(14|15|22|26|29|30|31)$/) { gsub(/ v[2-9][0-9]/, " t"); r = r (r == "" ? "" : "; ") $0 }
   }
   END { out() }' > "$T/a" || true
 while read -r f want; do
@@ -270,6 +281,7 @@ a_f64 op22 . = - - x0; op30 . = v0 - x0 ix v1 sc3 dp8
 a_f64s op29 . = v0 - x0 ix v1 sc3; op22 . = - - x0; op30 . = v0 - x0 ix v1 sc3
 a_f32 op22 . = v1 - x1; op22 . = v1 - x1; op22 . = - - x0; op30 . = v0 - x0 dp24 f32
 a_f32s op29 . = v0 - x0 ix v1 sc2 f32; op22 . = v2 - x1; op22 . = - - x0; op30 . = v0 - x0 ix v1 sc2 dp4 f32
+a_slice op17 . = t #0 x140; op17 . = t t x140; op19 . = - & x0 of; op17 . = v1 #0 x140; op17 . = v1 t x140; op19 . = - & x0 of; op19 v6 = - & x1 of t; op17 . = t #0 x140; op17 . = t t x140; op19 . = - & x0 of; op21 . = t - x0 of; 4 ends, 2 kept
 a_callee op22 t = v3 - x1; op26 t = - t x4 of v1 v2 #7 t
 a_sys op14 t = v1 - x8 ix v2 sc3; op31 t = - - x4 of #1 v0 v1 t
 a_sys6 op14 t = v1 - x8; op14 t = v1 - x8 ix v0 sc3; op31 t = - - x7 of #9 v0 #1 t #3 v0 t

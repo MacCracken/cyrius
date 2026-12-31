@@ -15,10 +15,12 @@
 #               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
 #               structs, divisions, shifts, globals of each width, more locals than registers, 300 slots, floats, an f64 result
 #               that the caller takes from rax, three results handed on, an address made from a slot that has another value now,
-#               two and three results handed on by a fn that wipes, or asked for where the arms of a replayed body meet.
+#               two and three results handed on by a fn that wipes, or asked for where the arms of a replayed body meet; slices;
+#               three results loaded, handed on and taken.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
-#   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0.
+#   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
+#               slice's index stops at the length and below 0, with rsp at a multiple of 16 in the call that says so.
 #   G           a struct that is copied for a call in an `#inline` call's argument list, whose slots go back when the arguments
 #               are done and are another body's locals later: the call gets all three words. The default build is asked too,
 #               for its register picker judges aggregates by the same rule (`_agg_bar`).
@@ -36,7 +38,7 @@
 # mutant: constant_behind_rip src/backend/x86/fn_write.cyr _fe_st "    elif (_z(Z_EA_B) == 16) { _o_movi(10, bv); l = 10; }" => "    elif (_z(Z_EA_B) == 17) { _o_movi(10, bv); l = 10; }" -> "B plain"
 # mutant: shift_count_not_spent src/backend/x86/fn_write.cyr _fz_clobn "if (load64(p + N_BK) == 1) { _fz_spend(i, 2); }" => "" -> "B plain"
 # mutant: restored_in_order src/backend/x86/fn_write.cyr _fe_epi "                _o_bp(r, 0 - (n + 1) * 8);" => "                _o_bp(r, 0 - (_fz_nused() - n) * 8);" -> "B plain"
-# mutant: naked_callee_unknown src/backend/x86/fn_read.cyr _fz_note "        if (v == 0 - 3) { nk = 4096; }\n" => "" -> "A "
+# mutant: naked_callee_unknown src/backend/x86/fn_read.cyr _fz_note "        if (v == 0 - 3) { nk = 4096; }" => "        if (v == 0 - 99) { nk = 4096; }" -> "A "
 # mutant: unread_load_goes src/common/fn_nodes.cyr _fz_deadld "    if (k == 4) { return 1; }" => "    if (k > 0) { return 1; }" -> "X a load"
 # mutant: unread_remainder_goes src/common/fn_nodes.cyr _fz_pure "    if (op >= FZ_MOV && op <= FZ_NEG) { return 1; }" => "    if (op >= FZ_MOV && op <= FZ_MOD) { return 1; }" -> "X a "
 # mutant: address_of_an_old_value src/common/fn_nodes.cyr _fz_addr "        if (_fz_same(load64(p + N_AK), av, d) == 0 || _fz_same(bk, bv, d) == 0) { return 0; }\n" => "" -> "B plain"
@@ -49,6 +51,7 @@
 # mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "
 # mutant: fixups_filled_too_soon src/backend/x86/fn_write.cyr _o_fix "{ return _o_wait(0 - 2, fx); }" => "{ store64(_fixup_base + fx * 16, 0 - 1); return _o_wait(0 - 2, fx); }" -> "R "
 # mutant: padding_the_other_way src/backend/x86/fn_write.cyr _fz_odd "    return (n + _z(Z_BARE) + 1) & 1;" => "    return (n + _z(Z_BARE)) & 1;" -> "S rsp"
+# mutant: third_result_on_the_way src/backend/x86/fn_write.cyr _fz_clobn "    if (op == FZ_GR8) { _fz_iadd(8, i * 2 - 1, i * 2); }" => "    if (op == FZ_NOP) { return 0; }" -> "B plain"
 # mutant: frame_a_slot_short src/backend/x86/fn_write.cyr _fz_frame "            n = (s + 1 + _cur_fn_regalloc) * 8;" => "            n = (s + _cur_fn_regalloc) * 8;" -> "B plain"
 # mutant: rbp_for_nothing src/backend/x86/fn_read.cyr _fz_lift0 "    store64(_fzs + Z_BARE, 2);" => "    store64(_fzs + Z_BARE, 1);" -> "S frames"
 # mutant: stack_arguments_without_rbp src/common/fn_nodes.cyr _fz_met "    elif (_z(Z_BARE) == 2) { store64(_fzs + Z_BARE, 1); }\n" => "" -> "S rsp"
@@ -105,6 +108,7 @@ if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 74)) ]; then ok "C size: $n
 # ── B: values ────────────────────────────────────────────────────────────────────────────────
 cat > "$T/b.cyr" <<'CYR'
 include "lib/syscalls.cyr"
+include "lib/slice.cyr"
 struct Two { a: i64; b: i64; }
 struct Three { a: i64; b: i64; c: i64; }
 var g = 0;
@@ -217,6 +221,20 @@ fn pick3(x): (i64, i64, i64) { if (x > 3) { return three(x, 1); } return three(x
 fn meet2(x, y, z): i64 { var t = pick2(x); return t.a * 100 + t.b + y - z; }
 fn meet3(x, y, z, u, v): i64 { var a, b, c = pick3(x); return a * 100 + b * 10 + c + y - z + u - v; }
 fn b_meet(x): i64 { return meet2(x, 6, 6) + meet2(x - 4, 7, 7) * 10000 + (meet3(x, 6, 6, 9, 9) + meet3(x - 4, 7, 7, 8, 8) * 1000) * 100000000; }
+# a slice's index waits in r8 for the length, and the call that stops the program comes back to nobody: indexes that are
+# constants, loaded, called for, beside values that are pushed; an element's place asked for before its value; a wiped local
+fn s_sum(p, n): i64 { var s: [u8] = 0; slice_set(&s, p, n); var t = 0; var i = 0; while (i < n) { t = t * 3 + s[i]; i = i + 1; } return t; }
+fn s_fill(p, n, a, b, c): i64 { var s: [i64] = 0; slice_set(&s, p, n); for i in 0..n { s[i] = i * a + b; } s[1] = s[2] + s[n - 1] * c; return s[0] + s[1] * 10 + a - c; }
+fn s_beside(p, n, x): i64 { var s: [i64] = 0; slice_set(&s, p, n); return x * 7 + (s[s[0] - 3] - (x + s[o(1)])) * 2 + sub4(s[x], s[1], x, s[s[x - 1] - s[x - 1]]); }
+fn s_wipe(p, n): i64 { var s: [u16] = 0; slice_set(&s, p, n); var k = s[1] * 3; g_i = k; k = 0; return s[0] + k; }
+fn b_slice(x): i64 { var b: i64[8]; var r = s_fill(&b, 8, x, 3, 2) + s_sum(&b, 20) * 1000; return r + s_beside(&b, 8, 2) + s_wipe(&b, 4) * 100000000000000; }
+# three results: on every way out, taken in a loop, over a call, beside a fifth parameter, changed on the way, one an f32
+fn t_arms(a): i64 { if (a > 6) { return (1, 2, a); } if (a == 2) { return three(a, 9); } if (a > 3) { var x, y, z = three(a, a); return (z, x, y + 1); } return (a, 5, 6); }
+fn t_five(a, b, c, d, e): i64 { var x, y, z = t_arms(a); var u, v, w = t_arms(b + x); return (x * e + u, y + d * v, z + c + w * e); }
+fn t_f32(x): (i64, i64, f64) { return (x, x + 1, 0.75); }
+fn t_hand(x): (i64, i64, f32) { return t_f32(x * 2); }
+fn t_late(a, b): i64 { var x, y, z = three(a, b); return ((z * z + z) ^ y) * y * z - x; }
+fn b_results(x): i64 { var t = t_late(x, 9); for i in 0..9 { var a, b, c = t_five(i, x, 3, 4, 5); t = t * 7 + a + b * 10 + c * 100; } var d, e, f = t_hand(x); return t * 100 + d + e + f; }
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -224,7 +242,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -259,8 +277,10 @@ back 1897
 third 27380320
 slots 127021
 wiped 5545353529
+slice 303499716426086
+results 92663262654629
 meet 12351611160510
-calls 25
+calls 26
 WANT
 values() {      # <row> <out> <program...>
   _r=$1; _p=$2; shift 2
@@ -296,7 +316,10 @@ fn a_uses(x): i64 { return a_const() + a_call(x) * 100 + a_load(x, x + 1) * 1000
 fn t_load(p): i64 { var v = load64(p); return 5; }
 fn t_rem(a, b): i64 { var r = a % b; return 5; }
 fn t_div(a, b): i64 { var r = a / b; return 5; }
+fn t_slice(p, i): i64 { var s: [i64] = 0; store64(&s, p); store64(&s + 8, 5); return s[i]; }
+fn _slice_bounds_trap(): i64 { asm { 0x48; 0x89; 0xE8; 0x83; 0xE0; 0x0F; 0x48; 0x8D; 0xB8; 0x4D; 0x00; 0x00; 0x00; 0xB8; 0x3C; 0x00; 0x00; 0x00; 0x0F; 0x05; } }   # exit(77 + rbp & 15)
 fn main(): i64 {
+    if (what > 3) { var b: i64[8]; b[5] = 9; b[4] = 3; if (what == 4) { return t_slice(&b, 4) - 3; } if (what == 5) { return t_slice(&b, 5); } return t_slice(&b, 0 - 1); }
     if (what == 0) { if (a_uses(3) != 7041042) { return 1; } if (a_naked(4, 9) != 908) { return 2; } if (a_tail(5) != 16) { return 3; } return 0; }
     if (what == 1) { return t_load(g); }
     if (what == 2) { return t_rem(7, g); }
@@ -316,7 +339,10 @@ stops() {      # <what> <exit> <row>
 stops 0 0 "A asm and #naked beside fns that the pass wrote"
 { stops 1 139 "X a load that nobody reads"
   stops 2 136 "X a remainder that nobody reads"
-  stops 3 136 "X a quotient that nobody reads"; } 2> /dev/null
+  stops 3 136 "X a quotient that nobody reads"
+  stops 4 0 "X a slice's last element"
+  stops 5 77 "X a slice's index at the length"
+  stops 6 77 "X a slice's index below 0"; } 2> /dev/null
 
 # ── G: a temporary whose slots were given back ────────────────────────────────────────────────
 cat > "$T/g.cyr" <<'CYR'
