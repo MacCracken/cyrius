@@ -24,6 +24,10 @@
 # 6.7.9 — axis 7: the arity gate judges a sibling defined BELOW the call as it judges
 # one above it. CYCC overrides the compiler (a candidate built from a patched src).
 # 6.7.11 — axis 8: a sibling with NO definition never takes the call (the user's decision (b)).
+# 6.8.8 — axis 9: a call routed to a `_ptr` sibling whose base nobody defines says nothing.
+#
+# mutant: routed_name_is_registered src/frontend/parse/fn/call.cyr PARSE_FNCALL "    if (fi < 0) { _rfi = _fnc_ptr_only(S, noff); }" => "" -> "the filed program"
+# mutant: any_unknown_name_is_routed src/frontend/parse/fn/call.cyr _fnc_ptr_only "    if (PEEKT(S) != 27) { return 0 - 1; }\n" => "" -> "a call that is not routed is undefined"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC="${CYCC:-$ROOT/build/cycc}"
@@ -332,6 +336,34 @@ if command -v wine > /dev/null 2>&1; then
 else
     echo "  SKIP: the PE row (wine is not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
+
+# ---------------------------------------------------------------------------
+# AXIS 9 (6.8.8) — `base(&x)` WITH A `base_ptr` ALONE is `base_ptr(&x)`, with no message. The name `base` was entered in the fn table
+# before the call was routed, and nothing defined it: "undefined function 'f32v8_lane7'" for a program that works (the filed
+# program). A call that is not routed says it as before, and a base that is there keeps its own calls.
+# ---------------------------------------------------------------------------
+echo "axis 9 — a call that is routed to its _ptr sibling names no undefined function:"
+wn() { r=$(run "$1"); echo "$r $(grep -c '^warning' "$D/p.err" || true) $(grep -c "undefined function '$2'" "$D/p.err" || true)"; }
+PS='fn zz_ptr(p): i64 { return load64(p); }
+'
+check "f32v8_lane7(&a), the filed program" "8 0 0" "$(wn 'include "lib/simd.cyr"
+fn m(): i64 { var a: f32v8 = f32v8_make(1, 2, 3, 4, 5, 6, 7, 8); return f32v8_lane7(&a); }
+syscall(60, m());
+' f32v8_lane7)"
+check "returned, bound, an argument, a statement, in a closure, before its sibling" "18 0 0" "$(wn 'include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+fn g(p): i64 { var a = 2; zz(&a); var x = zz(&a); return zz(&a) + x; }
+fn id(x): i64 { return x; }
+fn m(): i64 { var b = 7; var f = |n| { var c = n; return zz(&c); }; return g(0) + id(zz(&b)) + fncall1(f, 7); }
+'"$PS"'syscall(60, m());
+' zz)"
+check "a call that is not routed is undefined, named twice" "NOEMIT 2 2" "$(wn "$PS"'fn m(): i64 { var a = 2; return zz(&a) + zz(5); }
+syscall(60, m());
+' zz)"
+check "a base of its own is not lost: zz(5) and zz(&a)" "7 0 0" "$(wn "$PS"'fn zz(v): i64 { return v; }
+fn m(): i64 { var a = 2; return zz(&a) + zz(5); }
+syscall(60, m());
+' zz)"
 
 echo ""
 if [ "$fails" = "0" ]; then
