@@ -19,6 +19,9 @@
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0.
+#   G           a struct that is copied for a call in an `#inline` call's argument list, whose slots go back when the arguments
+#               are done and are another body's locals later: the call gets all three words. (The pass alone is asked. The
+#               default build's register picker judges a struct by the slots that the fn has at its end, `_agg_bar`.)
 #   T <test>    a test of the corpus, in the three modes.
 #   R           a fn that does not fit is left alone (reason 50) with its jumps and its fixups: a compiler with some
 #               hundreds of those writes the default one's bytes.
@@ -35,6 +38,7 @@
 # mutant: index_of_an_old_value src/common/fn_nodes.cyr _fz_adix "    if (_fz_same(1, load64(e + N_AV), load64(_zv(bv) + V_DEF)) == 0) { return 0; }\n" => "" -> "B plain"
 # mutant: f64_result_not_in_rax src/backend/x86/fn_read.cyr _fz_movq " && _fz_isret(_z(Z_P) + 5) == 0) {" => ") {" -> "B plain"
 # mutant: older_value_not_asked_for src/common/fn_nodes.cyr _fz_live "{ _fz_bail(88); return 0; }" => "{ }" -> "B plain"
+# mutant: given_back_and_forgotten src/backend/x86/fixup.cyr _fz_past "    while (i < _flc_hwm && i < 256) {" => "    while (i < 0) {" -> "G "
 # mutant: other_results_cleared src/backend/x86/fn_write.cyr _fz_onway " || op == FZ_BLOB) { return 1; }" => ") { return 1; }" -> "B plain"
 # mutant: third_result_lost src/common/fn_nodes.cyr _fz_gloc "if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }" => "if (_fz_try(h, s, e) == 1) { r = h; }" -> "B plain"
 # mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "
@@ -299,6 +303,30 @@ stops 0 0 "A asm and #naked beside fns that the pass wrote"
 { stops 1 139 "X a load that nobody reads"
   stops 2 136 "X a remainder that nobody reads"
   stops 3 136 "X a quotient that nobody reads"; } 2> /dev/null
+
+# ── G: a temporary whose slots were given back ────────────────────────────────────────────────
+cat > "$T/g.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+struct Three { a: i64; b: i64; c: i64; }
+var g = 0;
+var g_t: Three = Three { 5, 6, 7 };
+fn show(t: Three, k): i64 { return t.a * 100 + t.b * 10 + t.c; }
+fn change(x): i64 { g_t.b = x; return x; }
+fn dirt(x): i64 { var w[1000]; var i = 0; while (i < 125) { store64(&w + i * 8, x); i = i + 1; } return 0; }
+#inline
+fn larger(a, b): i64 { if (a > b) { return a; } return b * 2; }
+#inline
+fn three_of(a, b): i64 { var p = a * 2; var q = a ^ b; var r = a - b; g = p; g = q; g = r; return a + b; }
+fn given_back(x, y): i64 { return larger(y, show(g_t, change(x))) * 3 + three_of(x, y); }
+fn main(): i64 { dirt(1000); if (given_back(1, 2) == 3405) { return 0; } return 1; }
+syscall(60, main());
+CYR
+_g=""
+for m in $MODES; do
+  if built "$T/g1" "$CC" "$T/g.cyr" "$m" CYRIUS_FZ=1; then ran "$T/g1.o" "$T/g1"; else rc="no program"; fi
+  [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
+done
+if [ -z "$_g" ]; then ok "G a struct copied for a call in an \`#inline\` call's arguments"; else bad "G a struct copied for a call in an \`#inline\` call's arguments:$_g not with 0"; fi
 
 # ── T: tests of the corpus ───────────────────────────────────────────────────────────────────
 cat > "$T/t1.sh" <<'SH'
