@@ -1298,7 +1298,7 @@ fn _fz_report(): i64 {
 
 # ---- the nodes on stderr (CYRIUS_FZ=3) ----
 # A block with what may follow it, then its nodes: the number, the code position from the fn's start, two bytes of what
-# stood there, the operation, `= a b`, N_X.
+# stood there, the operation, `= a b`, N_X, the address's other parts; the arguments of a call, `f32` for a movss.
 # The place of vreg v.
 #inline
 fn _fl(v): i64 { return load64(_zv(v) + V_LOC); }
@@ -1322,12 +1322,13 @@ fn _fz_dump(): i64 {
         var i = load64(q + B_FIRST);
         while (i < load64(q + B_END)) {
             var p = _zn(i);
-            if (load64(p + N_OP) != FZ_NOP) {
+            var o = load64(p + N_OP);
+            if (o != FZ_NOP) {
                 _ew("  ", 2); PRNUM(i);
                 _ew(" at ", 4); PRNUM(load64(p + N_CP) - _z(Z_LO));
                 _ew(" (", 2); PRNUM(load8(_codebuf_base + load64(p + N_CP)));
                 _ew(" ", 1); PRNUM(load8(_codebuf_base + load64(p + N_CP) + 1));
-                _ew("): op", 5); PRNUM(load64(p + N_OP));
+                _ew("): op", 5); PRNUM(o);
                 if (load64(p + N_DST) >= 0) { _fz_popnd(1, load64(p + N_DST)); } else { _ew(" .", 2); }
                 _ew(" =", 2);
                 _fz_popnd(load64(p + N_AK), load64(p + N_AV));
@@ -1337,7 +1338,15 @@ fn _fz_dump(): i64 {
                     _ew(" ix", 3); _fz_popnd(1, load64(p + N_IX));
                     _ew(" sc", 3); PRNUM(load64(p + N_SC));
                 }
-                _ew(" dp", 3); PRNUM(load64(p + N_DP)); _ew("\n", 1);
+                _ew(" dp", 3); PRNUM(load64(p + N_DP));
+                if (_fz_iscall(o) == 1) {
+                    var a = _fzs + Z_ARGS + load64(p + N_Y) * 96;
+                    var n = load64(p + N_X);
+                    _ew(" of", 3);
+                    while (n > 0) { _fz_popnd(load64(a), load64(a + 8)); a = a + 16; n = n - 1; }
+                }
+                elif ((o == FZ_XLD || o == FZ_XST) && load64(p + N_Y) == 4) { _ew(" f32", 4); }
+                _ew("\n", 1);
             }
             i = i + 1;
         }

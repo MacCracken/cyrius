@@ -16,6 +16,8 @@
 #   W <fn>      each reason that a small program can have, by its name: asm, #naked, a closure, defer, secret var, ..
 #   F <fn>      `(a && b) || c`: the value of `a && b` is tested where its two ways meet, by the flags that both left.
 #   S <target>  a system call has the registers that were set for it, the number's among them, and no others.
+#   A <fn>      each shape of an address, of a call's arguments and of a callee that x86-64's emitters write, as the nodes
+#               have it: the operation, the value, the width, the index, its scale, the displacement, the arguments in order.
 #   T           the report adds up, and it changes no byte; a program for Windows, a kernel, an object: no fn is read.
 #
 # mutant: a_reason_by_luck src/backend/x86/fixup.cyr _fz_unlike "    if (_cur_fn_has_defer != 0) { return 84; }\n" => "" -> "W w_"
@@ -28,6 +30,9 @@
 # mutant: number_at_run_time_is_a_call src/backend/x86/fn_read.cyr _fz_onereg "if (_fz_i32(q) == 0 - 5) { return _fz_bail(85); }" => "" -> "W m_number"
 # mutant: a_shape_unlearned src/backend/x86/fn_read.cyr _fz_onem "    if (o == 0x69 || o == 0x6B) {" => "    if (o == 0x69) {" -> "L "
 # mutant: callee_run_unknown src/backend/x86/fn_read.cyr _fz_macro "0x4DD3430F4DE38949" => "0x4DD3430F4DE38948" -> "C linux"
+# mutant: callee_run_spends_rcx src/backend/x86/fn_read.cyr _fz_blobrun "if ((w & 2) != 0) { _ss(1, 0, 0); }" => "if (w != 0) { _ss(1, 0, 0); }" -> "A a_callee"
+# mutant: scale_forgotten src/backend/x86/fn_read.cyr _fz_gaddr "if (_z(Z_G_SC) > 0)" => "if (_z(Z_G_SC) > 3)" -> "A a_elem"
+# mutant: displacement_without_sign src/backend/x86/fn_read.cyr _fz_modrm "dp = _fz_i8(q + n);" => "dp = load8(_codebuf_base + q + n);" -> "A a_byte"
 # mutant: count_of_one_reason src/common/fn_nodes.cyr _fz_count "    store64(p + 8, load64(p + 8) + 1);" => "    store64(p + 8, 1);" -> "T "
 # CHANGELOG [6.8.8]
 set -u
@@ -116,7 +121,8 @@ library agnos 965 927
 
 # ── P: the shapes of tests ───────────────────────────────────────────────────────────────────
 for t in crossos/operand_shapes crossos/argument_shapes crossos/generated_programs crossos/inline_struct_values \
-         crossos/float_locals_in_registers crypto/tls_native_key_update text/regex; do
+         crossos/float_locals_in_registers crypto/tls_native_key_update text/regex crossos/store_shapes crossos/constant_operands \
+         crossos/memory_operand_shapes; do
   if ! report p "tests/tcyr/$t.tcyr" A=0; then bad "P $t: it does not build"; continue; fi
   read -r r n rb nb < "$T/p.n"
   only_known p linux
@@ -188,6 +194,54 @@ for t in linux macos agnos; do
     awk '/^fz: fn /{ f = $5; next } f ~ /^s_/ && / op31 / { for (i = 1; i <= NF; i++) if ($i ~ /^x[0-9]+$/) printf "%s=%s ", f, $i }' > "$T/s"
   if [ "$(cat "$T/s")" = "s_one=x1 s_four=x4 s_seven=x7 " ]; then ok "S $t: $(cat "$T/s")"; else bad "S $t: $(cat "$T/s")"; fi
 done
+
+# ── A: the addresses and the arguments ───────────────────────────────────────────────────────
+# v0, v1, .. are the parameters, in order; `ix v1 sc3 dp8` is + v1 * 8 + 8. op14 a load, 15 a store, 26 an indirect call, 31
+# a system call; op22 float code, or the run that makes a callee's address.
+cat > "$T/a.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+struct P { a: i64; b: i64; }
+fn o(x): i64 { return x; }
+fn o2(a, b): i64 { return a - b; }
+fn a_elem(p, i, v): i64 { store64(p + 8 + i * 8, v); return 0; }
+fn a_index(p: *i32, i, v): i64 { p[i] = v; return 0; }
+fn a_byte(p, i, v): i64 { store8(p + i - 1, v); return 0; }
+fn a_half(p, v): i64 { store16(p - 200, v); return 0; }
+fn a_const(p): i64 { store64(p, 0 - 1); store8(p + 3, 72); store16(p + 6, 258); store32(p + 200, 0 - 5); return 0; }
+fn a_call(p, i, v): i64 { store64(p + o(i) * 8, v); return 0; }
+fn a_right(p: *i64, i, x): i64 { return x - p[i + 2]; }
+fn a_twice(p: *P, v): i64 { p.b += v; return 0; }
+fn a_arg(x, p, i): i64 { return o2(x, load64(p + i * 8)); }
+fn a_callee(f, x, y): i64 { return callptr(f, x, y, 7); }
+fn a_sys(fd, p, n): i64 { return syscall(1, fd, p, load64(p + n * 8)); }
+fn a_sys6(a, p): i64 { return syscall(9, a, 1, load64(p), 3, a, load64(p + a * 8)); }
+syscall(60, 0);
+CYR
+CYRIUS_FZ=3 "$CC" < "$T/a.cyr" 2>&1 > /dev/null | awk '
+  function out() { if (f ~ /^a_/) print f " " r }
+  /^fz: fn / { out(); f = $5; r = ""; next }
+  /^  [0-9]+ at / {
+    sub(/^  [0-9]+ at [0-9]+ \([0-9 ]*\): /, ""); gsub(/@-?[0-9]+/, ""); sub(/ dp0/, "")
+    if ($1 ~ /^op(14|15|22|26|31)$/) { gsub(/ v[2-9][0-9]/, " t"); r = r (r == "" ? "" : "; ") $0 }
+  }
+  END { out() }' > "$T/a" || true
+while read -r f want; do
+  g=$(sed -n "s/^$f //p" "$T/a")
+  if [ "$g" = "$want" ]; then ok "A $f: $g"; else bad "A $f: '$g', not '$want'"; fi
+done <<'ROWS'
+a_elem op15 . = v0 v2 x8 ix v1 sc3 dp8
+a_index op15 . = v0 v2 x4 ix v1 sc2
+a_byte op15 . = v0 v2 x1 ix v1 sc0 dp-1
+a_half op15 . = v0 v1 x2 dp-200
+a_const op15 . = v0 #-1 x8; op15 . = v0 #72 x1 dp3; op15 . = v0 #258 x2 dp6; op15 . = v0 #-5 x4 dp200
+a_call op15 . = v0 v2 x8 ix t sc3
+a_right op14 t = v0 - x8 ix v1 sc3 dp16
+a_twice op14 t = v0 - x8 dp8; op15 . = v0 t x8 dp8
+a_arg op14 t = v1 - x8 ix v2 sc3
+a_callee op22 t = v3 - x1; op26 t = - t x4 of v1 v2 #7 t
+a_sys op14 t = v1 - x8 ix v2 sc3; op31 t = - - x4 of #1 v0 v1 t
+a_sys6 op14 t = v1 - x8; op14 t = v1 - x8 ix v0 sc3; op31 t = - - x7 of #9 v0 #1 t #3 v0 t
+ROWS
 
 # ── T: the report itself ─────────────────────────────────────────────────────────────────────
 for x in c_linux l_macos w; do
