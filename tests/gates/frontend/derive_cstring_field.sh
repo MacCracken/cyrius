@@ -13,7 +13,7 @@
 # from a bare null by the byte before bayan's value.
 #
 #   R  the issue's repro VERBATIM prints {"name":"example.org","bits":256}, exit 0 — on x86_64
-#      (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine) and cx (cxvm)
+#      (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), PE (wine) and cx (cxvm)
 #   T  tests/tcyr/derive/derive_serialize_cstring.tcyr on the same legs (escapes `" \ / \b \f \n \r
 #      \t`, \u0001, UTF-8, a surrogate pair -> 4 bytes, a lone surrogate, the empty string, NULL <->
 #      null, a quoted "null" kept in BOTH decoders, bare tokens / an object value copied as text with
@@ -117,7 +117,7 @@ run_leg() {
     OUT=$(tr -d '\r' < "$3.out")
     LAST=$(printf '%s\n' "$OUT" | tail -1)
 }
-LEGS="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
+LEGS="x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1"
 [ -n "$A64" ] && LEGS="$LEGS a64"
 [ "$WINE" = 1 ] && LEGS="$LEGS pe"
 [ -n "$CXC" ] && LEGS="$LEGS cx"
@@ -229,4 +229,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a \`: cstring\` field in #derive(Serialize): the issue's repro (R) and the codec rows (T), and a Str field's escapes in both decoders (S), on x86_64 / IR / DCE / aarch64 / PE / cx"
+echo "PASS: $G — a \`: cstring\` field in #derive(Serialize): the issue's repro (R) and the codec rows (T), and a Str field's escapes in both decoders (S), on x86_64 / RELEASE / DCE / aarch64 / PE / cx"

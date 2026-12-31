@@ -9,7 +9,7 @@
 # Every shape the field walk reaches: a local, a `*W` parameter or local, a field two levels down, through a `*T`
 # field, a call's by-value and `: *W` result, a method's result, `self.s` in an impl, a global, a capture, wrapped
 # receivers, a statement, a method chain on the result, and at top level. Run on ecb / ach / cass / pi by the release
-# gate's cross-OS leg; tests/gates/frontend/str_field_method.sh runs it on x86_64 / IR / aarch64 / cx / PE.
+# gate's cross-OS leg; tests/gates/frontend/str_field_method.sh runs it on x86_64 / RELEASE / aarch64 / cx / PE.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"

@@ -864,7 +864,7 @@ word_legs axis11 a11 0
 # suspends, a `u8` loop counter across suspends, a defer, `<<=`, a typed-pointer local whose pointee is
 # a word (N28: `*i64` `+= 1`, `*u64` `= q + 2`, `*f64`, `**i64` through `&p`). Each async row is
 # compared with its literal value AND a plain-fn control with the same body (D72's answer); `trash()`
-# runs between forces. Legs: x86_64, CYRIUS_IR=3 (its LASE / DCE / DSE see the narrow coroutine
+# runs between forces. Legs: x86_64, CYRIUS_RELEASE=1 (a pass over the code sees the narrow coroutine
 # nodes), PE (wine, a private prefix), aarch64 and riscv64 (qemu, 6.8.4: each has a ladder of its own).
 # cx refuses a suspending `async fn`; x86 Mach-O shares this emitter and ran on ach by hand (6.7.17).
 # MUTATION LEDGER (2026-10-22, a copy of src/ mutated, stage1 rebuilt from it; every leg alike):
@@ -1041,7 +1041,7 @@ a12_leg() {
   done
 }
 a12_leg "x86_64" ""
-a12_leg "CYRIUS_IR=3" "" CYRIUS_IR=3
+a12_leg "CYRIUS_RELEASE=1" "" CYRIUS_RELEASE=1
 if command -v wine > /dev/null 2>&1; then
   mkdir -p "$T/whome"
   printf '#!/bin/sh\ncp "$1" "$1.exe" || exit 1\ncd "%s" && WINEPREFIX="%s" HOME="%s" XDG_CACHE_HOME="%s/.cache" WINEDEBUG=-all WINEDLLOVERRIDES="winemenubuilder.exe=d;mscoree=d;mshtml=d" exec wine "$1.exe"\n' \
@@ -1064,7 +1064,7 @@ for a in $WORDS; do A12_CC="$T/cc_$a"; a12_leg "$a (qemu)" "qemu-$a"; done
 # Rows (the program prints `<row>:<got>/<want>` for a red one): 1 a struct as an operand, 2 an array as a word argument,
 # 3 a u128 as one, 4 a slice initialised from an array (its pointer word was never set), 5 a call's struct result as an
 # operand, 6 a `*i64` assigned to a struct value, 7 an operator's struct result. Each against a plain fn with the same
-# body; on x86_64 under CYRIUS_IR=3 and for PE too.
+# body; on x86_64 under CYRIUS_RELEASE=1 and for PE too.
 cat > "$T/a13.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -1105,12 +1105,12 @@ fn main(): i64 {
 var e = main();
 syscall(60, e);
 EOF
-for ir in 0 3; do
-  CYRIUS_IR=$ir CYRIUS_ASYNC=1 "$T/stage1" < "$T/a13.cyr" > "$T/a13" 2>"$T/a13.err" && [ -s "$T/a13" ] || {
-    echo "FAIL coroutine_midbody_suspend axis13: CYRIUS_IR=$ir: the first-word probe did not compile"; grep -m2 '^error' "$T/a13.err"; exit 1; }
+for m13 in CYRIUS_DCE=0 CYRIUS_RELEASE=1; do
+  env "$m13" CYRIUS_ASYNC=1 "$T/stage1" < "$T/a13.cyr" > "$T/a13" 2>"$T/a13.err" && [ -s "$T/a13" ] || {
+    echo "FAIL coroutine_midbody_suspend axis13: $m13: the first-word probe did not compile"; grep -m2 '^error' "$T/a13.err"; exit 1; }
   chmod +x "$T/a13"; g13=0; o13=$(timeout 30 "$T/a13" 2>&1) || g13=$?
   [ "$g13" -eq 0 ] || {
-    echo "FAIL coroutine_midbody_suspend axis13: CYRIUS_IR=$ir: $g13 row(s) read an aggregate's last word for its first: $o13"; exit 1; }
+    echo "FAIL coroutine_midbody_suspend axis13: $m13: $g13 row(s) read an aggregate's last word for its first: $o13"; exit 1; }
 done
 if [ "$a12_skip" -eq 0 ]; then
   CYRIUS_TARGET_WIN=1 CYRIUS_ASYNC=1 "$T/stage1" < "$T/a13.cyr" > "$T/a13" 2>"$T/a13.err" && [ -s "$T/a13" ] || {
@@ -1213,7 +1213,7 @@ a14_run() {
   done
 }
 a14_run x86_64 "$T/stage1" ""
-CYRIUS_IR=3; export CYRIUS_IR; a14_run CYRIUS_IR=3 "$T/stage1" ""; unset CYRIUS_IR
+CYRIUS_RELEASE=1; export CYRIUS_RELEASE; a14_run CYRIUS_RELEASE=1 "$T/stage1" ""; unset CYRIUS_RELEASE
 if [ "$a12_skip" -eq 0 ]; then CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN; a14_run PE "$T/stage1" "$T/winrun"; unset CYRIUS_TARGET_WIN; fi
 word_legs axis14 a14 0
 word_legs axis14 a14r 134
@@ -1221,5 +1221,5 @@ word_legs axis14 a14w 134
 
 [ "$a12_skip" -eq 0 ] || WSKIP="$WSKIP PE"
 [ -z "$WSKIP" ] || { echo "SKIP coroutine_midbody_suspend: every leg that ran passed, not run:$WSKIP (exit 77: a SKIP, not a PASS)"; exit 77; }
-echo "PASS coroutine_midbody_suspend: a narrow (i8 .. u32) parameter or local of a coroutine holds its type's value (D27: the filed repro prints -32768 255 255 -32768; 28 rows on x86_64 / IR=3 / PE / aarch64 / riscv64) · a closure made in a coroutine captures a struct / tuple / u128 / array / slice in field order (before and after the await, nested) · the reactor resumes a coroutine whose await did not park (async_run, task_join; parked tasks and the deadline are not starved) · vector params refused by name (4 classes x coroutine/plain; a pointer works) · by-value struct params over 8 B (24 B / 16 B x coroutine/plain) refused by name with the p: *T spelling (a *P3, a <= 8 B struct and a Str still compute) · by-value struct returns (24 B / 16 B) and value-form vector returns (4 classes) refused by name, with the <= 8 B struct and the sync vector fn still computing · mid-body suspend resumes in place · in loops · multi-parameter · &local across suspends · arity 6/7/8 against plain-fn controls · &struct-local (typed AND literal, single- and multi-word) across a suspend with a trashed stack · no-await async fns bit-identical · an aggregate's first word by its name · a slice read and stored after an await, and stopped there out of range · all of it on aarch64 and riscv64 too"
+echo "PASS coroutine_midbody_suspend: a narrow (i8 .. u32) parameter or local of a coroutine holds its type's value (D27: the filed repro prints -32768 255 255 -32768; 28 rows on x86_64 / RELEASE / PE / aarch64 / riscv64) · a closure made in a coroutine captures a struct / tuple / u128 / array / slice in field order (before and after the await, nested) · the reactor resumes a coroutine whose await did not park (async_run, task_join; parked tasks and the deadline are not starved) · vector params refused by name (4 classes x coroutine/plain; a pointer works) · by-value struct params over 8 B (24 B / 16 B x coroutine/plain) refused by name with the p: *T spelling (a *P3, a <= 8 B struct and a Str still compute) · by-value struct returns (24 B / 16 B) and value-form vector returns (4 classes) refused by name, with the <= 8 B struct and the sync vector fn still computing · mid-body suspend resumes in place · in loops · multi-parameter · &local across suspends · arity 6/7/8 against plain-fn controls · &struct-local (typed AND literal, single- and multi-word) across a suspend with a trashed stack · no-await async fns bit-identical · an aggregate's first word by its name · a slice read and stored after an await, and stopped there out of range · all of it on aarch64 and riscv64 too"
 exit 0

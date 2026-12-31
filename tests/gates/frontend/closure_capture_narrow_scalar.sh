@@ -8,7 +8,7 @@
 # (`_cl_cap_load`, ELOAD64). So a captured `i8` holding -3 read 253 (65533 / 4294967293 at 16 / 32 bits) on every
 # target, and on aarch64 / cx a positive value read the stale upper bytes a previous call left in the slot. Measured
 # on the filed repro (expected `-3 -3 -3 7 7`), 6.6.0 through the 6.7.13 lane before this fix:
-#   x86_64 (plain and CYRIUS_IR=3), PE (wine): 253 65533 4294967293 7 7
+#   x86_64 (plain and CYRIUS_RELEASE=1), PE (wine): 253 65533 4294967293 7 7
 #   aarch64 (qemu): <garbage> 65533 4294967293 -249 -65529      cx (cxvm): 253 65533 4294967293 -249 -65529
 # THE FIX (`_cl_cap_narrow`): a one-word capture of a narrow local is copied at its width, sign-extended for a signed
 # one (`EFLLOAD_W`, as the local-read arm loads it), so the env word holds the value; a nested closure's re-copy
@@ -18,14 +18,14 @@
 # `&m` into a `*i8`, in a nested closure, of a captured parameter) is the variable's write and its read sees it, at the
 # variable's width (`_amp_cew` gives `*(&n)` n's kind; `_cl_cap_load` reads at width) — 300 / 140000 / 249 before.
 #
-# ROWS: R1-R5 the filed repro verbatim (its stdout) on x86_64 / CYRIUS_IR=3 / aarch64 (qemu — emulation, not
+# ROWS: R1-R5 the filed repro verbatim (its stdout) on x86_64 / CYRIUS_RELEASE=1 / aarch64 (qemu — emulation, not
 # hardware) / cx (cxvm) / PE (wine, a private prefix); T1-T5 tests/tcyr/crossos/closure_capture_narrow_scalar.tcyr on
 # the same legs, each requiring exactly "N passed, 0 failed (N total)", N derived from the file (one per
 # `assert_eq(`, floor 41); A0 (CYRIUS_ASYNC=1, x86) a non-suspending `async fn` capturing an `i8` local reads -3 (it
 # read 253 too); A1 (CYRIUS_ASYNC=1) a narrow local in a suspending `async fn` — refused by name ("a sub-word local
 # in an `async fn` is not supported yet") until 6.7.17's D27 (2026-10-22) gave the coroutine frame the narrow ladder
 # — is captured as its value: the program compares it with -3 itself and exits 42 from the second force (the first
-# suspends), as A0 does — an exit code `& 255` cannot tell -3 from 253; on x86_64 and CYRIUS_IR=3. The release gate
+# suspends), as A0 does — an exit code `& 255` cannot tell -3 from 253; on x86_64 and CYRIUS_RELEASE=1. The release gate
 # runs the .tcyr on ecb / ach / cass / pi.
 #
 # MUTATION LEDGER (2026-10-16; a scratch copy of src/ with the one edit, its cycc built from it, this gate run as
@@ -123,9 +123,9 @@ tcyr() {
 }
 
 repro "R1: x86_64" "$CC" ""
-repro "R2: CYRIUS_IR=3" "$CC" "" CYRIUS_IR=3
+repro "R2: CYRIUS_RELEASE=1" "$CC" "" CYRIUS_RELEASE=1
 tcyr "T1: x86_64" "$CC" ""
-tcyr "T2: CYRIUS_IR=3" "$CC" "" CYRIUS_IR=3
+tcyr "T2: CYRIUS_RELEASE=1" "$CC" "" CYRIUS_RELEASE=1
 
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> "$T/cc_a64.err" && [ -s "$T/cc_a64" ]; then
@@ -160,7 +160,7 @@ else
     if [ "$got" -eq 42 ]; then ok "A0: a non-suspending async fn's captured i8 reads -3 (exit 42)"; else bad "A0: a non-suspending async fn's captured i8: exit $got, want 42 (1: not -3)"; fi
 fi
 printf '%b' "${ASH}fn nopark(): i64 { return 0; }\nasync fn ac(): i64 { var b: i8 = 0 - 3; var k = |z| b + z; var w = await nopark(); if (callptr(k, 0) + w == 0 - 3) { return 42; } return 1; }\nfn main(): i64 { alloc_init(); var f = ac(); future_force(f); return future_force(f); }\nsyscall(60, main());\n" > "$T/a1.cyr"
-for a1env in CYRIUS_ASYNC=1 CYRIUS_IR=3; do
+for a1env in CYRIUS_ASYNC=1 CYRIUS_RELEASE=1; do
     rc=0; env CYRIUS_ASYNC=1 "$a1env" "$CC" < "$T/a1.cyr" > "$T/a1" 2> "$T/a1.err" || rc=$?
     if [ "$rc" -ne 0 ] || [ ! -s "$T/a1" ]; then bad "A1 ($a1env): a narrow local in a suspending async fn did not build (rc $rc): $(grep '^error' "$T/a1.err" | head -1)"
     else
@@ -171,4 +171,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a captured narrow local (i8 .. u32) reads its value: the filed repro and $TN rows on x86_64 / IR=3 / aarch64 / cx / PE; async rows A0 / A1"
+echo "PASS: $G — a captured narrow local (i8 .. u32) reads its value: the filed repro and $TN rows on x86_64 / RELEASE / aarch64 / cx / PE; async rows A0 / A1"

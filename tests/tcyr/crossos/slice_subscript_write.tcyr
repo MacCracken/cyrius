@@ -23,7 +23,7 @@
 # store must move its number (the gate runs this file under the mode too). Not under cx (no process
 # spawn there) nor qemu-user (it cannot exec a foreign binary — the gate passes `nospawn` on that leg):
 # tests/gates/frontend/slice_position_refused.sh checks the trap on both with its own rows, and runs
-# this file on x86 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE
+# this file on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE
 # (wine), beside the refusals (a captured slice, a struct / u128 element, a float / bool `OP=`, and
 # every slice position outside a fn-local `var`).
 include "lib/syscalls.cyr"

@@ -22,12 +22,10 @@
 #      calls, the tree 0. Bound: under one per 10 lines. src/frontend/lex/lex.cyr, pp/directive.cyr.
 #   EM (6.7.20) the emit hot path makes no accessor calls: EB / E2 / E3 / E8 (src/backend/x86/emit.cyr; aarch64's EB /
 #      EW, cx's EB / CX_EMIT) read and write the code cursor's cell with one grow check, not a GCP + SCP pair per
-#      byte; `_IR_REC0` / `_IR_REC1` / `_IR_REC` and the emitters that ask the IR mode read `_ir_enabled`
-#      (src/common/ir.cyr), not an IR_ENABLED call each; and every fn in src/common/util.cyr reads and writes its
+#      byte; and every fn in src/common/util.cyr reads and writes its
 #      cells with load64 / store64, not L64 / S64. Row A's program: the parent 77,858 SCP calls for 74,869
-#      byte-emitter calls, 27,041 IR_ENABLED for 15,018 IR records, 156,526 L64 + S64 for 18,028 tokens; the tree
-#      9,007 for 56,818, 3, and 36,383. Bound: SCP under a quarter of the byte-emitter calls, IR_ENABLED under a
-#      tenth of the IR records, L64 + S64 under 4 per token.
+#      byte-emitter calls, 156,526 L64 + S64 for 18,028 tokens; the tree 9,007 for 56,818, and 36,383. Bound: SCP under
+#      a quarter of the byte-emitter calls, L64 + S64 under 4 per token.
 #   R  (6.7.20) an entry with no `#ref "` skips PP_REF_PASS's walk (`_pp_ref_any`, src/frontend/lex/pp/pass.cyr):
 #      the pass stepped the whole entry — PP_LEXST and PP_LEXST_INSTR per byte, ISREF per line — into a copy it then
 #      discarded. Row N's entry (148,696 bytes, 4,001 lines): the parent 4,002 ISREF and 178,698 PP_LEXST_INSTR
@@ -224,11 +222,6 @@
 #      register picker scans its loops): the parent 12,614 DECODE_LEN calls, every one the ~80-compare chain,
 #      and 10,000 `_cf_jump_target` calls; the tree 602 `_DECODE_LEN_SLOW` and 800 `_cf_jump_target`. Bound:
 #      each under a quarter of DECODE_LEN, the table filled once; the program exits 184.
-#   JF (6.8.5) CYRIUS_IR=3 finds where a forward jump lands from the jump's own basic block on (`ir_build_edges`,
-#      src/common/ir.cyr): it searched from the fn's first block, so N jumps in one fn walked the ones before them. N calls
-#      of an #inline fn with two branches: the parent 2,041,588 IR_NODE_A1 calls at 500, 8,083,088 at 1,000 (3.96x;
-#      5,000 calls compiled in 1.3 s, the tree 53 ms); the tree 43,587 -> 87,087 (2.00x). Bound: 1,000 under 3x the
-#      calls of 500, at least one for each jump; the program exits 114.
 #   IN (6.8.2) the 47 accessors with `#inline` (IN_FNS below) are replayed at the call, not called. The counts above
 #      cannot see it: a replay adds one to its fn's counter as a call does, so each count is the same with the marks and
 #      without. The row reads the compiler's own image: every direct call or jump (opcode e8 or e9) whose target is the
@@ -293,14 +286,10 @@
 # B / X / H / V / Y / Z (6.7.20): the parent of the fix -> RED on all six (the counts in the rows above); each run
 # step removed with its guard kept -> RED on its row's `_pp_run` bound (B 6,005, Y 0, Z 4); PP_MACRO_START asked at
 # every byte again -> RED on X (148,717 calls).
-# EM (6.7.20): the parent of its fix -> RED (77,858 SCP / 74,869; 27,041 IR_ENABLED / 15,018; 156,526 L64 + S64);
-# EB through GCP / SCP again -> RED; `_IR_REC*` through IR_ENABLED again -> RED; util.cyr through L64 / S64 again ->
-# RED.
+# EM (6.7.20): the parent of its fix -> RED (77,858 SCP / 74,869; 156,526 L64 + S64);
+# EB through GCP / SCP again -> RED; util.cyr through L64 / S64 again -> RED.
 # DL (6.7.20): the parent of its fix -> RED (the table filled 0 times, 10,000 `_cf_jump_target` calls); DECODE_LEN
 # straight to `_DECODE_LEN_SLOW` (the table filled, never read) -> RED (12,614 slow calls).
-# JF (6.8.5), re-run too: the search from the fn's first block again, of a conditional jump and of the other kind.
-# mutant: cond_from_fn_start src/common/ir.cyr ir_build_edges "                    var target_bb = _ir_find_bb_for_patch_at(S, patch_off, bi);\n                    if (target_bb >= 0) {\n                        var fall_bb" => "                    var target_bb = _ir_find_bb_for_patch_at(S, patch_off, fn_lo);\n                    if (target_bb >= 0) {\n                        var fall_bb" -> "[JF]: 1,000 calls"
-# mutant: jump_from_fn_start src/common/ir.cyr ir_build_edges "                    var target_bb = _ir_find_bb_for_patch_at(S, patch_off, bi);\n                    if (target_bb >= 0) {\n                        ir_bb_set_succ" => "                    var target_bb = _ir_find_bb_for_patch_at(S, patch_off, fn_lo);\n                    if (target_bb >= 0) {\n                        ir_bb_set_succ" -> "[JF]: 1,000 calls"
 # IN (6.8.2), re-run by programs/dev/mutate.cyr: the mark of the most-called fn removed (its calls), and the mark of
 # one with five call sites (the list).
 # mutant: toktyp_called src/backend/common/tokens.cyr - "#inline\nfn TOKTYP(" => "fn TOKTYP(" -> "[IN]: TOKTYP is called"
@@ -356,12 +345,11 @@ if run "$D/a.cyr"; then
     elif [ $((QP * 4)) -ge $((QT * 3)) ]; then echo "FAIL: $G [Q]: $QP _callee_returns_pair_at calls for $QT terms with no \`?\` (bound 0.75 per term)"; FAIL=1
     else echo "  ok [Q] $QP _callee_returns_pair_at calls for $QT terms with no \`?\` (bound 0.75 per term)"; fi
     EE=$(( $(count EB) + $(count E2) + $(count E3) + $(count E8) )); ES=$(count SCP)   # EM
-    ER=$(( $(count _IR_REC0) + $(count _IR_REC1) + $(count _IR_REC) )); EI=$(count IR_ENABLED)
     EL=$(( L + $(count S64) ))
-    if [ "$EE" -lt 10000 ] || [ "$ER" -lt 1000 ]; then echo "FAIL: $G [EM]: $EE byte-emitter / $ER IR-record calls — the fixture or the count broke"; FAIL=1
-    elif [ "$ES" -ge $((EE / 4)) ] || [ "$EI" -ge $((ER / 10)) ] || [ "$EL" -ge $((T * 4)) ]; then
-        echo "FAIL: $G [EM]: $ES SCP calls for $EE EB / E2 / E3 / E8 calls (bound $((EE / 4))), $EI IR_ENABLED calls for $ER _IR_REC* calls (bound $((ER / 10))), $EL L64 + S64 calls for $T tokens (bound $((T * 4)))"; FAIL=1
-    else echo "  ok [EM] $ES SCP calls for $EE byte-emitter calls, $EI IR_ENABLED for $ER IR records, $EL L64 + S64 for $T tokens"; fi
+    if [ "$EE" -lt 10000 ]; then echo "FAIL: $G [EM]: $EE byte-emitter calls — the fixture or the count broke"; FAIL=1
+    elif [ "$ES" -ge $((EE / 4)) ] || [ "$EL" -ge $((T * 4)) ]; then
+        echo "FAIL: $G [EM]: $ES SCP calls for $EE EB / E2 / E3 / E8 calls (bound $((EE / 4))), $EL L64 + S64 calls for $T tokens (bound $((T * 4)))"; FAIL=1
+    else echo "  ok [EM] $ES SCP calls for $EE byte-emitter calls, $EL L64 + S64 for $T tokens"; fi
 fi
 
 # ── I (source): every token the intrinsic chain dispatches is at or above PARSE_INTRIN's floor ───────────────
@@ -843,28 +831,6 @@ if run "$D/dl.cyr"; then
         echo "FAIL: $G [DL]: $LN DECODE_LEN calls: $LS reached _DECODE_LEN_SLOW and $LJ asked _cf_jump_target (bound $((LN / 4)) each), the table filled $LI times (bound 1)"; FAIL=1
     else echo "  ok [DL] $LN DECODE_LEN calls: $LS to _DECODE_LEN_SLOW, $LJ to _cf_jump_target (bound $((LN / 4)) each)"; fi
 fi
-
-# ── JF: a forward jump's landing is looked for from the jump on ───────────────────────────────────────────────
-jfgen() {
-    awk -v n="$1" 'BEGIN {
-        print "#inline\nfn clamp(x, lo, hi) { if (x < lo) { return lo; } if (x > hi) { return hi; } return x; }"
-        print "fn f(k) {"; print "    var s = 0;"
-        for (i = 0; i < n; i++) printf "    s = s + clamp(k + %d, 2, 8);\n", i % 7
-        print "    return s;"; print "}"; print "var e = f(5);"; print "syscall(60, e % 251);" }'
-}
-jfgen 500 > "$D/jf1.cyr"; jfgen 1000 > "$D/jf2.cyr"
-export CYRIUS_IR=3
-if run "$D/jf1.cyr"; then
-    JF1=$(count IR_NODE_A1)
-    if run "$D/jf2.cyr"; then
-        JF2=$(count IR_NODE_A1); chmod +x "$D/prog"; jrc=0; "$D/prog" || jrc=$?
-        if [ "$jrc" -ne 114 ]; then echo "FAIL: $G [JF]: the program exits $jrc, not 114"; FAIL=1
-        elif [ "$JF1" -lt 1500 ]; then echo "FAIL: $G [JF]: only $JF1 IR_NODE_A1 calls for 500 calls of an #inline fn with two branches — the fixture or the count broke"; FAIL=1
-        elif [ "$JF2" -ge $((JF1 * 3)) ]; then echo "FAIL: $G [JF]: 1,000 calls of an #inline fn that branches made $JF2 IR_NODE_A1 calls under CYRIUS_IR=3, 500 made $JF1 (bound 3x)"; FAIL=1
-        else echo "  ok [JF] IR_NODE_A1 calls under CYRIUS_IR=3, 500 -> 1,000 inlined calls that branch: $JF1 -> $JF2 (bound 3x)"; fi
-    fi
-fi
-unset CYRIUS_IR
 
 # ── IN: a marked accessor is replayed, not called ──────────────────────────────────────────────────────────────
 IN_FNS="TOKTYP TOKVAL PEEKT PEEKV S64 L64 GCP SCP GTCNT GTI STI GINFN GNPOS SNPOS SPSC GPSC GLTYPE GBL GFLG GESTYPE

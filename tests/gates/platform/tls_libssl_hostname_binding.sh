@@ -209,7 +209,7 @@ EOF
 # a throwaway HOME ($PH) holding a COPY of the helper the toolchain under test would use:
 # $CYRIUS_HOME/dlopen-helper (check.sh's staged home builds it from programs/dlopen-helper.c),
 # else the invoking $HOME/.cyrius/dlopen-helper, which is read and never written — the lookup
-# programs/checks/selfhost.cyr `_tcyr_helper_src` and ir3_dce_corpus.sh use. 6.7.16: reading the
+# programs/checks/selfhost.cyr `_tcyr_helper_src` and release_dce_corpus.sh use. 6.7.16: reading the
 # live $HOME/.cyrius alone made the libssl legs SKIP on a fresh machine whose only helper is
 # the staged one, and the release gate refuses every SKIP. CHANGELOG [6.7.16]
 LIBSSL=1

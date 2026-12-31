@@ -45,7 +45,7 @@
 #   VO  (met landing D105) the same over-closer through the lists that read before it — a generic struct's (D89),
 #       Result<..>, behind `*`s or not, and under CYRIUS_MONOMORPH=0 — compiled with the extra level dropped through
 #       6.7.16: `var s: [Box<i64>>] = 0;` built; now the slice's error at that closer; VO8 a control
-#   T   each values file on x86_64 (default, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine):
+#   T   each values file on x86_64 (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine):
 #       "N passed, 0 failed (N total)", N derived from the file (one row per `assert_eq(`):
 #       tests/tcyr/crossos/slice_pointer_element_stars.tcyr (P), tests/tcyr/crossos/sizeof_pointer_type.tcyr (Z),
 #       tests/tcyr/crossos/slice_element_any_type.tcyr (V)
@@ -274,7 +274,7 @@ for tc in $TCS; do
     N=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TC")
     if [ "$N" -lt "$FLOOR" ]; then bad "T: only $N rows in $TC (floor $FLOOR) — rows were lost"; continue; fi
     echo "T. $TC ($N rows)"
-    for leg in x86 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
         n=$(printf '%s_%s' "$(basename "$TC" .tcyr)" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$TC" "$D/t_$n"
         if [ "$RC" -eq -1 ]; then bad "T $leg: $TC did not build: $(grep -h -m1 '^error' "$ERRF" 2>/dev/null)"
@@ -285,4 +285,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a pointer type behind any number of \`*\` is a slice's pointer element (P, PG; the user's D93) a sizeof operand, 8 (Z, ZG; the user's D94), a slice element is any type valid elsewhere (V, VG; the user's D105), and the values files (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a pointer type behind any number of \`*\` is a slice's pointer element (P, PG; the user's D93) a sizeof operand, 8 (Z, ZG; the user's D94), a slice element is any type valid elsewhere (V, VG; the user's D105), and the values files (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

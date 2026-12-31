@@ -22,7 +22,6 @@
 # uses that layout (every `S + 0x…` offset lives in the shared modules).
 # tests/gates/memory/heapmap.sh FAILS if a fork carries a map line: the
 # copies that stood here had drifted from the live layout. CHANGELOG [6.6.20]
-# The IR regions are x86-family only — this fork never enables CYRIUS_IR.
 # ================================================================
 
 
@@ -43,14 +42,6 @@ include "src/backend/aarch64/emit.cyr"
 include "src/backend/common/operand_words.cyr"
 include "src/backend/aarch64/jump.cyr"
 include "src/backend/common/foreign_shims.cyr"
-# v5.6.40: parse/*.cyr references `IR_RAW_EMIT` unconditionally
-# since the v5.6.12 O3a instrumentation markers landed, so the
-# Mach-O aarch64 cross-compiler needs the IR opcode enum
-# available too. main_aarch64.cyr (Linux aarch64 cross) and
-# main_aarch64_native.cyr (Pi self-host, fixed at v5.6.32)
-# already include this. The Mach-O variant was overlooked when
-# ir.cyr was added — same shape as the v5.6.32 fix.
-include "src/common/ir.cyr"
 include "src/frontend/lex/lex.cyr"
 # The TypeScript front end and the JS emitter, as src/main.cyr includes them (6.7.15's D38:
 # --lex-ts / --parse-ts / --emit-js run them on every compiler). CHANGELOG [6.7.15]
@@ -184,6 +175,7 @@ PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
 # (src/backend/aarch64/fixup.cyr). CHANGELOG [6.7.21]
 if (_a64_x86_format_refused(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), 2) == 1) { syscall(SYS_EXIT, 1); }
 if (_fae_needs_agnos(0) == 1) { syscall(SYS_EXIT, 1); }   # 6.8.6 (src/backend/common/env.cyr)
+if (_ir_env_refused() == 1) { syscall(SYS_EXIT, 1); }     # 6.8.8 (src/backend/common/env.cyr)
 # The knobs `CYRIUS_MACHO_ARM=1 cycc_aarch64` reads, read where src/main_aarch64.cyr reads them, so the same environment
 # gets its answer: CYRIUS_KERNEL=1 (kernel mode) and CYRIUS_KERNEL_BASE=0x<hex> (its load base) — the Mach-O writer's
 # refusal, rc 1, no output, "`kernel;` is not supported for arm64 Mach-O output", as a `kernel;` source gets it (this

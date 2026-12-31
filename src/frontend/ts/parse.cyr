@@ -7,10 +7,10 @@
 #
 # Architecture (see also docs/development/roadmap.md § v5.7.2):
 #
-# Unlike cyrius's existing parse.cyr (single-pass, parse-to-IR), the TS
+# Unlike cyrius's existing parse.cyr (single-pass, parse-to-code), the TS
 # frontend builds an explicit AST. TypeScript needs multiple passes over
 # the same source: parse → typecheck → monomorphize generics → lower.
-# Single-pass parse-to-IR doesn't compose with that pipeline.
+# Single-pass parse-to-code doesn't compose with that pipeline.
 #
 # AST node format — uniform 48 bytes per node:
 #

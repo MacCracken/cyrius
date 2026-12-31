@@ -60,20 +60,22 @@
 #              one (a64fmt: they write none of them), and the x86 Mach-O compiler refuses them beside its
 #              own format through `_x86_formats_exclusive` (machofmt); the cx compiler reads every one
 #              only to refuse it (cxfmt: it writes cx bytecode alone).
-#   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP /
-#              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on the x86 forks
-#              (cycc, the PE host stage, cycc.exe — which read none of the four before a35): `K=0x`
+#   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP)
+#              read their value's leading digits on the x86 forks (cycc, the PE host stage, cycc.exe —
+#              which read neither before a35): `K=0x`
 #              writes `K=0`'s bytes, rc 0, and `K=0` differs from the run without it (anti-vacuous).
 #              The driver's four hand loops stopped at a byte above `9` (a letter, `:` ...) by
 #              re-testing a byte 99,999 past the 256-byte env scratch (a byte below `0` ended them):
-#              `CYRIUS_DCE_CAP=2x` faulted cycc, rc 139, no output.
+#              a cap of `2x` faulted cycc, rc 139, no output.
+#   ir       — (6.8.8, the user's E6) CYRIUS_IR asked for passes that are gone, and every compiler refuses it before the
+#              compile, whatever it asks for (1, 2, 3 or a word): rc 1, no output, exactly one line, which names
+#              CYRIUS_RELEASE=1 and `cyrius build --release`. `0` and an empty one asked for nothing: image and stderr are
+#              the plain build's byte for byte. `--version` answers under it. Static: every src/main*.cyr asks, so the
+#              macOS compilers too, which cannot run here.
 #   x86knobs — (6.7.21, static) cycc, cycc.exe and the x86 Mach-O compiler read every knob that
-#              shapes cycc's code the same way: the shared readers `_x86_regalloc_knobs` /
-#              `_x86_ir_mode` / `_x86_ir_passes`, CYRIUS_PIE and --pie, CYRIUS_FRAMETRIM,
+#              shapes cycc's code the same way: the shared reader `_x86_regalloc_knobs`, CYRIUS_PIE and --pie, CYRIUS_FRAMETRIM,
 #              CYRIUS_RELOADELIM, and the initial jump registered for the compaction
-#              (`_wpjs_add_raw`). The x86 Mach-O compiler read none of them (its CYRIUS_IR=3 image,
-#              once read, faulted: its EJMP0 initial jump was registered only when a compaction was
-#              already armed). HARDWARE (ach, real Intel macOS, 6.7.21): the native compiler built
+#              (`_wpjs_add_raw`). The x86 Mach-O compiler read none of them. HARDWARE (ach, real Intel macOS, 6.7.21): the native compiler built
 #              from this tree (cross == native == native2) writes `CYRIUS_MACHO=1 cycc`'s image byte
 #              for byte under CYRIUS_FRAMETRIM=0, CYRIUS_RELOADELIM=0, CYRIUS_REGALLOC_PICKER_CAP=0,
 #              _AUTO_CAP=0 / =0x, CYRIUS_IR=3 (+ FOLD_OFF / LASE_OFF / DCE_CAP=0 / DSE_CAP=0),
@@ -212,7 +214,6 @@
 #                                                         "pepie x86 / win_host / cycc.exe_wine <each env>" (15)
 #   (6.7.21, a39) the call dropped from main_win.cyr alone -> RED "pepie: src/main_win.cyr" + the win_host and
 #                                                         cycc.exe_wine rows (11; x86's green)
-#   (6.7.21) main_x86_macho.cyr's `_x86_ir_passes` call deleted -> RED "x86knobs: src/main_x86_macho.cyr ... _x86_ir_passes()"
 #   (6.7.21) main_x86_macho.cyr's initial jump back to EJMP0   -> RED "x86knobs: ... _wpjs_add_raw(S, jmp_patch)"
 #   (6.7.21) main_x86_macho.cyr's bit-32 test deleted          -> RED "x86knobs: ... --pie(bit 32)"
 #   (6.7.21) main_win.cyr's CYRIUS_FRAMETRIM read deleted      -> RED "x86knobs: src/main_win.cyr ... CYRIUS_FRAMETRIM"
@@ -303,6 +304,8 @@
 #              (`_rv_format_refused`), before the compile and in cycc's order; what names no format leaves its image
 #              alone; --pie / CYRIUS_PIE=1 write one ET_DYN that runs. What a fork's target has not got yet is said
 #              by name, `NOT YET` (`won` below), its diagnostics held to all the same
+# mutant: cx_ir_unread src/main_cx.cyr - "if (_ir_env_refused() == 1) { syscall(SYS_EXIT, 1); }" => "" -> "ir cx"
+# mutant: ir_zero_refused src/backend/common/env.cyr _ir_env_refused "    if (load8(e) == 48) { if (load8(e + 1) == 0) { return 0; } }\n" => "" -> "ir x86 CYRIUS_IR='0'"
 # mutant: a64n_fae_unread src/main_aarch64_native.cyr - "if (_fae_needs_agnos(0) == 1) { syscall(SYS_EXIT, 1); }" => "" -> "a64fmt a64n CYRIUS_FAE=1"
 # mutant: rv_refusal_unread src/main_riscv64.cyr - "_env_var_is_1(\"CYRIUS_TARGET_AGNOS\")) == 1) { syscall(SYS_EXIT, 1); }" => "_env_var_is_1(\"CYRIUS_TARGET_AGNOS\")) == 2) { syscall(SYS_EXIT, 1); }" -> "rvfmt rv64 CYRIUS_TARGET_WIN=1"
 # mutant: rv_agnos_first src/backend/riscv64/fixup.cyr _rv_format_refused "elif (agnos == 1) {" => "if (agnos == 1) {" -> "rvfmt rv64 CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1"
@@ -362,12 +365,11 @@ for f in src/main*.cyr; do
 done
 
 # ── static: every x86 fork reads the knobs that shape cycc's code (6.7.21) ─────────────────
-# cycc, cycc.exe and the x86 Mach-O compiler call the shared readers (`_x86_regalloc_knobs`,
-# `_x86_ir_mode`, `_x86_ir_passes`, src/backend/x86/fixup.cyr), read CYRIUS_PIE / CYRIUS_FRAMETRIM /
+# cycc, cycc.exe and the x86 Mach-O compiler call the shared reader (`_x86_regalloc_knobs`,
+# src/backend/x86/fixup.cyr), read CYRIUS_PIE / CYRIUS_FRAMETRIM /
 # CYRIUS_RELOADELIM, read --pie (inline on the two /proc / GetCommandLineW walks, bit 32 of
 # `_ARGV_FLAG_ONE` on the Darwin scan), and put their initial jump in the compaction registry
-# unconditionally (`_wpjs_add_raw(S, jmp_patch)` — CYRIUS_IR arms after pass 1, so an EJMP0 there
-# went unrepaired). The x86 Mach-O compiler cannot run here: its rows are the ach measurement below.
+# unconditionally (`_wpjs_add_raw(S, jmp_patch)`). The x86 Mach-O compiler cannot run here: its rows are the ach measurement below.
 sed 's/#.*//' src/common/util.cyr > "$T/util.code"
 if ! grep -qE 'if \(c == 112\) \{ if \(d == 105\) \{ if \(load8\(p \+ 4\) == 101\) \{ return 32; \}' "$T/util.code"; then
     rows=$((rows + 1)); bad "x86knobs: src/common/util.cyr's _ARGV_FLAG_ONE answers no bit 32 for --pie"
@@ -377,7 +379,7 @@ for d in $(drivers backend=x86); do
     rows=$((rows + 1))
     sed 's/#.*//' "$f" > "$T/xk.code"
     miss=""
-    for h in _x86_regalloc_knobs _x86_ir_mode _x86_ir_passes; do grep -q "$h(" "$T/xk.code" || miss="$miss $h()"; done
+    grep -q "_x86_regalloc_knobs(" "$T/xk.code" || miss="$miss _x86_regalloc_knobs()"
     for k in CYRIUS_PIE CYRIUS_FRAMETRIM CYRIUS_RELOADELIM; do grep -qE "(_env_var_is_[01]|_read_env)\(\"$k\"" "$T/xk.code" || miss="$miss $k"; done
     grep -q '_wpjs_add_raw(S, jmp_patch)' "$T/xk.code" || miss="$miss _wpjs_add_raw(S, jmp_patch)"
     case $f in
@@ -391,8 +393,8 @@ done
 # src/main_x86_macho.cyr is `CYRIUS_MACHO=1 cycc` built to run on an Intel Mac, src/main_aarch64_macho.cyr
 # `CYRIUS_MACHO_ARM=1 cycc_aarch64` built to run on Apple Silicon: every CYRIUS_* name the twin's driver
 # (src/main.cyr, src/main_aarch64.cyr) passes to `_env_var_is_1` / `_env_var_is_0` / `_read_env` /
-# `_env_decimal` is passed to one of them in the fork (derived, floor 11 / 8 names; the shared readers
-# `_x86_regalloc_knobs` / `_x86_ir_*` are the x86knobs rows above), and the arm64 fork reads --pie (bit 32 of
+# `_env_decimal` is passed to one of them in the fork (derived, floor 11 / 8 names; the shared reader
+# `_x86_regalloc_knobs` is the x86knobs rows above), and the arm64 fork reads --pie (bit 32 of
 # the Darwin argv scan). Exempt by name: the knob that selects the fork's own format (CYRIUS_MACHO on the x86
 # fork, CYRIUS_MACHO_ARM on the arm64 one — fixed: Mach-O), CYRIUS_PROF (main.cyr's stderr phase timings) and
 # CYRIUS_DEBUG_PHASES (main_aarch64.cyr's stderr phase line) — no byte of an image. The other format knobs are
@@ -1090,28 +1092,58 @@ $FORKS
 XL
 [ "$nrv" -ge 1 ] || { rows=$((rows + 1)); bad "rvfmt: no riscv64 compiler ran (floor 1)"; }
 
+# ── ir: CYRIUS_IR is refused, with the switch of today (6.8.8) ──────────────────────────────
+for f in src/main*.cyr; do
+    rows=$((rows + 1)); sed 's/#.*//' "$f" > "$T/ir.code"
+    a=$(_ln '^if (_ir_env_refused() == 1) { syscall(SYS_EXIT, 1); }' "$T/ir.code"); b=$(_ln '^ *PREPROCESS(S);' "$T/ir.code")
+    { [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; } || bad "ir: $f does not refuse CYRIUS_IR before PREPROCESS (lines '$a' and '$b')"
+done
+echo 'syscall(60, 42);' > "$T/ir.cyr"
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    r0=0; $c < "$T/ir.cyr" > "$T/ir0" 2> "$T/ir0.err" || r0=$?
+    echo x >> "$T/nrows"
+    if [ "$r0" != 0 ] || [ ! -s "$T/ir0" ]; then echo "  FAIL: fork_flag_parity ir $l: the plain build: rc $r0, $(wc -c < "$T/ir0") bytes"; echo x >> "$T/red"; continue; fi
+    for v in 1 2 3 yes 00 0 ""; do
+        rc=0; env CYRIUS_IR="$v" $c < "$T/ir.cyr" > "$T/ir1" 2> "$T/ir1.err" || rc=$?
+        echo x >> "$T/nrows"
+        case $v in
+            0 | "") [ "$rc" = 0 ] && cmp -s "$T/ir0" "$T/ir1" && cmp -s "$T/ir0.err" "$T/ir1.err" && continue; want="rc 0 and the plain build" ;;
+            *) want="error: CYRIUS_IR=$v: these passes are gone; ask for an optimized build with CYRIUS_RELEASE=1 (\`cyrius build --release\`)"
+               [ "$rc" = 1 ] && [ ! -s "$T/ir1" ] && [ "$(tr -d '\r' < "$T/ir1.err")" = "$want" ] && continue ;;
+        esac
+        echo "  FAIL: fork_flag_parity ir $l CYRIUS_IR='$v': rc $rc, $(wc -c < "$T/ir1") bytes, '$(head -n 1 "$T/ir1.err")' (want $want)"; echo x >> "$T/red"
+    done
+    rc=0; env CYRIUS_IR=3 $c --version > "$T/ir1" 2> "$T/ir1.err" || rc=$?
+    echo x >> "$T/nrows"
+    { [ "$rc" = 0 ] && grep -q '^cycc' "$T/ir1"; } || { echo "  FAIL: fork_flag_parity ir $l: --version under CYRIUS_IR=3: rc $rc, '$(head -n 1 "$T/ir1")'"; echo x >> "$T/red"; }
+done
+
+# `cyrius build` has no flag of its own for it and hands the environment to the compiler: the line is shown, nothing is written
+mkdir -p "$T/ircli/bin" "$T/ircli/p" "$T/ircli/home"; cp "$CC" "$T/ircli/bin/cycc"; cp "$T/ir.cyr" "$T/ircli/p/a.cyr"; rows=$((rows + 1))
+if "$CC" < cbt/cyrius.cyr > "$T/ircli/bin/cyrius" 2> "$T/ir1.err" && [ -s "$T/ircli/bin/cyrius" ]; then
+    chmod +x "$T/ircli/bin/cyrius"; rc=0
+    (cd "$T/ircli/p" && env HOME="$T/ircli/home" CYRIUS_HOME="$T/ircli/home/.cyrius" CYRIUS_RESOLVED=1 CYRIUS_IR=3 "$T/ircli/bin/cyrius" build a.cyr a) > "$T/ir1" 2>&1 || rc=$?
+    { [ "$rc" != 0 ] && [ ! -e "$T/ircli/p/a" ] && grep -q 'CYRIUS_IR=3: these passes are gone; .*CYRIUS_RELEASE=1' "$T/ir1"; } \
+        || bad "ir: cyrius build under CYRIUS_IR=3: rc $rc, '$(grep -m1 error "$T/ir1")' (want a failure that shows the compiler's line, and no output file)"
+else bad "ir: cbt/cyrius.cyr does not build: $(grep -m1 '^error' "$T/ir1.err")"; fi
+
 # ── caps: the count knobs read their value's leading digits ─────────────────────────────
 # K=0x writes K=0's bytes, rc 0 (the loop's stop at the `x` re-read a byte 99,999 past the scratch:
-# rc 139); anti-vacuous: K=0 differs from the run without it. DCE / DSE caps act under CYRIUS_IR=3.
+# rc 139); anti-vacuous: K=0 differs from the run without it.
 cat > "$T/hc.cyr" <<'XC'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/io.cyr"
-# A dead store of its own: the DSE_CAP rows leaned on one that lib/io.cyr happened to have (6.8.1).
-fn ds(x): i64 { var a = x + 1; a = x + 2; return a; }
-# ... and a dead load: the DCE_CAP rows leaned on what the emitters no longer leave (6.8.8).
-fn dl(x): i64 { var b = x; b = 3; return b; }
-print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, ds(5) + dl(4) - 3);
+print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, 7);
 XC
 printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
     [ "$(drv "$d" backend)" = x86 ] || continue
-    for kv in "CYRIUS_REGALLOC_PICKER_CAP|" "CYRIUS_REGALLOC_AUTO_CAP|" "CYRIUS_DCE_CAP|CYRIUS_IR=3" "CYRIUS_DSE_CAP|CYRIUS_IR=3"; do
-        k=${kv%%|*}; ir=${kv#*|}
-        r0=0; env $ir $c < "$T/hc.cyr" > "$T/cp0" 2> /dev/null || r0=$?
-        r1=0; env $ir "$k=0" $c < "$T/hc.cyr" > "$T/cp1" 2> /dev/null || r1=$?
-        r2=0; env $ir "$k=0x" $c < "$T/hc.cyr" > "$T/cp2" 2> /dev/null || r2=$?
+    for k in CYRIUS_REGALLOC_PICKER_CAP CYRIUS_REGALLOC_AUTO_CAP; do
+        r0=0; $c < "$T/hc.cyr" > "$T/cp0" 2> /dev/null || r0=$?
+        r1=0; env "$k=0" $c < "$T/hc.cyr" > "$T/cp1" 2> /dev/null || r1=$?
+        r2=0; env "$k=0x" $c < "$T/hc.cyr" > "$T/cp2" 2> /dev/null || r2=$?
         echo x >> "$T/nrows"
         if [ "$r0" != 0 ] || [ "$r1" != 0 ] || [ "$r2" != 0 ]; then
             echo "  FAIL: fork_flag_parity caps $l $k: rc $r0 unset, $r1 at 0, $r2 at 0x (want 0, 0, 0)"; echo x >> "$T/red"
@@ -1550,5 +1582,5 @@ if [ -f "$T/notyet" ]; then DRV_NOTYET_SAID="; $((DRV_NOTYET + $(wc -l < "$T/not
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: fork_flag_parity — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 and riscv64 CYRIUS_KERNEL(_BASE), riscv64 _FLAT too, which leaves x86_64's and aarch64's image the ELF it is; a load base that cannot be read refused by each with one text, and an x86_64 ELF32 kernel that does not end by 4 GiB refused by name; CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs but their own format selector and the stderr-only CYRIUS_PROF / CYRIUS_DEBUG_PHASES (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; every x86 fork runs a kernel-mode program in src/main.cyr's order, the program before the deferred gvar inits (kmorder); the cx compiler answers every output knob another fork reads, refusing before the compile the seven that name a format or mode it cannot write and leaving the .cyx alone under CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL_BASE / _FLAT, as cycc leaves its image (cxfmt); the riscv64 compiler refuses the five it cannot write before the compile (rvfmt), and every fork reads every output knob any fork reads, exempt only by a CENSUS_EXEMPT row with its reason (census); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork$DRV_NOTYET_SAID"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; CYRIUS_IR refused by every compiler, with the switch of today; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 and riscv64 CYRIUS_KERNEL(_BASE), riscv64 _FLAT too, which leaves x86_64's and aarch64's image the ELF it is; a load base that cannot be read refused by each with one text, and an x86_64 ELF32 kernel that does not end by 4 GiB refused by name; CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs but their own format selector and the stderr-only CYRIUS_PROF / CYRIUS_DEBUG_PHASES (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; every x86 fork runs a kernel-mode program in src/main.cyr's order, the program before the deferred gvar inits (kmorder); the cx compiler answers every output knob another fork reads, refusing before the compile the seven that name a format or mode it cannot write and leaving the .cyx alone under CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL_BASE / _FLAT, as cycc leaves its image (cxfmt); the riscv64 compiler refuses the five it cannot write before the compile (rvfmt), and every fork reads every output knob any fork reads, exempt only by a CENSUS_EXEMPT row with its reason (census); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork$DRV_NOTYET_SAID"
 exit 0

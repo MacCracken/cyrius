@@ -8,7 +8,7 @@
 #
 # WHAT THE MODEL MUST NOT SHARE with the compiler it judges: this file is compiled by that compiler.
 # So `om_op` divides by a variable, never by a constant, and shifts by one; and the tool's --digest over
-# fixed seeds is pinned in tests/gates/ir-opt/generated_programs.sh, which a miscompiled generator or model
+# fixed seeds is pinned in tests/gates/codegen/generated_programs.sh, which a miscompiled generator or model
 # does not reproduce.
 #
 # THE WIDE PROFILES (`o_wide` 1) take what is here and the shapes of programs/dev/oracle_wide.cyr. The other profiles'

@@ -12,7 +12,7 @@
 # global declared after it (globals) — and every canary is checked after the writes, so a
 # wrong scale or a wrong store width cannot pass. The refusals (a bare `var a[N]`, a scalar, a
 # u128 element) are compile errors and live in tests/gates/frontend/array_subscript_forms.sh,
-# which also runs this file under CYRIUS_IR=3.
+# which also runs this file under CYRIUS_RELEASE=1.
 #
 # Mutations that redden this file (each alone):
 #   * scale by 8 whatever the element (EPTR_SCALE(S, 8) in _arr_sub_addr) — every narrow row;

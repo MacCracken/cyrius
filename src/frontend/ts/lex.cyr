@@ -13,7 +13,7 @@
 #   - Internal dispatch in cycc: `cbt/build.cyr::compile()` detects
 #     `.ts` extension and passes a flag; cycc routes to TS_LEX vs
 #     the existing LEX based on the flag. Mirrors platform dispatch.
-#   - Same backend chain: TS frontend lowers to the existing IR;
+#   - Same backend chain: TS frontend goes through the same emitters;
 #     all backends emit unchanged.
 #   - **TS-heap-relative offsets** (P1.2 redesign): all TS_*_OFF
 #     constants are relative to a `ts_base` pointer, not absolute

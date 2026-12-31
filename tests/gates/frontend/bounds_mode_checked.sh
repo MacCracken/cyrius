@@ -93,7 +93,7 @@
 #       build, mode off) compiles
 #   V1-V4 the violation — an array (u8[5] at runtime 5: the EXACT N), a `*T` (`[0, ...)`), a slice
 #       (its length) and a file the entry includes (named by its include path) — exit 134 and exactly
-#       the one line, on x86 (plain, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine)
+#       the one line, on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine)
 #   AF1-AF5 (6.7.22) an inline array field `w: f64[12]` — of a struct value, through a `*S`, a chain's `*S` field, a
 #       call's result, a closure's capture — against its exact N, on V1-V4's legs; K1h-K1j K2e its constant index
 #   AF6 (6.7.22) the same read past N inside @unsafe is not checked: the next field's value, exit 6, on the same legs
@@ -102,7 +102,7 @@
 #   W   tests/tcyr/crossos/bounds_mode_in_range.tcyr (nothing trips: every checked shape at 0 and
 #       N-1, @unsafe U1/U2) and bounds_mode_violation.tcyr (20 self-spawned children: every base and
 #       context, each exit 134 + its exact line; on qemu / cx `nospawn`): no warning, --syntax-only
-#       silent; x86 plain / IR=1 / IR=3 / DCE=1 / STACK_ARRAYS=0, aarch64, cx, PE
+#       silent; x86 plain / RELEASE / DCE / STACK_ARRAYS=0, aarch64, cx, PE
 #   K   the constant rule: out of range a warning (mode off; under the mode inside @unsafe), an error
 #       under the mode; consts, enum constants, `( )`, `+ - *`, unary minus; a shadowing local, `/`,
 #       `<<` and a slice's index are not the rule's (run-time checked, no diagnostic); once per
@@ -627,7 +627,7 @@ ok_line() {
     else bad "$1: exit $2, stderr: $(tr -d '\r' < "$3" | head -2 | tr '\n' '|') (want $VRC and \"$4\")"; fi
 }
 
-# ── V: the violation on every leg — x86 (plain, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx
+# ── V: the violation on every leg — x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx
 # (cxvm), PE (wine): an array (its exact N), a `*T` (`[0, ...)`), a slice (its length), a file the
 # entry includes (named by its include path) ─────────────────────────────────────────────────────
 printf '#bounds\nfn f(i): i64 {\n    var a: u8[5];\n    a[i] = 1;\n    return 3;\n}\nsyscall(60, f(5));\n' > "$T/va.cyr"
@@ -637,9 +637,9 @@ printf '# an included file\nvar VI: i16[3];\nfn vinc(i): i64 { VI[i] = 2; return
 printf '#bounds\ninclude "vinc.cyr"\nsyscall(60, vinc(3));\n' > "$T/vi.cyr"
 vleg() {   # <row> <name>: $T/<name>.cyr compiled in directory <dir> (its includes resolve there) <want line> <dir>
     s="$T/$2.cyr"; o="$T/$2"
-    for mode in plain IR3 DCE1; do
+    for mode in plain REL DCE1; do
         env_=""; lbl="${1}a: x86"
-        [ "$mode" = IR3 ] && { env_="CYRIUS_IR=3"; lbl="${1}a: x86, CYRIUS_IR=3"; }
+        [ "$mode" = REL ] && { env_="CYRIUS_RELEASE=1"; lbl="${1}a: x86, CYRIUS_RELEASE=1"; }
         [ "$mode" = DCE1 ] && { env_="CYRIUS_DCE=1"; lbl="${1}a: x86, CYRIUS_DCE=1"; }
         rc=0; (cd "$4" && env $env_ "$CC" < "$s" > "$o.$mode" 2> "$o.$mode.cerr") || rc=$?
         if [ "$rc" -ne 0 ]; then bad "$lbl: rc $rc: $(grep '^error' "$o.$mode.cerr" | head -1)"; continue; fi
@@ -728,11 +728,10 @@ w_ok() {   # <label> <exit> <output file> <spawn: 1 = the violation group ran>
     else bad "$1: exit $2 $(tr -d '\r' < "$3" | grep -m3 'FAIL\|bounds:' | tr '\n' '|')"; fi
 }
 wlegs() {   # <file> <tag> <spawn 0|1>
-    for mode in plain IR1 IR3 DCE1 SA0; do
+    for mode in plain REL DCE1 SA0; do
         case $mode in
             plain) env_=""; lbl="W$2a: x86" ;;
-            IR1) env_="CYRIUS_IR=1"; lbl="W$2a: x86, CYRIUS_IR=1" ;;
-            IR3) env_="CYRIUS_IR=3"; lbl="W$2a: x86, CYRIUS_IR=3" ;;
+            REL) env_="CYRIUS_RELEASE=1"; lbl="W$2a: x86, CYRIUS_RELEASE=1" ;;
             DCE1) env_="CYRIUS_DCE=1"; lbl="W$2a: x86, CYRIUS_DCE=1" ;;
             SA0) env_="CYRIUS_STACK_ARRAYS=0"; lbl="W$2a: x86, CYRIUS_STACK_ARRAYS=0 (every local array in static storage)" ;;
         esac
@@ -1014,5 +1013,5 @@ else bad "TL4d the guide quotes '$TLN'; the compiler says: $(grep -m1 '^error' "
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G: $fails of $rows row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed ($rows rows; exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G ($rows rows: #bounds honoured only in the entry's leading block and refused by name everywhere else; CYRIUS_BOUNDS 1 / 0 / empty / refused; the environment beats the line; kernel / EFI / shared / object refused under the mode; the check — exact N, slices, *T negative only, the message and exit 134 on x86 / IR=3 / DCE / aarch64 / cx / PE / agnos; the constant rule; @unsafe; #naked; mode off holds no checker; the tools clean on the lane's files and the guide's example and quoted texts the compiler's)"
+echo "PASS: $G ($rows rows: #bounds honoured only in the entry's leading block and refused by name everywhere else; CYRIUS_BOUNDS 1 / 0 / empty / refused; the environment beats the line; kernel / EFI / shared / object refused under the mode; the check — exact N, slices, *T negative only, the message and exit 134 on x86 / RELEASE / DCE / aarch64 / cx / PE / agnos; the constant rule; @unsafe; #naked; mode off holds no checker; the tools clean on the lane's files and the guide's example and quoted texts the compiler's)"
 exit 0

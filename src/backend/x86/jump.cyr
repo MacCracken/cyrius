@@ -4,23 +4,7 @@
 # ================================================================
 
 # Emit conditional jump (0F cc 00000000), return patch offset
-# cycc: records IR_JCC node with condition code in flags
 fn EJCC(S, cc): i64 {
-    # v6.5.2 — RECORD BEFORE EMIT. `ir_emit` stamps the node's codebuf position from
-    # GCP(S) *at call time* (ir.cyr's ir_emit), and every other x86 emitter records first
-    # (the `_IR_REC0/1/2`-as-first-statement convention), so a node's CP is the START
-    # of its instruction. This emitter and EJMP0 below were the only two that emitted
-    # bytes first, which put their CP at the END of the jump.
-    #
-    # `ir_const_fold` relies on that invariant: it overwrites
-    # `IR_NODE_CP(ni+1) - IR_NODE_CP(ni_a)` bytes and NOP-fills the remainder
-    # (ir.cyr's ir_const_fold). With a JCC/JMP as node ni+1 the span ran 5-6 bytes long and the
-    # fill ERASED THE JUMP, so control fell through — `return <const>;` in a non-tail
-    # position simply continued into the next statement. Reachable only under
-    # CYRIUS_IR=3, which is why default builds were unaffected.
-    # Note: always emit x86 even in mode 2 — patch offsets needed by parse.cyr
-    var _ire = _ir_enabled;
-    if (_ire >= 1) { ir_emit(S, IR_JCC, cc, 0, GCP(S) + 2); }   # +2 = past 0F cc
     EB(S, 0x0F);
     EB(S, cc);
     var patch = GCP(S);
@@ -36,11 +20,8 @@ fn EJCC(S, cc): i64 {
 }
 
 # Emit unconditional jmp to target (E9 rel32)
-# Also records target as a jump target for basic-block analysis.
-# cycc: records IR_JMP_BACK with absolute target offset
+# Also records target as a jump target (`IS_JUMP_TARGET`, parse/fn/body_pass.cyr).
 fn EJMP(S, target): i64 {
-    var _ire = _ir_enabled;
-    if (_ire >= 1) { ir_emit(S, IR_JMP_BACK, 0, 0, target); }
     EB(S, 0xE9);
     var cp = GCP(S);
     var rel = target - cp - 4;
@@ -58,7 +39,7 @@ fn EJMP(S, target): i64 {
     # AR-03 (v6.1.38): the table is 0x19E000..0x1A0000 (8 KB) with the count in
     # the first 8 B, so the entries at 0x19E008 hold only 1023 slots (8184/8),
     # not 1024 — at jtc=1023 the write landed at 0x1A0000 = jump_src_cnt, the
-    # next region. Cap at 1023; warn (LASE off) when the 1023rd is reached.
+    # next region. Cap at 1023.
     var jtc = L64(S + 0x19E000);
     if (jtc >= 1023) { jtc = _jt_evict(S); }   # 6.7.23
     if (jtc < 1023) {
@@ -67,9 +48,8 @@ fn EJMP(S, target): i64 {
     } else {
         # the jump-target table overflow bug (v6.3.21): the table holds only 1023 slots (the count eats the
         # first 8 B of the 8 KB budget). Past 1023, targets go UNRECORDED, so
-        # ir_build_bbs misses a BB boundary and LASE (Load-After-Store Elim, x86,
-        # CYRIUS_IR=3) can eliminate a load that is live via the unrecorded target
-        # → silent wrong codegen. HARD-ERROR now, not the old silent warn: no real
+        # LASE (load after store elimination, parse/fn/def.cyr) can take out a load that is live via the
+        # unrecorded target → silent wrong codegen. HARD-ERROR now, not the old silent warn: no real
         # function comes near 1023 targets (0 hits across cycc self-host + the whole
         # differential corpus), so this is byte-identical for every real program.
         _ew("error: function exceeds 1023 jump targets (x86 LASE cap) - split the function\n", 78);
@@ -79,12 +59,7 @@ fn EJMP(S, target): i64 {
 }
 
 # Emit jmp placeholder (E9 00000000), return patch offset
-# cycc: records IR_JMP node (forward, target resolved at EPATCH)
 fn EJMP0(S): i64 {
-    # v6.5.2 — RECORD BEFORE EMIT, for the same reason as EJCC above: the node's CP must
-    # be the START of the jmp, or ir_const_fold's NOP-fill span swallows it.
-    var _ire = _ir_enabled;
-    if (_ire >= 1) { ir_emit(S, IR_JMP, 0, 0, GCP(S) + 1); }   # +1 = past E9
     EB(S, 0xE9);
     var patch = GCP(S);
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
@@ -99,8 +74,7 @@ fn EJMP0(S): i64 {
 }
 
 # Patch a previously emitted rel32 at codebuf offset to jump here
-# Also records GCP(S) as a jump target for basic-block analysis.
-# cycc: records IR_NOP as BB boundary marker (landing pad)
+# Also records GCP(S) as a jump target (`IS_JUMP_TARGET`, parse/fn/body_pass.cyr).
 fn EPATCH(S, off): i64 {
     # v6.3.30: a forward jump now lands HERE → control can enter without the
     # preceding store, so kill the reload-elim store-tracker (this CP is a jump
@@ -108,9 +82,6 @@ fn EPATCH(S, off): i64 {
     _efl_store_cp = 0 - 1;
     _setcc_end = 0 - 1;   # 6.7.20: and a comparison ending here is no longer the only way in (ESETCC_FUSE)
     _kfold_reset();       # 6.7.20: nor a constant operand's push / load / pop (`_kfold_pop`)
-    # cycc: record landing pad with the patch offset for edge matching
-    var _ire = _ir_enabled;
-    if (_ire >= 1) { ir_emit(S, IR_NOP, 0, off, 0); }
     var cp = GCP(S);
     var rel = cp - off - 4;
     var addr = _codebuf_base + off;

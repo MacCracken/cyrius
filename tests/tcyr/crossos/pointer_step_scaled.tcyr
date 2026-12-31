@@ -6,9 +6,8 @@
 # out by `* size`, which goes another way. The index is a variable, a negative one, a constant and a constant
 # expression. The last group writes and reads through the subscript, so a wrong address is a wrong value too.
 #
-# ⚠ The rows with a constant index hold the shift's IR node on x86_64: without it the default build is right and
-# CYRIUS_IR=3 is not, for the fold of `2147483647 & 1` takes the shift's bytes and the index steps 1 byte. The corpus
-# runs so in tests/gates/ir-opt/ir3_dce_corpus.sh, this file in tests/gates/codegen/pointer_step_is_a_shift.sh too.
+# ⚠ The rows with a constant index are an optimizer's: CYRIUS_IR=3 (gone since 6.8.8) folded `2147483647 & 1` over the
+# shift behind it, and the index stepped 1 byte. The corpus runs optimized in tests/gates/codegen/release_dce_corpus.sh, this file in tests/gates/codegen/pointer_step_is_a_shift.sh too.
 include "lib/string.cyr"
 include "lib/assert.cyr"
 

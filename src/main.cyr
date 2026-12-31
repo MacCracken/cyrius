@@ -44,7 +44,7 @@
 #                                        v6.4.76 256→512KB)
 #   0x60000   wpjs          [393216]      v6.5.68 whole-program compaction registry: the FIRST 49152
 #                                        × 8 B disp32 SOURCE cps (_wpjs_add, util.cyr), filled
-#                                        under CYRIUS_IR / CYRIUS_DCE=1 (every x86 build records one:
+#                                        under CYRIUS_DCE=1 (every x86 build records one:
 #                                        the entry trampoline's, _wpjs_add_raw). cycc's own build records
 #                                        43,028 (6.6.20). Since 6.6.20 the 49,153rd moves the registry
 #                                        to alloc'd storage, doubling (_wpjs_grow) — it used to set
@@ -55,13 +55,12 @@
 #                                        6.7.14 the 4,097th run moves the registry to alloc'd storage,
 #                                        doubling with its scratch (_wpnr_grow), and a run abutting the
 #                                        last one extends it — it used to set _wpnr_ovf and decline the
-#                                        whole pass (4,097 dead fns; under CYRIUS_IR=3, 59 of the 624
-#                                        tcyr files at 6.7.14's open). Readers go through _wpnr_base.
+#                                        whole pass (4,097 dead fns). Readers go through _wpnr_base.
 #   0xF0000   wpsw          [65536]       the FIRST 4096 × 16 B (table_cp, nent) switch jump tables
 #                                        (_wpsw_add), then alloc'd, doubling (_wpsw_grow, 6.7.14).
 #                                        Ends 0x100000. Readers go through _wpsw_base. A decline (an
-#                                        alloc that failed) is NAMED on both paths (_wp_registry_why):
-#                                        the CYRIUS_DCE=1 note and, since 6.6.20, the CYRIUS_IR=3 seam.
+#                                        alloc that failed) is NAMED in the CYRIUS_DCE=1 note
+#                                        (_wp_registry_why).
 #
 # --- Struct tables (v3.6.6: expanded to 64 structs) ---
 #   0x18E630  (FREED v6.0.47)             was struct_names → relocated to 0x1A6018 [1024], cap 256→1024
@@ -529,13 +528,10 @@
 #   (The v5.10.24/.25/.38 param-type masks and overload tables at 0x93A000-0x9AA000 are
 #   mapped with the rest of the fn-table family above.)
 #
-# --- The IR family is OFF this map (6.7.14): one alloc()'d arena, taken by IR_SENABLE when
-#     CYRIUS_IR is on, its tables growing 2x (src/common/ir.cyr). It was six fixed bands with
-#     hard caps; retired with them: ir_blocks 0xB3A000 [4 MB], ir_state 0xF3A000 [4 KB],
-#     ir_live_in / ir_live_out 0x207B000 / 0x217B000 [1 MB each], ir_nodes 0x5E9D000 [16 MB],
-#     ir_cp 0x6E9D000 [4 MB]. FREE now: 0xA4A000-0x107B000 (6.2 MB, up to fixup_tbl),
-#     0x207B000-0x457C000 (after fixup_tbl; cx_fixup_tbl covers its first 4.6 MB on cx; 6.8.8's fn_nodes has it) and
-#     0x5E1D000-0x7400000 (after local_slice_widths). CHANGELOG [6.7.14] ---
+# --- FREE: 0xA4A000-0x107B000 (6.2 MB, up to fixup_tbl), 0x207B000-0x457C000 (after fixup_tbl; cx_fixup_tbl covers
+#     its first 4.6 MB on cx; 6.8.8's fn_nodes has it) and 0x5E1D000-0x7400000 (after local_slice_widths). The tables of
+#     the intermediate representation stood there until 6.7.14, then in an arena of their own until 6.8.8, which took
+#     them out. CHANGELOG [6.8.8] ---
 #
 # --- Fixup table — NEW slot (v5.5.37) ---
 #   0x107B000 fixup_tbl    [16777216]    (not cx) 1048576 entries × 16 bytes — the INITIAL base;
@@ -623,7 +619,7 @@
 #                                            next-entry idx+1 in high 32). Walked
 #                                            most-recent-first; on match returns
 #                                            the recorded canonical offset.
-#                                            RELOCATED here (above the x86 IR arena)
+#                                            RELOCATED here
 #                                            because it must be a single fixed offset
 #                                            common to ALL forks; every driver's arena
 #                                            ends at 0xF600000, the end of this table
@@ -657,8 +653,7 @@
 #   0x5DDD000 local_types       [131072]  16384 type slots × 8B (was 0x192200)
 #   0x5DFD000 local_slice_widths[131072]  16384 slice-width slots × 8B (was 0x193400) → ends 0x5E1D000
 #
-#   (0x5E1D000-0x7400000 is FREE: ir_nodes and ir_cp lived here until 6.7.14 — the IR
-#    arena note above.)
+#   (0x5E1D000-0x7400000 is FREE: the note above.)
 #
 #   0xF600000 brk-final                   246 MiB — the arena END every driver requests (brk on Linux /
 #                                        aarch64 / cx-Linux, mmap on macOS, VirtualAlloc on Windows):
@@ -725,7 +720,7 @@ include "src/common/fn_nodes.cyr"
 include "src/backend/x86/fn_read.cyr"
 include "src/backend/x86/fn_write.cyr"
 include "src/backend/common/foreign_shims.cyr"
-include "src/common/ir.cyr"
+include "src/backend/x86/compact.cyr"
 include "src/frontend/lex/lex.cyr"
 include "src/frontend/ts/lex.cyr"
 include "src/frontend/ts/parse.cyr"
@@ -772,7 +767,7 @@ var _prof_lex_ns = 0;    # the file map and the lexer
 var _prof_scan_ns = 0;   # pass 1: the declaration scan
 var _prof_parse_ns = 0;  # pass 2 (every fn body) and the top-level statements
 var _prof_gvar_ns = 0;   # the landing, the enum and the global initialisers
-var _prof_fixup_ns = 0;  # the exit epilogue, the IR passes and FIXUP
+var _prof_fixup_ns = 0;  # the exit epilogue and FIXUP
 var _prof_emit_ns = 0;   # the image, and the bodies pass 2 never parsed
 var _prof_write_ns = 0;  # the write to stdout
 
@@ -982,8 +977,7 @@ var S = syscall(SYS_BRK, 0);
 # compile pays nothing for it. (Previously this comment quoted base 0x1D0B000,
 # which was stale and lands inside fixup_tbl, while the live base 0x298B000
 # overlapped tok_types.) The brk is the arena end on the heap map's brk-final
-# line, 0xF600000, where lexid_entries ends. (No IR table is in it: the IR
-# arena is alloc()'d when CYRIUS_IR is on — 6.7.14.)
+# line, 0xF600000, where lexid_entries ends.
 # v6.4.21: +512 KB lexid_entries @ 0xF400000 (LEXID cap 16384→65536).
 # 6.6.20: the extension is CHECKED. An rlimit (ulimit -v / -d) that refuses it left the arena
 # unmapped and cycc died on its first heap store with SIGSEGV 139 and no message; the Mach-O
@@ -1129,6 +1123,7 @@ if (_env_var_is_1("CYRIUS_TARGET_AGNOS") == 1) { _is_agnos_build = 1; }
 # `_x86_formats_exclusive` (src/backend/x86/fixup.cyr). CHANGELOG [6.7.21]
 if (_x86_formats_exclusive(_is_pe_build, _is_efi_build, _is_macho_build, _is_agnos_build) == 1) { syscall(SYS_EXIT, 1); }
 if (_fae_setup(_is_agnos_build) == 1) { syscall(SYS_EXIT, 1); }   # CYRIUS_FAE=1 (src/backend/fae/emit.cyr)
+if (_ir_env_refused() == 1) { syscall(SYS_EXIT, 1); }   # CYRIUS_IR (src/backend/common/env.cyr)
 # A PE output asked for PIE (CYRIUS_PIE=1 or --pie, both read above) is refused here too: PIE names an
 # ELF output, and the PE it wrote faulted at load. `_x86_pe_pie_refused` (src/backend/x86/fixup.cyr;
 # 6.7.21's a39). CHANGELOG [6.7.21]
@@ -1304,8 +1299,6 @@ if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) {
     _TARGET_EFI_APPLICATION = 1;
 }
 
-# cycc: opt-in IR recording via CYRIUS_IR=1|2
-
 # Pass 1: Pre-scan to register all global vars and structs (no fn bodies)
 _tl_pass1(S, 1);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/frontend/parse/fn/def.cyr)
 _prof_lap(&_prof_scan_ns);
@@ -1318,13 +1311,6 @@ _prof_lap(&_prof_scan_ns);
 # uses that word as a local", so `fn n(x)` looked live and `fn name(x)` looked
 # dead. Real elimination lives in backend/x86/fixup.cyr (CYRIUS_DCE=1), on the
 # compiled result, where reachability actually belongs.
-
-# CYRIUS_IR=1|2|3: the mode character, a SNAPSHOT (v6.5.2: holding `_read_env`'s pointer read
-# whichever knob was fetched last, so CYRIUS_IR=3's fixed point silently never ran — the ir3
-# issue's five identical bisection hashes; the real defect was const_fold's, see
-# tests/gates/ir-opt/ir3_fold_jump_span.sh). Read by `_x86_ir_mode` (src/backend/x86/fixup.cyr),
-# which src/main_win.cyr calls too. CHANGELOG [6.5.2] [6.7.21]
-var _ir_mode = _x86_ir_mode(S);
 
 # Pass 2: Parse struct and fn definitions (vars already registered)
 _tl_pass2(S, 1);   # 6.6.17: the ONE pass-2 dispatch, shared by every fork
@@ -1489,18 +1475,13 @@ if (_epi_km == 3 || _epi_km == 2) {
 }
 _nmem_tail(S);   # 6.8.5: the stop of a Future or a closure that has no memory, when one is made (expr/nomem.cyr)
 # 6.7.12 (XLAT-2): the x86 Mach-O syscall-translation stubs the run-time-number sites call, then
-# their placeholders patched — after EEXIT, before the IR passes and FIXUP (which asserts it ran).
+# their placeholders patched — after EEXIT, before FIXUP (which asserts it ran).
 # A no-op with no such site. CHANGELOG [6.7.12]
 EMACHO_SYSX_STUBS(S);
 # 6.7.14: the PE GetLastError -> -errno stubs a failed kernel32 file reroute calls, then their
 # placeholders patched — same placement, same FIXUP assert. A no-op with no such site.
 # CHANGELOG [6.7.14]
 EPE_ERRNO_STUBS(S);
-
-# CYRIUS_IR: the IR passes (CYRIUS_IR=3's fixed point, LASE, the whole-program NOP compaction at
-# the seam before FIXUP, the `ir:` line, CYRIUS_IR=2's dump) — ONE copy, `_x86_ir_passes`
-# (src/backend/x86/fixup.cyr), which src/main_win.cyr calls too. CHANGELOG [6.7.21]
-if (IR_ENABLED(S) == 1) { _x86_ir_passes(S, _ir_mode); }
 
 # Fixup + ELF + write
 # The soft capacity warnings and (CYRIUS_STATS=1) the meter, one copy (util.cyr). Before FIXUP: with CYRIUS_DCE=1 it

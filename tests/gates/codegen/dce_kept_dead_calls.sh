@@ -10,7 +10,7 @@
 # any other, by the bytes deleted below each end, so it landed on whatever now sits where the
 # callee was: measured on the slot-open compiler, a forward `call` onto an unrelated live fn, a
 # backward tail `jmp` onto the kept body's own entry. Harmless only while the kept body stays
-# dead. The disp32 sources (a backward call) are the pass's own to repair (ir.cyr _wp_dead_xfer). The fixup table
+# dead. The disp32 sources (a backward call) are the pass's own to repair (x86/compact.cyr _wp_dead_xfer). The fixup table
 # (ftype 2: a forward call, a tail call either way) is patched again after it (x86/fixup.cyr _fx_relay, 6.8.6), where a
 # fn that went has no start (_dce_fn_at). In passing: the same stage read FIXUP's ud2 sentinel back as a rel32 and
 # "adjusted" it into `0f 5f 0f` (maxps) — the undefined call then faulted SIGSEGV, not SIGILL.
@@ -26,7 +26,7 @@
 #      `pushfq` or a move to or from a segment register in its asm. Each stayed whole through 6.8.5.
 # Mutants (declared since 6.8.6): the backward call shifted like any other; every fixup's call, then the tail jumps alone,
 # aimed at the callee's old start; an undefined callee's call patched as one to address 0 at the second walk.
-# mutant: dead_call_shifted src/common/ir.cyr _wp_dead_xfer "    if (_wp_post_patch != 1) { return 0; }\n" => "    return 0;\n" -> "K bwd_call"
+# mutant: dead_call_shifted src/backend/x86/compact.cyr _wp_dead_xfer "    if (_wp_removed_at(S, tgt) == 0) { return 0; }\n" => "    if (S != 0) { return 0; }\n" -> "K bwd_call"
 # mutant: old_start_called src/backend/x86/fixup.cyr _fx_patch "_fx_patch_call(coff, _dce_fn_at(idx));" => "_fx_patch_call(coff, L64(_fnt_offsets + idx * 8));" -> "K fwd_call"
 # mutant: old_start_jumped src/backend/x86/fixup.cyr _fx_patch "_fx_patch_call(coff, _dce_fn_at(idx));" => "if (load8(_codebuf_base + coff - 1) == 0xE9) { _fx_patch_call(coff, L64(_fnt_offsets + idx * 8)); } else { _fx_patch_call(coff, _dce_fn_at(idx)); }" -> "K bwd_tail"
 # mutant: word_port_unknown src/backend/x86/decode.cyr _DECODE_LEN_SLOW "    if (op >= 0xEC && op <= 0xEF) { return p - off; }\n" => "" -> "G in16"

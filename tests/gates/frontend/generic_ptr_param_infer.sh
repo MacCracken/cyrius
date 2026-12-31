@@ -14,7 +14,7 @@
 #   R  the filed repro, verbatim (one program per row, `syscall(60, <row>());` appended): ma 24, mb 24, mc 24, md 24,
 #      mf 24, mg 24, mh 24, mi 8, mj 8 (before: 8 8 8 8 8 24 24 24 8) — and, appended the same way after the
 #      repro's text, mk `gsz(mkp())` with `fn mkp(): *S` 24 (was 8) and ml `gsz(GS)`, a struct VALUE, 24 (unchanged)
-#      — on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine)
+#      — on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine)
 #   N  refusals (x86_64): `gst(q)` with `fn gst<T>(x: T): i64 { return x.v; }` and `var q: *S` — through `x: T` a
 #      `*S` local is a pointer now, so the call reaches the stub base and is refused once naming gst (it compiled:
 #      the `*S` local bound S); `ga(&p)` with `p: *T1` — `&p` of a pointer is a `**` and binds nothing (refused
@@ -51,7 +51,7 @@
 #      refused: *cannot take a field of the result of 'idp'*, *generic 'gb' has no i64 .. instance* - on every leg
 #   T  tests/tcyr/crossos/generic_struct_inference.tcyr (its PB group: every source above, a capture, `wp.p` / `G.p`,
 #      a generic `: *T` call, a generic method, a forward, an 8 B struct's stub through `&t` / `&G`, an untyped impl
-#      `self`, a `: T` result) on x86_64 (default, CYRIUS_IR=3), aarch64 (qemu), cx (cxvm) and PE (wine):
+#      `self`, a `: T` result) on x86_64 (default, CYRIUS_RELEASE=1), aarch64 (qemu), cx (cxvm) and PE (wine):
 #      "N passed, 0 failed (N total)", N derived from the file (cx: the rows outside `#ifndef CYRIUS_TARGET_CX`)
 #
 # MUTATION LEDGER (2026-10-16; a scratch copy of the tree with the one change, its 2-stage cycc, this gate run with
@@ -170,7 +170,7 @@ OTHER=""
 
 # xr <id> <src> <want> <what>: the exit on every leg
 xr() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/x_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: $4 did not build: $(grep -m1 'error' "$D/x_$n.err")"
@@ -325,7 +325,7 @@ if [ "$erc" -ne 0 ] && [ "$ne" -eq 1 ] && grep -qF "generic 'stub' $STUB" "$D/s3
 else bad "S3: stub(pa): rc $erc, $ne errors: $(grep '^error' "$D/s3.err" | tr '\n' ' ')"; fi
 
 echo "PS. $TS ($NS rows)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TS" "$D/ps_$n"
     if [ "$RC" -eq -1 ]; then bad "PS $leg: the values file did not build: $(grep -m1 'error' "$D/ps_$n.err")"
@@ -376,7 +376,7 @@ X
 xr CA "$D/ca.cyr" 43 "idp(&l).b and gb(&l) of a captured l (both were refused)"
 
 echo "WDV. $TW ($NW rows)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TW" "$D/wd_$n"
     if [ "$RC" -eq -1 ]; then bad "WDV $leg: the values file did not build: $(grep -m1 'error' "$D/wd_$n.err")"
@@ -385,7 +385,7 @@ for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
 done
 
 echo "T. $TC ($N rows; cx $NCX)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     want=$N
     [ "$leg" = cx ] && want=$NCX
@@ -396,7 +396,7 @@ for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
 done
 
 echo "PT. $TR ($NR rows)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TR" "$D/pt_$n"
     if [ "$RC" -eq -1 ]; then bad "PT $leg: the values file did not build: $(grep -m1 'error' "$D/pt_$n.err")"
@@ -406,4 +406,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a \`p: *T\` parameter binds what its pointer argument points at and an \`x: T\` one binds no pointer (D8 (a)): the filed repro's nine rows and gsz(mkp()) / gsz(GS) (R) on x86_64 / IR / aarch64 / cx / PE, the refusals (N), a \`var t: *T\` local's receiver (PL, and $NR rows PT) on every leg, a scalar pointee (D11 (a): S, and $NS rows PS) on every leg, a wrapped / dereferenced / captured struct (D12 (a): WD, and $NW rows WDV) on every leg, and $N rows (T) on x86_64 / IR / aarch64 / cx / PE"
+echo "PASS: $G — a \`p: *T\` parameter binds what its pointer argument points at and an \`x: T\` one binds no pointer (D8 (a)): the filed repro's nine rows and gsz(mkp()) / gsz(GS) (R) on x86_64 / RELEASE / aarch64 / cx / PE, the refusals (N), a \`var t: *T\` local's receiver (PL, and $NR rows PT) on every leg, a scalar pointee (D11 (a): S, and $NS rows PS) on every leg, a wrapped / dereferenced / captured struct (D12 (a): WD, and $NW rows WDV) on every leg, and $N rows (T) on x86_64 / RELEASE / aarch64 / cx / PE"

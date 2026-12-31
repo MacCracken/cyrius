@@ -273,7 +273,7 @@ exits f7 117 "F7: a callee held in a variable stays a word, and so does a field 
 TI=tests/tcyr/crossos/if_expr_struct_deref.tcyr
 NI=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$TI")
 if [ "$NI" -lt 17 ]; then bad "D10: only $NI rows in $TI (floor 17) — rows were lost"; fi
-legs="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
+legs="x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1"
 # A missing qemu-aarch64 is a named SKIP of the leg; the compiler under test failing to build the
 # aarch64 compiler is a FAIL (6.7.21, test-suite pass B: it was the same SKIP line). CHANGELOG [6.7.21]
 if ! command -v qemu-aarch64 > /dev/null 2>&1; then echo "  SKIP D10 aarch64: qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))

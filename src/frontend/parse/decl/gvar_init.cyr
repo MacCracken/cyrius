@@ -483,18 +483,15 @@ fn _gvs_same(a, b): i64 {
     return 1;
 }
 # The emit state before the walk of a literal whose stores are dropped, and its undo: the code position, the
-# fixups and IR nodes it recorded, the jump sources (CYRIUS_IR / CYRIUS_DCE), the jump targets, the peephole trackers,
+# fixups it recorded, the jump sources (CYRIUS_DCE), the jump targets, the peephole trackers,
 # the constant folder's arming and the push depth go back to what they were, so the binary is the one the literal's
-# absence would give. A walk that made an IR basic block, a global or a string keeps its code (0).
+# absence would give. A walk that made a global or a string keeps its code (0).
+# The words at +16 to +40 are free.
 fn _gvs_mark(S): i64 {
     if (_gvs_m == 0) { _gvs_m = alloc(240); }
     var m = _gvs_m;
     store64(m, GCP(S));
     store64(m + 8, GFCNT(S));
-    store64(m + 16, IR_NCNT(S));
-    store64(m + 24, IR_BCNT(S));
-    store64(m + 32, IR_CURBB(S));
-    store64(m + 40, _gvs_bbn(S));
     store64(m + 48, _last_push_cp);
     store64(m + 56, _last_emovca_cp);
     store64(m + 64, _last_movca_popr_cp);
@@ -523,14 +520,10 @@ fn _gvs_mark(S): i64 {
 }
 fn _gvs_undo(S): i64 {
     var m = _gvs_m;
-    if (IR_BCNT(S) != load64(m + 24)) { return 0; }
-    if (IR_CURBB(S) != load64(m + 32)) { return 0; }
     if (GVCNT(S) != load64(m + 136)) { return 0; }
     if (L64(S + 0x18FCC8) != load64(m + 144)) { return 0; }
     SCP(S, load64(m));
     SFCNT(S, load64(m + 8));
-    IR_SNCNT(S, load64(m + 16));
-    _gvs_bbn_set(S, load64(m + 40));
     _last_push_cp = load64(m + 48);
     _last_emovca_cp = load64(m + 56);
     _last_movca_popr_cp = load64(m + 64);
@@ -556,20 +549,6 @@ fn _gvs_undo(S): i64 {
     S64(S + 0x19E000, load64(m + 232));
     _frk_drop(load64(m), 0x7FFFFFFFFFFFFFFF);   # 6.8.0: the float emitters' records of the code taken back
     return 1;
-}
-# The current IR basic block's node count (ir_emit counts each node there), when IR is recording.
-fn _gvs_bbn(S): i64 {
-    if (IR_ENABLED(S) == 0) { return 0; }
-    var bi = IR_CURBB(S);
-    if (bi < 0 || bi >= _ir_bcap) { return 0; }
-    return load64(_ir_bb_base + bi * 32 + 16);
-}
-fn _gvs_bbn_set(S, v): i64 {
-    if (IR_ENABLED(S) == 0) { return 0; }
-    var bi = IR_CURBB(S);
-    if (bi < 0 || bi >= _ir_bcap) { return 0; }
-    store64(_ir_bb_base + bi * 32 + 16, v);
-    return 0;
 }
 
 # Emit deferred global var inits (replays saved token positions)
@@ -1235,7 +1214,7 @@ fn _bx_gvi_expr(S, gps, gi, noff): i64 {
 # ⛔ 6.7.21 — A GLOBAL'S STRING INITIALIZER IS RECORDED. `var _P = "<bytes>";` is code outside every fn (load the
 # literal's address, store it in the slot), so its string fixup is in code that always runs, and CYRIUS_DCE=1 would
 # keep the bytes whether or not anything that runs ever reads _P. For an entry whose right-hand side is one string
-# literal (a `+` join is one token), the fixups its replay emitted — [lo, hi), by INDEX: the CYRIUS_IR=3 seam moves
+# literal (a `+` join is one token), the fixups its replay emitted — [lo, hi), by INDEX: a compaction moves
 # code offsets, never indices — and its slot are recorded when they are exactly the literal's address (one type 1)
 # and the store to that slot (type 0); anything else is not recorded and its literal stays a root. The compaction
 # (runtime.cyr _dce_str_compact) then counts that literal only when some surviving code outside such an initializer

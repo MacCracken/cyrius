@@ -390,8 +390,8 @@ fn LEXID(S, p, npos): i64 {
     #                                            into tok_names @ 0xEC00000, high32 =
     #                                            next-entry idx+1 (0 = chain tail).
     #   CHANGELOG [6.4.21]: cap 16384 → 65536 (stiva + multi-bundle consumers); [6.5.40]: 262144.
-    #   entries RELOCATED 0x457C900 → 0xF400000 (a fresh arena-top region above the
-    #   x86 IR arena; the old 0x457C900 slot was boxed in by preprocess_out). All 7
+    #   entries RELOCATED 0x457C900 → 0xF400000 (a fresh arena-top region;
+    #   the old 0x457C900 slot was boxed in by preprocess_out). All 7
     #   forks' arenas now extend to 0xF600000 (lazy mmap → no physical cost on the
     #   aarch64/macho/cx forks that don't use the range below it). count/heads stay put.
     # First-occurrence wins (canonical offset preserved across calls →

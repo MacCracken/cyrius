@@ -15,8 +15,8 @@
 #      `return s[1] * 2;` 12 (were SIGSEGV); the three right-before-the-fix forms as controls
 #   P  `syscall(s[0], 7)` with s[0] = 60 for PE: no "syscall 0" warning at the call; exits 7 (wine)
 #   A  tests/tcyr/crossos/slice_read_left_operand.tcyr with its full assertion count (every operator
-#      class, every element width, the index shapes, every position) on x86 (plain, CYRIUS_IR=1,
-#      CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine)
+#      class, every element width, the index shapes, every position) on x86 (plain,
+#      CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine)
 #   V  6.7.8 — the index variable stored just before the read, under CYRIUS_IR=3: the slice's frame
 #      base is raw bytes on x86 (no IR node), so the pass took rax for the variable it had just
 #      stored — `var i = 1; return s[i] + 10;` passed &s as the index and exited 134 (6.7.7 too).
@@ -80,18 +80,18 @@ exits r4 15 "R4: control: return 10 + s[0];" '    return 10 + s[0];\n'
 exits r5 15 "R5: control: return (s[0]) + 10;" '    return (s[0]) + 10;\n'
 exits r6 15 "R6: control: var x = s[0]; return x + 10;" '    var x = s[0];\n    return x + 10;\n'
 
-# ── V: the index variable stored just before the read, CYRIUS_IR=3 ─────────────────────────────
-exits_ir3() {   # <name> <want> <what> <body>: as exits, built with CYRIUS_IR=3
+# ── V: the index variable stored just before the read, CYRIUS_RELEASE=1 ─────────────────────────────
+exits_rel() {   # <name> <want> <what> <body>: as exits, built with CYRIUS_RELEASE=1
     printf '%b' "$HD$4$TL" > "$T/$1.cyr"
-    rc=0; CYRIUS_IR=3 timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$?
+    rc=0; CYRIUS_RELEASE=1 timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$?
     if [ "$rc" -ne 0 ]; then bad "$3: rc $rc: $(grep '^error' "$T/$1.err" | head -1)"; return; fi
     chmod +x "$T/$1.bin"; got=0; timeout 10 "$T/$1.bin" > /dev/null 2>&1 || got=$?
     if [ "$got" -eq "$2" ]; then ok "$3: exit $got"; else bad "$3: exit $got, want $2"; fi
 }
-exits_ir3 v1 16 "V1: CYRIUS_IR=3: var i = 1; return s[i] + 10; (was 134: &s passed as the index)" '    var i = 1;
+exits_rel v1 16 "V1: CYRIUS_RELEASE=1: var i = 1; return s[i] + 10; (was 134: &s passed as the index)" '    var i = 1;
     return s[i] + 10;
 '
-exits_ir3 v2 6 "V2: CYRIUS_IR=3: var j = 2; var x = s[j - 1]; return x;" '    var j = 2;
+exits_rel v2 6 "V2: CYRIUS_RELEASE=1: var j = 2; var x = s[j - 1]; return x;" '    var j = 2;
     var x = s[j - 1];
     return x;
 '
@@ -119,11 +119,10 @@ tcyr_ok() {   # <label> <output file> <exit>
     if [ "$3" -eq 0 ] && grep -q "^$WANT passed, 0 failed" "$2"; then ok "$1: $WANT passed"
     else bad "$1: exit $3, $(grep -E 'passed|FAIL|error|violation' "$2" | tr -d '\r' | head -3 | tr '\n' '|')"; fi
 }
-for mode in plain IR1 IR3 DCE; do
+for mode in plain REL DCE; do
     case $mode in
         plain) env_=""; lbl="A1: x86" ;;
-        IR1) env_="CYRIUS_IR=1"; lbl="A2: x86, CYRIUS_IR=1" ;;
-        IR3) env_="CYRIUS_IR=3"; lbl="A3: x86, CYRIUS_IR=3" ;;
+        REL) env_="CYRIUS_RELEASE=1"; lbl="A3: x86, CYRIUS_RELEASE=1" ;;
         DCE) env_="CYRIUS_DCE=1"; lbl="A4: x86, CYRIUS_DCE=1" ;;
     esac
     rc=0; env $env_ "$CC" < "$TC" > "$T/a_$mode" 2> "$T/a_$mode.err" || rc=$?
@@ -157,4 +156,4 @@ fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a slice read is a whole value as a left operand: the filed repro (R), the syscall-number reader (P), every operator / width / index shape / position on x86 / IR / DCE / aarch64 / cx / PE (A); an index variable stored just before the read under CYRIUS_IR=3 (V)"
+echo "PASS: $G — a slice read is a whole value as a left operand: the filed repro (R), the syscall-number reader (P), every operator / width / index shape / position on x86 / RELEASE / DCE / aarch64 / cx / PE (A); an index variable stored just before the read under CYRIUS_RELEASE=1 (V)"

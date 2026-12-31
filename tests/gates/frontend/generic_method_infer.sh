@@ -17,7 +17,7 @@
 # every target.
 # Filed: docs/development/issues/archived/2026-10-10-generic-method-call-runs-i64-base.md
 #
-#   R1 the filed repro, verbatim: exit 77 (7 before) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu),
+#   R1 the filed repro, verbatim: exit 77 (7 before) on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu),
 #      cx (cxvm) and PE (wine)
 #   C  `mk().pick(q) * 10 + p.tp(q)` — a chain and an `impl Tr for P` generic member: 73 (0 before),
 #      every leg
@@ -125,7 +125,7 @@
 #      `_pair_callee_at` at the template (no `_mcall_xquiet`) -> GREEN: the template's flags and return agree with the
 #      instance's on these shapes (the free spelling's `_pair_gen_inst` twin, kept for the instance the call reaches);
 #      ML6 `_pair_mopen` without its `<` arm -> RED 4: LV (x86 / IR SIGSEGV, PE: the wrapped `?`), LR6
-#   T  tests/tcyr/crossos/generic_method_struct_arg.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/generic_method_struct_arg.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach
 #      / cass / pi (6.7.16: floor 63 -> 68, its PQ rows — the tree before refuses the file naming P.pick)
@@ -318,7 +318,7 @@ OTHER=""
 
 # xr <id> <src> <want> <what>: the exit on every leg
 xr() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/x_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: $4 did not build: $(grep -m1 'error' "$D/x_$n.err")"
@@ -1029,7 +1029,7 @@ TL=tests/tcyr/crossos/generic_method_explicit_lookaheads.tcyr
 [ -f "$TL" ] || { echo "FAIL: $G: $TL is missing"; exit 1; }
 NL=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TL")
 if [ "$NL" -lt 28 ]; then echo "FAIL: $G: only $NL rows in $TL (floor 28) — rows were lost"; exit 1; fi
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf 'lv_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TL" "$D/$n"
     if [ "$RC" -eq -1 ]; then bad "LV $leg: the values file did not build: $(grep -m1 'error' "$D/$n.err")"
@@ -1122,7 +1122,7 @@ if [ "$lcw" -eq 2 ]; then ok "LC: return p.n < k >> (j); and its wrapped form ke
 else bad "LC: $lcw dropped-tag warnings, want 2 (w2, w3): $(grep '^warning' "$D/x_LC_x86.err" | tr '\n' ' ')"; fi
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -1268,4 +1268,4 @@ nrow N7 "$D/n7.cyr" "6:65: generic 'P.bm': its type argument does not implement 
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a generic method call reaches the instance its arguments bind: the filed repro (R1), a chain and a trait member (C), a scalar into an i64 base (K) on x86_64 / IR / aarch64 / cx / PE, the refusals by name (S) on x86_64 and through every cross compiler, a forwarder through a field chain or a call receiver (F), explicit type arguments on the method spelling (E, 6.7.14), the stub scan's pointer binding (P, 6.7.15) and its pp: **T / generic : *T call binding (PQ, 6.7.16), a struct-typed field / struct-returning method (PF, 6.7.17), a struct carrier given one (PG) and a pp: **T / **Box<T> method result (PH), the explicit spelling in every method-call lookahead (L, 6.7.15), and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a generic method call reaches the instance its arguments bind: the filed repro (R1), a chain and a trait member (C), a scalar into an i64 base (K) on x86_64 / RELEASE / aarch64 / cx / PE, the refusals by name (S) on x86_64 and through every cross compiler, a forwarder through a field chain or a call receiver (F), explicit type arguments on the method spelling (E, 6.7.14), the stub scan's pointer binding (P, 6.7.15) and its pp: **T / generic : *T call binding (PQ, 6.7.16), a struct-typed field / struct-returning method (PF, 6.7.17), a struct carrier given one (PG) and a pp: **T / **Box<T> method result (PH), the explicit spelling in every method-call lookahead (L, 6.7.15), and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

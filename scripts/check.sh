@@ -1060,14 +1060,10 @@ _chk_gate "$ROOT/tests/gates/frontend/overload_arity_dispatch.sh"
 # making the local gate actually run it. `tests/gates/memory/heapmap.sh` is the only other CI-only
 # script and it is genuinely redundant: `_heapmap_gate()` in the check binary covers it.
 _chk_gate "$ROOT/tests/gates/platform/io_rdwr_agnos.sh"
-# v6.5.54: the NOP-harvest compactor must run under IR mode, and the resulting compiler
-# must WORK. It was gated off for every IR mode, so CYRIUS_IR=3 shipped 19,067 NOP
-# instructions against the default path's 44 (+65,320 B of .text). The gate could not
-# simply be lifted: the compactor moves code and the IR records a code position per node,
-# so without the stage-3c CP repair the IR-built cycc dies at startup with
-# `alloc_init: mmap failed` — mutation-proven, and that reproduction check, not the NOP
-# count, is what this gate is really asserting.
-_chk_gate "$ROOT/tests/gates/codegen/ir_nop_harvest.sh"
+# 6.8.8 (6.5.2, 6.5.54): the compiler built with CYRIUS_RELEASE=1 writes the plain compiler byte for byte, and itself; neither
+# build keeps the NOPs that the passes over a fn's bytes leave (19,067 once); it is no larger and takes no three times as
+# long to make. `# check: serial` (it measures time).
+_chk_gate "$ROOT/tests/gates/codegen/release_build_of_the_compiler.sh"
 # 6.7.20: the in-place NOP fills of DSE, both LASE arms and the inline-param harvest are deleted by the
 # per-fn compactor, not executed — none of them wrote its run table, so every fill stayed in the program.
 _chk_gate "$ROOT/tests/gates/codegen/nop_fills_compacted.sh"
@@ -1079,11 +1075,10 @@ _chk_gate "$ROOT/tests/gates/codegen/jmp_to_next.sh"
 # once (not a push / xor / mov / pop / cmp shuttle) and compares its right one once (ESETCC compares itself).
 _chk_gate "$ROOT/tests/gates/codegen/cond_branch_shapes.sh"
 # 6.7.20: a constant right operand reaches rcx without a trip round the stack (`push; mov eax, K; mov rcx, rax;
-# pop rax` is `mov ecx, K`), CYRIUS_IR=1 still emits the default bytes, and CYRIUS_IR=3 still folds over it.
+# pop rax` is `mov ecx, K`), and a condition that is an operator on constants branches right in the optimized build too.
 _chk_gate "$ROOT/tests/gates/codegen/const_rhs_fold.sh"
 # 6.7.23: an f64 / f32 expression's temporaries stay in xmm registers (`a * b + c` on locals was 24 instructions), no
-# float operand is pushed when the other one's code leaves the registers alone, and CYRIUS_IR=1 builds the same bytes
-# on float programs.
+# float operand is pushed when the other one's code leaves the registers alone.
 _chk_gate "$ROOT/tests/gates/codegen/float_temporaries_in_xmm.sh"
 # 6.8.0 (B9): aarch64 keeps float locals in v16-v31 (no `ldur d` / `stur` of one in the pair loops' inner loops), drops
 # the move where a store takes a d register's value, a load fills the register itself or an operation reads it, and
@@ -1094,13 +1089,6 @@ _chk_gate "$ROOT/tests/gates/codegen/float_locals_in_v_registers.sh"
 # struct-valued `#inline` fn, operator and method replayed (in a coroutine body too), its struct parameters read in
 # place where no one can tell (B2-B4).
 _chk_gate "$ROOT/tests/gates/codegen/struct_value_loop_cost.sh"
-
-# v6.5.54: ir_build_edges must resolve jump targets within a function. Both BB finders
-# scanned the whole program per jump (one of them nesting a node scan inside that), which
-# put CYRIUS_IR=3 at 13,967 ms against 672 ms — 21x, and ALL of it here: with FOLD, LASE,
-# DCE and DSE all disabled it was still 13,910 ms. Pins the COST, not the mechanism, so any
-# sub-quadratic scheme passes.
-_chk_gate "$ROOT/tests/gates/codegen/ir_edges_scaling.sh"
 
 # v6.5.55: `enum N: stack` must construct payload variants with NO allocation, the plain boxed
 # form must be untouched, and a variant too wide for the (tag, payload) pair must be REJECTED
@@ -1246,7 +1234,7 @@ _chk_gate "$ROOT/tests/gates/frontend/future_closure_no_memory_stops.sh"
 # 6.7.13: a closure's capture of a narrow scalar local (i8 .. i32, u8 .. u32) copied the slot's whole raw word: a
 # captured `i8` holding -3 read 253 on every target, a positive one the slot's stale upper bytes on aarch64 / cx. The
 # env copy loads it at its width, sign-extended for a signed one; the filed repro and crossos/closure_capture_narrow_
-# scalar.tcyr on x86_64 / IR=3 / aarch64-qemu / cx / PE (wine); async rows (a non-suspending async fn's capture, the
+# scalar.tcyr on x86_64 / RELEASE / aarch64-qemu / cx / PE (wine); async rows (a non-suspending async fn's capture, the
 # suspending async fn's refusal by name).
 _chk_gate "$ROOT/tests/gates/frontend/closure_capture_narrow_scalar.sh"
 
@@ -1549,7 +1537,7 @@ _chk_gate "$ROOT/tests/gates/frontend/paren_field_access.sh"
 # 6.6.12 the language had no subscript at all (`expected ';', got '['`). Axis 1: fifteen refusals by
 # name (four bare `var a[N]` shapes, a scalar, a pointer, a `stack var`, a u128 element, an
 # unknown name, six f64/f32/bool/struct element rows naming that shape - B20 review fix). Axis 2: four typed controls run. Axis 3: the crossos runtime file by default
-# and under CYRIUS_IR=3. Axis 4: --syntax-only clean. Axis 5: a slice local's bounds-checked s[i]
+# and under CYRIUS_RELEASE=1. Axis 4: --syntax-only clean. Axis 5: a slice local's bounds-checked s[i]
 # untouched. RED on 6.6.11 (22 failures); five mutations in its header, each RED.
 _chk_gate "$ROOT/tests/gates/frontend/array_subscript_forms.sh"
 
@@ -1565,11 +1553,11 @@ _chk_gate "$ROOT/tests/gates/codegen/simd_return_shapes.sh"
 # 6.7.11 — a pointer-to-vector parameter (`p: *f64v2`) is a pointer, not a value-form vector: `rd(&b)`
 # compiles, `rd(b)` passes b's address (the user's decision, 2026-10-13: it faulted), a vector of
 # another type is refused by name. The two filed repros, the decision row, 10 refusals and 27 rows,
-# x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
+# x86 / RELEASE / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/simd_pointer_param.sh"
 # 6.7.14 — a pointer-to-pointer pin holds 16383 pointees (bit 62 + a 14-bit pin in the step word; 6.7.13's
 # per-struct pins hit "max 126" at 127 distinct `**S` structs): the filed generator at 127 and 1024 structs,
-# 2048 pins, a pin past 1500 typing its dereferences and keeping its struct, the cap refused once; x86 / IR=3 /
+# 2048 pins, a pin past 1500 typing its dereferences and keeping its struct, the cap refused once; x86 / RELEASE /
 # aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/double_pointer_pin_capacity.sh"
 
@@ -1744,17 +1732,6 @@ _chk_gate "$ROOT/tests/gates/codegen/decode_len_fast_path.sh"
 # keeps its bytes in a kernel and a program.
 _chk_gate "$ROOT/tests/gates/codegen/asm_mnemonics_whole.sh"
 
-# v6.5.68: the NOP runs the IR passes write AFTER every per-function compaction has already
-# run are collected by a whole-program pass, and the COMPACTED compiler must be a working one
-# that emits exactly the bytes the uncompacted one does. ⭐ The byte count only proves the
-# pass ran; axis 2 — compile with the compacted compiler and compare — is the assertion that
-# matters, because moving code invalidates every stored code position and ONE unrepaired
-# table is a silent miscompile. v6.5.54 demonstrated exactly that by lifting the per-fn pass's
-# IR gate without repairing `IR_NODE_CP`, producing a cycc that died with
-# `alloc_init: mmap failed`. Seven tables are repaired here, including the entry trampoline's
-# hand-emitted disp32, which no emitter registers at all.
-_chk_gate "$ROOT/tests/gates/codegen/wholeprogram_nop_compaction.sh"
-
 # v6.5.69: an `async fn` that awaits MID-BODY suspends and resumes where it left off. Before
 # this, `await` lowered to a synchronous `future_force` call and a parked task re-entered its
 # body FROM THE TOP — so the natural shape compiled clean and did nothing (a TTY relay written
@@ -1768,7 +1745,7 @@ _chk_gate "$ROOT/tests/gates/frontend/coroutine_midbody_suspend.sh"
 # 6.8.4 — a vector verb in such a fn reads its operands from the coroutine's heap frame. The vector emitters read the
 # dead stack: every pointer+count verb crashed, an operation on three vector locals left its result unwritten, and a
 # vector passed to a fn arrived as garbage. 32 shapes, each against a plain fn with the same body, on x86_64,
-# CYRIUS_IR=3, CYRIUS_DCE=1, PE (wine), aarch64 and riscv64 (qemu); and the vector shapes a coroutine still refuses by
+# CYRIUS_RELEASE=1, CYRIUS_DCE=1, PE (wine), aarch64 and riscv64 (qemu); and the vector shapes a coroutine still refuses by
 # name, which PE compiles.
 # Its mutants are its `# mutant:` lines.
 _chk_gate "$ROOT/tests/gates/codegen/coroutine_vector_operands.sh"
@@ -1866,14 +1843,11 @@ _chk_gate "$ROOT/tests/gates/platform/folds_agnos_parity.sh"
 # its value (sankoch / niyama's same-value `_bre_err` shape, which the compiler cannot see).
 _chk_gate "$ROOT/tests/gates/toolchain/fold_namespace_collisions.sh"
 
-# v6.5.2: ir_const_fold must not erase a following jump. EJCC/EJMP0 were the only two
-# x86 emitters that recorded their IR node AFTER emitting bytes, so the node's CP was the
-# END of the jump; const_fold's NOP-fill span (CP(ni+1) - CP(ni_a)) then ran 5-6 bytes long
-# and swallowed it, and `return <const>;` fell through. CYRIUS_IR=3-only, so the default
-# corpus was 0/253 unaffected and could never have caught it. Capstone assertion is that
-# IR=3 self-hosts a byte-identical cycc — the strongest semantics-preserving statement
-# available on the largest program in the tree.
-_chk_gate "$ROOT/tests/gates/ir-opt/ir3_fold_jump_span.sh"
+# 6.8.8: the programs that an optimizer got wrong once (a narrow width dropped, a constant chain past 0, a dead address
+# under a field store, a store seen through a pointer, a jump between two removed pieces ...), each in the plain build, with
+# CYRIUS_RELEASE=1, with CYRIUS_DCE=1 and with both; and the filed program of 3.0 MB. The passes that got them wrong went
+# with CYRIUS_IR; the shapes are kept for the next one.
+_chk_gate "$ROOT/tests/gates/codegen/optimizer_shapes.sh"
 
 # v6.5.3: a diagnostic's LINE must survive include expansion. Main-source errors used to
 # report `actual - includes_before_it` (line 2 said 1; two includes still said 1). Ten
@@ -1937,25 +1911,6 @@ _chk_gate "$ROOT/tests/gates/frontend/include_line_tail.sh"
 # string_literal_plus_join.tcyr. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/string_literal_plus_join.sh"
 
-# v6.5.5: an IR_RAW_EMIT marker only shields raw bytes until the NEXT RECORDED node.
-# ESWITCH_DISPATCH_PRE recorded one marker at the top, then emitted four recorded nodes
-# (EPUSHR/EMOVI/EMOVCA/EPOPR) BEFORE its raw `sub rax, rcx` / `cmp rax, rcx` — so those
-# raw bytes had no node and DCE could not see they READ RCX. It eliminated the MOV_CA
-# feeding them and the switch dispatched on a stale rcx. Filed against cyrius-doom as a
-# LASE bug; it is DCE (CYRIUS_LASE_OFF disables the shared NOP-filler for all three
-# passes, which is why the bisection pointed at LASE). CYRIUS_IR=3-only — markers emit no
-# bytes, so default codegen is byte-identical and the default corpus could never see it.
-_chk_gate "$ROOT/tests/gates/ir-opt/ir3_switch_dce.sh"
-
-# v6.5.34: the three remaining CYRIUS_IR=3 divergences, one per pass — LASE eliminating a
-# load whose width conversion IS the semantics, const_fold pairing operands across the NOPs
-# it wrote itself, and ESTOC (`mov [rcx], rax`, the struct field store) recording no IR node
-# so DCE killed the `mov rcx, rax` addressing it. That last one is the SECOND occurrence of
-# the class the ir3_switch_dce gate above documents: bytes emitted with no node are bytes
-# liveness cannot see. All three are IR=3-only, so all 282 corpus files passed throughout.
-# With this, default-vs-IR=3 is at ZERO divergences across the whole corpus.
-_chk_gate "$ROOT/tests/gates/ir-opt/ir3_substrate_correctness.sh"
-
 # v6.5.35: the linear-scan register allocator finally USES the intervals it has computed
 # since v5.6.19. Two things blocked it, and the roadmap's "it is one line" framing named only
 # the first: every interval's end was force-set to the fn end (a DELIBERATE v5.6.22 guard —
@@ -1963,22 +1918,12 @@ _chk_gate "$ROOT/tests/gates/ir-opt/ir3_substrate_correctness.sh"
 # `picked` was a LIFETIME cap of 5 that blocked assignment however many registers expire had
 # freed. Loop-aware extension via RA_SCAN_LOOPS replaces the blanket guard; the lifetime cap
 # now applies only when the bisection knob asks. -8.5% frame accesses on consumer programs.
-_chk_gate "$ROOT/tests/gates/ir-opt/regalloc_cross_bb.sh"
+_chk_gate "$ROOT/tests/gates/codegen/regalloc_cross_bb.sh"
 
 # 6.6.20 — the whole-program compaction registries. WPJS (rel32/disp32 sources) was a fixed
 # 49,152 slots that cycc's own build fills to 88 %, and one more declined the whole pass; it now
-# spills to alloc'd storage. A registry that does saturate is named on the CYRIUS_IR=3 path too,
-# which declined in silence (the CYRIUS_DCE=1 path has named it since 6.6.18).
-_chk_gate "$ROOT/tests/gates/ir-opt/wp_compact_registry_caps.sh"
-
-# 6.7.14 — the IR tables are one alloc()'d arena that grows (src/common/ir.cyr), not six fixed
-# S + 0x… bands with hard caps: CYRIUS_IR stopped ("IR node buffer full" / "IR block table full")
-# on programs the default build compiled. The filed 3.0 MB repro and a 150k-BB program build and
-# run under IR=1 / IR=3, the grown IR scales exactly with a never-grown build, cycc's own IR builds
-# are sound, and no retired band literal or heap-map row is left.
-_chk_gate "$ROOT/tests/gates/ir-opt/ir_arena_grows.sh"
-# 6.7.20: the CYRIUS_IR=2 dump names every IR op (eleven printed "???", six of them recorded on every x86 build).
-_chk_gate "$ROOT/tests/gates/ir-opt/ir_dump_names.sh"
+# spills to alloc'd storage, as the switch tables' does past 4,096.
+_chk_gate "$ROOT/tests/gates/codegen/wp_compact_registry_caps.sh"
 
 # ⛔ v6.6.1 — `f64_exp`/`f64_exp2` returned NaN for ±inf on BOTH the native x87 path and the
 # aarch64 polyfill: the range reduction subtracts a multiple of the argument from itself, so
@@ -2041,7 +1986,7 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_word_compaction.sh"
 # 6.8.6 — CYRIUS_DCE=1 takes the dead bodies out of an x86_64 Mach-O too. It filled them with nops since 6.6.1; what had
 # crashed on Intel Macs was the data, which follows the code there and stayed behind. The images run here:
 # tests/fixtures/darwin_x86_run.cyr maps one where its header says and answers its system calls from Linux. A probe, cyrfmt
-# and the compiler, compacted, do what the ELF does, with CYRIUS_IR=3 too (exit 77 without x86_64 Linux).
+# and the compiler, compacted, do what the ELF does, with CYRIUS_RELEASE=1 too (exit 77 without x86_64 Linux).
 _chk_gate "$ROOT/tests/gates/codegen/dce_x86_macho_compaction.sh"
 
 # 6.8.4 — with --allow-undef the address of a fn that nothing defines is 0 in every x86_64 image; it was the first
@@ -3558,25 +3503,25 @@ _chk_gate "$ROOT/tests/gates/frontend/inline_enum_refused.sh"
 _chk_gate "$ROOT/tests/gates/frontend/indirect_call_args_checked.sh"
 # 6.7.8 (C2-1b) — a slice read `s[i]` is a whole value as a left operand: a constant index armed the
 # constant folder (`return s[0] + 10;` exited 134, `s[1] * 2` SIGSEGV'd), a `*T` / struct index left
-# its step / type. x86 (plain, IR=1, IR=3, DCE=1), aarch64, cx, PE legs; mutation ledger in the header.
+# its step / type. x86 (plain, RELEASE, DCE=1), aarch64, cx, PE legs; mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/slice_read_left_operand.sh"
 # 6.7.8 (C2) — what a subscript is and what it refuses by name. ST (C2-2a): a stale slice width is
 # no slice — an untyped / closure parameter in a slot an earlier fn's slice held compiled `y[0]`,
-# `y.len` as a slice (and refused `y += 1`); the slice bit 62 decides. x86 / IR=3 / aarch64 / cx / PE.
+# `y.len` as a slice (and refused `y += 1`); the slice bit 62 decides. x86 / RELEASE / aarch64 / cx / PE.
 _chk_gate "$ROOT/tests/gates/frontend/pointer_subscript_checked.sh"
 # 6.7.8 (C2-2b) — every classic-for step ends at its `)`: the scalar and subscript arms never looked,
 # so `i += 1 2`, `a[0] += 1 2`, `i += 1 ; junk` built silently and `a = b 2` stored one word of a
-# struct. Junk refused once on every arm; every arm still runs its step on x86 / IR / DCE /
+# struct. Junk refused once on every arm; every arm still runs its step on x86 / RELEASE / DCE /
 # aarch64 / cx / PE; fork parity. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/for_step_terminator_checked.sh"
 # 6.7.8 (C2-6a) — slices: `s[i] = v`, `s[i] OP= v` and the for step store at a bounds-checked
 # address (out of range: exit 134 in every mode, every leg); a slice parameter, return,
 # field, `*[T]`, declaration-zone global, slice of slices and type argument are refused by name, once
-# (they were generic parse errors). x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# (they were generic parse errors). x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/slice_position_refused.sh"
 # 6.8.5 — a slice stored into a slice brings its length and 0 clears both words, in every fn, a closure, a coroutine and at
 # top level: an index out of the copied range stops with exit 134, where it read. Another element width is refused by name.
-# x86_64 (IR=3 and the bounds mode too), aarch64 and riscv64 under qemu.
+# x86_64 (RELEASE and the bounds mode too), aarch64 and riscv64 under qemu.
 _chk_gate "$ROOT/tests/gates/frontend/slice_store_both_words.sh"
 # 6.8.5 — a slice element is read and stored where it stands, not by a call into lib/slice.cyr (51 -> 33 instructions round a
 # loop's element on x86_64): every width at its edges, what an index may do to the slice, and exit 134 out of range on every
@@ -3584,7 +3529,7 @@ _chk_gate "$ROOT/tests/gates/frontend/slice_store_both_words.sh"
 _chk_gate "$ROOT/tests/gates/frontend/slice_element_in_place.sh"
 # 6.7.8 (C2-6c) — an [i8] / [i16] / [i32] slice element reads sign-extended (a stored -3 read 253,
 # `s[0] < 0` was false), as a typed array, a `*T` and a field do; `s[i] OP= v` loads it the same way;
-# the unsigned controls zero-extend. x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# the unsigned controls zero-extend. x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/slice_signed_read.sh"
 # 6.7.8 (C2-7) — the bounds-checked mode's switch: CYRIUS_BOUNDS (1 / 0 / empty = no rung / other
 # refused by name) and a `#bounds` line honoured ONLY in the entry file's leading block — after code,
@@ -3603,7 +3548,7 @@ _chk_gate "$ROOT/tests/gates/codegen/coverage_exec_hits.sh"
 # the mode exactly as without it; floors on the files selected and reached; a planted trip is caught.
 _chk_gate "$ROOT/tests/gates/memory/bounds_mode_corpus.sh"
 # 6.7.10 (P5B-5) — the corpus runs unchanged under the execution-coverage mode: every .tcyr compiled
-# plain and with CYRIUS_COVERAGE=1, on x86 and under CYRIUS_IR=3, gives the same compile status and
+# plain and with CYRIUS_COVERAGE=1, on x86 and under CYRIUS_RELEASE=1, gives the same compile status and
 # exit, and every run that exits 0 leaves a well-formed record (floors from tests/tcyr/CORPUS_FLOOR);
 # an instrumented cycc reproduces cycc; planted no-record / exit / compile deltas and a malformed
 # dump are caught. `# check: serial` (its own workers, alone after the pool). Ledger in the header.
@@ -3612,16 +3557,15 @@ _chk_gate "$ROOT/tests/gates/memory/coverage_mode_corpus.sh"
 # corpus gate above) over a small lib/: what counts as a core module's public fn (no fold, no peer of another
 # target, no agnos / cx arm), every way a floor goes RED, and tests/data/coverage_floors.txt against the real lib/.
 _chk_gate "$ROOT/tests/gates/memory/coverage_floors_reader.sh"
-# 6.7.15 — the corpus runs clean under CYRIUS_IR=3 + CYRIUS_DCE=1 together (the IR=3 seam compacts
-# code before FIXUP's dead-code pass reads parse-time positions; only the pair acts on a stale one):
+# 6.8.8 (6.7.15) — the corpus runs clean under CYRIUS_RELEASE=1 + CYRIUS_DCE=1 together, what a shipped program is built with:
 # every .tcyr compiles and exits 0 in the driver's .tcyr environment, a pinned expected-failure list
 # (empty) that can only shrink, the floor from tests/tcyr/CORPUS_FLOOR; a planted pair-only exit and
 # a stale pin are caught. `# check: serial` (its own workers, alone after the pool). Ledger in the header.
-_chk_gate "$ROOT/tests/gates/ir-opt/ir3_dce_corpus.sh"
-# 6.8.7 — generated programs give what their model says, in the default build and under CYRIUS_IR=3 + CYRIUS_DCE=1, and
+_chk_gate "$ROOT/tests/gates/codegen/release_dce_corpus.sh"
+# 6.8.7 — generated programs give what their model says, in the default build and under CYRIUS_RELEASE=1 + CYRIUS_DCE=1, and
 # on aarch64, riscv64 (qemu) and cx: 3,100 seeds of programs/dev/oracle.cyr (1,000 on those), 1,100 pinned by a digest. The
 # corpus above has the shapes somebody thought of. `# check: serial` (its own workers, alone after the pool).
-_chk_gate "$ROOT/tests/gates/ir-opt/generated_programs.sh"
+_chk_gate "$ROOT/tests/gates/codegen/generated_programs.sh"
 # 6.7.8 — an inherited CYRIUS_POISON never reaches a self-build (the compiler includes
 # lib/alloc.cyr, which reads it; seed-derive went RED under it): seed-derive, release-gate,
 # version-bump and bootstrap unset it; check.sh keeps it for its suite and scrubs only its own
@@ -3696,23 +3640,23 @@ _chk_gate "$ROOT/tests/gates/frontend/dyn_checked.sh"
 _chk_gate "$ROOT/tests/gates/frontend/stray_brace_refused.sh"
 # 6.7.9 — unary `-` / `~` on a constant binds tighter than a literal operator after it: the run-time
 # fold folded the operand and dropped the operator (`-K + 10` was 15, `~5 * 2` 10; the rewind leaked
-# unary minus's pushed 0). The filed repro and 77 rows, x86 / IR / DCE / aarch64 / cx / PE.
+# unary minus's pushed 0). The filed repro and 77 rows, x86 / RELEASE / DCE / aarch64 / cx / PE.
 _chk_gate "$ROOT/tests/gates/frontend/unary_constant_fold.sh"
 # 6.7.9 — a call's result is typed by its callee, never by its last argument: a method's result kept
 # the last argument's type (`p.m(1.5) * 2` was 0, `p.m(p) * 10` dispatched P_mul) and a `: f64` method
 # was untyped (`p.area() + 1.0` an integer add); a free struct call's field kept it too
-# (`mk(1.5).a * 2`). The three filed repros, the warnings, and 34 rows, x86 / IR / DCE / aarch64 / cx / PE.
+# (`mk(1.5).a * 2`). The three filed repros, the warnings, and 34 rows, x86 / RELEASE / DCE / aarch64 / cx / PE.
 _chk_gate "$ROOT/tests/gates/frontend/call_result_type.sh"
 # 6.7.9 — a generic call whose T = f64 is inferred, or names T only in its return, is an f64: `gid(h)`
 # ran the i64 base and `gid(h) * 2.0` / `gg<f64>(&h) * 2.0` multiplied bits; the f64 instance runs and
 # its result is typed f64 on every spelling, a generic method's included, and a bound is met at f64.
 # 6.7.11: a bound with no `impl … for i64` is met at f64 too (`gb(h)` / `gb<f64>(h)` / `p.bm(h)` were
 # refused naming i64, or ran the dead stub), and a refused explicit instance gets one note, its type's.
-# The filed repros, the warnings, the bounds, and 56 rows, x86 / IR / DCE / aarch64 / cx / PE.
+# The filed repros, the warnings, the bounds, and 56 rows, x86 / RELEASE / DCE / aarch64 / cx / PE.
 _chk_gate "$ROOT/tests/gates/frontend/generic_f64_result.sh"
 # 6.7.21 — f32 is a type argument and an f32 argument binds T = f32 (the user's D8): `g<f32>(x)` was refused and
 # `g(f)` ran the i64 instance on the bits. The filed repro, the warnings (an integer constant into `x: T` at f32 and
-# f64), the refusals, the instance names (`$f32`, never `$i32`) and 109 rows, x86 / IR / DCE / aarch64 / cx / PE.
+# f64), the refusals, the instance names (`$f32`, never `$i32`) and 109 rows, x86 / RELEASE / DCE / aarch64 / cx / PE.
 # Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_f32_type_arg.sh"
 # 6.7.21 — a top-level statement reads the global it names, never a parameter or local of the last-defined fn: the
@@ -3720,12 +3664,12 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_f32_type_arg.sh"
 # binding landed: an f64 6.7.9, a struct pointer 6.7.14, an i32 pointee 6.7.15, a struct value at least 6.6.11) and a
 # top-level compound assignment loaded the global from a frame slot (SIGSEGV on x86_64; 0xC0000005 on Windows; a
 # wrong value on cx and macOS arm64). The spec's 19 repros, the refusals
-# and 30 rows, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# and 30 rows, x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_toplevel_stale_local.sh"
 # 6.7.11 — a scalar type argument never shares a generic instance with a struct: f64's fragment was a
 # bare `i`, so `gen<f64>` and `gen<i>` (a `struct i`) shared `gen$i` and the second call ran the first's
 # body. f64 is `$f64`, and a struct named exactly like a scalar is `$.f64` (the user's decision C,
-# 2026-10-13). The filed repro, Box, struct f64, struct i32, the dumped names, and 18 rows, x86 / IR /
+# 2026-10-13). The filed repro, Box, struct f64, struct i32, the dumped names, and 18 rows, x86 / RELEASE /
 # DCE / aarch64 / cx / PE. Mutation ledger in the header. (A two-parameter generic's nested instance
 # names still collide: issues/archived/2026-10-14-two-param-generic-nested-instance-names-collide.md.)
 # 6.7.15: an explicit `gx<Box<i64>>` is the base `Box`, as its annotation is (rows E, every leg).
@@ -3734,7 +3678,7 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_instance_names_distinct.sh"
 # enclosing list: `g2<P<P<R>>, i16>` bound B to i64 (exit 8 for 2), `Two<P<P<R>>, i16>` was 24 bytes, and
 # `fn f(a: Box<Box<Pt>>, b: i64)` read `b` as a type argument. Both halves (the owed close checked before a
 # `,`; kept across the inner instance's minting), the filed repro, sizes, parameters, a method, a receive,
-# and 16 rows, x86 / IR / aarch64 / cx / PE. Mutation ledger in the header.
+# and 16 rows, x86 / RELEASE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_nested_shift_close.sh"
 # 6.7.16 — a type-argument list longer than its generic declares is refused once, at the first extra
 # argument: `var b: Box<i64, i64>;` with `struct Box<T>` and `g<i32, Pt>(5)` on `fn g<T>` compiled, the
@@ -3756,19 +3700,19 @@ _chk_gate "$ROOT/tests/gates/frontend/type_args_on_nongeneric_refused.sh"
 # struct binding ran the i64 base (`p.pick(q)` returned 0 from the dead stub; a `Box<V>` carrier was
 # refused), and a scalar binding of a stub is refused naming the fn (the user's decision A, 2026-10-13;
 # `p.pick(9)` returned 0). The filed repro, a chain and a trait member, the refusals, a forwarder through
-# a field-chain or call receiver, and 49 rows, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in
+# a field-chain or call receiver, and 49 rows, x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in
 # the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_method_infer.sh"
 # 6.7.16 — a method ending a chain on any receiver the method arm takes (`w.p.m2()`, `w.q.m2()` through a `*P` field,
 # `w.gp().m2()`, `mk().p.m2()`, `callptr(&gw, &w).p.m2()`, `(*pw).p.m2()`) is a method call to every pair / multi-value
 # lookahead, as on a single name: the destructure ("needs a call" before — the filed repro), a tuple capture, a pair's
 # `?` (SIGSEGV before) / lossy binds / forward, a dyn source, the zone, each refusal word for word, the dropped-tag
-# warning, a forwarder below its caller. x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# warning, a forwarder below its caller. x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/method_receiver_chain_lookaheads.sh"
 # 6.7.16 — a generic's multi-value element typed by its type parameter is the instance's binding, as a `: T` return
 # is: `var a, b = mm2<f64>(h);` bound `a` as an integer word (the filed repro 7, want 10), in every spelling — free,
 # inferred, method (the inferred `p.mm(h)` resolved to its instance), a tuple capture (refused before), top level.
-# The checks read the instance's signature; a generic's tuple local is refused once. x86 / IR / DCE / aarch64 / cx /
+# The checks read the instance's signature; a generic's tuple local is refused once. x86 / RELEASE / DCE / aarch64 / cx /
 # PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_multi_value_element.sh"
 _chk_gate "$ROOT/tests/gates/frontend/mret_struct_element_refused.sh"   # 6.7.16 (D90): a struct value over 8 B is no return element
@@ -3776,12 +3720,12 @@ _chk_gate "$ROOT/tests/gates/frontend/handle_type_args.sh"   # 6.7.16 (D88): a l
 # 6.7.14 — a `p: *T` parameter binds what its pointer argument points at (`&G` / `&l`, a `*S` global,
 # parameter, capture, field chain or `: *S` call) and an `x: T` one binds no pointer (the user's decision
 # D8 (a), 2026-10-16): only a `*S` local bound, through both shapes. The filed repro's nine rows, a
-# `: *S` call and a struct value, the refusals, and the tcyr's PB group, x86 / IR / aarch64 / cx / PE.
+# `: *S` call and a struct value, the refusals, and the tcyr's PB group, x86 / RELEASE / aarch64 / cx / PE.
 # Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_ptr_param_infer.sh"
 # 6.7.14 — a `pp: **T` parameter binds T to the struct a `**S` argument points through to, as `st<S>(pps)` does (the
 # user's decision D40 A, 2026-10-16): `st(pps)` ran the i64 base (`*pp + 1` stepped 8; `take(**pp)` faulted). The
-# filed repros, a `**S` parameter, a generic method, the explicit spelling, and the tcyr's GI / GK rows, x86 / IR /
+# filed repros, a `**S` parameter, a generic method, the explicit spelling, and the tcyr's GI / GK rows, x86 / RELEASE /
 # aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_double_pointer_infer.sh"
 # 6.8.0 (AGENT DEFAULT a23) — a dereference passed to a generic's pointer parameter (`p: *U`, `pp: **U`, a `*Box<U>` /
@@ -3806,15 +3750,15 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_scalar_field_infer.sh"
 # 6.7.14 — a program's own struct (or union) named like a vector type is that struct as a parameter type too (the
 # user's decision D41 A, 2026-10-16): `fn g(v: f32v4)` took the SIMD vector ("SIMD vector has no named fields"). The
 # filed repro, every vector name, a union, a struct declared below the fn (the two scans agree), beside lib/simd.cyr,
-# the vector controls and the crossos rows, x86 / IR / aarch64 / cx / PE. Mutation ledger in the header.
+# the vector controls and the crossos rows, x86 / RELEASE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/struct_named_like_vector.sh"
 # 6.7.15 — a call above a fn whose signature names a struct declared below that fn reads the signature the
 # definition reads (`_psig_reread`): 16 / 24 B by value, `*S`, every return shape, the untyped and vector-named
-# receives — the filed repros verbatim, the controls and the crossos rows, x86 / IR / aarch64 / cx / PE. Mutation
+# receives — the filed repros verbatim, the controls and the crossos rows, x86 / RELEASE / aarch64 / cx / PE. Mutation
 # ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/forward_call_struct_declared_below.sh"
 # 6.7.15 — a method on a `Str` field (`w.s.len()`, `w.s.clone()`, `w.s.eq(x)`) parses and passes the field's value,
-# the header, as `self` (`_load_str_hop`): the filed repros verbatim, the controls and the crossos rows, x86 / IR /
+# the header, as `self` (`_load_str_hop`): the filed repros verbatim, the controls and the crossos rows, x86 / RELEASE /
 # DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/str_field_method.sh"
 # 6.7.15 — `*pu` through a typed `*u128` is refused by name, as `pu[0]` is (the user's D20, 2026-10-18): read or
@@ -3830,7 +3774,7 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_body_error_once.sh"
 # 6.7.15 — a `: T` generic whose T binds no struct at the call, received into a struct-annotated local, is a handle,
 # as the non-generic word-returning call is (the user's D13 (a), 2026-10-18): the filed repros, gid(alloc(24)) read
 # and written, each scalar binding as its non-generic twin, the struct bindings unchanged, a refused call's one
-# error, and tests/tcyr/crossos/generic_t_return_handle.tcyr, x86 / IR / aarch64 / cx / PE (Mach-O compiles).
+# error, and tests/tcyr/crossos/generic_t_return_handle.tcyr, x86 / RELEASE / aarch64 / cx / PE (Mach-O compiles).
 _chk_gate "$ROOT/tests/gates/frontend/generic_t_return_decl.sh"
 # 6.7.11 — a `return` outside a fn body (top level, a top-level block) is refused by name, once, while
 # the parse goes on (the user's decision (a), 2026-10-13): it compiled with no diagnostic and did not
@@ -3840,38 +3784,38 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_t_return_decl.sh"
 _chk_gate "$ROOT/tests/gates/frontend/toplevel_return_checked.sh"
 # 6.7.9 — `&q` of a `q: *P` parameter is its slot: for P over 8 B it was the pointee (6.6.6's by-value
 # arm also fired for a `*P`), so `load64(&q)` read q's first field and `store64(&q, o)` wrote the
-# caller's struct. The filed repro, the size probe, the #naked halves and 19 rows, x86 / IR / DCE /
+# caller's struct. The filed repro, the size probe, the #naked halves and 19 rows, x86 / RELEASE / DCE /
 # aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/address_of_pointer_param.sh"
 # 6.7.11 — a fn parameter's type is read whole, by the trait-signature grammar plus a bare `*fn` (the
 # user's decision, 2026-10-13): `**T` / `***T` / `*fn( .. ): T` parameters compile, and a non-type
 # (`a: 5`, `a: +`, `a: ;`, a string) is refused by name, once. The two filed repros, 21 refusals, the
-# pass agreement and 23 rows, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# pass agreement and 23 rows, x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/param_type_grammar.sh"
 # 6.7.17 — a `*fn( .. )` declares a local, a global (either zone), a struct / union field and a slice element as the one
 # pointer word a parameter's does (the user's D8): the filed repros with no error or warning, a refusal inside the type
 # once with the declaration's words, the token scans (a `*fn`'s `fn` is no fn's own) and the rows of
-# tests/tcyr/crossos/fn_pointer_typed_holders.tcyr, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# tests/tcyr/crossos/fn_pointer_typed_holders.tcyr, x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/fn_pointer_holders.sh"
 # 6.7.17 — a pointer type behind any number of `*` is a slice's pointer element (the user's D93): `[**i64]`,
 # `slice<**i64>`, `[**fn( .. )]` compile with no error or warning, a refusal behind two `*` is the one-star line, and the
-# rows of tests/tcyr/crossos/slice_pointer_element_stars.tcyr, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the
+# rows of tests/tcyr/crossos/slice_pointer_element_stars.tcyr, x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in the
 # header.
 _chk_gate "$ROOT/tests/gates/frontend/pointer_type_positions.sh"
 # 6.7.7 — a whole-struct store into a packed global of 3 / 5 / 6 / 7 bytes wrote 8 (EVSTORE_W stored
 # exactly only 1 / 2 / 4), over the next global: the filed repro and every size 1..16 x every store
-# form, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
+# form, x86 / RELEASE / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/global_struct_store_width.sh"
 # 6.7.10 (B7-1) — the handle line: a struct local of 8 B or less initialised from anything that is not
 # a struct value of its type is a handle, as over 8 B (and `var q: S = *p` copies at every size). The
 # filed repro, 220 rows against their 16 B twins, the compile rows, a 7 B handle ending a mapping and an
-# async body, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
+# async body, x86 / RELEASE / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/small_struct_handle_line.sh"
 # 6.8.7 — a fn that reaches its closing `}` without a `return` hands back 0 (the user's D2): every form of result, on every
 # target this box can run; nothing is written where the end cannot be reached (the clearings counted in the x86 bytes).
 _chk_gate "$ROOT/tests/gates/codegen/fn_end_hands_back_zero.sh"
-# 6.8.7 — a pointer steps by a power of two without a multiply on x86_64, aarch64, riscv64 and cx, and x86_64's shift has
-# its IR node (CYRIUS_IR=3 folded a constant index over it).
+# 6.8.7 — a pointer steps by a power of two without a multiply on x86_64, aarch64, riscv64 and cx, and nothing
+# folds a constant index over the shift (CYRIUS_IR=3 did).
 _chk_gate "$ROOT/tests/gates/codegen/pointer_step_is_a_shift.sh"
 # 6.8.7 — eight hot loops (benches/loops.cyr) run no more instructions than tests/data/loop_instructions.txt says, on
 # x86_64, aarch64, riscv64 and cx: exact counts from qemu, not times. A gain has to be written down there.
@@ -3897,7 +3841,7 @@ _chk_gate "$ROOT/tests/gates/codegen/fn_nodes_share.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"
 # 6.7.14 — a program's own `struct Result` / `Option` / `Tagged` is a plain struct (it was the stdlib's
 # handle by name: its by-value parameter took the first field, SIGSEGV), the stdlib's stay byte-identical:
-# the filed repro, the cmp rows and 29 rows, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
+# the filed repro, the cmp rows and 29 rows, x86 / RELEASE / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/struct_named_like_stdlib_handle.sh"
 # 6.8.5 (the user's D1) — and `struct cstring`, a parameter's type that was the built-in word (139 at three fields), while a
 # library's `s: cstring` beside it stays the string: every shape byte for byte the same program under another name, on a driver
@@ -3906,15 +3850,15 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_named_cstring.sh"
 # 6.7.10 (B7-2) — u8 / u16 / u32 / f32 struct fields are their widths (packed): 199 rows (sizeof /
 # offsets, zero-extension and wrap, the by-value class sweep at every size 1..17 and 20), the
 # redefinition warnings, the dyn / top-level refusals that follow the size, the derive's layout,
-# x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# x86 / RELEASE / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/narrow_fields_checked.sh"
 # 6.7.10 (B7-4) — `#derive(Serialize)` takes a `: cstring` field (NULL <-> null, a fresh unescaped
 # copy on decode): the issue's repro verbatim and 167 codec checks; (B7-4b) a `Str` field unescapes in
-# both decoders — x86 / IR / DCE / aarch64 / PE. Mutation ledger in the header.
+# both decoders — x86 / RELEASE / DCE / aarch64 / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/derive_cstring_field.sh"
 # 6.7.21 — a refused allocation inside a #derive(Serialize) reader (the pairs form's key, a Str / cstring copy, a
 # nested object's parse) is the decoder's 0, never a struct with that field absent: the filed repro verbatim and
-# derive_decoders_agree.tcyr, x86 / IR / DCE / aarch64 / PE (and cx). Mutation ledger in the header.
+# derive_decoders_agree.tcyr, x86 / RELEASE / DCE / aarch64 / PE (and cx). Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/derive_reader_refused_alloc.sh"
 _chk_gate "$ROOT/tests/gates/codegen/by_value_arg_copy.sh"   # 6.7.7 (call arguments)
 # 6.7.6 (Break 1, lane C) — cyrius.cyml git first, local development by an explicit switch
@@ -4169,7 +4113,7 @@ _chk_gate "$ROOT/tests/gates/platform/native_region_literal_warns.sh"
 # EMACHO_SYSXLAT chain to its row's classed number (read from the emitter) with only the fork / pipe
 # fixup half it needs; run-time numbers share one stub per arity class, patched through the disp32
 # registry after the per-fn compaction / wp_compact move code; every x86 driver emits the stubs and
-# FIXUP refuses a driver that did not; CYRIUS_IR=1 builds byte-identical; the x86-macOS compiler
+# FIXUP refuses a driver that did not; the x86-macOS compiler
 # carries at most one chain per class (733 inline at the slot open).
 _chk_gate "$ROOT/tests/gates/platform/emacho_sysxlat_fold.sh"
 

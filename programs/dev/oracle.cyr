@@ -1,7 +1,7 @@
 # programs/dev/oracle.cyr — generated programs whose result is known, compiled in every mode and compared.
 #
-# WHY. An optimizer pass is wrong on a shape that no test of the corpus has: 6.8.5's CYRIUS_IR=3 had two such
-# defects, with the whole corpus green under it. Each program here is made from a seed, with a model
+# WHY. An optimizer pass is wrong on a shape that no test of the corpus has: 6.8.5's CYRIUS_IR=3 (gone since
+# 6.8.8) had two such defects, with the whole corpus green under it. Each program here is made from a seed, with a model
 # (oracle_gen.cyr) that says what it prints; a mode whose output differs is a miscompile, or a defect of the model.
 #
 # Usage:  cyrius run programs/dev/oracle.cyr [options] <first seed> <last seed>
@@ -10,9 +10,9 @@
 #                 oracle_wide.cyr: an index that ends in a division by a variable, u128, defers, atomics, several
 #                 results, tables, structs by value ..), coro (wide and coroutines; not on cx), fall (wide and fns that
 #                 run off their end, which hands back 0: right from 6.8.7 on)
-#   --modes L     default: x86,x86.d,x86.3,x86.3d. Each is <target>[.<flags>]; targets: x86 pie a64 (qemu) rv or
+#   --modes L     default: x86,x86.d,x86.r,x86.rd. Each is <target>[.<flags>]; targets: x86 pie a64 (qemu) rv or
 #                 rv64 (qemu) cx (cxvm) pe (wine) mx (x86_64 Mach-O, by --dxr); flags: d CYRIUS_DCE=1,
-#                 3 CYRIUS_IR=3, b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
+#                 r CYRIUS_RELEASE=1, b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
 #   --cc FILE     the compiler (default $CYCC, else <checkout>/build/cycc); the cross compilers (cycc_aarch64,
 #                 cycc_riscv64, cycc_cx) and cxvm are taken from the directory it is in
 #   --env N=V     set for every compile, and repeats: a switch that has no flag above
@@ -97,7 +97,7 @@ fn r_mode(name): i64 {
     for i in 0..hc_n(fl) {
         var c = hc_at(fl, i);
         if (c == 'd') { hc_env_setc(env, "CYRIUS_DCE", "1"); }
-        elif (c == '3') { hc_env_setc(env, "CYRIUS_IR", "3"); }
+        elif (c == 'r') { hc_env_setc(env, "CYRIUS_RELEASE", "1"); }
         elif (c == 'b') { hc_env_setc(env, "CYRIUS_BOUNDS", "1"); }
         elif (c == 'w') { hc_env_setc(env, "CYRIUS_WX", "0"); }
         else { r_die(hc_ccat("no such flag: ", name)); }
@@ -637,7 +637,7 @@ fn y_head(list): i64 {
     os("# generated_programs.tcyr — programs of programs/dev/oracle.cyr, each value they print compared with");
     os("\n# their model's.\n#\n# WRITTEN, NOT EDITED:\n#   cyrius run programs/dev/oracle.cyr --test ");
     os(hc_cstr(list));
-    os("\n# tests/gates/ir-opt/generated_programs.sh writes it again from the line above and compares. That gate runs");
+    os("\n# tests/gates/codegen/generated_programs.sh writes it again from the line above and compares. That gate runs");
     os("\n# some thousand programs under emulators; these few are what every real machine runs. A red row says");
     os("\n# which value is the first wrong one (from 1); its program alone, to shrink it: --reduce with the row's");
     os("\n# profile and seed. The seeds are ones that see the defects planted on 2026-12-29. The empty lines in");
@@ -774,7 +774,7 @@ fn main(): i64 {
     r_penv = hc_env_list();
     r_modes = vec_new();
     var ml = hc_optv("modes");
-    if (ml == 0) { ml = hc_s("x86,x86.d,x86.3,x86.3d"); }
+    if (ml == 0) { ml = hc_s("x86,x86.d,x86.r,x86.rd"); }
     var mv = hc_split(ml, ',');
     for i in 0..vec_len(mv) { vec_push(r_modes, r_mode(vec_get(mv, i))); }
     r_ran = alloc(vec_len(r_modes) * 8);

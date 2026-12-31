@@ -14,7 +14,7 @@
 # sweep at every size 1..17 and 20, operators and self — on value GLOBALS under 8 B too (the review fix),
 # `*C4` stepping, the handle line). This gate:
 #   A  that file on the legs this box has, compilers built from this tree: x86_64 (default,
-#      CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine) — "N passed,
+#      CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine) — "N passed,
 #      0 failed (N total)", N derived from the file (floor 210)
 #   W  a struct redefined with another narrow kind warns ("redefined with a different layout"):
 #      W1 i8 vs u8 and W2 i32 vs f32 (they warned through 6.7.9, when u8 / f32 were 8 bytes, and
@@ -34,7 +34,7 @@
 #      the width; f32 written widened to f64, the user's decision 2026-10-12 — 0.1f is
 #      0.10000000149011612 — and decoded narrowed, bit for bit: subnormals, the largest finite, -0.0;
 #      f32 beside f64, a nested derived struct, accessors stacked, `#derive(Deserialize)`; each
-#      through `_to_json`, `_from_json_str` and the pairs form) on x86_64 (default, IR=1, IR=3, DCE=1),
+#      through `_to_json`, `_from_json_str` and the pairs form) on x86_64 (default, RELEASE, DCE),
 #      aarch64 and PE — no cx leg: the cx compiler's code buffer overflows on lib/bayan.cyr (a filed cx
 #      issue) — every leg the x86 run's total (floor 113); S2 a `u64` field round-trips at 2^64 - 1 and 2^63,
 #      unsigned (6.7.23's agent default a12: refused through 6.7.22, u64_to_json / u64_from_json
@@ -149,7 +149,7 @@ OTHER=""
 [ -n "$A64" ] && OTHER="$OTHER a64"
 [ -n "$CXCC" ] && OTHER="$OTHER cx"
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
-XLEGS="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
+XLEGS="x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1"
 
 echo "A. $TC ($N rows)"
 for leg in $XLEGS $OTHER; do
@@ -293,4 +293,4 @@ fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — u8 / u16 / u32 / f32 fields are their widths: the values file on x86_64 / IR / DCE / aarch64 / cx / PE (A), the redefinition warnings (W), the dyn and top-level refusals that follow the size (D, T), the derive's layout and accessors (V), the derive's JSON codecs (S)"
+echo "PASS: $G — u8 / u16 / u32 / f32 fields are their widths: the values file on x86_64 / RELEASE / DCE / aarch64 / cx / PE (A), the redefinition warnings (W), the dyn and top-level refusals that follow the size (D, T), the derive's layout and accessors (V), the derive's JSON codecs (S)"

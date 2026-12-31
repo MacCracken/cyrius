@@ -16,21 +16,20 @@
 #       in a block closure and a generic instance: exit 0 and no `jmp +0`. Then the kept shape: a branch already
 #       landing past the final return keeps its jmp — exactly one `jmp +0`, and the program exits 15. (6.8.7: in a fn that
 #       holds `asm`. Off its end any other hands back 0, so code stands between the final return and the landing.)
-#   (3) the crossos rows (defer_init_jmp_shapes, return_jmp_to_next_shapes), default, CYRIUS_DCE=1 and CYRIUS_IR=3:
+#   (3) the crossos rows (defer_init_jmp_shapes, return_jmp_to_next_shapes), default, CYRIUS_DCE=1 and CYRIUS_RELEASE=1:
 #       every assertion passes. An f64 row there dies if a retracted jmp's jump-source entry is left for the
-#       frame-trim's compactor; CYRIUS_DCE=1 compacts with the whole-program registry; under CYRIUS_IR=3 the jmp's
-#       node goes too, and the f64 return box at the landing is recorded (LASE deleted it with the last reload).
+#       frame-trim's compactor; CYRIUS_DCE=1 compacts with the whole-program registry; the f64 return box stands
+#       at the landing, behind the last reload (CYRIUS_IR=3 deleted both).
 #   (4) the compiler's own build: CYRIUS_DCE=1 compiles src/ (a registry entry left for a retracted jmp corrupts
 #       hundreds of bodies and the self-audit refuses); its `jmp +0` count stays at or under JMP0_CEIL — what is
 #       left are the in-loop tail-call selectors (`_tcp_resolve`'s keep verdict, parse/fn/ret.cyr), a different
-#       mechanism; a ratchet: lower it when the count falls — and CYRIUS_IR=1 (analysis only) emits the same bytes.
+#       mechanism; a ratchet: lower it when the count falls.
 # Rows (2026-12-12): the 6.7.20 tree -> PASS. Mutations, each in a scratch copy: the entry jmp emitted for every
 # body -> (1) RED (16 `jmp +0`), (2) RED (17; the kept shape 3) and (4) RED (5,531); `_rp_retract` off -> (1) RED
 # (9, the included lib fns' returns), (2) RED (17; 2) and (4) RED (4,680); both landing guards in `_rp_retract_ok`
 # dropped -> (2) RED (the kept shape exits 139) and (3) RED (139); the per-fn jump-source pop dropped -> (3) RED (the
 # f64 row, SIGSEGV); the registry pop dropped -> (3) and (4) RED ("dead-code elimination corrupted 528 live function
-# bodies"); the f64 box's IR record dropped -> (3) RED under CYRIUS_IR=3 (29 of 30); no retraction under CYRIUS_IR ->
-# (4) RED (the CYRIUS_IR=1 build differs).
+# bodies").
 # CHANGELOG [6.7.20]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -135,7 +134,7 @@ for row in defer_init_jmp_shapes return_jmp_to_next_shapes; do
     src=tests/tcyr/crossos/$row.tcyr
     [ -f "$src" ] || { bad "(3) $src is missing"; continue; }
     want=$(grep -cE '^[[:space:]]*assert_eq\(' "$src")
-    for mode in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_IR=3; do
+    for mode in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_RELEASE=1; do
         n=$row$(echo "$mode" | tr -d '_=')
         if build "$n" "$src" "$mode"; then
             rc=$(runrc "$n")
@@ -153,9 +152,6 @@ if "$T/cc" < src/main.cyr > "$T/cc2" 2> "$T/cc2.err" && [ -s "$T/cc2" ]; then
     n=$(jmp0 "$T/cc2")
     if [ "$n" -le "$JMP0_CEIL" ]; then ok "(4) the compiler holds $n jmp +0 (ceiling $JMP0_CEIL)"
     else bad "(4) the compiler holds $n jmp +0, over the ceiling $JMP0_CEIL"; fi
-    # CYRIUS_IR=1 is analysis only: it must emit what the default build does, jmps taken back included.
-    if CYRIUS_IR=1 "$T/cc" < src/main.cyr > "$T/cci" 2> /dev/null && cmp -s "$T/cci" "$T/cc2"; then ok "(4) CYRIUS_IR=1 builds the default build's bytes"
-    else bad "(4) the CYRIUS_IR=1 build of src/ differs from the default build"; fi
 else
     bad "(4) the src/-built compiler does not build src/: $(grep -m1 '^error' "$T/cc2.err")"
 fi

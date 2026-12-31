@@ -21,7 +21,7 @@
 #   T  tests/tcyr/crossos/forward_call_struct_declared_below.tcyr (8 / 16 / 24 B by value, `*S` read and written, a
 #      method by `.` and by name, generic instances `One<B16>` / `Low<B24>`, a vector-named struct, parameter 62, every
 #      return shape, the struct-above control): "N passed, 0 failed (N total)", N derived from the file
-# every row on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine); the release gate's cross-OS leg
+# every row on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine); the release gate's cross-OS leg
 # runs T on ecb / ach / cass / pi. The argument type check a forward call now gets is struct_arg_type_refused.sh FB.
 #
 # MUTATION LEDGER (2026-10-18; a scratch copy of the tree with the one change, its 2-stage cycc, this gate run FROM
@@ -95,7 +95,7 @@ OTHER=""
 [ -n "$A64" ] && OTHER="$OTHER a64"
 [ -n "$CXCC" ] && OTHER="$OTHER cx"
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
-LEGS="x86 x86:CYRIUS_IR=3 $OTHER"
+LEGS="x86 x86:CYRIUS_RELEASE=1 $OTHER"
 
 # xr <id> <src> <want> <what>: the exit on every leg
 xr() {
@@ -186,4 +186,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a call above a fn whose signature names a struct declared below it reads the definition's signature: the filed repros (P, R), the controls (C) and $N rows (T) on x86_64 / IR / aarch64 / cx / PE"
+echo "PASS: $G — a call above a fn whose signature names a struct declared below it reads the definition's signature: the filed repros (P, R), the controls (C) and $N rows (T) on x86_64 / RELEASE / aarch64 / cx / PE"

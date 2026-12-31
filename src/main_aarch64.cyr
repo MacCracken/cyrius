@@ -11,7 +11,6 @@
 # uses that layout (every `S + 0x…` offset lives in the shared modules).
 # tests/gates/memory/heapmap.sh FAILS if a fork carries a map line: the
 # copies that stood here had drifted from the live layout. CHANGELOG [6.6.20]
-# The IR regions are x86-family only — this fork never enables CYRIUS_IR.
 # ================================================================
 
 
@@ -32,11 +31,6 @@ include "src/backend/aarch64/emit.cyr"
 include "src/backend/common/operand_words.cyr"
 include "src/backend/aarch64/jump.cyr"
 include "src/backend/common/foreign_shims.cyr"
-# v5.6.13: parse/*.cyr references `IR_RAW_EMIT` unconditionally
-# (the v5.6.12 instrumentation markers), so aarch64 needs the
-# IR opcode enum available too. ir.cyr's lowering fns dispatch
-# to emit helpers (EADDR, ECMPR, …) which exist on both backends.
-include "src/common/ir.cyr"
 include "src/frontend/lex/lex.cyr"
 # The TypeScript front end and the JS emitter, as src/main.cyr includes them (6.7.15's D38:
 # --lex-ts / --parse-ts / --emit-js run them on every compiler). CHANGELOG [6.7.15]
@@ -144,7 +138,6 @@ if (_vn > 0) {
 var S = syscall(SYS_BRK, 0);
 # The arena runs to the brk-final line of src/main.cyr's heap map (0xF600000,
 # 246 MiB, where lexid_entries ends) — the one layout every driver shares. The
-# IR regions inside it are never touched here (no CYRIUS_IR on aarch64); the
 # memory is lazy, so untouched bands cost nothing.
 # 6.6.20: the extension is CHECKED. An rlimit (ulimit -v / -d) that refuses it left the arena
 # unmapped and cycc died on its first heap store with SIGSEGV 139 and no message; the Mach-O
@@ -215,6 +208,7 @@ if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _is_macho_arm_build = 1; }
 # The --version / TS modes above never reach here. CHANGELOG [6.7.21]
 if (_a64_x86_format_refused(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), 0) == 1) { syscall(SYS_EXIT, 1); }
 if (_fae_needs_agnos(0) == 1) { syscall(SYS_EXIT, 1); }   # 6.8.6 (src/backend/common/env.cyr)
+if (_ir_env_refused() == 1) { syscall(SYS_EXIT, 1); }     # 6.8.8 (src/backend/common/env.cyr)
 # v6.1.8: CYRIUS_PIE=1 env mirrors the --pie cmdline flag (aarch64 ELF PIE).
 if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
 # v6.2.27: --target=aarch64-bare-metal-elf forces kernel_mode from the CLI

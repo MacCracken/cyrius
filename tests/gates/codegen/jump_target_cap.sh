@@ -1,9 +1,9 @@
 #!/bin/sh
 # the jump-target table overflow bug (v6.3.21) regression: a function exceeding the 1023-entry x86 jump-target
-# table MUST hard-error, not silently drop targets (which lets LASE — Load-After-
-# Store Elim, CYRIUS_IR=3 — mis-eliminate a load that is live via the unrecorded
-# target → wrong codegen). Also asserts the boundary: a function just UNDER the cap
-# still compiles. The table + LASE are x86-only.
+# table MUST hard-error, not silently drop targets: the passes over a fn's bytes (the
+# reload and dead-store passes, the register pickers) take code that a jump lands in for straight-line code
+# (wrong codegen). Also asserts the boundary: a function just UNDER the cap
+# still compiles. The table is x86-only.
 # 6.7.18 (H): every fn of cycc's OWN source stays under 3/4 of the three per-fn x86 tables (jump targets, jump
 # sources, NOP runs), measured by a probe copy of the compiler — _PARSE_FN_DEF_IMPL had saturated its jump sources.
 # mutant: replay_targets_kept src/backend/x86/jump.cyr _jt_evict "if (_jie_t == 0) { return n; }" => "return n;" -> "one fn calling an #inline clamp 1,100 times"
@@ -236,17 +236,17 @@ JW=0   # what the program sums up
     echo '  return t; }'
     echo 'var e = f(5); syscall(60, e % 251);'
 } > "$T"
-for m in 0 3; do
-    (cd "$H" && CYRIUS_IR=$m ./jprobe < "$T" > jout 2> jw.txt) || { echo "FAIL: J: the probe did not compile the program (CYRIUS_IR=$m): $(grep -m1 error "$H/jw.txt")"; exit 1; }
+for m in CYRIUS_DCE=0 CYRIUS_RELEASE=1; do
+    (cd "$H" && env "$m" ./jprobe < "$T" > jout 2> jw.txt) || { echo "FAIL: J: the probe did not compile the program ($m): $(grep -m1 error "$H/jw.txt")"; exit 1; }
     JB=$(grep -c '^jw: ' "$H/jw.txt" || true)
-    [ "$JB" -eq 0 ] || { echo "FAIL: J: a range of dropped jump targets is lost, answers for code that is not in it, or is miscounted (CYRIUS_IR=$m): $JB times, first $(grep -m1 '^jw: ' "$H/jw.txt")"; exit 1; }
+    [ "$JB" -eq 0 ] || { echo "FAIL: J: a range of dropped jump targets is lost, answers for code that is not in it, or is miscounted ($m): $JB times, first $(grep -m1 '^jw: ' "$H/jw.txt")"; exit 1; }
     JN=$(awk '$1 == "at" { n++; if ($2 > 0) f++; if ($3 > 0) g++ } END { print n + 0, f + 0, g + 0 }' "$H/jw.txt")
     set -- $JN
     [ "$1" -ge 1000 ] && [ "$2" -ge 100 ] && [ "$3" -ge 1 ] || { echo "FAIL: J: $1 ranges recorded, $2 of them in front of another, $3 round others — the program no longer makes them"; exit 1; }
     chmod +x "$H/jout"
     rc=0; "$H/jout" || rc=$?
-    [ "$rc" -eq $((JW % 251)) ] || { echo "FAIL: J: the program exited $rc, want $((JW % 251)) (CYRIUS_IR=$m)"; exit 1; }
-    echo "  ok   J (CYRIUS_IR=$m): $1 ranges of dropped jump targets, $2 recorded in front of another, $3 round others that were dropped before them: each question is answered as a walk of them all answers it"
+    [ "$rc" -eq $((JW % 251)) ] || { echo "FAIL: J: the program exited $rc, want $((JW % 251)) ($m)"; exit 1; }
+    echo "  ok   J ($m): $1 ranges of dropped jump targets, $2 recorded in front of another, $3 round others that were dropped before them: each question is answered as a walk of them all answers it"
 done
 
 echo "PASS: >1023 jump targets hard-errors, 1000 compiles (the jump-target table overflow bug); 300 generic instances inside one fn are not its targets (6.7.16); nor are 1,100 inlined calls, and 5,000 struct temps passed to an #inline fn fit the frame (6.7.23); every fn of cycc's own source stays under 3/4 of the per-fn x86 tables (6.7.18)"

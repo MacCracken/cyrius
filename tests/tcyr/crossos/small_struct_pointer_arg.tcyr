@@ -33,7 +33,7 @@
 # any steps, and an integer on the left of a one-byte struct pointer (decision 1(b) extended, the user's
 # decision 2026-10-13) — pass the struct too; a pointer beside a value in an if-expression stays a value.
 # Mutation ledger: tests/gates/codegen/small_struct_handle_line.sh (MB1 .. MB9, 6.7.14 MN1), which runs this file
-# on x86_64 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine).
+# on x86_64 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine).
 # CROSS-HOST: the release gate's cross-OS leg runs it on ecb / ach / cass / pi.
 include "lib/assert.cyr"
 

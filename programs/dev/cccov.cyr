@@ -30,7 +30,7 @@
 # another mode's directories (OTHER_MODES, below) are in the image, but no default compile can enter
 # them: they are counted apart, neither in the figure nor in the list.
 #
-# ⚠ THE LIST IS NOT A DEAD-CODE LIST. IR=3, DCE, PIE, `object;` / `shared;`, the bounds, poison and
+# ⚠ THE LIST IS NOT A DEAD-CODE LIST. CYRIUS_RELEASE, DCE, PIE, `object;` / `shared;`, the bounds, poison and
 # coverage modes, the other targets, --strict and most refusals did not run. A fn on it is one no
 # default compile of this corpus needs: a place to look, for a missing test or for dead code.
 #

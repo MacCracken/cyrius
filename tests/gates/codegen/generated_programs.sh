@@ -1,11 +1,11 @@
 #!/bin/sh
 # check: serial — it runs a worker pool of its own (half the CPUs, at most 8): 3,100 programs compiled and run twice, 1,000 on two or three more targets
-# tests/gates/ir-opt/generated_programs.sh — 6.8.7
+# tests/gates/codegen/generated_programs.sh — 6.8.7
 #
-# GENERATED PROGRAMS GIVE WHAT THEIR MODEL SAYS, IN THE DEFAULT BUILD AND UNDER CYRIUS_IR=3 + CYRIUS_DCE=1.
+# GENERATED PROGRAMS GIVE WHAT THEIR MODEL SAYS, IN THE DEFAULT BUILD AND UNDER CYRIUS_RELEASE=1 + CYRIUS_DCE=1.
 # programs/dev/oracle.cyr makes each program from a seed, together with what it must print, compiles it and compares. The
-# corpus gate (ir3_dce_corpus.sh) holds the shapes somebody thought of. This one holds the others: both CYRIUS_IR=3
-# defects of 6.8.5 were in no file of this repository. For more seeds: `cyrius run programs/dev/oracle.cyr` (its header).
+# corpus gate (release_dce_corpus.sh) holds the shapes somebody thought of. This one holds the others: two miscompiles of
+# 6.8.5's CYRIUS_IR=3 were in no file of this repository. For more seeds: `cyrius run programs/dev/oracle.cyr` (its header).
 #
 #   T  the tool builds with this tree's compiler
 #   D  the digest of 1,100 texts and expectations is the pinned one. The generator and its model are compiled by the
@@ -17,13 +17,13 @@
 #      it, and it did not fall behind the generator
 #   A  anti-vacuous: a planted compiler that turns one `* 31` of the program into `* 33` is wrong in every program
 #   R  --reduce shrinks a program that the planted compiler gets wrong to its last lines, and it reads --timeout
-#   X  x86_64, default and CYRIUS_IR=3 + CYRIUS_DCE=1: the profiles, no wrong result
+#   X  x86_64, default and CYRIUS_RELEASE=1 + CYRIUS_DCE=1: the profiles, no wrong result
 #   C  aarch64 and riscv64 (qemu) and cx (cxvm, which has no coroutines), built from src/: no wrong result. A target that
 #      cannot run is named, and the gate then exits 77
 #   F  fns that reach their `}` without a `return` hand back 0
 #
-# WHICH PROFILE SEES WHAT, of the defects planted by hand on 2026-12-29 (the first seed that fails). norm, CYRIUS_IR=3: a jump
-# to a seam of two removed runs 860, the store of a callee 185, a store read through a pointer 1, a fold before a
+# WHICH PROFILE SEES WHAT, of the defects planted by hand on 2026-12-29 (the first seed that fails). norm, CYRIUS_IR=3 (gone
+# since 6.8.8): a jump to a seam of two removed runs 860, the store of a callee 185, a store read through a pointer 1, a fold before a
 # conditional jump 173, a fold over a removed node 191, a fold of a signed shift 1, of a 32-bit constant 14; norm, the
 # default build: a register's interval not extended over its loop 1, a float's 2, a local with its address taken in a
 # register 3, a save trimmed that is needed 1, a reload dropped after a jump lands 43. div: / and % by a constant with a
@@ -35,10 +35,7 @@
 # order 3, the awaited value lost 2.
 # And a real one, 6.7.23's to 6.8.6's: a defer that was not reached ran after an inlined call, wide 363 and 673 (repaired in
 # 6.8.7; crossos/defer_every_return_path.tcyr has its rows).
-# The first mutant is a defect of CYRIUS_IR=3's of 6.8.0, put back. Two more of that kind are seen by no generated program any
-# more: the store of an indirect call's callee taken for dead since 6.8.7's shorter calls (39,000 tried), a landing between
-# two removed runs since 6.8.8, whose emitters leave few of them: axis 9 of ir3_substrate_correctness.sh holds that one.
-# mutant: dseptr src/common/ir.cyr ir_dead_store_capped "elif (_ir_reads_mem(oj) == 1) { j = count; }" => "elif (_ir_reads_mem(oj) == 1) { j = j + 1; }" -> "X norm"
+# mutant: interval_ends_in_its_loop src/frontend/parse/fn/def.cyr - "_ra_loop_extend(&be_t, &be_s, be_n, iv_f, load64(&ra_last + iv_li * 8), ra_end));" => "load64(&ra_last + iv_li * 8));" -> "X norm"
 # mutant: quotient_landing src/backend/riscv64/emit.cyr _bow_div "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "C wide"
 # mutant: byval_not_copied src/frontend/parse/fn/ret_agg.cyr _sptr_params_localize "{ if (_pending_coro == 0) {" => "{ if (_pending_coro == 5) {" -> "X wide"
 # mutant: await_order src/frontend/parse/expr/stamp.cyr _await_unspill "        EFLLOAD(S, s0 + i);" => "        EFLLOAD(S, s0 + d - 1 - i);" -> "X coro"
@@ -122,12 +119,12 @@ _part() {
     echo "$po" | grep -v '^RAN ' | head -n 5 | sed 's/^/         /' || true
     bad "$pr: exit $prc, $pl (repeat one: cyrius run programs/dev/oracle.cyr $(echo "$*" | sed 's/--jobs [0-9]*//') --reduce <seed>)"
 }
-_part "X norm" 1000 --modes x86,x86.3d
-_part "X loop" 300 --prof loop --modes x86,x86.3d
-_part "X trap" 200 --prof trap --modes x86,x86.3d
-_part "X div"  200 --prof div --modes x86,x86.3d
-_part "X wide" 1000 --prof wide --modes x86,x86.3d
-_part "X coro" 200 --prof coro --modes x86,x86.3d
+_part "X norm" 1000 --modes x86,x86.rd
+_part "X loop" 300 --prof loop --modes x86,x86.rd
+_part "X trap" 200 --prof trap --modes x86,x86.rd
+_part "X div"  200 --prof div --modes x86,x86.rd
+_part "X wide" 1000 --prof wide --modes x86,x86.rd
+_part "X coro" 200 --prof coro --modes x86,x86.rd
 
 # each compiler of drivers.inc's table that runs here and writes for another machine: cycc_aarch64 for main_aarch64, as
 # the tool looks for it. A driver the tool has no mode for makes the rows below red, by name
@@ -154,10 +151,10 @@ fi
 if [ -n "$N" ]; then _part "C coro" 100 --prof coro --modes "$N"; fi
 
 # ── F ────────────────────────────────────────────────────────────────────────────────────────────
-_part "F x86_64" 200 --prof fall --modes x86,x86.3d
+_part "F x86_64" 200 --prof fall --modes x86,x86.rd
 if [ -n "$M" ]; then _part "F others" 100 --prof fall --modes "$M"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G: $fails of $rows row(s) red"; exit 1; fi
 if [ "$skips" -ne 0 ]; then echo "SKIP: $G — $skips target(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G ($rows rows: generated programs give what their model says, in the default build and under CYRIUS_IR=3 + CYRIUS_DCE=1)"
+echo "PASS: $G ($rows rows: generated programs give what their model says, in the default build and under CYRIUS_RELEASE=1 + CYRIUS_DCE=1)"
 exit 0

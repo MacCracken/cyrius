@@ -30,7 +30,7 @@
 #       binding, `gs(5)` — keeps the annotation too: its one refusal, no "no struct type in scope for 'a'" at `a.z`
 #       (6.7.14 printed both)
 #   TV  tests/tcyr/crossos/generic_t_return_handle.tcyr (9 rows) passes
-#   Every run row on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine); MO the tcyr and T1 compile
+#   Every run row on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine); MO the tcyr and T1 compile
 #   as Mach-O (CYRIUS_MACHO=1, and CYRIUS_MACHO_ARM=1 through the aarch64 compiler) — the binaries run on macOS only.
 #
 # MUTATION LEDGER (2026-10-18; a scratch copy of src/ with the one change, its 2-stage cycc as CYCC — the aarch64 /
@@ -87,14 +87,14 @@ run_leg() {
     RC=-1; LAST=''
     case "$1" in
         x86)   "$CC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
-        ir3)   CYRIUS_IR=3 "$CC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
+        rel)   CYRIUS_RELEASE=1 "$CC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         a64)   "$A64" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         cx)    "$CXCC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$3.exe" 2> "$3.err" || return 0 ;;
     esac
     RC=0
     case "$1" in
-        x86|ir3) chmod +x "$3"; { timeout 60 "$3" > "$3.out" 2>&1; } 2> /dev/null || RC=$? ;;   # a fault is a row's answer
+        x86|rel) chmod +x "$3"; { timeout 60 "$3" > "$3.out" 2>&1; } 2> /dev/null || RC=$? ;;   # a fault is a row's answer
         a64)  chmod +x "$3"; { timeout 300 qemu-aarch64 "$3" > "$3.out" 2>&1; } 2> /dev/null || RC=$? ;;
         cx)   timeout 300 "$D/cxvm" < "$3" > "$3.out" 2>&1 || RC=$? ;;
         pe)   (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
@@ -102,7 +102,7 @@ run_leg() {
     esac
     LAST=$(tail -1 "$3.out" | tr -d '\r')
 }
-LEGS="x86 ir3"
+LEGS="x86 rel"
 [ -n "$A64" ] && LEGS="$LEGS a64"
 [ -n "$CXCC" ] && LEGS="$LEGS cx"
 [ "$WINE" = 1 ] && LEGS="$LEGS pe"
@@ -224,4 +224,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a \`: T\` generic whose T binds no struct is a handle in a struct-annotated local (the user's D13 (a)): the filed repros (R1 R2), gid(alloc(24)) read and written (T1), each scalar binding as its non-generic twin (T2-T4), the struct bindings (K1-K3, and K5: a struct field, 6.7.17's D2), and the tcyr (TV) on x86_64 / IR / aarch64 / cx / PE; Mach-O compiles (MO)"
+echo "PASS: $G — a \`: T\` generic whose T binds no struct is a handle in a struct-annotated local (the user's D13 (a)): the filed repros (R1 R2), gid(alloc(24)) read and written (T1), each scalar binding as its non-generic twin (T2-T4), the struct bindings (K1-K3, and K5: a struct field, 6.7.17's D2), and the tcyr (TV) on x86_64 / RELEASE / aarch64 / cx / PE; Mach-O compiles (MO)"

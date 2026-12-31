@@ -158,9 +158,6 @@ fn _w128_addr(S, k, v, rcx): i64 {
     if (k == 1) { fr = 1; }
     if (k == 3) { if (v >= 0) { fr = 1; } else { v = 0 - 2 - v; } }
     if (fr == 1) {
-        # The frame `lea` is raw bytes on x86 with no IR node of its own: marked, or a CYRIUS_IR pass
-        # that rewrites the node before it (a folded `0 - 1`) takes the `lea` with it (_arr_sub_addr's rule).
-        _IR_REC0(S, IR_RAW_EMIT);
         if (rcx == 1) { EFLADDR_X1(S, v); } else { EFLADDR(S, v); }
         return 0;
     }

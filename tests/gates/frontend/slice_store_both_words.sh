@@ -24,7 +24,7 @@
 # --syntax-only takes another file's names; Z: slices of no element width. C: in an `async fn` that awaits in its own body
 # (CYRIUS_ASYNC=1, which a .tcyr cannot set), on x86_64, and on aarch64 and riscv64 under qemu, whose compilers are built
 # from this tree. A: aarch64's `p + (0)`, refused there too. T: tests/tcyr/crossos/slice_store_both_words.tcyr plain, with
-# CYRIUS_IR=3 and with CYRIUS_BOUNDS=1, and on cx (on the five hosts it runs with the corpus).
+# CYRIUS_RELEASE=1 and with CYRIUS_BOUNDS=1, and on cx (on the five hosts it runs with the corpus).
 #
 # mutant: length_not_copied src/frontend/parse/expr/wide.cyr _slv_put "EW128_ACCM(S, 2);" => "ELOAD64(S); ESTOC(S);" -> "B2 "
 # mutant: zero_leaves_length src/frontend/parse/expr/wide.cyr _slv_put "EW128_ACCI(S, 2);" => "ESTOC(S);" -> "B3 "
@@ -69,7 +69,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 export WINEPREFIX="$T/wp"   # drivers.inc asks it of every gate that calls drv_run; this one runs no PE
 trap '_wine_down "$T/wp"; rm -rf "$T"' EXIT
 ulimit -c 0 2> /dev/null || true
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_IR CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH CYRIUS_PIE CYRIUS_POISON \
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_RELEASE CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH CYRIUS_PIE CYRIUS_POISON \
     CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX
 export CYRIUS_ASYNC=1
 cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
@@ -495,9 +495,9 @@ CW="1111 1111 11 11 4611111"
 src C1 "$CORO"
 runs C1 0 "$CW" "a coroutine: before its await, after it, in a for step across one, in a closure"
 cp "$T/C1.cyr" "$T/C2.cyr"
-CYRIUS_IR=3 && export CYRIUS_IR
-runs C2 0 "$CW" "the same with CYRIUS_IR=3"
-unset CYRIUS_IR
+CYRIUS_RELEASE=1 && export CYRIUS_RELEASE
+runs C2 0 "$CW" "the same with CYRIUS_RELEASE=1"
+unset CYRIUS_RELEASE
 
 # --- A, and C on aarch64 and riscv64
 body A0 "var p = &gi; var t: [i64] = 0; slice_set(&t, p, 3); var s: [i64] = 0; s = p + (0); s = 0 + (t); s = p && 0; s = (0) + (&gi); return s.len;"
@@ -527,7 +527,7 @@ done
 # --- T: the corpus file in three modes
 TC=tests/tcyr/crossos/$G.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
-for m in plain CYRIUS_IR=3 CYRIUS_BOUNDS=1; do
+for m in plain CYRIUS_RELEASE=1 CYRIUS_BOUNDS=1; do
     trc=0
     if [ "$m" = plain ]; then timeout 60 "$CC" < "$TC" > "$T/tc" 2> "$T/tc.err" || trc=$?
     else env "$m" timeout 60 "$CC" < "$TC" > "$T/tc" 2> "$T/tc.err" || trc=$?; fi

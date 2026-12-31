@@ -12,7 +12,7 @@
 # (issues/archived/2026-10-17-generic-t-return-scalar-instance-into-struct-local-reported-at-use.md). A call whose T binds a
 # struct (`gid(p3)`, `gid<P3>(p3)`) still receives the struct by value: a copy.
 #
-# CROSS-HOST: tests/gates/frontend/generic_t_return_decl.sh runs this file on x86_64 (plain, CYRIUS_IR=3), aarch64
+# CROSS-HOST: tests/gates/frontend/generic_t_return_decl.sh runs this file on x86_64 (plain, CYRIUS_RELEASE=1), aarch64
 # (qemu), cx (cxvm) and PE (wine); the release gate's cross-OS leg on ecb / ach / cass / pi. The filed repros
 # verbatim, the refusal and the run-time fault of `gid(5)`'s field are that gate's rows.
 include "lib/syscalls.cyr"

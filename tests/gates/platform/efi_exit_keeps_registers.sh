@@ -15,7 +15,7 @@
 # in each of those registers, and says which came back with another. An image that returns from the end of its top level, one
 # from a `syscall(60, x)` there, one from efi_main, one from a fn whose callers have values in registers, one from a fn with
 # floats in xmm6 - xmm9, one that stops for a closure without memory, one whose own asm returns: built by cycc, with
-# CYRIUS_IR=3 too, and by the Windows compiler's source. On a firmware: _efi_ovmf_fn_exit_gate (programs/checks/platform_efi.cyr).
+# CYRIUS_RELEASE=1 too, and by the Windows compiler's source. On a firmware: _efi_ovmf_fn_exit_gate (programs/checks/platform_efi.cyr).
 #
 # mutant: registers_not_kept src/backend/x86/emit.cyr _x86_landing "        EEFI_KEEP_REGS(S);\n" => "" -> "from the end"
 # mutant: two_of_them_swapped src/backend/x86/emit.cyr EEFI_KEEP_REGS "EDISP32(S, 0x5C415D41);" => "EDISP32(S, 0x5D415C41);" -> "from the end"
@@ -31,7 +31,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 . "$ROOT/tests/gates/drivers.inc"
 trap 'rm -rf "$T"' EXIT
 ulimit -c 0 2> /dev/null || true
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_IR CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH \
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_RELEASE CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH \
     CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX
 cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 "$CC" < tests/fixtures/efi_caller.cyr > "$T/caller" 2> "$T/err" && [ -s "$T/caller" ] && chmod +x "$T/caller" \
@@ -39,8 +39,8 @@ cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 drv_cc main_win "$T" || { echo "FAIL: $G: $DRV_WHY"; exit 1; }
 row() { # <what> <status wanted>, the source on stdin
     cat > "$T/s.cyr"
-    for b in "cycc $CC CYRIUS_IR=0" "cycc,_CYRIUS_IR=3 $CC CYRIUS_IR=3" "the_Windows_compiler $T/main_win CYRIUS_IR=0"; do
-        who=${b%% *}; b=${b#* }; l="$1 ($(echo "$who" | tr _ ' ' | sed 's/CYRIUS IR/CYRIUS_IR/'))"
+    for b in "cycc $CC CYRIUS_DCE=0" "cycc,_CYRIUS_RELEASE=1 $CC CYRIUS_RELEASE=1" "the_Windows_compiler $T/main_win CYRIUS_DCE=0"; do
+        who=${b%% *}; b=${b#* }; l="$1 ($(echo "$who" | tr _ ' ' | sed 's/CYRIUS RELEASE/CYRIUS_RELEASE/'))"
         rc=0; env "${b#* }" CYRIUS_TARGET_EFI=1 "${b%% *}" < "$T/s.cyr" > "$T/i.efi" 2> "$T/err" || rc=$?
         if [ "$rc" -ne 0 ] || [ ! -s "$T/i.efi" ]; then bad "$l: did not build: $(grep -m1 '^error' "$T/err")"; continue; fi
         rc=0; timeout 30 "$T/caller" "$T/i.efi" > "$T/out" 2>&1 || rc=$?

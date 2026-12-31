@@ -101,7 +101,7 @@
 #     answer, or a refusal that fails by design, read bare (`"$p"; got=$?`, `( … cycc … )`:
 #     aggregate_copy_assign_slots, f64_exp_infinite_argument,
 #     freelist_agnos_mmap, alloc_reset_default_allocator, mutex_single_owner, simd_param_inline_reach,
-#     decode_len_coverage, wholeprogram_nop_compaction, freelist_thread_safe, defer_misuse_refused,
+#     decode_len_coverage, freelist_thread_safe, defer_misuse_refused,
 #     include_dir_resolution — rc 42 / 160 / 3 / 184 / 134 / 1); a zero count or an empty listing that
 #     is the PASSING case (`grep -c` / `grep -l` / `grep -vc` / `grep -v` over an empty allowlist:
 #     tls_sigil_include_warning_free, exit_group_wrapper, io_write_all_never_short,
@@ -146,12 +146,10 @@
 #     pipefail made that the assignment's status, and the gate stopped at its first shape with no verdict (rc 1,
 #     the same at the lane base 5732d8515). The text in the tree is the bullet above's (the audit written to
 #     a file, awk reading it); this lane's `{ ( … audit ) || true; } | awk`, the same fix, gave way at the merge.
-#   * loop_do_checked.sh, ir3_switch_dce.sh (6.7.20, met in the x86cg lane gate) — a zero count that is
+#   * loop_do_checked.sh and a gate that went with CYRIUS_IR in 6.8.8 (6.7.20, met in the x86cg lane gate) — a zero count that is
 #     the PASSING case once the codegen moved: A7's `tl=$(objdump … | grep -c 'test ')` (a `loop` holds no
-#     `test` since the compare-and-branch fusion) and axis 3's `raw=$(… | grep -cE 'E[0-9](S, 0x')`
-#     (ESWITCH_DISPATCH_PRE has no raw emit since its sub / cmp became ESUBR / ECMPR): grep -c prints 0
-#     and exits 1, so `-e` ended each gate with rc 1 and no verdict. Each count is `|| true` now, and
-#     ir3_switch_dce's probe run and corpus builds read their status (`rc=0; … || rc=$?`, `|| true`).
+#     `test` since the compare-and-branch fusion): grep -c prints 0 and exits 1, so `-e` ended the gate
+#     with rc 1 and no verdict. The count is `|| true` now.
 #   * fork_flag_parity.sh (6.7.22, met in the walk lane gate) — `_kmo` was `sed … "$1" | awk '… { if (on) exit }'`:
 #     awk exits at the block's end, and on a busy box sed still had src/main.cyr's tail to write, died of
 #     SIGPIPE and ended the gate at 1 s (rc 141, NO output; 1 run in 5). The same early readers under `if` /
@@ -248,9 +246,8 @@
 # verdict, stopped at axis 3: `leaked=$(grep -rli rust … | grep -v …)` finds nothing on the passing case
 # (grep exits 1, pipefail fails the assignment); behind it, axis 4's refusals (`( port … ); check … "$?"`)
 # exit 1 by design. Each is `|| true` / `rc=0; … || rc=$?` now.
-# 6.7.20 (x86cg lane gate): loop_do_checked.sh and ir3_switch_dce.sh at their pre-fix text on the lane's
-# codegen, run directly as `bash -eo pipefail <gate>` -> rc 1 with no verdict line (after A6 / at axis 3):
-# axis 2 reads each STOPPED.
+# 6.7.20 (x86cg lane gate): loop_do_checked.sh at its pre-fix text on the lane's codegen, run directly as
+# `bash -eo pipefail <gate>` -> rc 1 with no verdict line (after A6): axis 2 reads it STOPPED.
 # 6.7.20 (pdecl lane gate, met): inline_replay_indirect_call_spill.sh and kmode_array_initializer_baked.sh at their
 # lane-base text (22830e640), run directly as `bash -eo pipefail <gate>` -> rc 43 / rc 1 and NO output: the first's
 # `"$D/$1.bin"; got=$?` on S1's passing run (exit 43), the second's `cmp -l` of the two images it compares (exit 1 on
@@ -331,7 +328,7 @@ tests/gates/diagnostics/defer_misuse_refused.sh
 tests/gates/toolchain/cli_path_reporting_leftovers.sh
 tests/gates/memory/stdlib_alloc_checked_census.sh
 tests/gates/platform/exit_group_wrapper.sh
-tests/gates/codegen/wholeprogram_nop_compaction.sh
+tests/gates/codegen/release_build_of_the_compiler.sh
 tests/gates/platform/agnos_peer_fake_kernel.sh
 tests/gates/toolchain/distlib_leaf_lookup_memory.sh
 tests/gates/concurrency/mutex_single_owner.sh
@@ -353,7 +350,7 @@ tests/gates/frontend/struct_duplicate_field.sh
 tests/gates/toolchain/port_keeps_project_files.sh
 tests/gates/toolchain/port_language_arms.sh
 tests/gates/frontend/loop_do_checked.sh
-tests/gates/ir-opt/ir3_switch_dce.sh
+tests/gates/codegen/optimizer_shapes.sh
 tests/gates/codegen/inline_replay_indirect_call_spill.sh
 tests/gates/platform/kmode_array_initializer_baked.sh
 tests/gates/toolchain/fork_shared_blocks_single_copy.sh

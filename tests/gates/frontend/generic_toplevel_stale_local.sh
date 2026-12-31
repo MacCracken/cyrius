@@ -20,7 +20,7 @@
 # file reached a stale local: an instrumented FINDLOCAL saw none). Spec: the 6.7.21 docs pass's f32gen#10 (no issue
 # file; a miscompile of valid cyrius, no decision).
 #
-#   R  the spec's repros verbatim (b1 – b4, c1 – c10, s1 / s2, e1 – e3) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu),
+#   R  the spec's repros verbatim (b1 – b4, c1 – c10, s1 / s2, e1 – e3) on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64 (qemu),
 #      cx (cxvm) and PE (wine): each exits with its "should" value (b1 1 / b3 4 / c3 4 / c5 8 / c6 4 / c9 1 / s1 24
 #      were 2 / 8 / 8 / 4 / 8 / 2 / 8 at 879b652d3, the lane base, where D8 had landed — b3 / c3 / c5 are D8's f32 rows,
 #      never a 6.7.20 bug: 6.7.20 binds no f32); the renamed and in-fn controls unchanged
@@ -29,7 +29,7 @@
 #      wine; aarch64 and cx refused it already), and `lanes(w)` with `w` a global array under a stale `w: f64v2` local
 #      is the value-form vector refusal (x86_64 / aarch64 compiled it: SIGSEGV; PE compiled it: exit 5 under wine; cx
 #      compiled it and ran it: exit 7) — each the message the same program with the names apart gets
-#   T  tests/tcyr/crossos/toplevel_global_after_fn_local.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/toplevel_global_after_fn_local.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file
 #      (one row per `assert_eq(` call), warning-free on x86_64; the release gate's cross-OS leg runs it on ecb / ach /
 #      cass / pi
@@ -160,7 +160,7 @@ rfile e2  'var buf[64];' 'fn other(zz): i64 { return zz; }' 'var gp: *i32 = &buf
 rfile e3  'fn other(h: f64): i64 { return 0; }' 'var h = 3;' 'var y = h * 2;' 'syscall(60, y);'
 
 echo "R. the spec's repros, verbatim: each exits with its \"should\" value"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     nr=0
     for row in b1:1 b2:1 b3:4 b4:4 c1:1 c2:1 c3:4 c4:4 c5:8 c6:4 c7:4 c8:8 c9:1 c10:1 s1:24 s2:24 e1:4 e2:4 e3:6; do
         name=${row%%:*}; want=${row#*:}
@@ -202,7 +202,7 @@ for leg in x86 $OTHER; do
 done
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -215,4 +215,4 @@ else bad "T x86: $nw warning(s): $(grep -m2 '^warning' "$D/t_x86.err" | tr '\n' 
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a top-level statement reads the global it names, not the last fn's local: the spec's 19 repros (R) on x86_64 / IR / aarch64 / cx / PE, the refusals (F) on every leg, and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a top-level statement reads the global it names, not the last fn's local: the spec's 19 repros (R) on x86_64 / RELEASE / aarch64 / cx / PE, the refusals (F) on every leg, and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

@@ -599,7 +599,7 @@ fn PARSE_SWITCH(S): i64 {
     # table emitter today, and cx bytecode has no analog of rip-
     # relative LEA + indirect JMP via a packed-i32 table. Without
     # this guard the named-op layer would still no-op out for both
-    # (the stubs in <arch>/emit.cyr are pure IR-record), but the
+    # (the stubs in <arch>/emit.cyr emit nothing), but the
     # parser would still emit the `EJCC` jump pre-table that has no
     # corresponding back-patch on the no-op path — leaving a stranded
     # `ja default` in cx output. Setting use_table = 0 here keeps the

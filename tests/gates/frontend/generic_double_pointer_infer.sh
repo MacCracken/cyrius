@@ -12,7 +12,7 @@
 # Filed: docs/development/issues/archived/2026-10-16-generic-double-pointer-parameter-pointee-unbound.md
 #
 #   R  the two filed repros, verbatim: 120 (56 before) and 42 (139 / cx fault / PE 5 before) — on x86_64,
-#      x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine)
+#      x86_64 CYRIUS_RELEASE=1, aarch64 (qemu), cx (cxvm) and PE (wine)
 #   P  the same two generics with a `**P3` PARAMETER as the argument (`fn via(pps: **P3)`): 66 — every leg
 #   M  a generic METHOD's `**T` (`s.gm(pps)`, `fn gm<T>(self, pp: **T)` in `impl P3`): 66 — every leg
 #   E  the explicit spelling is unchanged: `st<P3>(pps) * 100 + tg<P3>(pps)` 2442 (the decision's reference) — every
@@ -37,7 +37,7 @@
 #      binds i32; 6.7.15 (D22 A / D23 A): wrapped and computed arguments, a field / global / call + 0, a method, the
 #      single-star `p: *T`, a generic forwarding the result into a method (the stub scan); (D24 A): `***T` / `****T`
 #      from every source) on
-#      x86_64 (default, CYRIUS_IR=3), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N
+#      x86_64 (default, CYRIUS_RELEASE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N
 #      derived from the file; the release gate's cross-OS leg runs it on ecb / ach / cass / pi
 #   B  (6.7.15, issues/archived/2026-10-17-generic-double-pointer-to-generic-struct-parameter-refused.md) a generic's
 #      `pp: **Box<T>` parameter, T its own type parameter, COMPILES — its pin is read under the binding its body has
@@ -185,7 +185,7 @@ OTHER=""
 
 # xr <id> <src> <want> <what>: the exit on every leg
 xr() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/x_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: $4 did not build: $(grep -m1 'error' "$D/x_$n.err")"
@@ -352,7 +352,7 @@ xr D3 "$D/d3.cyr" 42 "t4(p4) of a ****P3 and t3(&pps) of a **P3"
 echo "G. a pp: **Box<T> parameter carries T (6.7.16)"
 # xo <id> <src> <want> <what>: exit 0 and the last line printed, on every leg
 xo() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/o_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: $4 did not build: $(grep -m1 'error' "$D/o_$n.err")"
@@ -501,7 +501,7 @@ for leg in x86 a64 cx pe; do
 done
 
 echo "T. $TC ($N rows, $NGI GI / GK / GW / GD)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -511,4 +511,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a \`pp: **T\` parameter binds T from a \`**S\` argument (D40 A): the filed repros (R), a \`**P3\` parameter (P), a generic method (M), the explicit spelling (E), a \`**i32\` / \`**f64\` (S, D11 (a)), a \`pp: **Box<T>\` parameter (B, 6.7.15), a wrapped or computed argument (W, D22 A / D23 A), a \`***T\` and deeper (D, D24 A), a \`pp: **Box<T>\` carries T (G, 6.7.16), a forward through \`pp: **U\` makes a stub (F, 6.8.0) and $N rows (T) on x86_64 / IR / aarch64 / cx / PE"
+echo "PASS: $G — a \`pp: **T\` parameter binds T from a \`**S\` argument (D40 A): the filed repros (R), a \`**P3\` parameter (P), a generic method (M), the explicit spelling (E), a \`**i32\` / \`**f64\` (S, D11 (a)), a \`pp: **Box<T>\` parameter (B, 6.7.15), a wrapped or computed argument (W, D22 A / D23 A), a \`***T\` and deeper (D, D24 A), a \`pp: **Box<T>\` carries T (G, 6.7.16), a forward through \`pp: **U\` makes a stub (F, 6.8.0) and $N rows (T) on x86_64 / RELEASE / aarch64 / cx / PE"

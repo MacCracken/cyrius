@@ -18,17 +18,13 @@
 #       round it) and the compiler's own build hold no `push; mov eax, K | xor eax, eax; mov rcx, rax; pop rax`
 #       and no `mov ecx, K | xor ecx, ecx` followed by `add / sub / and / or / xor / cmp rax, rcx`, `shl / shr /
 #       sar rax, cl` or `imul rcx` (`imul rax, rcx` since 6.8.8); the row holds at least 200 `OP rax, imm` / `test rax, rax` (the fold ran).
-#   (2) the crossos row, default, CYRIUS_DCE=1 and CYRIUS_IR=3: every assertion passes.
-#   (3) CYRIUS_IR=1 is analysis only: its build of src/ is the default build's bytes (the four IR nodes become one
-#       IR_LOAD_IMM_X1 with the bytes).
-#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shape (`movabs rax, a; OP rax,
-#       b`): `0x123456789 * 3` (`imul rax, rax, 3`) and `0x123456789 & 3`, neither of them the parser's nor (6.8.8) the
-#       emitters', whose constants have 32 bits, fold and compute. And it never
-#       folds an op whose flags a jcc reads (`if (70000 - 69992)`: the condition skips its `test rax, rax` after
-#       an add / sub / and / or / xor, and a folded `mov eax, imm` writes no flags): the immediate form (sub /
-#       and), the shuttle forms (constants past imm32: `push; movabs; mov rcx, rax; pop rax` and the commutative
-#       `push; movabs; pop rcx`), an `&&` link, an `||` alternative and a `while` condition all branch right;
-#       `70000 * 3` (imul writes no ZF the condition trusts: it tests) still folds.
+#   (2) the crossos row, default, CYRIUS_DCE=1 and CYRIUS_RELEASE=1: every assertion passes.
+#   (4) an operator on two constants that neither the parser nor the emitters, whose constants have 32 bits, work out
+#       (`0x123456789 * 3`, `0x123456789 & 3`) computes, and a condition that is an operator on constants branches right,
+#       by default and under CYRIUS_RELEASE=1. The condition skips its `test rax, rax` after an add / sub / and / or /
+#       xor and reads that operator's flags, so a pass that puts a constant in its place has to leave the flags or the
+#       test: the immediate form (sub / and), the shuttle forms (constants past imm32), an `&&` link, an `||`
+#       alternative and a `while` condition.
 #   (5) a field or slot offset is one byte up to 127 and four from 128, in `add rcx, imm` (EADDIMM_X1) and, since 6.8.8, in
 #       the store's own address: the row holds no `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at
 #       byte 128 is stored through `[rcx + 0x80]` with four bytes (`48 89 81 80 00 00 00`; a byte 0x80 would be -128).
@@ -39,10 +35,8 @@
 #   (6) a struct literal's slots are zeroed from one base stepped 8 a word (`mov [rcx], rax; add rcx, 8; mov
 #       [rcx], rax`), not a `lea` and an offset per word: the row holds that chain.
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
-# their shuttles); `_kfold_op` answering 0 -> (1) RED (both hold `mov ecx, K; OP rax, rcx`); no fold under
-# CYRIUS_IR -> (3) RED; ir_const_fold without the immediate-form arm -> (4) RED (0 folds); ir_const_fold without its
-# `_ir_flags_read_next` guard -> (4) RED (the branch shapes return 0); EADDIMM_X1 without its
-# imm8 form -> (5) RED; `_sl_zero_slots` re-taking the base per word -> (6) RED. The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
+# their shuttles); `_kfold_op` answering 0 -> (1) RED (both hold `mov ecx, K; OP rax, rcx`); EADDIMM_X1
+# without its imm8 form -> (5) RED; `_sl_zero_slots` re-taking the base per word -> (6) RED. The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
 # row: the record requires the push, the load and the `mov rcx, rax` to be adjacent, which no construct lands
 # between — they are there for the one that someday does. CHANGELOG [6.7.20]
 set -u
@@ -105,8 +99,8 @@ else
     bad "(1) the src/-built compiler does not build src/"
 fi
 
-# ── row 2: the crossos row, default, CYRIUS_DCE=1 and CYRIUS_IR=3 ───────────────────────────────
-for mode in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_IR=3; do
+# ── row 2: the crossos row, default, CYRIUS_DCE=1 and CYRIUS_RELEASE=1 ───────────────────────────────
+for mode in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_RELEASE=1; do
     n=$row$(echo "$mode" | tr -d '_=')
     if build "$n" "$src" "$mode"; then
         rc=$(runrc "$n")
@@ -115,13 +109,7 @@ for mode in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_IR=3; do
     fi
 done
 
-# ── row 3: CYRIUS_IR=1 emits the default build's bytes ─────────────────────────────────────────
-if [ -s "$T/cc2" ]; then
-    if CYRIUS_IR=1 "$T/cc" < src/main.cyr > "$T/cci" 2> /dev/null && cmp -s "$T/cci" "$T/cc2"; then ok "(3) CYRIUS_IR=1 builds the default build's bytes"
-    else bad "(3) the CYRIUS_IR=1 build of src/ differs from the default build"; fi
-fi
-
-# ── row 4: CYRIUS_IR=3's constant fold over the new shapes ─────────────────────────────────────
+# ── row 4: constants past 32 bits, and conditions on constants ─────────────────────────────────────
 cat > "$T/fold.cyr" <<'PROBE'
 fn neg1(): i64 { return 0 - 1; }
 fn mul3(): i64 { return 0x123456789 * 3; }
@@ -142,12 +130,13 @@ var br = g1(5) + g2(5) * 2 + g3(5) * 4 + g4(5) * 8 + g5(5) * 16 + g6(5) * 32 + g
 if (ok != 7) { syscall(60, 248 + ok); }
 syscall(60, 255 - br);
 PROBE
-if build fold "$T/fold.cyr" CYRIUS_IR=3; then
-    rc=$(runrc fold)
-    nf=$(sed -n 's/^ir: .* \([0-9][0-9]*\) folds.*/\1/p' "$T/fold.err" | head -1)
-    if [ "$rc" = 0 ] && [ "${nf:-0}" -ge 2 ]; then ok "(4) CYRIUS_IR=3 folds the two ($nf folds), all three compute, and the eight branches on a constant go right"
-    else bad "(4) CYRIUS_IR=3: exit $rc (want 0; else the branch bits that went wrong, 1 g1 .. 128 g8, or 248 + the values that computed), ${nf:-0} folds (want >= 2)"; fi
-fi
+for mode in CYRIUS_DCE=0 CYRIUS_RELEASE=1; do
+    if build fold "$T/fold.cyr" "$mode"; then
+        rc=$(runrc fold)
+        if [ "$rc" = 0 ]; then ok "(4) $mode: all three compute, and the eight branches on a constant go right"
+        else bad "(4) $mode: exit $rc (want 0; else the branch bits that went wrong, 1 g1 .. 128 g8, or 248 + the values that computed)"; fi
+    fi
+done
 
 # ── row 5: EADDIMM_X1's imm8 form ──────────────────────────────────────────────────────────────
 if [ -s "$T/$row" ]; then

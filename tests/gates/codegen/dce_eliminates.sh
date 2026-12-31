@@ -15,8 +15,8 @@
 #      identical vaddrs either way), so recomputing relocated every data reference;
 #   3. the fixup patch loop extracted into its own function — which breaks the SEED chain, cybs
 #      cannot compile it — so the sites are repaired arithmetically instead;
-#   4. the position registries gated on `IR_ENABLED`, correct when written and silently EMPTY
-#      for this new consumer;
+#   4. the position registries gated on the consumer before this one (CYRIUS_IR, gone since 6.8.8), correct when
+#      written and silently EMPTY for this new one;
 #   5. the fixup repair placed AFTER the CP shift, so it wrote at post-compaction coordinates
 #      into a buffer that had not moved (3 corrupted bodies in a 5-line program, 147 in cycc);
 #   6. ftype-3 fixups — absolute function ADDRESSES behind indirect calls — never repaired,
@@ -30,7 +30,7 @@
 # mutant: float_probe_refused lib/fmt.cyr - "fn fmt_float(val, decimals): i64 {" => "fn fmt_float_gone(val, decimals): i64 {" -> "axis3: the float probe did not compile"
 #   (axis 3 answered SKIP, exit 77, when its probe did not compile with the compiler under test. CHANGELOG [6.7.22])
 # Then 6.8.1's: a removed fn's switch table kept in the registry, and the audit walking with the count from before the move
-# mutant: dead_table_kept src/common/ir.cyr wp_compact "if (_wp_removed_at(S, sc) == 0) {" => "if (sc >= 0) {" -> "axis11"
+# mutant: dead_table_kept src/backend/x86/compact.cyr wp_compact "if (_wp_removed_at(S, sc) == 0) {" => "if (sc >= 0) {" -> "axis11"
 # mutant: audit_reads_old_count src/backend/x86/fixup.cyr _fx_dce_compact "if (_dw_tn >= 0) { _dw_tn = _wpsw_n; }" => "" -> "axis11"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -194,7 +194,6 @@ done
 # ones (4,100 runs, one doubling). 6c: 10,000 dead fns each followed by a top-level statement
 # (10,000 runs that never abut, two doublings). Each row removes EVERY byte it NOP-filled: a grow
 # that loses runs (the merge scratch sized for 4,096) still builds a correct, merely larger binary.
-# 6d: cycc's own CYRIUS_IR=3 build still compacts.
 # Mutations (6.7.14, each built from a scratch edit of src/): no grow -> RED 6b (declined); no
 # grow and no abutting-run merge -> RED 6a; `_wp_shift` on the fixed S+0xC0000 base -> RED 6b
 # (2,121 live bodies corrupted, refused); the merge scratch at a fixed 4,096 -> RED 6b (192 B
@@ -223,9 +222,6 @@ compacts6 6b "$T/g6b.cyr" 4 400000
 awk 'BEGIN { print "var t = 0;"; for (i = 0; i < 10000; i++) { printf "fn d%d(): i64 { return %d; }\n", i, i; print "t = t + 1;" }
              print "syscall(60, t & 255);" }' > "$T/g6c.cyr"
 compacts6 6c "$T/g6c.cyr" 16 450000
-CYRIUS_IR=3 "$T/stage1" < "$R/src/main.cyr" > "$T/ir3cc" 2> "$T/ir3cc.err" || { echo "FAIL dce_eliminates axis6 6d: cycc's CYRIUS_IR=3 build failed"; exit 1; }
-grep -q '^wp-compact: [0-9]* bytes reclaimed' "$T/ir3cc.err" || { echo "FAIL dce_eliminates axis6 6d: cycc's CYRIUS_IR=3 build does not compact: $(grep -v '^warning\|^note' "$T/ir3cc.err" | head -3)"; exit 1; }
-if grep -q 'wp-compact declined' "$T/ir3cc.err"; then echo "FAIL dce_eliminates axis6 6d: $(grep 'declined' "$T/ir3cc.err")"; exit 1; fi
 
 # ── axis 7 — 6.7.14: a LIVE generic instance nested inside a dead one survives ─────────────
 # Generic instances are emitted inline, inside the fn that first needs them, so `svh$i8` (dead:
@@ -283,13 +279,9 @@ got=0; timeout 20 "$T/cxvm" < "$T/g.cyx" || got=$?
 # them (lib/syscalls.cyr ahead of the source): both report it dead and exit 1 (the winner ran), on
 # x86 W^X, CYRIUS_WX=0 and aarch64. Mutation (6.7.14): `_dce_in_loser` returning 0 -> RED 8 (a.cyr
 # reports 0). issues/archived/2026-10-12-dce-keeps-the-callees-of-a-redefined-fns-losing-body.md
-# 8b (review fix): under CYRIUS_IR=3 the seam's wp_compact moves the code BEFORE FIXUP's seed pass
-# reads the recorded ranges, so they move with it (ir.cyr _wp_fnr_shift). Left pre-move, a range
-# lay over whatever moved into it: a.cyr's `only_in_loser` was not dead (0), and live code was —
-# fn_redefinition_last_wins.tcyr listed `rd_kp` / `rd_kv62` dead and its CYRIUS_IR=3 CYRIUS_DCE=1
-# binary died on the ud2 sentinel (132, not 27/27), a top-level `helper()` after a loser was taken
-# for a losing-body call (`dead: helper`, 132, not 38). Mutation: the `_wp_fnr_shift` call dropped
-# -> RED 8b on all three.
+# 8b: the other way round: a live fn is never taken for one that only a losing body calls. fn_redefinition_last_wins.tcyr
+# runs whole, and a top-level `helper()` behind a loser keeps its callee, plain, with CYRIUS_WX=0 and with CYRIUS_RELEASE=1.
+# (Through 6.8.7 CYRIUS_IR=3 moved code before the seed pass read the losing bodies' ranges: `dead: helper`, exit 132.)
 cat > "$T/a.cyr" <<'EOF'
 fn only_in_loser() { return 42; }
 fn f() { return only_in_loser(); }
@@ -317,23 +309,24 @@ loser8() {   # <leg> <compiler> <run: x86|a64> [ENV=V...]
 }
 loser8 "x86 W^X" "$T/stage1" x86
 loser8 "x86 CYRIUS_WX=0" "$T/stage1" x86 CYRIUS_WX=0
-loser8 "x86 CYRIUS_IR=3" "$T/stage1" x86 CYRIUS_IR=3
+loser8 "x86 CYRIUS_RELEASE=1" "$T/stage1" x86 CYRIUS_RELEASE=1
 if command -v qemu-aarch64 > /dev/null 2>&1; then loser8 aarch64 "$T/cc_a64" a64
 else echo "  SKIP dce_eliminates axis8 aarch64 leg: qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
-# a dead load in front: the seam leaned on what the emitters no longer leave (6.8.8)
-{ echo 'fn seam8(x): i64 { var b = x; b = 3; return b; }'; echo 'var seam8v = seam8(1);'; cat "$R/tests/tcyr/crossos/fn_redefinition_last_wins.tcyr"; } > "$T/rd8.cyr"
-CYRIUS_IR=3 CYRIUS_DCE=1 "$T/stage1" < "$T/rd8.cyr" > "$T/rd8" 2> "$T/rd8.err" || {
-  echo "FAIL dce_eliminates axis8b: fn_redefinition_last_wins.tcyr did not compile under CYRIUS_IR=3 CYRIUS_DCE=1: $(grep -m1 error "$T/rd8.err")"; exit 1; }
-grep -q 'wp-compact: ' "$T/rd8.err" || { echo "FAIL dce_eliminates axis8b: the IR=3 seam compacted nothing, so the row proves nothing"; exit 1; }
-chmod +x "$T/rd8"; got=0; "$T/rd8" > "$T/rd8.out" 2>&1 || got=$?
-[ "$got" = 0 ] || { echo "FAIL dce_eliminates axis8b: fn_redefinition_last_wins.tcyr under CYRIUS_IR=3 CYRIUS_DCE=1 exits $got, want 0 — a stale losing-body range dropped a live fn"; exit 1; }
+RD8="$R/tests/tcyr/crossos/fn_redefinition_last_wins.tcyr"
+for m in CYRIUS_WX=1 CYRIUS_WX=0 CYRIUS_RELEASE=1; do
+  env "$m" CYRIUS_DCE=1 "$T/stage1" < "$RD8" > "$T/rd8" 2> "$T/rd8.err" || {
+    echo "FAIL dce_eliminates axis8b: fn_redefinition_last_wins.tcyr did not compile under $m CYRIUS_DCE=1: $(grep -m1 error "$T/rd8.err")"; exit 1; }
+  grep -q 'bytes of dead code eliminated' "$T/rd8.err" || { echo "FAIL dce_eliminates axis8b: nothing is dead in fn_redefinition_last_wins.tcyr, so the row proves nothing"; exit 1; }
+  chmod +x "$T/rd8"; got=0; "$T/rd8" > "$T/rd8.out" 2>&1 || got=$?
+  [ "$got" = 0 ] || { echo "FAIL dce_eliminates axis8b: fn_redefinition_last_wins.tcyr under $m CYRIUS_DCE=1 exits $got, want 0 — a live fn was removed"; exit 1; }
+done
 top8() {   # <statements in pre> <the fn that must stay live> <want exit> [ENV=V...]
   n8=$1; f8=$2; w8=$3; shift 3
   { echo 'var q = 0;'; echo 'fn helper(): i64 { q = 5; return 5; }'; echo 'fn pre(x): i64 {'; echo '    var r = x;'
     i=0; while [ $i -lt "$n8" ]; do echo '    r = r + 3 * 4;'; i=$((i + 1)); done
     echo '    return r;'; echo '}'; echo 'fn f(): i64 { return 2; }'; echo 'fn f(): i64 { return 1; }'
     echo 'helper();'; echo 'var r = f() + pre(0) + q;'; echo 'syscall(60, r & 255);'; } > "$T/t8.cyr"
-  env CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_DCE_VERBOSE=1 "$@" "$T/stage1" < "$T/t8.cyr" > "$T/t8" 2> "$T/t8.err" || {
+  env CYRIUS_DCE=1 CYRIUS_DCE_VERBOSE=1 "$@" "$T/stage1" < "$T/t8.cyr" > "$T/t8" 2> "$T/t8.err" || {
     echo "FAIL dce_eliminates axis8b ($n8 statements $*): did not compile: $(grep -m1 error "$T/t8.err")"; exit 1; }
   if grep -q "^  dead: $f8\$" "$T/t8.err"; then echo "FAIL dce_eliminates axis8b ($n8 statements $*): $f8 is listed dead, but top-level code after the loser calls it"; exit 1; fi
   chmod +x "$T/t8"; got=0; "$T/t8" || got=$?
@@ -341,8 +334,10 @@ top8() {   # <statements in pre> <the fn that must stay live> <want exit> [ENV=V
 }
 top8 24 helper 38
 top8 24 helper 38 CYRIUS_WX=0
+top8 24 helper 38 CYRIUS_RELEASE=1
 top8 40 pre 230
 top8 40 pre 230 CYRIUS_WX=0
+top8 40 pre 230 CYRIUS_RELEASE=1
 
 # ── axis 9 — 6.7.14: a `#naked` redefinition past 49,152 recorded rel32 sources ──────────────
 # EFNREDIRECT (x86/emit.cyr) registers the redirect's rel32 once: a `#naked` body opens with the
@@ -506,5 +501,5 @@ for row in "a 0" "b 132" "c 77" "d 9"; do
 done
 
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: dce_eliminates — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS dce_eliminates: $SAVED B removed (not padded), eliminated cycc reproduces the normal build byte-identically, float path unaffected, default path inert, the pad after compacted code is zero, no 4,096-run cap, a live instance nested in a dead one kept (x86, WX=0, aarch64, cx), a losing body roots nothing (its range moved by the CYRIUS_IR=3 seam too), a #naked redirect past 49,152 sources repaired once, an E8 inside an immediate is no call (a raw asm block and a jump table keep the byte scan), a removed switch table leaves the registry"
+echo "PASS dce_eliminates: $SAVED B removed (not padded), eliminated cycc reproduces the normal build byte-identically, float path unaffected, default path inert, the pad after compacted code is zero, no 4,096-run cap, a live instance nested in a dead one kept (x86, WX=0, aarch64, cx), a losing body roots nothing and takes no live fn with it, a #naked redirect past 49,152 sources repaired once, an E8 inside an immediate is no call (a raw asm block and a jump table keep the byte scan), a removed switch table leaves the registry"
 exit 0

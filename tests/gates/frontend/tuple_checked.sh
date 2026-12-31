@@ -89,7 +89,7 @@
 #      two tail calls (objdump: both `call`s); I3 / I3b a tuple parameter takes no default; I4 / I4b a named
 #      multi-value argument into a tuple parameter: bind it first
 #   A  tests/tcyr/crossos/tuple_values.tcyr with its full assertion count (derived from the source)
-#      on x86 (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE
+#      on x86 (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE
 #      (wine, a private prefix). A leg whose tool is missing is a SKIP that names it (exit 77).
 #   B4 review (2026-10-09):
 #      ZG the declaration zone's pass 1 reads `name<..>(` by its tokens (a generic declared below): ZG1 / ZG2 one
@@ -1574,11 +1574,10 @@ tcyr_ok() {   # <label> <output file> <exit> <want>
     if [ "$3" -eq 0 ] && grep -q "^$4 passed, 0 failed" "$2"; then ok "$1: $4 passed"
     else bad "$1: exit $3, $(grep -E 'passed|FAIL' "$2" | tr -d '\r' | head -3 | tr '\n' '|')"; fi
 }
-for mode in plain IR1 IR3 DCE; do
+for mode in plain REL DCE; do
     case $mode in
         plain) env_=""; lbl="A1 x86" ;;
-        IR1) env_="CYRIUS_IR=1"; lbl="A2 x86, CYRIUS_IR=1" ;;
-        IR3) env_="CYRIUS_IR=3"; lbl="A3 x86, CYRIUS_IR=3" ;;
+        REL) env_="CYRIUS_RELEASE=1"; lbl="A3 x86, CYRIUS_RELEASE=1" ;;
         DCE) env_="CYRIUS_DCE=1"; lbl="A4 x86, CYRIUS_DCE=1" ;;
     esac
     rc=0; env $env_ "$CC" < "$TV" > "$T/tv.$mode" 2> "$T/tv.$mode.err" || rc=$?
@@ -1621,4 +1620,4 @@ else echo "  SKIP A7 PE — wine not installed"; skips=$((skips + 1)); fi
 [ "$X5N" -ge 100 ] || bad "the 5-leg rows (TL, CT): ran $X5N row-legs (floor 100)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: tuple_checked — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: tuple_checked — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: tuple_checked — tuples: the lexer (L); the type in a var, a struct field and a parameter, \`t.N\`, copies (S, P); the literal in its five positions, wrapped, in both zones and a kernel build (C, S1, S4, K1, PW, AS); every open shape refused by name (R1-R13, R17, R21); the bridge — captures, \`return t;\`, \`a, b = f();\` — and its refusals (R14-R20, AS2); a tuple captured by a closure across an await (AS3); the zone's pass 1 reading a generic call by its tokens (ZG); a captured tuple re-assigned whole (CL); one error per mistake after a tuple refusal (CS), a tuple literal as a struct literal's element (TL), a refused \`( .. )\` initializer's uses (CT); \`cyrius header\` and the LSP read a tuple parameter (T1, T2); --syntax-only silent (X); with default and named arguments (I1-I4); tuple_values.tcyr on x86 / IR / DCE / aarch64 / cx / PE (A)"
+echo "PASS: tuple_checked — tuples: the lexer (L); the type in a var, a struct field and a parameter, \`t.N\`, copies (S, P); the literal in its five positions, wrapped, in both zones and a kernel build (C, S1, S4, K1, PW, AS); every open shape refused by name (R1-R13, R17, R21); the bridge — captures, \`return t;\`, \`a, b = f();\` — and its refusals (R14-R20, AS2); a tuple captured by a closure across an await (AS3); the zone's pass 1 reading a generic call by its tokens (ZG); a captured tuple re-assigned whole (CL); one error per mistake after a tuple refusal (CS), a tuple literal as a struct literal's element (TL), a refused \`( .. )\` initializer's uses (CT); \`cyrius header\` and the LSP read a tuple parameter (T1, T2); --syntax-only silent (X); with default and named arguments (I1-I4); tuple_values.tcyr on x86 / RELEASE / DCE / aarch64 / cx / PE (A)"

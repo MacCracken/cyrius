@@ -9,30 +9,14 @@
 #   a64m = src/main_aarch64_macho.cyr
 #   rv64 = src/main_riscv64.cyr
 #   cx = src/main_cx.cyr
-# Each is live in another fork that compiles the same file (IR passes only the x86 backend drives, PE- or
+# Each is live in another fork that compiles the same file (what only x86's compaction asks for, PE- or
 # Mach-O-only emitters, ...).
 EADD_RSP_IMM8 x86m
 EMOV_RCX_R14 x86m
 EMOV_RDX_R15 x86m
 EPARK_ARGS_SP0 a64m
 ESECURE_STD_FDS a64m
-IR_BB_COUNT a64 a64m a64n cx rv64
-IR_BB_FIRST a64 a64m a64n cx rv64
-IR_BB_SUCC0 a64 a64m a64n cx rv64
-IR_BB_SUCC1 a64 a64m a64n cx rv64
-IR_LIVEIN a64 a64m a64n cx rv64
-IR_LIVEOUT a64 a64m a64n cx rv64
-IR_NODE_A1 a64 a64m a64n cx rv64
-IR_NODE_A2 a64 a64m a64n cx rv64
-IR_NODE_FL a64 a64m a64n cx rv64
-IR_SBCNT a64 a64m a64n cx rv64
-IR_SCURBB a64 a64m a64n cx rv64
-IR_SENABLE a64 a64m a64n cx rv64
-IR_SLIVEIN a64 a64m a64n cx rv64
-IR_SLIVEOUT a64 a64m a64n cx rv64
 _EMIT_GVAR_STATIC_INITS cx
-_IR_REC a64 a64m a64n cx rv64
-_IR_REC1 a64 a64m a64n cx rv64
 _arg_is_strict win
 _asm_is_param_load cx
 _asm_param_slot cx
@@ -45,42 +29,9 @@ _fx_fixed rv64
 _gth_hole a64 a64m a64n cx rv64
 _gth_holes a64 a64m a64n cx rv64
 _gvk_arm a64 a64m a64n cx rv64
-_ir_arena_init a64 a64m a64n cx rv64
-_ir_bb_transfer a64 a64m a64n cx rv64
-_ir_bbs_grow a64 a64m a64n cx rv64
-_ir_clobbers_rax a64 a64m a64n cx rv64
-_ir_compute_fold a64 a64m a64n cx rv64
-_ir_def_rax_pure a64 a64m a64n cx rv64
-_ir_def_rcx_any a64 a64m a64n cx rv64
-_ir_def_rcx_pure a64 a64m a64n cx rv64
-_ir_emovi_size a64 a64m a64n cx rv64
-_ir_find_bb_for_cp_at a64 a64m a64n cx rv64
-_ir_find_bb_for_patch_at a64 a64m a64n cx rv64
-_ir_find_spill_intervals a64 a64m a64n cx rv64
-_ir_flags_read_next a64 a64m a64n cx rv64
-_ir_fold_consume_span a64 a64m a64n cx rv64
-_ir_is_foldable_binop a64 a64m a64n cx rv64
-_ir_liveness_bail a64 a64m a64n cx rv64
-_ir_op_opaque_stack a64 a64m a64n cx rv64
-_ir_opname a64 a64m a64n cx rv64
-_ir_reads_mem a64 a64m a64n cx rv64
-_ir_set_bb a64 a64m a64n cx rv64
-_ir_succ_livein a64 a64m a64n cx rv64
-_ir_succ_union a64 a64m a64n cx rv64
-_ir_uses_rax a64 a64m a64n cx rv64
-_ir_uses_rcx a64 a64m a64n cx rv64
-_ir_write_emovi_at a64 a64m a64n cx rv64
 _prof_clock_ns a64 a64m a64n rv64 win x86m
 _prov_kill cx
 _simd_tail cx rv64
-_wp_dead_xfer a64 a64m a64n cx rv64
-_wp_fnr_shift a64 a64m a64n cx rv64
-_wp_inside a64 a64m a64n cx rv64
-_wp_pad_to a64 a64m a64n cx rv64
-_wp_removed_at a64 a64m a64n cx rv64
-_wp_shift a64 a64m a64n cx rv64
-_wp_sort_prefix a64 a64m a64n cx rv64
-_wp_ud2 a64 a64m a64n cx rv64
 _wpjs_add a64 a64m a64n cx rv64
 _wpjs_add_raw a64 a64m a64n cx rv64
 _wpjs_grow a64 a64m a64n cx rv64
@@ -88,20 +39,3 @@ _wpnr_add a64 a64m a64n cx rv64
 _wpnr_grow a64 a64m a64n cx rv64
 _x86_efi_main_call x86m
 _x86_pe_pie_refused x86m
-ir_apply_lase a64 a64m a64n cx rv64
-ir_bb_new a64 a64m a64n cx rv64
-ir_bb_set_cond a64 a64m a64n cx rv64
-ir_bb_set_succ a64 a64m a64n cx rv64
-ir_build_bbs a64 a64m a64n cx rv64
-ir_build_edges a64 a64m a64n cx rv64
-ir_const_fold a64 a64m a64n cx rv64
-ir_count_exit_bbs a64 a64m a64n cx rv64
-ir_dce_capped a64 a64m a64n cx rv64
-ir_dead_store_capped a64 a64m a64n cx rv64
-ir_dump a64 a64m a64n cx rv64
-ir_emit1 a64 a64m a64n cx rv64
-ir_lase a64 a64m a64n cx rv64
-ir_liveness_cfg a64 a64m a64n cx rv64
-ir_reset a64 a64m a64n cx rv64
-ir_set_bb a64 a64m a64n cx rv64
-wp_compact a64 a64m a64n cx rv64

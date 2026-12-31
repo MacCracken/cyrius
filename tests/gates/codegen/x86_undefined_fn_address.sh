@@ -7,7 +7,7 @@
 # than another number: its `lea` cannot say 0, and a PE's loader adds the move to every address with a relocation.
 #
 # Rows, each with CYRIUS_DCE=1 and without:
-#   report    the filed program, as it was written, prints 0: ELF, --pie, CYRIUS_WX=0, CYRIUS_IR=3, and PE under wine
+#   report    the filed program, as it was written, prints 0: ELF, --pie, CYRIUS_WX=0, CYRIUS_RELEASE=1, and PE under wine
 #   held      so does each place that holds the address: a global's initialiser, a local, a struct's field, an argument, a
 #             returned value, a closure, a condition, a sum, the right side of a difference and what is stored (6.8.7:
 #             there the lea names rcx, x86/opnd.cyr); and a fn that is defined keeps its address
@@ -39,7 +39,7 @@ case "$CC" in /*) ;; *) CC="$PWD/$CC" ;; esac
 cd "$ROOT" || exit 1
 . "$ROOT/tests/gates/gate.inc"
 . "$ROOT/tests/gates/drivers.inc"
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_ELF64_KERNEL CYRIUS_IR CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_PIE CYRIUS_POISON \
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_ELF64_KERNEL CYRIUS_RELEASE CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_PIE CYRIUS_POISON \
     CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX
 ulimit -c 0
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -162,7 +162,7 @@ for d in $(drivers backend=x86); do
     drv_emit "$d" "$T" || { echo "FAIL: $G: $DRV_WHY"; exit 1; }
     X="$T/$d.emit"; r0=$GATE_FAILS
     case $(drv "$d" target) in
-        elf-x86_64) MODES="CYRIUS_PIE=0 CYRIUS_PIE=1 CYRIUS_WX=0 CYRIUS_IR=3" ;;
+        elf-x86_64) MODES="CYRIUS_PIE=0 CYRIUS_PIE=1 CYRIUS_WX=0 CYRIUS_RELEASE=1" ;;
         pe-x86_64) MODES="CYRIUS_PIE=0" ;;
         macho-x86_64) MODES="" ;;     # `read`, below
         *) bad "report: src/$d.cyr writes $(drv "$d" target), and this gate has no row for it"; continue ;;

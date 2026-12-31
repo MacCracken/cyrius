@@ -12,7 +12,7 @@
 # ROWS
 #   T <label>   tests/fixtures/async/async_float_values.cyr by every compiler this box can run the output of (a missing
 #               emulator is named): 96 rows, 64 on cx, which has no coroutine frame.
-#   M <mode>    the same on x86_64 with dead code out, CYRIUS_IR=3, bounds, poison and PIE.
+#   M <mode>    the same on x86_64 with dead code out, CYRIUS_RELEASE=1, bounds, poison and PIE.
 # The two Macs, the Windows box and the two boards ran it by hand (2026-12-29). In the corpus, which does not set
 # CYRIUS_ASYNC, crossos/async_shared_verbs.tcyr takes a float out of a Future that is built by hand.
 #
@@ -32,7 +32,7 @@ cd "$ROOT" || { echo "FAIL: async_float_values: cannot cd to $ROOT"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: async_float_values: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 export WINEPREFIX="$T/wp"
 trap '_wine_down "$WINEPREFIX"; rm -rf "$T"' EXIT
-unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_PIE 2>/dev/null || :
+unset CYRIUS_DCE CYRIUS_RELEASE CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_PIE 2>/dev/null || :
 export CYRIUS_ASYNC=1
 TAB=tests/fixtures/async/async_float_values.cyr
 unrun=""
@@ -70,7 +70,7 @@ for d in $(drivers runs!=none here=direct); do
     if [ $lrc -ne 0 ]; then bad "T $l: $DRV_WHY"; continue; fi
     table "T $l" "$d" -
 done
-for m in CYRIUS_DCE=1 CYRIUS_IR=3 CYRIUS_BOUNDS=1 CYRIUS_POISON=1 CYRIUS_PIE=1; do table "M $m" main "$m"; done
+for m in CYRIUS_DCE=1 CYRIUS_RELEASE=1 CYRIUS_BOUNDS=1 CYRIUS_POISON=1 CYRIUS_PIE=1; do table "M $m" main "$m"; done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: async_float_values: $GATE_FAILS row(s) red"; exit 1; fi
 if [ -n "$unrun" ]; then echo "SKIP: async_float_values: $GATE_ROWS rows green, this box cannot run:$unrun"; exit 77; fi

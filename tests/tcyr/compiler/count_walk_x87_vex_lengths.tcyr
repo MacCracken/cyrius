@@ -6,7 +6,7 @@
 # without it every fn holding an AVX batch kernel lost its registers. x87 (f64_ln, f64_exp, ..) is DECODE_LEN's own since
 # 6.8.6. A WRONG length is worse than none — the walk goes out of step and can come back in step past a real move
 # or onto a constant's bytes — and a walk that re-syncs reads the fn to its end all the same, so the gate rows
-# (tests/gates/ir-opt/regalloc_cross_bb.sh axis 6) cannot see every rule. Each row here is an encoding the backend
+# (tests/gates/codegen/regalloc_cross_bb.sh axis 6) cannot see every rule. Each row here is an encoding the backend
 # emits, its true length from objdump; the walk rows must land on every boundary of a run of them and count the move
 # after it. CHANGELOG [6.8.0]
 include "lib/assert.cyr"

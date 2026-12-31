@@ -68,29 +68,29 @@
 #       local of 8 B or less initialised from a non-struct-value is a handle, every initialiser,
 #       consumer and size 1..8 B against its 16 B twin: native and cxvm each print `<N> passed,
 #       0 failed`, N derived from the source (220, floor 220), the whole file (its own gate,
-#       small_struct_handle_line.sh, runs it on x86 / IR / DCE / aarch64 / cx / PE too).
+#       small_struct_handle_line.sh, runs it on x86 / RELEASE / DCE / aarch64 / cx / PE too).
 #   R14 (6.7.10, B7-1g) tests/tcyr/crossos/small_struct_global_handle_line.tcyr — the handle line for
 #       globals: a struct global of 8 B or less initialised from a non-struct-value is a handle,
 #       every initialiser (the declaration zone and after the first statement), consumer (in a fn and
 #       at top level) and size 1..8 B against its 16 B twin: native and cxvm each print `<N> passed,
 #       0 failed`, N derived from the source (243, floor 243), the whole file (its own gate rows,
-#       small_struct_handle_line.sh R2, run it on x86 / IR / DCE / aarch64 / cx / PE too).
+#       small_struct_handle_line.sh R2, run it on x86 / RELEASE / DCE / aarch64 / cx / PE too).
 #   R15 (6.7.10, B7-1b) tests/tcyr/crossos/small_struct_pointer_arg.tcyr — a typed pointer or `&s` into a
 #       by-value struct parameter of 8 B or less passes the struct it points at, every form, consumer
 #       and size 1..8 B against its 16 B twin: native and cxvm each print `<N> passed, 0 failed`, N
 #       derived from the source (69, floor 69), the whole file (its own gate rows,
-#       small_struct_handle_line.sh R3, run it on x86 / IR / DCE / aarch64 / cx / PE too).
+#       small_struct_handle_line.sh R3, run it on x86 / RELEASE / DCE / aarch64 / cx / PE too).
 #   R16 (6.7.10, B7-1c) tests/tcyr/crossos/small_struct_pointer_copy.tcyr — struct copies are
 #       size-independent: `l = p` / `G = p` (`p: *S`) copy the struct p points at and `q = r` through
 #       `q: *S` copies into the pointee at every size, every shape and size 1..8 B against its 16 B
 #       twin: native and cxvm each print `<N> passed, 0 failed`, N derived from the source (67, floor
-#       67), the whole file (its own gate rows, small_struct_handle_line.sh R5, run it on x86 / IR /
+#       67), the whole file (its own gate rows, small_struct_handle_line.sh R5, run it on x86 / RELEASE /
 #       DCE / aarch64 / cx / PE too).
 #   R17 (6.7.10, B7-2) tests/tcyr/crossos/narrow_unsigned_f32_fields.tcyr — u8 / u16 / u32 / f32 struct
 #       fields are their widths (packed, zero-extended): sizeof / offsets, wrap, unaligned `*T` access,
 #       f32, literals, the by-value class sweep at every size 1..17 and 20: native and cxvm each print
 #       `<N> passed, 0 failed`, N derived from the source (199, floor 199), the whole file (its own
-#       gate, narrow_fields_checked.sh A, runs it on x86 / IR / DCE / aarch64 / cx / PE too).
+#       gate, narrow_fields_checked.sh A, runs it on x86 / RELEASE / DCE / aarch64 / cx / PE too).
 #   R18 (6.7.10) the sakshi fold on cx (sakshi 2.5.9's CYRIUS_TARGET_CX arm — before it every program
 #       that included lib/sakshi.cyr stopped on cx with 10 "undefined variable '_SK_SYS_*'" errors): a
 #       log line, a span and, on cx only, sakshi_output_udp's refusal (-1) — native and cxvm each exit 0

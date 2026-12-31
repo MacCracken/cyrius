@@ -12,7 +12,7 @@
 #   R0  the filed repro verbatim: mk2(l) exits 11 (10 before); R0b idv(l) 1 (0); R0c `var l = 5;` outside, mk1(l), 5
 #       (refused as the struct it declares); R0d-R0f `l.dup()` 11, `l + l` 12, the literal 11 (regression rows).
 #   T   tests/tcyr/crossos/own_initialiser_reads_outer.tcyr: the values of every shape; T1 / T3 / TD the same under
-#       CYRIUS_IR=1, CYRIUS_IR=3 and CYRIUS_DCE=1 on x86_64. RED before (seven errors).
+#       CYRIUS_RELEASE=1 and CYRIUS_DCE=1 on x86_64. RED before (seven errors).
 #   A   a coroutine's frame (every leg but cx, which refuses a mid-body await): the call's arguments suspend after
 #       the outer l is read, 13 (12 before).
 #   X   no outer binding: `undefined variable 'l'` at the use, one error, no binary: X1-X11 the struct and enum forms in
@@ -200,9 +200,8 @@ inner R0f 'P3 { l.x + 10, 0, 0 }';   runs R0f 11 "the literal (a regression row)
 echo "=== T: the values ==="
 TC=tests/tcyr/crossos/own_initialiser_reads_outer.tcyr
 tcyr T "$TC"
-export CYRIUS_IR=1; LEGS=x86_64 tcyr T1 "$TC"
-CYRIUS_IR=3;        LEGS=x86_64 tcyr T3 "$TC"
-unset CYRIUS_IR
+export CYRIUS_RELEASE=1; LEGS=x86_64 tcyr TR "$TC"
+unset CYRIUS_RELEASE
 export CYRIUS_DCE=1; LEGS=x86_64 tcyr TD "$TC"
 unset CYRIUS_DCE
 
@@ -391,7 +390,7 @@ runs K1 49 "a use after the declaration reads it"
 { cat "$T/xpre"; printf '%s\n' 'fn main(): i64 {' '    var l: P3 = mk1(4);' '    var l: P3 = mk2(l);' '    return l.x;' '}' 'syscall(60, main());'; } > "$T/K2.cyr"
 refused K2 "error:<source>:$((XL + 1)):" "a second l in one block is a duplicate"
 
-if [ "$rows" -lt 69 ]; then bad "only $rows rows ran (floor 69)"; fi
+if [ "$rows" -lt 68 ]; then bad "only $rows rows ran (floor 68)"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails failed, $rows rows)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G ($rows rows on every leg)"

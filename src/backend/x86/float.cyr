@@ -72,7 +72,7 @@ fn EXORPD_X1(S): i64 { EB(S, 0x66); EB(S, 0x0F); EB(S, 0x57); EB(S, 0xC9); retur
 #   [0] rax  [8] rdx  [16] r8  [24] entry rsp  [32] xmm0  [48] xmm1
 # Unconditional (never keyed on the return class); emitted only by fns that HAVE a defer, so
 # every other fn is byte-identical. rsp-relative (no `[rbp+disp32]` for the DSE/LASE byte passes
-# to match) and IR-opaque (IR_RAW_EMIT). r11 is scratch here: the return value is already in
+# to match). r11 is scratch here: the return value is already in
 # place and a coroutine reloads its frame base into r11 on every access. CHANGELOG [6.6.7]
 fn _EBN(S, v, n): i64 {
     var i = 0;
@@ -80,7 +80,6 @@ fn _EBN(S, v, n): i64 {
     return 0;
 }
 fn EDEFER_SAVE(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     _EBN(S, 0xE38949, 3);               # mov r11, rsp
     _EBN(S, 0xF0E48348, 4);             # and rsp, -16
     _EBN(S, 0x40EC8348, 4);             # sub rsp, 64
@@ -98,7 +97,6 @@ fn EDEFER_SAVE(S): i64 {
 # clear uses immediate stores, so it touches no register the convention returns in; r11 carries
 # the entry rsp out of slot [24] before that slot is zeroed. CHANGELOG [6.6.15] (the secret-var epilogue spill gap)
 fn EDEFER_RESTORE(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     _EBN(S, 0x30244C6F0FF3, 6);         # movdqu xmm1, [rsp+48]
     _EBN(S, 0x2024446F0FF3, 6);         # movdqu xmm0, [rsp+32]
     _EBN(S, 0x1024448B4C, 5);           # mov r8, [rsp+16]
@@ -242,13 +240,11 @@ fn EFARG(S, k): i64 {
     else {
         var m = _fm_at(S, GCP(S), k);
         if (m >= 0) {
-            _ea_rec(S, m);
             _fm_op(S, m, k, 0x10, 0);
             _rx_void(S, m, GCP(S));
             return 0;
         }
     }
-    _IR_REC0(S, IR_RAW_EMIT);
     if (l == 0) { _frk_note(GCP(S), 1); _fx_mov(S, k, 0); }
     return 0;
 }
@@ -265,9 +261,6 @@ fn _fx_movaps(S, d, s): i64 { EB(S, 0x0F); EB(S, 0x28); EB(S, 0xC0 | (d << 3) | 
 # The operands of a float operation into xmm registers: the left one in xmm<_fx_d>, the right one in xmm<_fx_s>, or, when
 # `_fx_m` is not -1, in memory: its load stands there, the last emit, and becomes the operation (`_fm_op`).
 # `tk` is EFSPILL's answer for the left one; the right one is in rax (and maybe still in xmm0).
-# Under CYRIUS_IR the emission is the same: the moves are recorded as raw emits where they stand (the read of rax
-# before the pop, so nothing drops the load that fed it), and the push the left operand no longer needs goes from the
-# record with its byte (`_fx_left`).
 var _fx_d = 0;
 var _fx_s = 0;
 var _fx_m = 0;
@@ -303,21 +296,16 @@ fn _fx_opnds(S, tk, k): i64 {
         _fx_d = t;
         if (ml >= 0) {
             _fx_m = ml + GCP(S) - c;
-            _ea_rec(S, _fx_m);
             return 0;
         }
-        _IR_REC0(S, IR_RAW_EMIT);
         if (r == 0) { _frk_note(GCP(S), 2); _fx_mov(S, k, 1); }
         return 0;
     }
-    if (ml >= 0) { _ea_rec(S, ml); _fm_op(S, ml, k, 0x10, 1); }
-    else {
-        _IR_REC0(S, IR_RAW_EMIT);
-        if (r != 0) { _fx_movaps(S, 1, _fx_s); } else { _frk_note(GCP(S), 1); _fx_mov(S, k, 1); }
-    }
+    if (ml >= 0) { _fm_op(S, ml, k, 0x10, 1); }
+    elif (r != 0) { _fx_movaps(S, 1, _fx_s); }
+    else { _frk_note(GCP(S), 1); _fx_mov(S, k, 1); }
     _fx_s = 1;
     EPOPR(S);
-    _IR_REC0(S, IR_RAW_EMIT);
     _frk_note(GCP(S), 1);
     _fx_mov(S, k, 0);
     return 0;
@@ -350,47 +338,16 @@ fn _fx_left(S, tk, k, t): i64 {
     elif (n == 3) { _fx_movaps(S, t, m); }
     SCP(S, c);
     _xdepth = _xdepth - 1;
-    if (_ir_enabled != 0) { _fx_ir_left(S, p, a, n); }
     return 0;
 }
 # ... an operand that the load at `a` brought from memory: the load and the push are `movsd xmm<t>, [m]`. Not when the
 # right operand's code may read the rax that the load left. 1 = done.
 fn _fx_left_m(S, p, a, k, t): i64 {
     if (_rx_fresh(S, p) == 0) { return 0; }
-    if (_ir_enabled != 0) {
-        var i = _fx_ir_push(S, p);
-        while (IR_NODE_CP(S, i - 1) >= a && IR_NODE_OP(S, i - 1) != IR_NOP) { i = i - 1; ir_drop(S, i); }   # the load's
-        _ir_set_node(S, i, _ir_pack_op(IR_RAW_EMIT, 0), 0, 0);
-        IR_SNODE_CP(S, i, a);
-        i = i + 1;
-        while (i < IR_NCNT(S)) { IR_SNODE_CP(S, i, IR_NODE_CP(S, i) + k - 1); i = i + 1; }
-    }
     _fm_op(S, a, k, 0x10, t);
     _fx_shift(S, p + k, 0 - 1);
     _xdepth = _xdepth - 1;
     return 1;
-}
-# The IR record of `_fx_left`: the push's node becomes the raw emit of what replaced it (`n` bytes at `a`), or goes
-# when nothing did; the nodes after it move with their code.
-fn _fx_ir_left(S, p, a, n): i64 {
-    var k = _fx_ir_push(S, p);
-    var i = IR_NCNT(S) - 1;
-    while (i > k) { IR_SNODE_CP(S, i, IR_NODE_CP(S, i) + a + n - p); i = i - 1; }
-    if (n == 0) { ir_drop(S, k); return 0; }
-    _ir_set_node(S, k, _ir_pack_op(IR_RAW_EMIT, 0), 0, 0);
-    IR_SNODE_CP(S, k, a);
-    return 0;
-}
-# The node of the push that ends at `p`, or -1.
-fn _fx_ir_push(S, p): i64 {
-    var k = IR_NCNT(S) - 1;
-    while (k >= 0) {
-        var q = IR_NODE_CP(S, k);
-        if (q < p - 1) { return 0 - 1; }
-        if (q == p - 1) { if (IR_NODE_OP(S, k) == IR_PUSH) { return k; } }
-        k = k - 1;
-    }
-    return 0 - 1;
 }
 
 # Where the left operand can wait while the right one's code, [p, hi), runs: 0 = xmm0 (the code uses no xmm register),
@@ -421,7 +378,6 @@ fn _fx_run(S, p, hi): i64 {
     if (i != hi || _fx_dep != 0) { return 0; }
     var jtc = L64(S + 0x19E000);
     if (jtc > 0) { if (L64(S + 0x19E008 + (jtc - 1) * 8) >= p) { return 0; } }
-    if (_ir_enabled != 0) { if (_fx_ir_push(S, p) < 0) { return 0; } }
     return 1;
 }
 # 1 = the instruction at code offset `i` may run while a float waits in an xmm register, and an address in r11.
@@ -569,19 +525,14 @@ fn _fx_cmp(S, tok, tk, k): i64 {
 # ⛔ 6.6.10 — this was movabs/cvtsi2sd/movabs/cvtsi2sd/divsd over an i64 numer/denom pair:
 # garbage past 18 fraction digits or a 2^63 digit string, and a double rounding that put
 # 16-18 digit literals 1 ulp off. CHANGELOG [6.6.10]
-# IR-opaque (IR_RAW_EMIT), as EF32_FROM / EF32_TO: unrecorded, CYRIUS_IR=3's LASE saw rax
-# unchanged across the movabs and dropped the reload after it (`q.f = 2.5` stored through the
-# literal's bits). RAW_EMIT, not LOAD_IMM: const-fold must not read float bits as an integer.
-# CHANGELOG [6.7.14]
 fn EMIT_FLOAT_LIT(S, fval): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     E2(S, 0xB848); E8(S, FLIT_NUM(fval));   # movabs rax, imm64
     return 0;
 }
 
 # The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`: binary64 bits (`k` 1) or a binary32's (2).
 # One that ends at the cursor (a right operand) is emitted anew, an f32's as `mov eax, imm32`; one with code after it (a
-# left operand) keeps its length, so nothing moves. Its IR node stays. `k` 3 is binary64 bits at the same length wherever
+# left operand) keeps its length, so nothing moves. `k` 3 is binary64 bits at the same length wherever
 # it ends: jumps already land after it (an if-expression's branch, `_iel_f32`). CHANGELOG [6.7.23]
 fn EFLIT_AT(S, b, e, v, k): i64 {
     if (k == 2) { if (e == GCP(S)) {
@@ -596,11 +547,6 @@ fn EFLIT_AT(S, b, e, v, k): i64 {
 
 # f32_from(x): f64 (bit pattern in rax) → f32 (bit pattern in eax). v6.2.18.
 # movq xmm0, rax; cvtsd2ss xmm0, xmm0; movd eax, xmm0 (zero-extends rax).
-# ⛔ 6.7.6 — both conversions are IR-OPAQUE (IR_RAW_EMIT), as every other float builtin's raw bytes
-# are at its PARSE_INTRIN arm: unrecorded, CYRIUS_IR=3 saw rax unchanged across them and forwarded
-# the value from before — `var g: f32 = f32_from(y)` stored 0 and `f32_to(m)` returned the f32
-# bits. Recorded here, in the emitter, so the builtin and the f32 initializer (_f32_init_round)
-# share it. x86 only (aarch64's IR passes do not rewrite around them — measured). CHANGELOG [6.7.6]
 fn EF32_FROM(S): i64 {
     EFARG(S, 1);
     EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x5A); EB(S, 0xC0);   # cvtsd2ss xmm0, xmm0
@@ -611,7 +557,7 @@ fn EF32_FROM(S): i64 {
 # f32_to(x): f32 (bit pattern in eax) → f64 (bit pattern in rax). v6.2.18.
 # movd xmm0, eax; cvtss2sd xmm0, xmm0; movq rax, xmm0.
 fn EF32_TO(S): i64 {
-    EFARG(S, 2);   # 6.7.6: IR-opaque (see EF32_FROM)
+    EFARG(S, 2);
     EB(S, 0xF3); EB(S, 0x0F); EB(S, 0x5A); EB(S, 0xC0);   # cvtss2sd xmm0, xmm0
     EMOVQ_A_X0(S);
     return 0;
@@ -856,7 +802,6 @@ fn EMIT_F64V_LOOP(S, op, vbase): i64 {
 # move is the same operation either way, and the 66-prefixed form is the one SLASE matches.
 # op: 0 add, 1 sub, 2 mul, 3 div (div is f64v only; the f32v builtin has no div arm).
 fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     if (_ECORO_SLOT(S, dst_li) == 1) { return _ECORO_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl, 16); }
     var da = _F64V_DISP(a_li);
     var db = _F64V_DISP(b_li);
@@ -888,7 +833,6 @@ fn _vmov_bp(S, opc, x, disp): i64 {
 # as a 256-bit value is returned and received, so `return r;` after it reloads nothing (`_fn_lase`). Legacy SSE, never a
 # ymm: see simd_valueform_no_avx_transition.sh. xmm0-xmm3 only (Win64 keeps xmm6 up). CHANGELOG [6.7.23]
 fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     if (_ECORO_SLOT(S, dst_li) == 1) { return _ECORO_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl, 32); }
     var da = _F64V_DISP(a_li);
     var db = _F64V_DISP(b_li);
@@ -930,7 +874,6 @@ fn _ECORO_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl, by): i64 {
 
 # rax = the `w` bytes at [rbp+disp], zero-extended: a lane of a vector local (`_lane_ld`). CHANGELOG [6.7.23]
 fn EVLANE_LD(S, disp, w): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     if (w == 8) { EB(S, 0x48); }
     if (w >= 4) { EB(S, 0x8B); }
     else {
@@ -945,7 +888,6 @@ fn EVLANE_LD(S, disp, w): i64 {
 
 # [rbp+disp] = the low `w` bytes (8 or 4) of rax: a lane's value, put by until every lane's is known (`_lb_stmt`).
 fn EVLANE_ST(S, disp, w): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     if (w == 8) { EB(S, 0x48); }
     EB(S, 0x89); EB(S, 0x85);
     EDISP32(S, disp);
@@ -979,7 +921,6 @@ fn _vlane_half(S, w, x, k, z, d): i64 {
 }
 # xmm0 (and xmm1 for 32 bytes) = `n` lanes of `w` bytes, as a vector is returned. CHANGELOG [6.7.23]
 fn EVLANES(S, w, n, z, d): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     _vlane_half(S, w, 0, 0, z, d);
     if (w * n == 32) { _vlane_half(S, w, 1, 16 / w, z, d); }
     _flags_reflect_rax = 0;
@@ -987,7 +928,6 @@ fn EVLANES(S, w, n, z, d): i64 {
 }
 # The same, every lane the low `w` bytes of rax.
 fn EVSPLAT(S, w, n): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     if (w == 8) {
         EMOVQ_X0_A(S);
         _VK_OP(S, 0x66, 0x14, 0xC0);            # unpcklpd xmm0, xmm0
@@ -1001,7 +941,6 @@ fn EVSPLAT(S, w, n): i64 {
 }
 # [rbp+disp] = the `by` bytes of xmm0 (and xmm1).
 fn EVLANES_ST(S, disp, by): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     _vmov_bp(S, 0x11, 0, disp);
     if (by == 32) { _vmov_bp(S, 0x11, 1, disp + 16); }
     return 0;
@@ -1029,7 +968,7 @@ fn EMIT_F32V_LOOP(S, op, vbase): i64 {
 # v6.5.24 (SIMD fix-list item 3, pulled forward from band G) — f64v4 widened to 256-bit
 # ymm. dst[i] = a[i] OP b[i] over FOUR f64 lanes per iteration instead of two.
 #
-# ⭐ THIS NEEDED NO IR/REGALLOC SUBSTRATE. The filing bundles it with two items that do
+# ⭐ THIS NEEDED NO REGALLOC SUBSTRATE. The filing bundles it with two items that do
 # (register-resident value-form arithmetic, wrapper inlining), and the roadmap gated all
 # three behind Slot 3 — but this one is a self-contained emitter mirroring
 # EMIT_F32V8_LOOP, and it was measured at 15.9 -> ~7.9 ns while the substrate sat unbuilt.
@@ -2184,7 +2123,6 @@ fn _fr_rw(S, p, pv, li, hi): i64 {
     var k = _frs_get(4, li);
     var b = _codebuf_base + p;
     var r = ((load8(b + 2) >> 3) & 7) + (load8(b) & 4) * 2;   # the general register (REX.R)
-    vec_push(_frs_rw, p);
     if (load8(b + 1) == 0x8B) {
         if (r == 0) {
             var e = _fr_rw_load(S, p, k, hi);
@@ -2213,7 +2151,6 @@ fn _fr_rw_load(S, p, k, hi): i64 {
         var kd = _frs_get(4, d);
         if (kd < 0) { return 0; }
         if (_fr_dead(S, q + 7) == 0) { return 0; }
-        vec_push(_frs_rw, q);
         _fr_fill(S, p + _fr_movaps(p, kd, k), q + 7);
         return q + 7;
     }
@@ -2223,7 +2160,6 @@ fn _fr_rw_load(S, p, k, hi): i64 {
             var n = DECODE_LEN(_codebuf_base, q);
             if (q + n >= hi) { return 0; }
             if (_fr_dead(S, q + n) == 0) { return 0; }
-            vec_push(_frs_rw, q);
             _fr_fill(S, _fr_movm(p, q, n, o, 0x11, k), q + n);
             return q + n;
         } }
@@ -2254,7 +2190,6 @@ fn _fr_vrw(S, p, li, hi): i64 {
     var k = _frs_get(4, li);
     var b = _codebuf_base + p;
     var x = (load8(b + 3) >> 3) & 7;
-    vec_push(_frs_rw, p);
     var o = p + 8;
     if (k == _FR_DEAD) {
         _fr_fill(S, p, o);
@@ -2352,7 +2287,6 @@ fn _fr_s2(S, pv, p, k, hi): i64 {
     if (p + 7 + 3 > hi) { return 0; }
     if (IS_JUMP_TARGET(S, p) == 1) { return 0; }
     if (_fr_dead(S, p + 7) == 0) { return 0; }
-    vec_push(_frs_rw, pv);
     _fr_fill(S, _fr_movm(pv, pv, p - pv, o, 0x10, k), p + 7);
     return 1;
 }

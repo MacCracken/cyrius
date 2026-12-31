@@ -1475,7 +1475,7 @@ fn _dyn_f9(S, ti, ii, m, pf): i64 {
 # ── the emission ────────────────────────────────────────────────────────────────────────────────
 # THE FILL, at every forming site (idempotent: every site writes the same words): slot k of impl
 # `ii`'s vtable = its fn's address (a fixup-type-3 load, as `&f`), stored addressed. rax = the
-# table's address. Every emitter is IR-recorded.
+# table's address.
 fn _dyn_fill(S, ii): i64 {
     var tx = L64(_ti_tab + ii * 64 + 48);
     var vt = (L64(_ti_dyn + ii * 8) >> 1) - 1;
@@ -1505,12 +1505,10 @@ fn _dyn_fill(S, ii): i64 {
 fn _dyn_build(S, ii, dsid, idx): i64 {
     _dyn_fill(S, ii);
     EPUSHR(S);
-    _IR_REC0(S, IR_RAW_EMIT);
     _resolve_field_base_addr(S, idx, dsid);
     EADDIMM_X1(S, 8);
     EPOPR(S);
     ESTOC(S);
-    _IR_REC0(S, IR_RAW_EMIT);
     _resolve_field_base_addr(S, idx, dsid);
     EPOPR(S);
     ESTOC(S);

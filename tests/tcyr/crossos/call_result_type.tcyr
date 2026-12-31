@@ -16,7 +16,7 @@
 # a method ending a longer chain (`w.v.area()`, `self.v.area()`, `p.ms(1.5).area()`,
 # `cr_mkp(1.5).area()`) from the result's type once parsed (`_var_rhs_mchain`, the 6.7.9 review).
 # 6.7.17: inside any parentheses wrapping the whole initialiser too (`var uwp = (p.area());` was an integer word).
-# Run on x86_64 / IR / DCE / aarch64 / cx / PE by tests/gates/frontend/call_result_type.sh, on the
+# Run on x86_64 / RELEASE / DCE / aarch64 / cx / PE by tests/gates/frontend/call_result_type.sh, on the
 # four hardware hosts by the release gate's cross-OS leg. Every f64 expectation is compared as a BIT
 # PATTERN (assert_eq on an f64-typed value), so a float literal on the right is exact; every free-call
 # spelling beside a method row is the control the method must equal.

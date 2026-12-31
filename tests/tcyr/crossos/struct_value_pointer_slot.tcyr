@@ -19,7 +19,7 @@
 # pointers still rebind.
 #
 # CROSS-HOST: a frame address, a static address and a parameter's slot on every backend — run by
-# tests/gates/codegen/small_struct_handle_line.sh R18 on x86_64 (plain, IR=1, IR=3, DCE=1), aarch64, cx and PE, and
+# tests/gates/codegen/small_struct_handle_line.sh R18 on x86_64 (plain, RELEASE, DCE), aarch64, cx and PE, and
 # on ecb / ach / cass / pi by the cross-OS leg.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

@@ -49,10 +49,10 @@
 #   E   `OP=` agrees with `s[i] = s[i] op v` on a negative [i8] / [i16] / [i32] element (`>>=`, `/=`,
 #       `%=`, `>>>=`): the compound loads the element as `s[i]` reads it (sign-extended since C2-6c —
 #       the values are slice_signed_read.sh's)
-#   T   the default-mode trap on every leg (x86 plain / CYRIUS_IR=3, aarch64 qemu, cx, PE wine): a store,
+#   T   the default-mode trap on every leg (x86 plain / CYRIUS_RELEASE=1, aarch64 qemu, cx, PE wine): a store,
 #       an `OP=` and a for step past the end, a negative index — exit 134, "slice bounds violation"
 #   W   tests/tcyr/crossos/slice_subscript_write.tcyr compiles with no warning; --syntax-only silent;
-#       then on x86 (plain, CYRIUS_IR=3, CYRIUS_IR=1, CYRIUS_DCE=1), aarch64 (qemu, `nospawn`: qemu-user
+#       then on x86 (plain, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu, `nospawn`: qemu-user
 #       cannot exec the binary for the SPAWN group — the T rows cover the trap there), cx (cxvm; the
 #       file leaves the SPAWN group out) and PE (wine; the SPAWN group runs); Wh on x86 under the
 #       bounds-checked mode (CYRIUS_BOUNDS=1), where the SPAWN children print the mode's line: the file
@@ -399,9 +399,9 @@ trap_ok() {   # <label> <exit> <stderr file>
 trap_legs() {   # <name> <what> <statement>: s is a [u8] slice of 4 over a u8[4]
     n=$1
     printf '%b' "include \"lib/slice.cyr\"\nfn f(): i64 {\n    var b: u8[4];\n    var s: [u8] = 0;\n    slice_set(&s, &b, 4);\n$3    return 3;\n}\nsyscall(60, f());\n" > "$T/$n.cyr"
-    for mode in plain IR3; do
+    for mode in plain REL; do
         env_=""; lbl="${n}a: x86"
-        [ "$mode" = IR3 ] && { env_="CYRIUS_IR=3"; lbl="${n}b: x86, CYRIUS_IR=3"; }
+        [ "$mode" = REL ] && { env_="CYRIUS_RELEASE=1"; lbl="${n}b: x86, CYRIUS_RELEASE=1"; }
         rc=0; env $env_ "$CC" < "$T/$n.cyr" > "$T/${n}_$mode" 2> "$T/${n}_$mode.cerr" || rc=$?
         if [ "$rc" -ne 0 ]; then bad "$lbl $2: rc $rc: $(grep '^error' "$T/${n}_$mode.cerr" | head -1)"; continue; fi
         chmod +x "$T/${n}_$mode"; got=0; timeout 10 "$T/${n}_$mode" > /dev/null 2> "$T/${n}_$mode.err" || got=$?
@@ -448,11 +448,10 @@ w_ok() {   # <label> <exit> <output file> <spawn: 1 = the SPAWN group ran>
         else ok "$1: $(tr -d '\r' < "$3" | grep ' passed, 0 failed' | tail -1)"; fi
     else bad "$1: exit $2 $(tr -d '\r' < "$3" | grep -m2 'FAIL\|violation' | tr '\n' '|')"; fi
 }
-for mode in plain IR3 IR1 DCE1; do
+for mode in plain REL DCE1; do
     case $mode in
         plain) env_=""; lbl="Wa: x86" ;;
-        IR3) env_="CYRIUS_IR=3"; lbl="Wb: x86, CYRIUS_IR=3" ;;
-        IR1) env_="CYRIUS_IR=1"; lbl="Wf: x86, CYRIUS_IR=1" ;;
+        REL) env_="CYRIUS_RELEASE=1"; lbl="Wb: x86, CYRIUS_RELEASE=1" ;;
         DCE1) env_="CYRIUS_DCE=1"; lbl="Wg: x86, CYRIUS_DCE=1" ;;
     esac
     rc=0; env $env_ "$CC" < "$T/w.cyr" > "$T/w_$mode" 2> "$T/w_$mode.err" || rc=$?
@@ -488,4 +487,4 @@ fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — every slice position outside a fn-local var refused by name, once (SR S1-S6, X), what compiled still compiles (K); slice element stores: the refusals (R12 R13 R13b R10 R7), OP= as the read loads (E), the default-mode trap on every leg (T), the value file on x86 / IR / DCE / aarch64 / cx / PE and under the bounds-checked mode (W)"
+echo "PASS: $G — every slice position outside a fn-local var refused by name, once (SR S1-S6, X), what compiled still compiles (K); slice element stores: the refusals (R12 R13 R13b R10 R7), OP= as the read loads (E), the default-mode trap on every leg (T), the value file on x86 / RELEASE / DCE / aarch64 / cx / PE and under the bounds-checked mode (W)"

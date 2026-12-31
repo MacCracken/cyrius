@@ -26,7 +26,7 @@
 #   L4  a NUL-holding literal aliased across segments (`nul`, exit 43): the 6.6.15 shape `"a"` (dead), `"a\0a"`,
 #       `"zzzz"`, and `"m"`, `"n"` (dead) under `"m\0n"` (interned onto their two segments) read right.
 #   L5  equal literals compare pointer-equal after the compaction (`sound`: a global's and a fn's "same-bytes").
-#   L6  every target: --pie, CYRIUS_WX=0 and CYRIUS_IR=3 (sound + nul run, L2 twins); PE (L2 twins, sound + nul
+#   L6  every target: --pie, CYRIUS_WX=0 and CYRIUS_RELEASE=1 (sound + nul run, L2 twins); PE (L2 twins, sound + nul
 #       under wine in a private prefix, and tests/tcyr/crossos/pe_import_dll_honoured.tcyr — its `#pe_import` DLL
 #       names are read through pointers into the pool); x86 Mach-O and arm64 Mach-O (L2 twins byte-identical: arm64
 #       Mach-O's __got and __DATA move down with the strings); aarch64 ELF (L2 twins, sound + nul under
@@ -38,7 +38,7 @@
 # MUTATION PROOF (6.7.21, each a scratch copy of src/ rebuilt with the one change, run through this gate with CYCC=
 # and CYCC_AARCH64=):
 #   L7a the bytes kept by segment only (_dce_sx_bytes ignoring the recorded extents) -> L4 RED (nul exits 50) on
-#       x86 ELF, --pie, WX=0, IR=3, PE and aarch64.
+#       x86 ELF, --pie, WX=0, CYRIUS_RELEASE=1, PE and aarch64.
 #   L7b each declaration judged by its own readers (a non-counting initializer clearing its offset) -> L3 RED (sound
 #       exits 100) on every target.
 #   L7c the initializer attribution off (_gvp_close records nothing) -> L1 global and L2 RED.
@@ -57,7 +57,7 @@ WHM="$D/whome"
 . "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 ulimit -c 0 2>/dev/null || true
-unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_DCE CYRIUS_DCE_VERBOSE CYRIUS_COVERAGE CYRIUS_PIE CYRIUS_WX CYRIUS_IR CYRIUS_ASYNC
+unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_DCE CYRIUS_DCE_VERBOSE CYRIUS_COVERAGE CYRIUS_PIE CYRIUS_WX CYRIUS_RELEASE CYRIUS_ASYNC
 unset CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_TARGET_AGNOS CYRIUS_MACHO CYRIUS_MACHO_ARM
 cd "$ROOT" || exit 1
 FAIL=0
@@ -213,7 +213,7 @@ if [ -s "$D/r_sound" ]; then
 fi
 runs "L4 x86 ELF" nul 43 native
 # ── L6: every target ──────────────────────────────────────────────────────────────────────────────────────────
-for v in "--pie:CYRIUS_PIE=1" "CYRIUS_WX=0:CYRIUS_WX=0" "CYRIUS_IR=3:CYRIUS_IR=3"; do
+for v in "--pie:CYRIUS_PIE=1" "CYRIUS_WX=0:CYRIUS_WX=0" "CYRIUS_RELEASE=1:CYRIUS_RELEASE=1"; do
     l=${v%%:*}; e=${v#*:}
     twins "L6 $l" "$e"
     runs "L6 $l" sound 42 native "$e"
@@ -399,5 +399,5 @@ fi
 [ -n "$SKIP" ] && echo "  SKIP:$SKIP"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi
 if [ -n "$SKIP" ]; then echo "SKIP: $G — the legs named above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G (a literal only dead code reads is not in the image under CYRIUS_DCE=1 — x86 ELF / --pie / WX=0 / IR=3 / kernel; / shared; / PE / x86 Mach-O / aarch64 ELF / arm64 Mach-O / riscv64 ELF — and every live literal reads right, equal ones one copy)"
+echo "PASS: $G (a literal only dead code reads is not in the image under CYRIUS_DCE=1 — x86 ELF / --pie / WX=0 / CYRIUS_RELEASE=1 / kernel; / shared; / PE / x86 Mach-O / aarch64 ELF / arm64 Mach-O / riscv64 ELF — and every live literal reads right, equal ones one copy)"
 exit 0

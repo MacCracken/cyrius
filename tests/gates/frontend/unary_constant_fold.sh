@@ -13,7 +13,7 @@
 #
 #   R  the filed repro, verbatim, exits 0 (7 before the fix: seven wrong values) on x86_64, aarch64
 #      (qemu), cx (cxvm) and PE (wine)
-#   T  tests/tcyr/crossos/unary_constant_fold.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/unary_constant_fold.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb /
 #      ach / cass / pi
@@ -98,7 +98,7 @@ OTHER=""
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 
 echo "R. the filed repro, verbatim (exit 0; 7 = seven shapes folded over the unary operator)"
-for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$REPRO" "$D/r_$n"
     if [ "$RC" -eq -1 ]; then bad "R $leg: did not build: $(grep '^error' "$D/r_$n.err" | head -1)"
@@ -107,7 +107,7 @@ for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
 done
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep '^error' "$D/t_$n.err" | head -1)"
@@ -117,4 +117,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — unary - / ~ on a constant binds tighter than the literal operator after it: the filed repro (R) and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — unary - / ~ on a constant binds tighter than the literal operator after it: the filed repro (R) and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

@@ -39,7 +39,7 @@ cd "$ROOT" || { echo "FAIL: fn_nodes_share: cannot cd to $ROOT"; exit 1; }
 . "$ROOT/tests/gates/gate.inc"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fn_nodes_share: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-unset CYRIUS_FZ CYRIUS_FZ_OFF CYRIUS_FZ_CAP CYRIUS_FZ_FROM CYRIUS_IR CYRIUS_DCE CYRIUS_PIE CYRIUS_MACHO CYRIUS_TARGET_WIN
+unset CYRIUS_FZ CYRIUS_FZ_OFF CYRIUS_FZ_CAP CYRIUS_FZ_FROM CYRIUS_RELEASE CYRIUS_DCE CYRIUS_PIE CYRIUS_MACHO CYRIUS_TARGET_WIN
 unset CYRIUS_TARGET_AGNOS CYRIUS_REGALLOC_AUTO_CAP
 
 env_of() { case $1 in linux) echo A=0 ;; macos) echo CYRIUS_MACHO=1 ;; agnos) echo CYRIUS_TARGET_AGNOS=1 ;; esac; }
@@ -200,7 +200,7 @@ if [ -s "$T/plain" ] && cmp -s "$T/plain" "$T/c_linux.out" && ! grep -q '^fz' "$
 printf 'kernel;\nfn k(a): i64 { return a * 3; }\nvar x = k(4);\n' > "$T/kernel.cyr"
 printf 'object;\nfn o(a, b): i64 { return a %% b; }\n' > "$T/object.cyr"
 printf 'fn p(a, b): i64 { return a %% b; }\nsyscall(60, p(7, 7));\n' > "$T/plain.cyr"
-for w in "kernel A=0" "object A=0" "plain CYRIUS_TARGET_WIN=1" "plain CYRIUS_IR=3"; do
+for w in "kernel A=0" "object A=0" "plain CYRIUS_TARGET_WIN=1"; do
   g=$(env "${w#* }" CYRIUS_FZ=2 "$CC" < "$T/${w% *}.cyr" 2>&1 > /dev/null | grep '^fz' || true)
   if [ "$g" = "fz: no fn of this output is read" ]; then ok "T $w: $g"; else bad "T $w: '$g'"; fi
 done

@@ -12,7 +12,7 @@
 # user's decision 1(d)). 6.7.0 - 6.7.8, every target. Filed:
 # docs/development/issues/archived/2026-10-09-method-call-result-keeps-last-arg-f64-type.md
 #
-#   R1 the filed repro, verbatim, exits 0 (1 before the fix: r = 0) on x86_64, x86_64 CYRIUS_IR=3,
+#   R1 the filed repro, verbatim, exits 0 (1 before the fix: r = 0) on x86_64, x86_64 CYRIUS_RELEASE=1,
 #      aarch64 (qemu), cx (cxvm) and PE (wine)
 #   R2 the f64-return repro, verbatim, exits 42 (1 before) on the same legs
 #   R3 the struct-last-argument repro, verbatim, exits 20 (before: "undefined function 'P_mul'", no
@@ -21,7 +21,7 @@
 #      result mixes like a free call's — `2 * p.m(1.5)` is clean (was a kind 2), `p.area() * 3` is a kind
 #      1 exactly as `fa(&p) * 3` is (was clean: untyped), `p.m(1.5) * 2.0` a kind 2 (was clean: the leaked
 #      f64 made it a float multiply of 21's bits)
-#   T  tests/tcyr/crossos/call_result_type.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/call_result_type.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach
 #      / cass / pi
@@ -120,7 +120,7 @@ OTHER=""
 # repro_row <tag> <src> <want-exit> <what>
 repro_row() {
     echo "$1. $4"
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/r_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: did not build: $(grep -m1 'error' "$D/r_$n.err")"
@@ -176,7 +176,7 @@ if [ "$nw" -eq 3 ]; then ok "W the mix file: 3 warnings in all"
 else bad "W the mix file: $nw warnings, want 3: $(tr '\n' ' ' < "$D/wmix.err")"; fi
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -186,4 +186,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a call's result is typed by its callee, never by its last argument: the three filed repros (R1-R3) on x86_64 / IR / aarch64 / cx / PE, the warnings (W) on x86_64, and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a call's result is typed by its callee, never by its last argument: the three filed repros (R1-R3) on x86_64 / RELEASE / aarch64 / cx / PE, the warnings (W) on x86_64, and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

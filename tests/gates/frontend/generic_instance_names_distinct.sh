@@ -19,7 +19,7 @@
 # is bracketed — `g2$<P$R>$i32`, `g2$P$<R$i32>` — and every other name is unchanged. 6.3.33 - 6.7.13,
 # every target. Filed: docs/development/issues/archived/2026-10-14-two-param-generic-nested-instance-names-collide.md
 #
-#   R1 the filed repro, verbatim: exit 96 (88 before), on x86_64, x86_64 CYRIUS_IR=3, aarch64
+#   R1 the filed repro, verbatim: exit 96 (88 before), on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64
 #      (qemu), cx (cxvm) and PE (wine); R2 its swapped form: 96 (176 before)
 #   S  `sizeof(Box<f64>) * 10 + sizeof(Box<i>)` with `struct i { a; b; c; }`: 192 (176 before), every leg
 #   F  `struct f64 { a; b; c; }`: the scalar `gs(1.5)` and the struct `gs<f64>(p)` / `gp<f64>(&p)`
@@ -44,7 +44,7 @@
 #      compiler died (V1: 94 to 96 stores in front, rc 139). V2: such a call makes no instance of its own (`szof$ct`,
 #      `szof$zeof`: another one for each caller). V4: a `Vec<..>` with no good element is refused once,
 #      in source order, though the look-ahead of pass 1 reads the list too
-#   T  tests/tcyr/crossos/generic_instance_names.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
+#   T  tests/tcyr/crossos/generic_instance_names.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach
 #      / cass / pi
@@ -268,7 +268,7 @@ sed 's/^struct BB/impl Show for i64 { fn show(self): i64 { return self; } }\nstr
 
 # xrow <id> <src> <want> <what>: the exit on every leg
 xrow() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/x_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: did not build: $(grep -m1 'error' "$D/x_$n.err")"
@@ -289,7 +289,7 @@ xrow I "$D/i.cyr" 32 "gen<i32> did not bind struct i32"
 
 # orow <id> <src> <want-line> <what>: exit 0 and the last line of the output on every leg
 orow() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/o_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: did not build: $(grep -m1 'error' "$D/o_$n.err")"
@@ -382,7 +382,7 @@ if [ "$v4rc" -eq 1 ] && [ "$v4" = '4 5 6 7 8 9 10 11 ' ]; then ok "V4 x86: a Vec
 else bad "V4 x86: rc $v4rc, the errors' lines are '$v4', want '4 5 6 7 8 9 10 11 '"; fi
 
 echo "T. $TC ($N rows)"
-for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do
+for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$TC" "$D/t_$n"
     if [ "$RC" -eq -1 ]; then bad "T $leg: the values file did not build: $(grep -m1 'error' "$D/t_$n.err")"
@@ -392,4 +392,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — no two type arguments share a generic instance: f64 is \$f64, a struct named like a scalar \$.<name>, and a two-parameter fragment that is itself an instance <..> — the filed repros and their swaps (R, P), Box (S), struct f64 (F), struct i32 (I), Two (P3), an explicit Box<i64> the base Box (E) on x86_64 / IR / aarch64 / cx / PE, the names (N) on x86_64, and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — no two type arguments share a generic instance: f64 is \$f64, a struct named like a scalar \$.<name>, and a two-parameter fragment that is itself an instance <..> — the filed repros and their swaps (R, P), Box (S), struct f64 (F), struct i32 (I), Two (P3), an explicit Box<i64> the base Box (E) on x86_64 / RELEASE / aarch64 / cx / PE, the names (N) on x86_64, and $N rows (T) on x86_64 / RELEASE / DCE / aarch64 / cx / PE"

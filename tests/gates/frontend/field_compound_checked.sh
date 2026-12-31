@@ -24,7 +24,7 @@
 #      step's `)` reaches the struct-copy sources); junk before the `)` reported
 #   C  `>>>=` (the eleventh operator, the arithmetic shift) in a const fn run in const contexts;
 #      T: a mistyped `x >>> 2;` names the token (it said "got unknown")
-#   A  ANTI-VACUOUS: the tcyr on x86_64 under the default pipeline, CYRIUS_IR=1, CYRIUS_IR=3 and
+#   A  ANTI-VACUOUS: the tcyr on x86_64 under the default pipeline, CYRIUS_RELEASE=1 and
 #      CYRIUS_DCE=1, and with compilers built from this tree on aarch64 (qemu) and cx (cxvm); plus
 #      the address-once order row on its own (112 where a plain store gives 101)
 #
@@ -51,8 +51,7 @@
 #   M10d `_fsc_expr` not arming `_fla_stp` for a step     -> RED A (tcyr T6: one word of `z.k`, 76)
 #   M11 `_asg_struct_refused` never refusing              -> RED R10-R16 (each BUILDS; R10 exits 13, measured)
 #   M12 `_err_in_sync` without its `_tn_once` latch       -> RED R17 R18 (2 error lines, one per instance)
-# (The IR_RAW_EMIT record at the address and the flags-tracker clear after the load are defensive:
-# no row kills them — measured.)
+# (The flags-tracker clear after the load is defensive: no row kills it — measured.)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -173,8 +172,7 @@ exits o01 112 "O1: OP= takes the address before the right-hand side (GP.n += rep
 exits o02 101 "O2: a plain store evaluates the right-hand side first (unchanged)" 'struct H { n; m; }\nvar A = H { 10, 0 };\nvar B = H { 20, 0 };\nvar GP: *H = &A;\nfn repoint(): i64 { GP = &B; return 1; }\nfn main(): i64 { GP.n = GP.n + repoint(); return A.n * 10 + B.n / 10; }\nsyscall(60, main());\n'
 
 tcyr "A1: the values file (x86_64)" "$CC" ""
-tcyr "A2: ... under CYRIUS_IR=1" "$CC" "" CYRIUS_IR=1
-tcyr "A3: ... under CYRIUS_IR=3" "$CC" "" CYRIUS_IR=3
+tcyr "A3: ... under CYRIUS_RELEASE=1" "$CC" "" CYRIUS_RELEASE=1
 tcyr "A4: ... under CYRIUS_DCE=1" "$CC" "" CYRIUS_DCE=1
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> "$T/cc_a64.err" && [ -s "$T/cc_a64" ]; then
@@ -191,4 +189,4 @@ else bad "A6: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — compound assignment on every lvalue form: refusals (R), float warnings (W), --syntax-only (X), values on x86_64 / IR / DCE / aarch64 / cx (A)"
+echo "PASS: $G — compound assignment on every lvalue form: refusals (R), float warnings (W), --syntax-only (X), values on x86_64 / RELEASE / DCE / aarch64 / cx (A)"

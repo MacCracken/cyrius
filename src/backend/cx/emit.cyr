@@ -461,8 +461,8 @@ fn EFNEPI(S): i64 {
     return 0;
 }
 
-# v5.11.35 path-A named ops — Class D refactor. cx stubs preserve
-# the IR record but skip emits because cx bytecode doesn't have an
+# v5.11.35 path-A named ops — Class D refactor. cx stubs
+# emit nothing, because cx bytecode doesn't have an
 # x86-style callee-saved register set (CYX has 256 virtual regs,
 # no caller/callee-save split that needs prologue spills). The
 # regalloc save/restore are conceptual no-ops for cx; preserved
@@ -470,25 +470,22 @@ fn EFNEPI(S): i64 {
 # x86/emit.cyr for the active implementations +
 # docs/audit/2026-04-27-cx-direct-emit-inventory.md.
 fn EREGALLOC_SAVE(S, n): i64 {
-    if (n >= 1) { _IR_REC0(S, IR_RAW_EMIT); }
     return 0;
 }
 
 fn EREGALLOC_RESTORE(S, n): i64 {
-    if (n >= 1) { _IR_REC0(S, IR_RAW_EMIT); }
     return 0;
 }
 
 # EDROPI64 — PE-only path; cx doesn't enter the calling code
 # (parse/expr/factor.cyr PE syscall stubs are gated by _TARGET_PE).
 fn EDROPI64(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     return 0;
 }
 
 # v5.11.36 path-A named ops — Class B refactor. cx bytecode has
 # no fn-pointer or local-address semantic in this slot; both ops
-# are no-ops with just the IR record. Real CYX `LOAD_FN_ADDR` /
+# are no-ops. Real CYX `LOAD_FN_ADDR` /
 # `LOAD_LOCAL_ADDR` opcodes coordinated with cxvm are deferred.
 # Critically: cx does NOT bump SFCNT — the fixup table isn't used
 # by cxvm, and bumping fc without recording a real fixup would
@@ -513,7 +510,6 @@ fn EDROPI64(S): i64 {
 # v6.6.4: the movhi slot is always emitted; the code region is 4 MiB (_CX_CODE_CAP), so code
 # offsets DO exceed 16 bits (a fn past 64 KB of code used to have its pointer truncated).
 fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     S64(fnaddr, GCP(S));                 # fixup patches the movi at this code offset
     S64(fnaddr + 8, (3 << 56) | fni);    # ftype 3 = function pointer
     SFCNT(S, fc + 1);
@@ -523,7 +519,6 @@ fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 {
 }
 
 fn ELOAD_LOCAL_ADDR(S, adisp): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     # v6.4.32: was a return-0 STUB — so `&local` (address-of a stack-local)
     # emitted nothing and r0 kept its stale value, aliasing every local-array
     # address. Latent until v6.3.15 flipped stack-arrays default-on (before that
@@ -598,12 +593,10 @@ fn EF64_CMP(S, tok, tk): i64 {
 # path (`_BACKEND_JUMP_TABLE` 0, parse/switch.cyr); these ops are defined
 # for include-time symmetry but never invoked at compile time.
 fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     return 0;
 }
 
 fn ESWITCH_DISPATCH_TABLE(S, range): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     return 0;
 }
 
@@ -739,13 +732,11 @@ fn ECALLIND(S, idx): i64 {
 # `movi r252; movhi r252; sub sp` — and the epilogue without its `ret`. Before 6.6.16 a top-level fncallN on cx was an ordinary
 # call into lib/fnptr.cyr, which has no cx arm, so it returned 0 for EVERY callee.
 fn ETLFRAME_OPEN(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     EFNPRO(S);
     var patch = ESUBRSP(S);
     return patch;
 }
 fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     EPATCHFRAME(S, patch, ((nslots * 8 + 15) / 16) * 16);
     CX_EMIT(S, 2, 254, 253, 0);   # mov sp, fp
     CX_EMIT(S, 0x63, 253, 0, 0);  # popc fp (from call stack)
@@ -1642,7 +1633,7 @@ fn EMOVQ_X0_A(S): i64 { return 0; }
 fn EMOVQ_A_X0(S): i64 { return 0; }
 # A float operation's left operand pushed, and a unary one's operand: the float opcodes read r0 and the stack.
 fn EFSPILL(S, k): i64 { EPUSHR(S); return 0; }
-fn EFARG(S, k): i64 { _IR_REC0(S, IR_RAW_EMIT); return 0; }
+fn EFARG(S, k): i64 { return 0; }
 # ============================================================================
 # v6.4.32 — cx SIMD flat-array emitters (per-lane scalar bytecode loops).
 # cx is a scalar VM with no vector registers, so every packed SIMD builtin lowers

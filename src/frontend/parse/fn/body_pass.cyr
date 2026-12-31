@@ -266,7 +266,7 @@ fn IS_JUMP_TARGET(S, off): i64 {
 # repair stage only SUMS the runs below a position, so sorting first changes no answer, and each answer becomes a
 # bisect (`_nop_shift_at`) instead of a scan of every run per jump source, fixup and target — up to 1024 x 1024
 # per fn. The same sort + prefix + bisect as the whole-program table's (`_wp_sort_prefix` / `_wp_shift`,
-# src/common/ir.cyr). The buffer is allocated once, for the table's 1024 runs plus the total. CHANGELOG [6.7.20]
+# src/backend/x86/compact.cyr). The buffer is allocated once, for the table's 1024 runs plus the total. CHANGELOG [6.7.20]
 var _nrs_pre = 0;
 fn _nop_sort_prefix(S, nrn): i64 {
     var si = 1;
@@ -883,7 +883,7 @@ fn _ra_rewrite(S, p, k, reg): i64 {
 # the register picker assigned only the prefix [0, _ra_used_n) — `_ra_used_n` is its highest register + 1 — and only
 # the picker writes a callee-saved register. So the saves and the restores of [_ra_used_n, _cur_fn_regalloc) are
 # dead: this records them as NOP runs, and the compactor (`_fn_nop_compact`) deletes them with its jump / fixup /
-# target / table / IR-CP repair. The frame keeps every slot, so no local's displacement moves.
+# target / table repair. The frame keeps every slot, so no local's displacement moves.
 #
 # 6.7.20 — THE SAVES TOO. The save block (EREGALLOC_SAVE, at `save_cp`) is emitted before `fn_start`, and through
 # 6.7.19 only [fn_start, end) was searched, so every fn stored all five registers on each call and never read them
@@ -1055,8 +1055,8 @@ fn _frk_drop(lo, hi): i64 {
 # (10, 11: targets and branches, 128 at most, `_frs_bn`); a byte per slot (12: the aggregate bar; past it, 6.8.0, what
 # taints an aggregate's span, `_agg_bar`; past that, 6.8.0 (B8), the slots of the 16-byte cells whose every reference
 # is their own whole move, `_frv_ok`, and the cells a move reads, `_frv_ld`); per slot (13) the whole 16-byte moves at
-# its first byte (`_fr_vec_ok`). And the fn's calls, its instructions naming a class register and its rewritten
-# references: vectors of positions, ascending.
+# its first byte (`_fr_vec_ok`). And the fn's calls, its instructions naming a class register and (aarch64, `_a64fr_tidy`)
+# its rewritten references: vectors of positions, ascending.
 var _frs = 0;
 var _frs_calls = 0;
 var _frs_x6 = 0;
@@ -1344,14 +1344,10 @@ fn _fr_dump(li, reg, c, f, e): i64 {
     _ew("\n", 1);
     return 0;
 }
-# The float class's rewrite (EFREG_PATCH), then the IR's view of what it rewrote.
+# The float class's rewrite (EFREG_PATCH).
 fn _fr_patch(S, lo, hi, n): i64 {
     # 6.8.0: refused before any write (its walk cannot read the fn): no register was used, so none is saved
-    if (EFREG_PATCH(S, lo, hi, n) < 0) {
-        _fr_nused = 0;
-        return 0;
-    }
-    ir_retag_raw(S, _frs_rw, lo);
+    if (EFREG_PATCH(S, lo, hi, n) < 0) { _fr_nused = 0; }
     return 0;
 }
 

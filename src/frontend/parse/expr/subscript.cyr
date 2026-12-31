@@ -84,9 +84,6 @@ fn _arr_sub_addr(S, noff): i64 {
     if (bk == 1) { _bck_site(S, tb, bn, 0 - 1); }
     EPTR_SCALE(S, aw);    # rax = index * sizeof(T)
     EPUSHR(S);
-    # The frame and capture bases are raw bytes on x86 (no IR node of their own); mark them so
-    # a CYRIUS_IR pass cannot take rax for the scaled index across them. EVADDR records itself.
-    if (k != 3) { _IR_REC0(S, IR_RAW_EMIT); }
     if (k == 1) {
         if (pw > 0) { EFLLOAD(S, ix); } else { EFLADDR(S, ix); }
     } elif (k == 2) {
@@ -980,8 +977,8 @@ fn _sub_wide_err(S, noff, sw): i64 {
 # load8 / load16 / load32 ZERO-extend: a stored -3 read 253 and `s[0] < 0` was false — unlike the
 # same bytes in an `i8[N]` array, through a `*i8` or in an i8 field, which sign-extend. The element's
 # address comes from where a store's does (`_slice_sub_addr`), checked as every read is, and is loaded
-# by `_esub_load` — EFIELD_LOAD_W at the negative width (movsx / ldrsb / shl+asr on cx, recorded for
-# the IR pass) with the read's resets (C2-1b) — so `s[i] OP= v` (which loads by `_esub_assign`) and
+# by `_esub_load` — EFIELD_LOAD_W at the negative width (movsx / ldrsb / shl+asr on cx)
+# with the read's resets (C2-1b) — so `s[i] OP= v` (which loads by `_esub_assign`) and
 # `s[i]` read one value. Cursor at `[` after the name; always 1. CHANGELOG [6.7.8]
 fn _slice_sub_sread(S, li): i64 {
     var ed = _slice_sub_addr(S, li, TOKVAL(S, GTI(S) - 1));
@@ -1093,7 +1090,7 @@ fn _bck_open(S, n): i64 {
 # The check, with rax = the index (the `[` at token tb; `n` as above; `li` the slice local, else -1):
 # `__cyrius_bounds_chk(i, n, file, line)` / `__cyrius_bounds_chks(i, &s, file, line)`, which returns
 # the index — the slice read's call pattern (the pushes balanced by ECALLPOPS / ECALLCLEAN, so Win64's
-# shadow space and the aarch64 / SysV alignment come from them; every emit IR-recorded).
+# shadow space and the aarch64 / SysV alignment come from them).
 fn _bck_site(S, tb, n, li): i64 {
     var fi = _bck_fi;
     if (li >= 0) { fi = _bck_fis; }
@@ -1106,7 +1103,6 @@ fn _bck_site(S, tb, n, li): i64 {
     if (fi < 0) { ERR_MSG(S, "the bounds-checked mode's checker is missing (an internal error)", 64); }
     EPUSHR(S);            # the index
     if (li >= 0) {
-        _IR_REC0(S, IR_RAW_EMIT);   # the frame base is raw bytes on x86 (as the slice read marks it)
         EFLADDR(S, li);
     } else { EMOVI(S, n); }
     EPUSHR(S);

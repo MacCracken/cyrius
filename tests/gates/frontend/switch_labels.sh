@@ -66,7 +66,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 export WINEPREFIX="$T/wp"
 trap '_wine_down "$T/wp"; rm -rf "$T"' EXIT
 ulimit -c 0 2> /dev/null || true
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_IR CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH \
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_RELEASE CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH \
     CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX CYRIUS_DIAG_UNBUFFERED
 cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 skips=0
@@ -199,11 +199,11 @@ judged() {
     bad "$1: exit $2, '$(tail -1 "$3" | tr -d '\r')' (want 99 rows)"
     [ "$2" -ne 124 ] || hung=1
 }
-for m in "" CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_BOUNDS=1; do
+for m in "" CYRIUS_RELEASE=1 CYRIUS_DCE=1 CYRIUS_BOUNDS=1; do
     [ "$hung" = 0 ] || break
     if [ -n "$m" ]; then export "${m?}"; fi
     rc=0; timeout 120 "$CC" < "$TC" > "$T/tc" 2> "$T/err" || rc=$?
-    unset CYRIUS_IR CYRIUS_DCE CYRIUS_BOUNDS
+    unset CYRIUS_RELEASE CYRIUS_DCE CYRIUS_BOUNDS
     if [ "$rc" != 0 ] || grep -qaE '^(error|warning)' "$T/err"; then bad "T (x86${m:+, $m}): rc $rc: $(grep -aE -m1 '^(error|warning)' "$T/err")"; continue; fi
     chmod +x "$T/tc"
     x=0; timeout 60 "$T/tc" > "$T/tc.txt" 2>&1 || x=$?

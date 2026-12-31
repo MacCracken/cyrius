@@ -11,7 +11,7 @@
 #
 # THE FILES: everything the parse reaches — every .cyr under src/frontend/parse/ and src/frontend/lex/, folders
 # included (6.7.18: parse/fn/ and parse/decl/; the file map's writers a diagnostic's head
-# calls live in the preprocessor), src/common/util.cyr, src/common/ir.cyr, and src/backend/<target>/{emit,jump,float}.cyr
+# calls live in the preprocessor), src/common/util.cyr, and src/backend/<target>/{emit,jump,float}.cyr
 # and src/backend/common/*.cyr (not js/, the TypeScript front end's). (FIXUP / the image writers and the drivers run
 # outside a parse.) The one raw write left is `_ew`'s.
 # ANTI-VACUOUS: the file list and the `_ew(` call count carry floors, so a glob or a regex that matches nothing is RED.
@@ -22,7 +22,7 @@ cd "$ROOT"
 fail=0
 # 6.7.18: the frontend is read RECURSIVELY — a top-level `parse/*.cyr` glob stopped seeing a file once parse/fn.cyr
 # was split into parse/fn/, and the floor below (a count, not a list) could not tell.
-FILES=$( { find src/frontend/parse src/frontend/lex -name '*.cyr'; ls src/common/util.cyr src/common/ir.cyr \
+FILES=$( { find src/frontend/parse src/frontend/lex -name '*.cyr'; ls src/common/util.cyr \
     src/backend/*/emit.cyr src/backend/*/jump.cyr src/backend/*/float.cyr src/backend/common/*.cyr; } 2> /dev/null \
     | grep -v '^src/backend/js/' | LC_ALL=C sort || true)
 nf=$(printf '%s\n' "$FILES" | grep -c '\.cyr$' || true)

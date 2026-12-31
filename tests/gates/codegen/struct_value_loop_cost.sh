@@ -54,9 +54,8 @@
 #       calls; 157 copying their struct parameters, B2), and (B4) the same two marked, the operator written `-`
 #       (`opinl`) — ceilings, and one digest for all five. (B6) the issue's acceptance, judged: the operator loop
 #       costs at most 1.25x the f64-locals loop; the unmarked loop's ratio (calls) is printed.
-#   (4) CYRIUS_IR=1 builds the default build's bytes on the loops and the crossos rows.
 #   (5) tests/tcyr/crossos/struct_field_frame_slots.tcyr and (6.8.0, B2) inline_struct_values.tcyr pass whole by
-#       default and under CYRIUS_IR=3, CYRIUS_DCE=1,
+#       default and under CYRIUS_RELEASE=1, CYRIUS_DCE=1,
 #       CYRIUS_PIE=1, CYRIUS_BOUNDS=1, CYRIUS_COVERAGE=1 and CYRIUS_REGALLOC_PICKER_CAP=0, and the loops keep
 #       their digest under each.
 #   (6) a struct local across awaits in a suspending `async fn` (CYRIUS_ASYNC=1), read through `&v` too; and (B2)
@@ -79,11 +78,7 @@
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): no field at its slot (1, 3); word k at slot li + k, a narrow
 # field at its slot, a packed i64 at a slot, a pointer-mode local's field at a slot (5); a coroutine's field at its
-# stack slot (6). Not declared: a field store recorded to CYRIUS_IR=3 as a STORE_LOCAL (`_fld_st_slot`'s raw record
-# dropped). Since 6.8.0 the dead-store pass ends its scan at every load through an address (src/common/ir.cyr
-# `_ir_reads_mem`, declared by ir3_substrate_correctness.sh as reads_mem_ignored), so each guard alone keeps (5)'s
-# "a slot store seen through &a" (`a.b = 20; t = p.b; a.b = 30;`) green; only both dropped fail it (got 2). One
-# dropped changes IR=3's bytes, never a value: no row can tell, so no single mutant can stand for it.
+# stack slot (6).
 # mutant: no_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (w != 8) { return 0 - 1; }" => "    return 0 - 1;" -> "(1) cadd"
 # mutant: slot_order src/frontend/parse/decl/field.cyr _fld_slot "    return li - k;" => "    return li + k;" -> "(5) default"
 # mutant: narrow_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (w != 8) { return 0 - 1; }" => "    if (w == 0) { return 0 - 1; }" -> "(5) default"
@@ -414,18 +409,10 @@ else
     bad "(9) the operator and method shapes do not compile: $(grep -m1 '^error' "$T/opsh.err")"
 fi
 
-# ── row 4: CYRIUS_IR=1 builds the default's bytes ───────────────────────────────────────────────
-for s in "$T/f64.cyr" "$T/fields.cyr" "$T/values.cyr" "$T/named.cyr" "$T/opinl.cyr" "$T/shape.cyr" "$T/opsh.cyr" "$ROW" "$ROW2"; do
-    "$T/cc" < "$s" > "$T/d" 2> /dev/null
-    CYRIUS_IR=1 "$T/cc" < "$s" > "$T/i" 2> /dev/null
-    if [ -s "$T/d" ] && cmp -s "$T/d" "$T/i"; then ok "(4) $(basename "$s"): CYRIUS_IR=1 builds the default's bytes"
-    else bad "(4) $(basename "$s"): the CYRIUS_IR=1 build differs from the default build"; fi
-done
-
 # ── row 5: the crossos row and the loops under the modes that rewrite or drop code ──────────────
-for mode in default CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_REGALLOC_PICKER_CAP=0; do
+for mode in default CYRIUS_RELEASE=1 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_REGALLOC_PICKER_CAP=0; do
     m=$mode
-    [ "$m" = default ] && m=CYRIUS_IR=0
+    [ "$m" = default ] && m=CYRIUS_DCE=0
     for rw in "$ROW" "$ROW2"; do
         rn=$(basename "$rw" .tcyr)
         if env "$m" CYRIUS_COVERAGE_FILE="$T/cov.out" "$T/cc" < "$rw" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then

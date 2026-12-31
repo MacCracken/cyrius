@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/gates/ir-opt/reloadelim.sh — v6.3.30 redundant-reload elimination gate (O2 category 5).
+# tests/gates/codegen/reloadelim.sh — v6.3.30 redundant-reload elimination gate (O2 category 5).
 #
 # A 64-bit reload of a local emitted immediately after storing that same local
 # (rax still holds it) is skipped at emit time. Fail-safe via CP-adjacency; the

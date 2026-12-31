@@ -57,7 +57,7 @@
 #       (the last definition wins: a nested struct's `_to_json_a` calls the user's fn); any other arity stops the
 #       build (`duplicate fn '..' disagrees about arity`). The guide said "the duplicate-fn warning" for both. x86 only
 #       (the frontend's answer, one on every target).
-# Legs: x86_64 ELF (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine, a private prefix),
+# Legs: x86_64 ELF (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu), PE (wine, a private prefix),
 # and for T, W and R3 cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
 # argv, and a cx guest has neither (cxvm answers mmap -38 and passes no arguments: docs/stdlib-reference.md § args).
 #
@@ -296,7 +296,7 @@ run() {
     OUT=$(printf '%s' "$OUT" | tr -d '\r')
 }
 
-LEGS="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
+LEGS="x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1"
 [ -n "$A64" ] && LEGS="$LEGS a64"
 [ "$WINE" = 1 ] && LEGS="$LEGS pe"
 
@@ -483,6 +483,6 @@ if [ "$oks" -lt 64 ]; then echo "FAIL: $G: $oks rows ran, the floor is 64 (4 x86
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — a refused key, Str / cstring copy, nested parse or struct allocation in a #derive reader" \
     "returns 0, and Name_to_json_a returns -1 for a refused grow: the filed repro (R1), the tcyrs (T, W) and the" \
-    "staged repro (R3) on x86 / IR / DCE / aarch64 / PE (T, W, R3 on cx too), the real heap (R2), and a" \
+    "staged repro (R3) on x86 / RELEASE / DCE / aarch64 / PE (T, W, R3 on cx too), the real heap (R2), and a" \
     "Vec<Self> document nested past bayan's 128 levels refused by the scanner, 44,000 deep without a fault (D, cx too)"
 exit 0

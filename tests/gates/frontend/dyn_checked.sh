@@ -110,7 +110,7 @@
 #       bounds-checked mode: IX1 tests/tcyr/crossos/dyn_subscripts.tcyr (a dyn method's `self.p[i]` read /
 #       `=` / `+=` and its typed array local; a dyn call's `*T` result subscripted, `o.ptr()[i]`, and a
 #       `*u8` one's `o.bp()[i]` / `*o.bp()` writing one byte; a `*u8` dereference in a dyn method; a slice
-#       and a dyn formed from a declared `i32` in one fn) on x86 — mode off with no warning, CYRIUS_IR=3,
+#       and a dyn formed from a declared `i32` in one fn) on x86 — mode off with no warning, CYRIUS_RELEASE=1,
 #       CYRIUS_DCE=1, the mode by CYRIUS_BOUNDS=1 (the rung `--bounds` sets) and by a `#bounds` line —
 #       and on qemu-aarch64, cx and wine, mode off and on; IX2 under the mode, the violation of a dyn
 #       method's `self.p[i]` (a negative index) and its typed array's `a[i]` (its N) in an INCLUDED file
@@ -118,9 +118,9 @@
 #       and exactly the one line, the in-range run (k=0) exit 11 and silent — x86, aarch64, cx, PE;
 #       IX3 the mode on a program that forms dyns (dyn_objects.tcyr, every assertion, every target) and,
 #       mode off, not a byte of the checker in either dyn file (unset == CYRIUS_BOUNDS=0)
-#   A   the P program and (D6) the PD program on x86 (default, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu),
+#   A   the P program and (D6) the PD program on x86 (default, CYRIUS_RELEASE=1, CYRIUS_DCE=1), aarch64 (qemu),
 #       cx (cxvm), PE (wine, a private prefix); (D5, D6) tests/tcyr/crossos/dyn_objects.tcyr under
-#       CYRIUS_IR=1 / 3 and CYRIUS_DCE=1, and on qemu-aarch64 and wine (cx runs it in
+#       CYRIUS_RELEASE=1 and CYRIUS_DCE=1, and on qemu-aarch64 and wine (cx runs it in
 #       codegen/cx_crossos_rows_run.sh R9), and (CW) with no warning. A leg whose tool is missing is a SKIP
 #       that names it (exit 77).
 #
@@ -405,7 +405,7 @@
 #       struct's `return w.q;` is a copy (6.8.0's a35; it kept the two-register refusal through 6.7.24); RF7 a plain struct field returned from a
 #       dyn fn keeps F5; RF8 a dyn global private to another file is refused as every read of it is, and a
 #       `#deprecated` one warns at the return; RF9 tests/tcyr/crossos/dyn_field_return.tcyr (the count derived)
-#       under CYRIUS_IR=1 / 3 and CYRIUS_DCE=1, on qemu-aarch64, cxvm and wine. (Met with it) a dyn field read
+#       under CYRIUS_RELEASE=1 and CYRIUS_DCE=1, on qemu-aarch64, cxvm and wine. (Met with it) a dyn field read
 #       through any HEAD — a struct call, a `: *H` call, a method, `fncallN(&f, ..)`, `(*P)`, a wrap — is a source at
 #       every destination (`_dyn_xchain`; the file's §heads / §toplevel): through 6.7.20 "cannot form dyn Tr from this
 #       expression". RF10a-c at top level a head whose struct result needs a frame is the call's ONE refusal (a
@@ -1209,8 +1209,8 @@ done
 # ── A: the P program and (D6) the PD program on every backend ──────────────────────────────────────
 printf '%b' "${PB}${PL}${ME}" > "$T/ap.cyr"
 printf '%b' "$PD" > "$T/pd.cyr"
-for mode in IR3 DCE; do
-    if [ "$mode" = IR3 ]; then ev=CYRIUS_IR=3; else ev=CYRIUS_DCE=1; fi
+for mode in REL DCE; do
+    if [ "$mode" = REL ]; then ev=CYRIUS_RELEASE=1; else ev=CYRIUS_DCE=1; fi
     for pg in ap pd; do
         rc=0; env $ev "$CC" < "$T/$pg.cyr" > "$T/${pg}_$mode.bin" 2> "$T/${pg}_$mode.err" || rc=$?
         if [ "$rc" -ne 0 ]; then bad "A $pg $mode: rc $rc: $(grep '^error' "$T/${pg}_$mode.err" | head -1)"
@@ -1276,7 +1276,7 @@ for a in al10 al11 al12 al13 al14; do
 done
 
 # (D5, D6) tests/tcyr/crossos/dyn_objects.tcyr, the forming and calling file: every assertion passes
-# under CYRIUS_IR=1, CYRIUS_IR=3 and CYRIUS_DCE=1, on qemu-aarch64 and under wine (the count derived
+# under CYRIUS_RELEASE=1 and CYRIUS_DCE=1, on qemu-aarch64 and under wine (the count derived
 # from its source), and (D6) it compiles with no warning (an f64 result is typed, no prototype is
 # "undefined").
 DO=tests/tcyr/crossos/dyn_objects.tcyr
@@ -1288,8 +1288,8 @@ dosum() {   # <label> <exit> <output file>
     if [ "$2" -eq 0 ] && [ "$(tail -1 "$3")" = "$DON passed, 0 failed ($DON total)" ]; then ok "$1: $DON/$DON"
     else bad "$1: exit $2, $(tail -1 "$3")"; fi
 }
-for mode in IR1 IR3 DCE; do
-    if [ "$mode" = IR3 ]; then ev=CYRIUS_IR=3; elif [ "$mode" = IR1 ]; then ev=CYRIUS_IR=1; else ev=CYRIUS_DCE=1; fi
+for mode in REL DCE; do
+    if [ "$mode" = REL ]; then ev=CYRIUS_RELEASE=1; else ev=CYRIUS_DCE=1; fi
     rc=0; env $ev "$CC" < "$DO" > "$T/do_$mode.bin" 2> "$T/do_$mode.err" || rc=$?
     if [ "$rc" -ne 0 ]; then bad "A dyn_objects x86 $ev: rc $rc: $(grep '^error' "$T/do_$mode.err" | head -1)"
     else chmod +x "$T/do_$mode.bin"; got=0; (cd "$T" && timeout 60 "./do_$mode.bin" > "do_$mode.out" 2>&1) || got=$?
@@ -1335,12 +1335,12 @@ ixwine() {  # <exe> <stdout> <stderr>: the exit status in $got
 # IX1 tests/tcyr/crossos/dyn_subscripts.tcyr — a dyn method's `self.p[i]` (read, `=`, `+=`) and its typed
 # array local, a dyn call's `*T` result subscripted (`o.ptr()[i]`, a `*u8` one's `o.bp()[i]` / `*o.bp()`
 # writing one byte), a `*u8` dereference in a dyn method, a slice and a dyn formed from a declared `i32`
-# in one fn — every assertion, with the mode off (no warning), CYRIUS_IR=3, CYRIUS_DCE=1, and under the
+# in one fn — every assertion, with the mode off (no warning), CYRIUS_RELEASE=1, CYRIUS_DCE=1, and under the
 # bounds-checked mode (CYRIUS_BOUNDS=1, the rung `cyrius build --bounds` sets; and the file's own
 # `#bounds` line): every index in range, nothing trips.
-for leg in off IR3 DCE BOUNDS line; do
+for leg in off REL DCE BOUNDS line; do
     src="$DS"; ev=""
-    case $leg in IR3) ev=CYRIUS_IR=3 ;; DCE) ev=CYRIUS_DCE=1 ;; BOUNDS) ev=CYRIUS_BOUNDS=1 ;; line) src="$T/ds_line.tcyr" ;; esac
+    case $leg in REL) ev=CYRIUS_RELEASE=1 ;; DCE) ev=CYRIUS_DCE=1 ;; BOUNDS) ev=CYRIUS_BOUNDS=1 ;; line) src="$T/ds_line.tcyr" ;; esac
     rc=0; env $ev "$CC" < "$src" > "$T/ds_$leg.bin" 2> "$T/ds_$leg.err" || rc=$?
     if [ "$rc" -ne 0 ]; then bad "IX1 x86 $leg: rc $rc: $(grep '^error' "$T/ds_$leg.err" | head -1)"; continue; fi
     if [ "$leg" = off ] && grep -q 'warning' "$T/ds_$leg.err"; then bad "IX1 x86 off: a warning: $(grep warning "$T/ds_$leg.err" | head -1)"; fi
@@ -1518,8 +1518,8 @@ refused rf13 "cannot form dyn Tr from this expression" "RF13: \`var t: dyn Tr = 
 RD=tests/tcyr/crossos/dyn_field_return.tcyr
 RDN=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$RD")
 [ "$RDN" -ge 40 ] || bad "RF9: dyn_field_return.tcyr holds $RDN assertions (floor 40) — the count or the file moved"
-for mode in IR1 IR3 DCE; do
-    if [ "$mode" = IR3 ]; then ev=CYRIUS_IR=3; elif [ "$mode" = IR1 ]; then ev=CYRIUS_IR=1; else ev=CYRIUS_DCE=1; fi
+for mode in REL DCE; do
+    if [ "$mode" = REL ]; then ev=CYRIUS_RELEASE=1; else ev=CYRIUS_DCE=1; fi
     rc=0; env $ev "$CC" < "$RD" > "$T/rf/rd_$mode.bin" 2> "$T/rf/rd_$mode.err" || rc=$?
     if [ "$rc" -ne 0 ]; then bad "RF9 dyn_field_return x86 $ev: rc $rc: $(grep '^error' "$T/rf/rd_$mode.err" | head -1)"
     else chmod +x "$T/rf/rd_$mode.bin"; got=0; (cd "$T/rf" && timeout 60 "./rd_$mode.bin" > "rd_$mode.out" 2>&1) || got=$?
@@ -1548,4 +1548,4 @@ else echo "  SKIP RF9 dyn_field_return PE — wine not installed"; skips=$((skip
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: dyn_checked — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: dyn_checked — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: dyn_checked — \`dyn\`: the reserved word (K); the type in a local, a global, a parameter, a return, a field and a trait signature (TY, S); every open type position refused by name (T1-T13); uninitialised dyn locals (U); opacity — no value, no address, no words (V1-V9); every forming refusal once, at its source (F1-F11), one type however it is spelled (F8n), the slice and declared-scalar stamps apart and the closure / instance snapshot's names put back, every target (AL, AX), the zone dyn of a kernel build (K), wrapped sources (PF); every destination of a dyn result takes it whole (P); the fold across lines (H28); --syntax-only (X); the tools — embed, LSP, grammar, header, fmt, lint, doc, api-surface, type-audit — and the guide's dyn examples (TT); the P program and dyn_objects.tcyr on x86 / IR=3 / DCE / aarch64 / cx / PE (A); where dyn meets C2's subscripts, \`*p\` width, slices and the bounds-checked mode, every target (IX); \`return p.o;\` / \`return G;\` copy the dyn and another trait's is refused by name, every target (RF)"
+echo "PASS: dyn_checked — \`dyn\`: the reserved word (K); the type in a local, a global, a parameter, a return, a field and a trait signature (TY, S); every open type position refused by name (T1-T13); uninitialised dyn locals (U); opacity — no value, no address, no words (V1-V9); every forming refusal once, at its source (F1-F11), one type however it is spelled (F8n), the slice and declared-scalar stamps apart and the closure / instance snapshot's names put back, every target (AL, AX), the zone dyn of a kernel build (K), wrapped sources (PF); every destination of a dyn result takes it whole (P); the fold across lines (H28); --syntax-only (X); the tools — embed, LSP, grammar, header, fmt, lint, doc, api-surface, type-audit — and the guide's dyn examples (TT); the P program and dyn_objects.tcyr on x86 / RELEASE / DCE / aarch64 / cx / PE (A); where dyn meets C2's subscripts, \`*p\` width, slices and the bounds-checked mode, every target (IX); \`return p.o;\` / \`return G;\` copy the dyn and another trait's is refused by name, every target (RF)"

@@ -39,7 +39,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: $G: cannot resolve
 cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
-unset CYRIUS_PROF CYRIUS_STATS CYRIUS_IR CYRIUS_KERNEL CYRIUS_DCE CYRIUS_COVERAGE CYRIUS_POISON CYRIUS_BOUNDS
+unset CYRIUS_PROF CYRIUS_STATS CYRIUS_RELEASE CYRIUS_KERNEL CYRIUS_DCE CYRIUS_COVERAGE CYRIUS_POISON CYRIUS_BOUNDS
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fail=0

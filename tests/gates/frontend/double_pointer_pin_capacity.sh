@@ -10,7 +10,7 @@
 # bits 48-55 are free there), the tables grow by doubling, and a `**T` global keeps its pin in 16 bits.
 # Filed: docs/development/issues/archived/2026-10-16-double-pointer-pins-interned-per-struct-cap.md
 #
-#   C1 the filed generator verbatim (127 structs): compiles and exits 0 on x86_64, x86_64 CYRIUS_IR=3, aarch64
+#   C1 the filed generator verbatim (127 structs): compiles and exits 0 on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64
 #      (qemu), cx (cxvm) and PE (wine)
 #   C2 the same generator at 1024 structs (REGSTRUCT's own cap, "too many struct definitions (max 1024)", is the most
 #      distinct structs a unit holds): the same legs, exit 0
@@ -101,7 +101,7 @@ OTHER=""
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 # exit_rows <tag> <src> <want> <what>: on every leg, a clean build (no error line) that exits <want>
 exit_rows() {
-    for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
+    for leg in x86 x86:CYRIUS_RELEASE=1 $OTHER; do
         n=$(printf '%s_%s' "$1" "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$2" "$D/r_$n"
         if [ "$RC" -eq -1 ]; then bad "$1 $leg: did not build: $(grep -h -m1 'error' "$D/r_$n.err" "$D/r_$n.exe.err" 2>/dev/null | head -1)"
@@ -194,4 +194,4 @@ else bad "K2 docs/guides/cyrius-guide.md does not say 'at most 16383 distinct' p
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — 127 / 1024 distinct \`**S\` structs and 2048 pins compile and run (C1-C3), a pin past 1500 types its dereferences (P1) and keeps its struct (P2), and the 16384th pin is refused once (K1), on x86_64 / IR=3 / aarch64 / cx / PE"
+echo "PASS: $G — 127 / 1024 distinct \`**S\` structs and 2048 pins compile and run (C1-C3), a pin past 1500 types its dereferences (P1) and keeps its struct (P2), and the 16384th pin is refused once (K1), on x86_64 / RELEASE / aarch64 / cx / PE"

@@ -17,8 +17,8 @@
 #   variable`. 6.7.8 (C2-4a): a `*T` and an f64 / f32 / bool element array subscript (axis 2);
 #   tests/gates/frontend/pointer_subscript_checked.sh holds their rows and the pointer refusals.
 # AXIS 2 — ANTI-VACUOUS: the typed spelling of every refused shape compiles and runs.
-# AXIS 3 — the runtime file under CYRIUS_IR=3 (the IR passes rewrite around unrecorded raw
-#   bytes: a signed element load read wrong there until it recorded itself) and by default.
+# AXIS 3 — the runtime file by default and under CYRIUS_RELEASE=1: a pass that rewrites code reads each element at its
+#   own width and sign (the one before 6.8.8, CYRIUS_IR=3, read a signed element wrong).
 # AXIS 4 — `--syntax-only` (what `cyrius lint` runs) accepts every valid form.
 # AXIS 5 — a slice local keeps its own bounds-checked `s[i]` (lib/slice.cyr), untouched.
 #
@@ -28,8 +28,6 @@
 #   * drop `if (_arr_sub_stmt(S, noff) == 1) { return 0; }` from _PARSE_STMT_IMPL -> axes 2-4 RED.
 #   * make `_arr_desc` answer 8 for `ew <= 0` (a bare array read as i64 slots)
 #     -> axis 1's four bare rows RED (they compile).
-#   * drop `if (w < 0) { _IR_REC0(S, IR_RAW_EMIT); }` in _arr_sub_load -> axis 3's IR=3 row RED.
-#     (Since 6.7.14 the record is x86 EFIELD_LOAD_W's `width < 0` arm; dropping it -> axis 3 RED, measured.)
 #   * drop " - its element is a struct, pointer, enum, string or vector" from the typed-array
 #     refusal in _sub_refuse -> axis 1's two struct naming rows RED (6.7.8, measured).
 #   * 6.7.8 (C2-4a): `_sub_bare` answering 0 -> the five bare rows RED (the untyped-name text); a
@@ -108,13 +106,13 @@ runs f64_global 'var a: f64[4];\nfn f(): i64 { a[1] = 1.5; a[1] *= 2.0; if (a[1]
 runs f32_local 'fn f(): i64 {\n    var a: f32[4];\n    a[0] = 2.5;\n    a[1] = 0.0;\n    return (load32(&a) >> 24) + load32(&a + 4);\n}\nsyscall(60, f());\n' 64
 runs bool_global 'var a: bool[4];\nfn f(): i64 { a[1] = true; if (a[1]) { return 3; } return 0; }\nsyscall(60, f());\n' 3
 
-echo "axis 3 — the runtime file by default and under CYRIUS_IR=3:"
+echo "axis 3 — the runtime file by default and under CYRIUS_RELEASE=1:"
 TC="$ROOT/tests/tcyr/crossos/typed_array_subscript.tcyr"
 [ -f "$TC" ] || { echo "FAIL: array_subscript_forms — $TC missing"; exit 1; }
-for mode in default 3; do
+for mode in default release; do
     rc=0
     if [ "$mode" = default ]; then ( cd "$ROOT" && "$CC" < "$TC" > "$T/tc_$mode" 2> "$T/tc_$mode.err" ) || rc=$?
-    else ( cd "$ROOT" && CYRIUS_IR=$mode "$CC" < "$TC" > "$T/tc_$mode" 2> "$T/tc_$mode.err" ) || rc=$?; fi
+    else ( cd "$ROOT" && CYRIUS_RELEASE=1 "$CC" < "$TC" > "$T/tc_$mode" 2> "$T/tc_$mode.err" ) || rc=$?; fi
     check "typed_array_subscript.tcyr ($mode): compiles" 0 "$rc"
     chmod +x "$T/tc_$mode" 2>/dev/null
     rc=0; "$T/tc_$mode" > "$T/tc_$mode.out" 2>&1 || rc=$?
@@ -135,5 +133,5 @@ if [ "$fails" -ne 0 ]; then
     echo "FAIL: array_subscript_forms — $fails check(s) failed"
     exit 1
 fi
-echo "PASS: array_subscript_forms — 10 refusals named, 8 typed controls run, the runtime file green by default and under CYRIUS_IR=3, --syntax-only clean, the slice subscript untouched"
+echo "PASS: array_subscript_forms — 10 refusals named, 8 typed controls run, the runtime file green by default and under CYRIUS_RELEASE=1, --syntax-only clean, the slice subscript untouched"
 exit 0

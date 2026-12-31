@@ -3,7 +3,7 @@
 #
 # WRITTEN, NOT EDITED:
 #   cyrius run programs/dev/oracle.cyr --test wide:91,wide:298,wide:201,wide:188,wide:12,wide:249,loop:7,loop:44,norm:43,div:1
-# tests/gates/ir-opt/generated_programs.sh writes it again from the line above and compares. That gate runs
+# tests/gates/codegen/generated_programs.sh writes it again from the line above and compares. That gate runs
 # some thousand programs under emulators; these few are what every real machine runs. A red row says
 # which value is the first wrong one (from 1); its program alone, to shrink it: --reduce with the row's
 # profile and seed. The seeds are ones that see the defects planted on 2026-12-29. The empty lines in
