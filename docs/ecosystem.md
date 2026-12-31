@@ -26,7 +26,7 @@ a *fold*.
 | `lib/yukti.cyr` | 5.8.65; 6.8.7 (`03adfbe`, 2026-12-29, pin 6.8.6) | yukti 2.5.4 | The hardware in a Linux machine: disks, optical drives, USB, GPUs and sound cards, mounting and ejecting, and news of what is plugged in. |
 | `lib/sankoch.cyr` | 5.8.65; 6.8.7 (`73d7a05`, 2026-12-29, pin 6.8.6) | sankoch 2.10.7 | Compression: DEFLATE, zlib, gzip, zstd, LZ4, Brotli, bzip2, xz, and tar and zip archives. |
 | `lib/niyama.cyr` | 5.9.0; 6.8.8 (`fbe06cf`, 2026-12-30, pin 6.8.7) | niyama 1.3.0 | Regular expressions, five engines: `bre` (as `grep` and `sed`), `re2` (linear time, for patterns you do not trust), `pcre`, `fuzzy` and `vim`. |
-| `lib/mabda.cyr` | 6.0.45; 6.8.7 (`9f6979f`, 2026-12-29, pin 6.8.6) | mabda 4.5.7 | GPU: drawing and compute, through wgpu-native, and without it on AMD and NVIDIA cards under Linux. |
+| `lib/mabda.cyr` | 6.0.45; 6.8.8 (`238ebf3`, 2026-12-30, pin 6.8.7) | mabda 4.5.8 | GPU: drawing and compute, through wgpu-native, and without it on AMD and NVIDIA cards under Linux. |
 | `lib/bayan.cyr` | 6.1.25; 6.8.8 (`adedf35`, 2026-12-30, pin 6.8.7) | bayan 1.11.11 | Data formats and large numbers: JSON, TOML, CYML, YAML, CSV, base64, Markdown, time zones, 128-bit and 256-bit integers. |
 | `lib/bayan-pdf.cyr` | 6.7.22; 6.8.8 (`adedf35`, 2026-12-30, pin 6.8.7) | bayan-pdf 1.11.11 | bayan's second file: writing and reading PDF, text extraction, page layout, TrueType fonts. It needs nothing of the first. |
 | `lib/ganita.cyr` | 6.1.26; 6.8.7 (`4d12bc4`, 2026-12-29, pin 6.8.6) | ganita 1.6.0 | Mathematics: matrices, solvers and decompositions, elementary functions, most of them in a correctly rounded form too, exact sums. |

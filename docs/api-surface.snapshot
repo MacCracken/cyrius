@@ -1742,6 +1742,7 @@ mabda::gpu_compute_desc_label/2
 mabda::gpu_compute_desc_new/2
 mabda::gpu_compute_dispatch/6
 mabda::gpu_compute_pass_begin/1
+mabda::gpu_compute_pass_begin_timestamps/3
 mabda::gpu_compute_pass_debug_marker/3
 mabda::gpu_compute_pass_debug_pop/2
 mabda::gpu_compute_pass_debug_push/3
@@ -1808,6 +1809,7 @@ mabda::gpu_pass_desc_free/1
 mabda::gpu_pass_desc_label/2
 mabda::gpu_pass_desc_new/0
 mabda::gpu_pass_desc_reset/1
+mabda::gpu_pass_desc_timestamps/3
 mabda::gpu_pipeline_desc_bind_group_layout/3
 mabda::gpu_pipeline_desc_depth/4
 mabda::gpu_pipeline_desc_depth_bias/4
@@ -1940,6 +1942,7 @@ mabda::gpu_timestamps_read_buffer/1
 mabda::gpu_timestamps_release/1
 mabda::gpu_timestamps_resolve/3
 mabda::gpu_timestamps_resolve_buffer/1
+mabda::gpu_timestamps_resolve_ctx/2
 mabda::gpu_timestamps_supported/1
 mabda::gpu_timestamps_unmap/1
 mabda::gpu_vertex_format_size/1
