@@ -6476,7 +6476,8 @@ t, v = quarter(6);               # None(), from the second ?
   loads the box that `rp` points at.
 - **How it knows an `Option`**: from the `return`s of the fn that the operand calls, however that fn is declared and wherever
   it stands, through a method, a generic, a `dyn`, and `callptr(&f, ..)`. An `Option` is the `: stack` enum of that name with a
-  `Some(v)`; the variant that goes on is `Some`.
+  `Some(v)`; the variant that goes on is `Some`. One of your own whose `Some` has the tag 0 is any other enum here: tag 0 goes
+  on, and it may stand for a `Result` and a `Result` for it.
 - **Refused where it cannot know**, in a program that has an `Option` or an `Either`: a call through a variable
   (`callptr(p, x)?`, a closure held in one), a fn that only hands such a call on, a fn that gives an `Option` on one path and
   another enum on another, one declared `: Option` that gives none, and one, a `dyn`'s method too, whose return type names

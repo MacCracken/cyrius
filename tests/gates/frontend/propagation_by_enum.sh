@@ -81,6 +81,8 @@
 # mutant: question_marks_disagree src/frontend/parse/pair_check.cyr _qh_end "            if (g == 0) { g = k; by = 2; }\n" => "" -> "H+c (x86"
 # mutant: closure_reads_its_fns_returns src/frontend/parse/pair_check.cyr _qh_end "        if ((w >> 32) != _cur_fn_ix) { break; }\n" => "" -> "H+k (x86"
 # mutant: two_of_its_own_kind_disagree src/frontend/parse/pair_check.cyr _qh_end "elif ((g & 0x2000000) != 0) {" => "elif (g != k) {" -> "H+k (x86"
+# mutant: some_of_tag_0_is_an_option src/frontend/parse/types/enum.cyr _enum_q_kind " && _enum_some0(S, j) == 0" => "" -> "H+l Some(v); None(); (x86"
+# mutant: tag_that_is_written_unread src/frontend/parse/types/enum.cyr _enum_some0 "            if (TOKTYP(S, j + 1) == 1) { v = TOKVAL(S, j + 1); }\n" => "" -> "H+l None() = 1, Some(v) = 0 (x86"
 # mutant: a_return_is_not_noted src/frontend/parse/pair_check.cyr _ret_mark "    _qh_note(S, 0 - 1, b);\n" => "" -> "H (x86"
 set -u
 G=propagation_by_enum
@@ -695,6 +697,22 @@ fn m(): i64 {
 syscall(60, m());
 P
 row H+k 41 "control: one enum in and out, two of the program's own kind, both bound" < "$T/t"
+# ... and an `Option` whose `Some` has the tag 0: its `None` is a failing case to who wants an `Ok`, and an `Err` one to who wants a `Some`
+for e in 'Some(v); None();' 'None() = 1, Some(v) = 0' 'Null() = 7; Some(v) = 0; None();'; do
+    { printf '%s\n' 'include "lib/syscalls.cyr"' "enum Option: stack { $e }"; cat <<'P'
+enum Result: stack { Ok(v); Err(e); }
+fn half(n) { if (n % 2 == 0) { return Some(n / 2); } return None(); }
+fn res(n) { if (n % 2 == 0) { return Ok(n / 2); } return Err(3); }
+fn a(n) { var v = half(n)?; return Ok(v); }
+fn b(n) { var v = res(n)?; return Some(v); }
+fn c(n): Option { var v = res(n)?; if (v > 9) { return Ok(v); } return half(v); }
+fn d(n) { return Ok(c(n)? + a(n)?); }
+var t, v = a(8); var t2, v2 = a(7); var t3, v3 = b(8); var t4, v4 = b(7); var t5, v5 = d(8); var t6, v6 = d(6);
+syscall(SYS_EXIT, (t == Ok) + (v == 4) + (t2 == Err) * 2 + (t3 == Some) + (v3 == 4) + (t4 == None) * 2 + (t5 == Ok) + (v5 == 6) + (t6 == Err) * 2);
+P
+    } > "$T/t"
+    row "H+l $e" 12 "an Option whose Some has the tag 0 and a Result hand their failing cases on" < "$T/t"
+done
 
 # ── K ── what is no Option
 { sed '/tagged/d' <<'P'; } > "$T/t"
@@ -826,7 +844,7 @@ if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ];
 else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
 
 echo
-floor=408   # 58 programs on 7 targets, one file read alone
+floor=429   # 61 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
