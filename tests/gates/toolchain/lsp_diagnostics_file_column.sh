@@ -30,7 +30,7 @@
 #       location kept in the message
 #   R9  `cyrius check --help` names --no-redirect
 #   R10 the CLI half direct: `cyrius check --with-deps --no-redirect src/col.cyr` checks the file
-#       itself; without the flag the redirect (`check via src/main.cyr`) is unchanged
+#       itself; without the flag a module that src/main.cyr includes goes through it (`check via src/main.cyr`)
 #   R11 (6.7.13) the filed repro: a loose file in a subdirectory of the server's working directory
 #       whose sibling include `cyrius check` resolves publishes an EMPTY list — through the CLI
 #       (`cyrius check <file relative to the cwd>`) and with cycc alone (`#@incdir` + `#@srcline`
@@ -225,8 +225,8 @@ EOF
 chmod +x "$W/old/.cyrius/bin/cyrius"
 { trap '' PIPE; start; open_msg Open "$W/proj/src/col.cyr"; stop; true; } | serve "$W/proj" "$W/old" > "$W/r6"
 P=$(pub "$W/r6" proj/src/col.cyr)
-if [ -n "$P" ] && ! printf '%s' "$P" | grep -q 'unknown option' && pub "$W/r6" proj/src/inc.cyr | grep -qF '"line":6'; then
-    ok "R6 a toolchain without --no-redirect is checked again without it (the redirect's diagnostics, no refusal)"
+if printf '%s' "$P" | grep -qF '"start":{"line":1,"character":8}' && ! printf '%s' "$P" | grep -q 'unknown option'; then
+    ok "R6 a toolchain without --no-redirect is checked again without it (the file's diagnostics, no refusal)"
 else fail "R6 src/col.cyr: ${P:-none} / src/inc.cyr: $(pub "$W/r6" proj/src/inc.cyr)"; fi
 
 # ── R7 / R8: stand-in compilers ─────────────────────────────────────────────────────────────
@@ -252,7 +252,9 @@ else fail "R9 cyrius check --help does not name --no-redirect"; fi
 
 # ── R10: the CLI half, direct ───────────────────────────────────────────────────────────────
 ( cd "$W/proj" && env -i HOME="$W/h" CYRIUS_HOME="$W/h/.cyrius" PATH=/usr/bin:/bin "$W/h/.cyrius/bin/cyrius" check --with-deps --no-redirect src/col.cyr > "$W/r10a" 2>&1 ) || true   # the check fails (rc 1): the file has an error
-( cd "$W/proj" && env -i HOME="$W/h" CYRIUS_HOME="$W/h/.cyrius" PATH=/usr/bin:/bin "$W/h/.cyrius/bin/cyrius" check --with-deps src/col.cyr > "$W/r10b" 2>&1 ) || true   # the check fails (rc 1): the file has an error
+# ... and a module that src/main.cyr includes (6.8.8: any other file is checked by itself) goes through it without the flag
+mkdir -p "$W/p10" && cp -r "$W/proj/." "$W/p10/" && { echo 'include "src/col.cyr"'; cat "$W/proj/src/main.cyr"; } > "$W/p10/src/main.cyr"
+( cd "$W/p10" && env -i HOME="$W/h" CYRIUS_HOME="$W/h/.cyrius" PATH=/usr/bin:/bin "$W/h/.cyrius/bin/cyrius" check --with-deps src/col.cyr > "$W/r10b" 2>&1 ) || true   # the check fails (rc 1): the file has an error
 if grep -q "^error:<source>:2:9: undefined variable 'nope'" "$W/r10a" && ! grep -q 'check via\|undefined_name' "$W/r10a" \
    && grep -q 'check via src/main.cyr' "$W/r10b"; then
     ok "R10 cyrius check --with-deps --no-redirect checks src/col.cyr itself; without the flag the redirect stays"

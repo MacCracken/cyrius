@@ -452,7 +452,7 @@ run_in "$W" "$CY" doc undoc3.cyr
 check "ANTI-VACUOUS: doc without --check writes markdown and exits 0" 0 "$RC"
 MP="$T/modp"; mkdir -p "$MP/src"
 printf 'fn modp_m(): i64 { return 0; }\n' > "$MP/mod.cyr"
-cp "$W/ok.cyr" "$MP/src/main.cyr"
+{ echo 'include "mod.cyr"'; cat "$W/ok.cyr"; } > "$MP/src/main.cyr"   # 6.8.8: the redirect is for a module that the entry includes
 run_in "$MP" "$CY" check --with-deps mod.cyr
 check "check --with-deps mod.cyr takes the --with-deps redirect" 1 "$(grep -c '^check via src/main.cyr' "$T/out" || true)"
 run_in "$MP" "$CY" check mod.cyr --with-deps

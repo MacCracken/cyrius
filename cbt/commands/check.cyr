@@ -2,6 +2,189 @@
 # ================================================================
 # Split from cbt/commands.cyr at 6.7.18, unchanged; cbt/cyrius.cyr includes the pieces in order. CHANGELOG [6.7.18]
 
+# ⛔ 6.8.8 — A FILE THAT WAS NOT COMPILED IS NOT "ok". `cyrius check --with-deps src/x.cyr` compiled src/main.cyr in place of
+# every file with no `include`, and said `ok: src/x.cyr` for one that src/main.cyr never takes in: a syntax error in it was
+# not seen. The entry's includes are read now. The file is checked through the entry that includes it; by itself when none
+# does; and it is named as not checked when that include is in an arm which is off for this target. CHANGELOG [6.8.8]
+enum CkReach {
+    CK_NO = 0;
+    CK_SURE = 1;        # the entry includes it
+    CK_PERHAPS = 2;     # ... under an `#if` that is not judged here
+    CK_OFF = 3;         # ... under an `#if` that is off for this target
+}
+
+# Path `p` as the walk compares it.
+fn _ck_path(p): i64 {
+    p = _abs_path(_test_norm(p));
+    #ifdef CYRIUS_TARGET_WIN
+    p = _fae_slashes(_cat2(p, ""));
+    #endif
+    return p;
+}
+
+# The name at buf[p, lim) of an `#ifdef`: is it defined in what this run compiles? CK_SURE, CK_OFF, or CK_PERHAPS for a
+# name of the program's own, and for every name when the run builds for another system than this one.
+fn _ck_defined(buf, p, lim): i64 {
+    p = _src_skip_ws(buf, p, lim);
+    var n = _src_ident_end(buf, p, lim) - p;
+    if (_win_target + _agnos_target + _cx_target + _baremetal_target != 0) { return CK_PERHAPS; }
+    if (_build_is_cross() != 0) { return CK_PERHAPS; }
+    var sys = "CYRIUS_TARGET_LINUX";
+    #ifdef CYRIUS_TARGET_WIN
+    sys = "CYRIUS_TARGET_WIN";
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    sys = "CYRIUS_TARGET_MACOS";
+    #endif
+    var arch = "CYRIUS_ARCH_X86";
+    #ifdef CYRIUS_ARCH_AARCH64
+    arch = "CYRIUS_ARCH_AARCH64";
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    arch = "CYRIUS_ARCH_RISCV64";
+    #endif
+    if (n == strlen(sys)) { if (memeq(buf + p, sys, n) == 1) { return CK_SURE; } }
+    if (n == strlen(arch)) { if (memeq(buf + p, arch, n) == 1) { return CK_SURE; } }
+    if (n > 14 && memeq(buf + p, "CYRIUS_TARGET_", 14) == 1) { return CK_OFF; }
+    if (n > 12 && memeq(buf + p, "CYRIUS_ARCH_", 12) == 1) { return CK_OFF; }
+    return CK_PERHAPS;
+}
+
+# The arm that the conditional line at buf[p, lim), its `#` at p, opens.
+fn _ck_arm(buf, p, lim): i64 {
+    if (_src_word_at(buf, p + 1, lim, "ifdef", 5) == 1) { return _ck_defined(buf, p + 6, lim); }
+    if (_src_word_at(buf, p + 1, lim, "ifndef", 6) == 1) { return _ck_else(_ck_defined(buf, p + 7, lim)); }
+    return CK_PERHAPS;
+}
+fn _ck_else(a): i64 {
+    if (a == CK_PERHAPS) { return a; }
+    return CK_SURE + CK_OFF - a;
+}
+
+# Each file that `path` (reached as `st`) includes goes onto `q` and its CK_* onto `sts`, unless it is there as well as
+# that. `dir` is the entry's folder: an include is looked for from here, then from there, as cycc looks.
+fn _ck_incs(path, st, dir, q, sts): i64 {
+    var n = 0;
+    var b = file_read_whole(path, &n);
+    if (b == 0) { return 0; }
+    var arms = vec_new();
+    var p = 0;
+    while (p < n) {
+        var e = _src_line_end(b, p, n);
+        if (_src_include_line(b, p, n) == 1) {
+            var a = st;
+            var k = 0;
+            while (k < vec_len(arms)) { if (vec_get(arms, k) > a) { a = vec_get(arms, k); } k = k + 1; }
+            _ck_push(b, p + 8, e, a, dir, q, sts);
+        }
+        var h = _src_skip_ws(b, p, e);
+        if (h < e && load8(b + h) == 35) {
+            var c = _src_cond_kind(b, h, e);
+            if (c == SRC_COND_IF) { vec_push(arms, _ck_arm(b, h, e)); }
+            elif (vec_len(arms) > 0) {
+                if (c == SRC_COND_END) { vec_pop(arms); }
+                if (c == SRC_COND_ELSE) { vec_push(arms, _ck_else(vec_pop(arms))); }
+            }
+        }
+        p = e + 1;
+    }
+    return 0;
+}
+
+# ... the one whose `"path"` starts in b[p, e).
+fn _ck_push(b, p, e, st, dir, q, sts): i64 {
+    p = _src_skip_ws(b, p, e);
+    if (p >= e || load8(b + p) != 34) { return 0; }
+    var z = p + 1;
+    while (z < e && load8(b + z) != 34) { z = z + 1; }
+    var f = str_cstr(str_new(b + p + 1, z - p - 1));
+    if (file_exists(f) == 0) { f = make_path(dir, f); }
+    f = _ck_path(f);
+    var i = 0;
+    while (i < vec_len(q)) {
+        if (vec_get(sts, i) <= st) { if (streq(vec_get(q, i), f) == 1) { return 0; } }
+        i = i + 1;
+    }
+    vec_push(q, f);
+    vec_push(sts, st);
+    return 0;
+}
+
+# How a compile of `entry` takes in the file `want` (a `_ck_path`): a CK_*, the surest there is.
+fn _ck_reach(entry, want): i64 {
+    var q = vec_new();
+    var sts = vec_new();
+    var dir = _parent_dir(entry);
+    vec_push(q, _ck_path(entry));
+    vec_push(sts, CK_SURE);
+    var best = CK_NO;
+    var i = 0;
+    while (i < vec_len(q)) {
+        var st = vec_get(sts, i);
+        if (streq(vec_get(q, i), want) == 1) { if (best == CK_NO || st < best) { best = st; } }
+        if (best == CK_SURE) { return best; }
+        _ck_incs(vec_get(q, i), st, dir, q, sts);
+        i = i + 1;
+    }
+    return best;
+}
+
+# 1 when a line of `source` is an `include`, or `source` cannot be read (its compile says why).
+fn _ck_includes(source): i64 {
+    var n = 0;
+    var b = file_read_whole(source, &n);
+    if (b == 0) { return 1; }
+    var p = 0;
+    while (p < n) {
+        if (_src_include_line(b, p, n) == 1) { return 1; }
+        p = _src_line_end(b, p, n) + 1;
+    }
+    return 0;
+}
+
+# What `check --with-deps` compiles for `source`: itself when it has an include, or is the entry, or no entry takes it in;
+# else the entry ([build] entry, src/main.cyr). It says so when that is another file. 0 when `source` was not checked.
+fn _ck_unit(source): i64 {
+    if (_ck_includes(source) == 1) { return source; }
+    var want = _ck_path(source);
+    var ents = vec_new();
+    var me = _mf_key_str("build", "entry");
+    if (me != 0) { if (file_exists(me) == 1) { vec_push(ents, me); } }
+    if (_dep_list_has(ents, "src/main.cyr") == 0) { if (file_exists("src/main.cyr") == 1) { vec_push(ents, "src/main.cyr"); } }
+    if (vec_len(ents) == 0) { return source; }
+    var best = CK_NO;
+    var by = vec_get(ents, 0);
+    var i = 0;
+    while (i < vec_len(ents)) {
+        var e = vec_get(ents, i);
+        if (streq(_ck_path(e), want) == 1) { return source; }
+        var r = _ck_reach(e, want);
+        if (r != CK_NO) { if (best == CK_NO || r < best) { best = r; by = e; } }
+        i = i + 1;
+    }
+    if (best == CK_OFF) {
+        _err(_cat2(_cat2(_cat2(source, " was not checked: "), by), " includes it only under an `#if` that is off for this target (--no-redirect checks it by itself)"));
+        return 0;
+    }
+    if (best == CK_NO) {
+        _ow("check ");
+        _ow(source);
+        _ow(" by itself (");
+        _ow(by);
+        _ow(" does not include it)\n");
+        # a module of lib/ names what it needs, and [deps] would define it a second time
+        me = _ck_path("lib/");
+        if (strlen(want) > strlen(me)) { if (memeq(want, me, strlen(me)) == 1) { _skip_deps = 1; } }
+        return source;
+    }
+    _ow("check via ");
+    _ow(by);
+    _ow(" (");
+    _ow(source);
+    if (best == CK_PERHAPS) { _ow(" is a module, included under an `#if`)\n"); } else { _ow(" is a module)\n"); }
+    return by;
+}
+
 fn cmd_check(source, with_deps, no_redirect): i64 {
     # v5.7.8: default skip_deps=1 (parse the file standalone — syntax-
     # checking should not drag the manifest dep graph into the parse).
@@ -17,40 +200,10 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
         # published src/main.cyr's diagnostics on an include-free module and never its own).
         # CHANGELOG [6.7.12]
     } elif (with_deps == 1) {
-        # Legacy module-redirect: if FILE has no include directives,
-        # try the project entry point so transitive symbols resolve.
-        var check_buf = alloc(4096);
-        var cn = file_read_all(source, check_buf, 4095);
-        if (cn > 0) {
-            store8(check_buf + cn, 0);
-            # Build needle at runtime so cybs vet does not detect the
-            # literal as an include directive in this source.
-            var needle = alloc(9);
-            store8(needle, 105); store8(needle + 1, 110); store8(needle + 2, 99);
-            store8(needle + 3, 108); store8(needle + 4, 117); store8(needle + 5, 100);
-            store8(needle + 6, 101); store8(needle + 7, 32); store8(needle + 8, 0);
-            var has_inc = 0;
-            var ci = 0;
-            while (ci < cn - 8) {
-                if (memeq(check_buf + ci, needle, 8) == 1) { has_inc = 1; break; }
-                ci = ci + 1;
-            }
-            if (has_inc == 0) {
-                if (file_exists("src/main.cyr") == 1) {
-                    actual = "src/main.cyr";
-                }
-            }
-        }
-        # Only print the redirect line when actual != source — the
-        # pre-v5.7.8 message fired even when source IS the entry,
-        # producing the confusing "src/main.cyr is a module" tautology.
-        if (streq(actual, source) == 0) {
-            _ow("check via ");
-            sys_write(STDOUT_FD, actual, strlen(actual));
-            _ow(" (");
-            sys_write(STDOUT_FD, source, strlen(source));
-            _ow(" is a module)\n");
-        }
+        # The module redirect: a FILE with no include of its own is checked through the entry
+        # that takes it in, so transitive symbols resolve.
+        actual = _ck_unit(source);
+        if (actual == 0) { return 1; }
     } else {
         # Default: parse standalone — skip the manifest auto-prepend.
         if (was_skip == 0) { _check_alone = 1; }

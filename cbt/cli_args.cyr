@@ -378,8 +378,9 @@ fn _cli_help_extra(verb): i64 {
         println("");
         println("  Default: parse each <source> standalone (no manifest dep auto-prepend).");
         println("  --with-deps   prepend manifest [deps] entries (legacy behavior). A <source> with no");
-        println("                `include` is then checked through src/main.cyr (the module redirect).");
-        println("  --no-redirect with --with-deps: check <source> itself, never src/main.cyr in its");
+        println("                `include` is then checked through the entry that includes it ([build] entry,");
+        println("                src/main.cyr), and by itself when neither does.");
+        println("  --no-redirect with --with-deps: check <source> itself, never the entry in its");
         println("                place (cyrius-lsp passes it, so a file's own errors are reported).");
     }
     if (streq(verb, "fmt") == 1) {
