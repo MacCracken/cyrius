@@ -16,13 +16,14 @@
 #   new        40 more, their first seed is the clock's
 #   burns      a fn that is there to clear dead stack clears the words above its array too, where another fn's saved
 #              registers may have been: with an array, a struct, two arrays, one behind a generic, and memset, which are
-#              written again, and with a `secret var` and a third result, which are left alone (`_fz_tail`)
+#              written again (a word there that the fn's own prologue pushes to is cleared too), and with a `secret var`,
+#              which is left alone (`_fz_tail`)
 #
 # mutant: padding_is_pushed src/backend/x86/fn_write.cyr _fe_pad8 "return _o4(0x08EC8348);" => "return _o1(0x50);" -> "shapes"
 # mutant: hole_not_cleared src/backend/x86/fn_write.cyr _fe_hole "    if (a < 0) { return 0; }" => "    if (a < 99999) { return 0; }" -> "burns"
 # mutant: burn_left_alone src/backend/x86/fn_write.cyr _fz_tail "    if (set == 0 || " => "    if (set != 0 || " -> "burns b_secret"
 # mutant: burn_leaves_registers src/backend/x86/fn_write.cyr _fz_tail "    _fe_zregs(set, 0);\n" => "" -> "shapes"
-# mutant: burn_loses_a_result src/backend/x86/fn_write.cyr _fz_burnt "        elif (v == 0 - 1 || v == 0 - 2) { set = 0xEC2; }\n" => "" -> "burns results"
+# mutant: burn_loses_a_result src/backend/x86/fn_write.cyr _fz_burnt "        elif (v == 0 - 1) { set = 0xEC2; }\n        elif (v == 0 - 2) { if (_fz_third(i) == 1) { set = 0xEC2; } }\n" => "" -> "burns results"
 # mutant: only_large_burns src/common/fn_nodes.cyr _fz_big "if (w > 127) {" => "if (w > 255) {" -> "burns b_struct"
 # mutant: registers_kept_at_the_return src/backend/x86/fn_write.cyr _fe_clear "    return _fe_zregs(set, 0);" => "    return 0;" -> "shapes"
 # mutant: registers_kept_at_a_tail_call src/backend/x86/fn_write.cyr _fe_node "        if (_fz_clears() == 1) { _fe_zregs(0xFC6, x); }\n" => "" -> "shapes"
@@ -83,12 +84,14 @@ fn b_three(x): i64 { var w[1024]; memset(&w, 0, 1024); return (x + load8(&w), x 
 fn two_of(x): (i64, i64) { return (x + 4, x + 5); }
 fn b_handed(x): (i64, i64) { secret var w[64]; store64(&w, x); return two_of(x); }
 fn b_made(x): (i64, i64) { secret var w[64]; store64(&w, x); return (x + 4, x + 5); }
+fn b_thirds(x): i64 { secret var w[64]; store64(&w, x); return (x + 4, x + 5, x + 6); }
 fn main(): i64 {
     same<i64>(1);
     var a, b, c = b_three(1);
     var d, e = b_handed(6);
     var h, i = b_made(2);
-    if (a * 1000000 + b * 10000 + c * 100 + d * 10 + e != 1240211 || h * 10 + i != 67) { return 9; }
+    var j, k, l = b_thirds(1);
+    if (a * 1000000 + b * 10000 + c * 100 + d * 10 + e != 1240211 || h * 10 + i != 67 || j * 100 + k * 10 + l != 567) { return 9; }
     return b_array() + b_struct() + b_two() + b_generic() + b_memset() + b_secret();
 }
 syscall(60, main());
@@ -98,7 +101,7 @@ od -An -v -tx1 "$T/b" | tr -d ' \n' > "$T/b.hex"
 chmod +x "$T/b" 2> /dev/null; r=0; "$T/b" || r=$?
 if [ "$rc" -eq 0 ] && [ "$r" -eq 0 ]; then ok "burns results: three, two, and two of a call's come through"; else bad "burns results: compile exit $rc, the program's $r"; fi
 for f in b_array b_struct b_two b_generic b_memset b_secret b_three; do
-  alone=""; case $f in b_secret|b_three) alone=yes ;; esac
+  alone=""; case $f in b_secret) alone=yes ;; esac
   a=$(awk -v f="$f" '$2 == f { print $1 }' "$T/b.syms" 2> /dev/null)
   why=$(sed -n "s/^fz: left alone: $f at .* bytes: //p" "$T/b.e")
   # the image is mapped at 0x400000, code first
@@ -108,6 +111,7 @@ for f in b_array b_struct b_two b_generic b_memset b_secret b_three; do
   fi
   z=0
   for d in f8 f0 e8 e0 d8; do case $h in *"48c745${d}00000000"*) z=$((z + 1)) ;; esac; done
+  p=${h#554889e5}; [ "$p" != "$h" ] && for d in 53 4154 4155 4156 4157; do case $p in "$d"*) z=$((z + 1)); p=${p#"$d"} ;; esac; done
   if [ "$rc" -eq 0 ] && [ -n "$a" ] && [ -n "$alone" ] && [ -n "$why" ] && [ "$z" -eq 5 ]; then ok "burns $f: left alone for $why, five words above its array cleared"
   elif [ "$rc" -eq 0 ] && [ -n "$a" ] && [ -z "$alone$why" ] && [ "$z" -eq 5 ]; then ok "burns $f: written again, five words above its array cleared"
   else bad "burns $f: compile exit $rc, ${why:-written again}, $z of 5 words above its array cleared"; fi
