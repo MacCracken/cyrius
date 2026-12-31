@@ -19,7 +19,7 @@
 #   S <target>  a system call has the registers that were set for it, the number's among them, and no others.
 #   A <fn>      each shape of an address, of a call's arguments and of a callee that x86-64's emitters write, as the nodes
 #               have it: the operation, the value, the width, the index, its scale, the displacement, the arguments in order.
-#   T           the report adds up, and it changes no byte; a program for Windows, a kernel, an object: no fn is read.
+#   T           the report adds up, and it changes no byte (CYRIUS_FZ=1 has none); a program for Windows, a kernel, an object: no fn is read.
 #
 # mutant: a_reason_by_luck src/backend/x86/fixup.cyr _fz_unlike "    if (_cur_fn_has_defer != 0) { return 84; }\n" => "" -> "W w_"
 # mutant: closures_are_read src/backend/x86/fixup.cyr _fz_unlike "    if (_cur_fn_has_closure != 0) { return 83; }\n" => "" -> "W w_closure"
@@ -50,7 +50,7 @@ cd "$ROOT" || { echo "FAIL: fn_nodes_share: cannot cd to $ROOT"; exit 1; }
 . "$ROOT/tests/gates/gate.inc"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fn_nodes_share: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-unset CYRIUS_FZ CYRIUS_FZ_OFF CYRIUS_FZ_CAP CYRIUS_FZ_FROM CYRIUS_IR CYRIUS_DCE CYRIUS_PIE CYRIUS_MACHO CYRIUS_TARGET_WIN
+unset CYRIUS_FZ CYRIUS_FZ_OFF CYRIUS_FZ_CAP CYRIUS_FZ_FROM CYRIUS_FZ_ROOM CYRIUS_IR CYRIUS_DCE CYRIUS_PIE CYRIUS_MACHO CYRIUS_TARGET_WIN
 unset CYRIUS_TARGET_AGNOS CYRIUS_REGALLOC_AUTO_CAP
 
 env_of() { case $1 in linux) echo A=0 ;; macos) echo CYRIUS_MACHO=1 ;; agnos) echo CYRIUS_TARGET_AGNOS=1 ;; esac; }
@@ -270,7 +270,7 @@ for x in c_linux l_macos w; do
   if [ "$n" -gt 0 ] && [ "$each" -eq $((n - r)) ] && [ "$sum" -eq $((n - r)) ]; then ok "T $x: $each fns named, $sum counted, $n - $r"
   else bad "T $x: $each fns named and $sum counted, but $n - $r left alone"; fi
 done
-"$CC" < src/main.cyr > "$T/plain" 2> "$T/plain.e" || true
+CYRIUS_FZ=1 "$CC" < src/main.cyr > "$T/plain" 2> "$T/plain.e" || true
 if [ -s "$T/plain" ] && cmp -s "$T/plain" "$T/c_linux.out" && ! grep -q '^fz' "$T/plain.e"; then ok "T the compiler with the report is the one without it"; else bad "T the report changes the compiler"; fi
 printf 'kernel;\nfn k(a): i64 { return a * 3; }\nvar x = k(4);\n' > "$T/kernel.cyr"
 printf 'object;\nfn o(a, b): i64 { return a %% b; }\n' > "$T/object.cyr"

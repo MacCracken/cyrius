@@ -16,8 +16,8 @@
 # ⛔ No load and no store of memory is moved, merged or dropped here (but a load of the fn's own frame, or of a global
 # by its name, that nobody reads): a loop may wait for a word that another thread writes.
 #
-# THE SWITCH is CYRIUS_FZ=1. It reads every fn and leaves each as it was: the output is the same with it and without
-# (6.8.8's first step). x86_64 System V only: Linux and Intel macOS.
+# THE SWITCH is CYRIUS_FZ=1. Without it nothing here runs and no byte of the output is another. x86_64 System V only:
+# Linux, Intel macOS and agnos.
 #
 # A NODE is one operation. Its operands are a kind and a value each:
 #   0 nothing, or not known   1 a vreg   2 a constant   3 the address that fixup `value` is for   4 rbp + value
@@ -73,9 +73,8 @@ enum FzBlock {
 # only when the switch is on. `_fzs` is where it is; the names below are places in it. `_z(Z_N)` reads a word, and
 # `store64(_fzs + Z_N, v)` writes it. A new word goes behind the last one, up to 0x400.
 enum FzState {
-    # the pass: how far it goes (0 off, 1 it reads each fn and leaves it as it was, 2 it writes it too), why this fn
-    # is left alone, CYRIUS_FZ_OFF, _CAP and _FROM, how many fns it has seen, 1 = print the nodes, where the first
-    # note was lost (0), and the arena's base, for the accessors that ask for it
+    # the pass: 1 = it is on, why this fn is left alone, CYRIUS_FZ_OFF, _CAP and _FROM, how many fns it has seen, 1 =
+    # print the nodes, where the first note was lost (0), and the arena's base, for the accessors that ask for it
     Z_ON = 0x000; Z_WHY = 0x008; Z_OFF = 0x010; Z_CAP = 0x018; Z_FROM = 0x020; Z_SEEN = 0x028; Z_DUMP = 0x030;
     Z_LOST = 0x038; Z_S = 0x040;
     # the fn: its code [LO, HI), its slots that the pass follows, all globals, the global that is rax, 64-bit words in
@@ -185,7 +184,7 @@ fn _fz_whytext(w): i64 {
     if (w == 85) { return "a system call of macOS whose number is worked out when it runs"; }
     if (w == 86) { return "a prologue that is not the ordinary one"; }
     # what it is too large for
-    if (w == 1 || w == 2 || w == 9 || w == 18 || w == 43) { return "more nodes, values, blocks or calls than a table holds"; }
+    if (w == 1 || w == 2 || w == 9 || w == 18 || w == 43) { return "more nodes, values, blocks or calls than fit"; }
     if (w == 10) { return "more than 16 values pushed where a block ends"; }
     if (w == 15) { return "more than 120 values pushed"; }
     if (w == 30) { return "1,024 jumps or more"; }
@@ -599,8 +598,8 @@ fn _fz_taint(d, n): i64 {
     }
     return 0;
 }
-# The first slot of the fn's first local of 1 KB or more, an array or a struct (`_fe_hole`); -1 when it has none. What it
-# spans is in its last slot (SLAGG). A replay has none that large.
+# The first slot of the fn's first local of 1 KB or more, an array or a struct (`_fe_hole`); -1 when it has none. What
+# it spans is in its last slot (SLAGG). A replay has none that large.
 fn _fz_big(S): i64 {
     var a = 0 - 1;
     var i = GFLC(S) - 1;

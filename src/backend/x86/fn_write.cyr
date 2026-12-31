@@ -805,8 +805,8 @@ fn _fe_br(i, tb, inv): i64 {
     _o1(cc ^ inv);
     return _fe_rel(tb, 0);
 }
-# 1 when one node more fits for sure, whatever it is: the longest are a return, which clears every new place of the frame
-# (`_fe_homes`), and a call with 120 arguments.
+# 1 when one node more fits for sure, whatever it is: the longest are a return, which clears every new place of the
+# frame (`_fe_homes`), and a call with 120 arguments.
 fn _fe_room(): i64 {
     if (_z(Z_O) + _z(Z_XS) * 11 + 4096 <= _z(Z_ROOM) && _z(Z_NJ) < 130000) { return 1; }
     return _fz_bail(50);
@@ -856,8 +856,8 @@ fn _fe_goto(b, tb): i64 {
     _o1(0xE9);
     return _fe_rel(tb, 0);
 }
-# The fn's nodes into Z_OUT; 0 with a reason when they do not fit. ⛔ Nothing else is written here: a fn that does not fit
-# keeps its code and its fixups.
+# The fn's nodes into Z_OUT; 0 with a reason when they do not fit. ⛔ Nothing else is written here: a fn that does not
+# fit keeps its code and its fixups.
 fn _fz_emit(): i64 {
     store64(_fzs + Z_O, 0);
     store64(_fzs + Z_NJ, 0);

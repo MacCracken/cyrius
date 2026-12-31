@@ -2439,6 +2439,8 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_syscall_a4_defined.sh"
 # 6.7.20: the agnos build of src/main.cyr — the native agnos cycc — run whole (axis 14, C7):
 # every flag the Linux cycc reads, its refusals named, the agnos self-host fixpoint.
 _chk_gate "$ROOT/tests/gates/platform/agnos_peer_fake_kernel.sh"
+# 6.8.8 — ... and the same rows with CYRIUS_FZ=1, for the pass that writes whole fns again writes the system calls too.
+_chk_gate "$ROOT/tests/gates/platform/agnos_written_fns.sh"
 
 # 6.8.6 — an agnos program as FAE, AGNOS's own format, with DUST: the format's rules applied by a second reader, the
 # program run beside its ELF under the fake kernel, the stack of a fault walked by the file's DUST, and each refusal.
@@ -3886,12 +3888,16 @@ _chk_gate "$ROOT/tests/gates/codegen/aarch64_short_addresses.sh"
 # 6.8.7 — x86_64: an operator's operands are in registers or in its own address, not on the stack (src/backend/x86/opnd.cyr).
 # What is gone is counted in the bytes of small fns and of the compiler; the values are crossos/operand_shapes.tcyr's.
 _chk_gate "$ROOT/tests/gates/codegen/operands_without_the_stack.sh"
-# 6.8.8 — x86_64: with CYRIUS_FZ=1 every fn is read back from its own code as nodes and left as it was: the same bytes for the
-# compiler and seven tests in five modes; and that it does read, where each node was read, and the layout of its state.
+# 6.8.8 — x86_64: with CYRIUS_FZ=1 every fn is read back from its own code as nodes. One that is left alone keeps its code:
+# the same bytes for the compiler and seven tests when there is no room to write a fn again, and for Windows, a kernel, an
+# object; that it does read, where each node was read, and the layout of its state.
 _chk_gate "$ROOT/tests/gates/codegen/fn_nodes.sh"
 # 6.8.8 — ... and how many: the compiler for three targets, the whole library for two, seven tests; each reason why a fn is
 # left alone, by its name; the flags where two ways meet; the registers of a system call.
 _chk_gate "$ROOT/tests/gates/codegen/fn_nodes_share.sh"
+# 6.8.8 — ... and written again: the compiler writes itself and the default one, values worked out by hand, asm and `#naked`
+# neighbours, what must still fault, fifteen tests in three modes, and fns that do not fit.
+_chk_gate "$ROOT/tests/gates/codegen/fn_written.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"

@@ -2538,8 +2538,8 @@ fn _x86_regalloc_knobs(): i64 {
 # ⭐ 6.8.8 — A FN AS NODES, the hook: parse/fn/def.cyr calls `_fz_hook` when a fn's code is complete, before the passes
 # over its bytes. 0: the fn has the code that the emitters wrote, and those passes run; 1: the fn is written again, with
 # its prologue, and they do not. What this is, and its three files: src/common/fn_nodes.cyr.
-#   CYRIUS_FZ=1       reads every fn and leaves it as it was
-#   CYRIUS_FZ=2       ... and says which fns it could not read and why, with the counts at the end (`_fz_report`)
+#   CYRIUS_FZ=1       writes every fn again that it can read
+#   CYRIUS_FZ=2       ... and says which fns it left alone and why, with the counts at the end (`_fz_report`)
 #   CYRIUS_FZ=3       ... and prints the nodes of the others
 #   CYRIUS_FZ_OFF=N   without a part of it (FzOff), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named),
 #                     CYRIUS_FZ_FROM=N not the first N: to find the fn, and the part, that a wrong program comes from
@@ -2561,12 +2561,12 @@ fn _fz_knobs(): i64 {
     store64(_fzs + Z_ROOM, e);
     return 0;
 }
-# 1 when the fns of this output are read: not for Windows, `kernel;`, `object;`, `shared;`, nor beside CYRIUS_IR.
+# 1 when the fns of this output are written again: not for Windows, `kernel;`, `object;`, `shared;`, nor beside CYRIUS_IR.
 fn _fz_here(S): i64 {
     if (_TARGET_PE == 1 || L64(S + 0x18FCA0) != 0 || _ir_enabled != 0) { return 0; }
     return 1;
 }
-# The reason why a fn like this one is not read at all, 0 for none. n: the bytes of its code.
+# The reason why a fn like this one is left alone whatever its code is, 0 for none. n: the bytes of its code.
 # ⛔ A fn with a `secret var` is left alone by its name (reason 84, whatever its code is): the wipe knows the variable's
 # slot, not the registers and the new places of the frame that the pass would keep copies in.
 fn _fz_unlike(S, n, save_cp): i64 {
@@ -2634,8 +2634,7 @@ fn _fz_settle(S): i64 {
     return _fz_bail(67);
 }
 # The fn: its prologue ends at save_cp, where it saves the callee-saved registers, and what is read begins at
-# fn_start, behind them. Its vregs get registers, and it is written again when the switch goes that far (Z_ON 2, which
-# no value of it gives yet). The answer is `_fz_hook`'s.
+# fn_start, behind them. Its vregs get registers, and it is written again. The answer is `_fz_hook`'s.
 fn _fz_run(S, save_cp, fn_start): i64 {
     store64(_fzs + Z_S, S);
     store64(_fzs + Z_LO, fn_start);
@@ -2659,7 +2658,6 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     _fz_alloc();
     if (_z(Z_WHY) != 0) { return 0; }
     if (_z(Z_DUMP) == 1) { _fz_dump(); }
-    if (_z(Z_ON) < 2) { return 0; }
     store64(_fzs + Z_BARE, 1 - _fz_memuse());
     store64(_fzs + Z_FSZ, (_z(Z_XB) + _z(Z_XS) * 8 + 15) & (0 - 16));
     if (_fz_emit() == 0) { return 0; }

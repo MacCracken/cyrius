@@ -1,9 +1,10 @@
 #!/bin/sh
-# fn_nodes.sh — 6.8.8: a fn read as nodes (src/common/fn_nodes.cyr) with CYRIUS_FZ=1, and left as it was.
+# fn_nodes.sh — 6.8.8: a fn read as nodes (src/common/fn_nodes.cyr) with CYRIUS_FZ=1, and what is left alone.
 #
-# WHY. At a fn's end the x86-64 compiler can read the fn's own code back into nodes over virtual registers, and will write
-# it again from them. This is the step in front of that: with the switch every fn is read, gets its registers, and keeps the
-# code it had. So the program is the default build's, byte for byte, whatever the reader makes of it.
+# WHY. At a fn's end the x86-64 compiler can read the fn's own code back into nodes over virtual registers, and write it
+# again from them (what that does to a program: fn_written.sh). A fn that it leaves alone, for any reason and at any
+# point of the way, keeps the code that it had, its jumps and its fixups: the program is the default build's then, byte
+# for byte. And an output that the pass does not write has no other byte either.
 #
 # ROWS
 #   L   the pass's state is one region of the arena, laid out by hand in three enums: no two words are one, no small table
@@ -14,16 +15,18 @@
 #       product's, the call's. A remainder and the high word of a product are made where they are read first, and have the
 #       position of the instruction that worked them out.
 #   K   CYRIUS_FZ=0 is off; CYRIUS_FZ_CAP=N names the N-th fn, and CYRIUS_FZ_FROM=N leaves the first N out.
-#   S <program> <mode>   the same bytes and the same messages with CYRIUS_FZ=1: the compiler itself and seven tests, as a
-#       plain build, with CYRIUS_DCE=1, CYRIUS_PIE=1, for Intel macOS and for Windows, and a kernel and an object.
+#   S <program> <mode>   the same bytes and the same messages with CYRIUS_FZ=1 and no room for new code (CYRIUS_FZ_ROOM=1),
+#       so that every fn is read, gets its registers and is left alone: the compiler itself and seven tests, as a plain
+#       build, with CYRIUS_DCE=1, CYRIUS_PIE=1 and for Intel macOS. For Windows, a kernel and an object, with all the room.
 #
 # mutant: two_words_are_one src/common/fn_nodes.cyr - "Z_WI = 0x150;" => "Z_WI = 0x148;" -> "L words"
 # mutant: table_into_the_next src/common/fn_nodes.cyr - "Z_VREGS = 0x603000;" => "Z_VREGS = 0x503000;" -> "L tables"
 # mutant: switch_not_read src/backend/x86/fixup.cyr _fz_knobs "    store64(_fzs + Z_ON, 1);" => "    store64(_fzs + Z_ON, 0);" -> "R f"
 # mutant: position_not_kept src/common/fn_nodes.cyr _fz_nd "store64(p + N_CP, _z(Z_P));" => "store64(p + N_CP, _z(Z_LO));" -> "C "
 # mutant: remainder_where_read src/backend/x86/fn_read.cyr _pd_get "    store64(_fzs + Z_P, _z(Z_PD_P));\n" => "" -> "C "
-# mutant: it_writes src/backend/x86/fixup.cyr _fz_run "    if (_z(Z_ON) < 2) { return 0; }\n" => "" -> "S "
+# mutant: room_not_asked src/backend/x86/fn_write.cyr _fe_room "    return _fz_bail(50);" => "    return 1;" -> "S src/main.cyr"
 # mutant: old_passes_left_out src/frontend/parse/fn/def.cyr - "    if (_gk_on == 0 && nodes == 0) {" => "    if (_gk_on == 0 && _z(Z_ON) == 0) {" -> "S "
+# mutant: a_kernel_is_written src/backend/x86/fixup.cyr _fz_here "L64(S + 0x18FCA0) != 0" => "L64(S + 0x18FCA0) > 9" -> "S a kernel"
 # CHANGELOG [6.8.8]
 set -u
 ulimit -c 0
@@ -35,7 +38,7 @@ cd "$ROOT" || { echo "FAIL: fn_nodes: cannot cd to $ROOT"; exit 1; }
 . "$ROOT/tests/gates/gate.inc"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fn_nodes: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-unset CYRIUS_FZ CYRIUS_FZ_OFF CYRIUS_FZ_CAP CYRIUS_FZ_FROM CYRIUS_IR CYRIUS_DCE CYRIUS_PIE CYRIUS_MACHO CYRIUS_TARGET_WIN
+unset CYRIUS_FZ CYRIUS_FZ_OFF CYRIUS_FZ_CAP CYRIUS_FZ_FROM CYRIUS_FZ_ROOM CYRIUS_IR CYRIUS_DCE CYRIUS_PIE CYRIUS_MACHO CYRIUS_TARGET_WIN
 
 # ── L: the layout ────────────────────────────────────────────────────────────────────────────
 # Each table with the bytes that its code can touch: the caps are in the code that fills it.
@@ -126,22 +129,23 @@ if [ "$k" = "0 fz: fn 2 is f_rem fz: fn 4 is f_ten" ]; then ok "K the switches";
 # ── S: the same program ──────────────────────────────────────────────────────────────────────
 printf 'kernel;\nfn k(a): i64 { return a * 3; }\nvar x = k(4);\n' > "$T/kernel.cyr"
 printf 'object;\nfn o(a, b): i64 { return a %% b; }\n' > "$T/object.cyr"
-same() {      # <label> <source> <env...>
-  _l=$1; _s=$2; shift 2
-  env "$@" "$CC" < "$_s" > "$T/a" 2> "$T/ae"; _ra=$?
-  env "$@" CYRIUS_FZ=1 "$CC" < "$_s" > "$T/b" 2> "$T/be"; _rb=$?
+same() {      # <label> <source> <env...>, the last one for the second build alone
+  _l=$1; _s=$2; _m=$3; _r=$4
+  env "$_m" "$CC" < "$_s" > "$T/a" 2> "$T/ae"; _ra=$?
+  env "$_m" CYRIUS_FZ=1 "$_r" "$CC" < "$_s" > "$T/b" 2> "$T/be"; _rb=$?
   if [ "$_ra" -ne 0 ] || [ ! -s "$T/a" ]; then bad "S $_l: the default build gives rc $_ra"
   elif [ "$_rb" -ne 0 ]; then bad "S $_l: rc $_rb with CYRIUS_FZ=1: $(sed -n 1p "$T/be")"
   elif ! cmp -s "$T/a" "$T/b"; then bad "S $_l: another program with CYRIUS_FZ=1 ($(wc -c < "$T/a") and $(wc -c < "$T/b") bytes)"
   elif ! cmp -s "$T/ae" "$T/be"; then bad "S $_l: other messages with CYRIUS_FZ=1: $(sed -n 1p "$T/be")"
   else ok "S $_l"; fi
 }
-for m in A=0 CYRIUS_DCE=1 CYRIUS_PIE=1; do same "src/main.cyr $m" src/main.cyr $m; done
+for m in A=0 CYRIUS_DCE=1 CYRIUS_PIE=1; do same "src/main.cyr $m" src/main.cyr $m CYRIUS_FZ_ROOM=1; done
 for t in crossos/operand_shapes crossos/argument_shapes crossos/generated_programs crossos/inline_struct_values crossos/float_locals_in_registers crypto/tls_native_key_update text/regex; do
-  for m in A=0 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_MACHO=1 CYRIUS_TARGET_WIN=1; do same "$t $m" "tests/tcyr/$t.tcyr" $m; done
+  for m in A=0 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_MACHO=1; do same "$t $m" "tests/tcyr/$t.tcyr" $m CYRIUS_FZ_ROOM=1; done
+  same "$t CYRIUS_TARGET_WIN=1" "tests/tcyr/$t.tcyr" CYRIUS_TARGET_WIN=1 B=0
 done
-same "a kernel" "$T/kernel.cyr" A=0
-same "an object" "$T/object.cyr" A=0
+same "a kernel" "$T/kernel.cyr" A=0 B=0
+same "an object" "$T/object.cyr" A=0 B=0
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: fn_nodes: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows red"; exit 1; fi
-echo "PASS: fn_nodes: $GATE_ROWS rows, a fn read as nodes is left as it was"
+echo "PASS: fn_nodes: $GATE_ROWS rows, fns are read as nodes, and one that is left alone is as it was"
