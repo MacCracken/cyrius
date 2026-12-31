@@ -10,11 +10,11 @@
 # HEAP MAP — Authoritative offset registry
 # ================================================================
 # Check here FIRST before allocating new state. This is the ONLY map — the
-# other six drivers point here (6.6.20).
-# Last full audit: 6.6.20 — 125 regions, 0 overlaps, 0 warnings, verified by
-# tests/gates/memory/heapmap.sh, which also requires that code names every
-# region (a hex literal at its offset) and that every `S + 0x…` literal in
-# src/ lands inside a region, or is the arena end on the `brk-final` line.
+# other drivers point here (6.6.20).
+# tests/gates/memory/heapmap.sh counts the regions and holds them: no overlap,
+# no warning, code names every region (a hex literal at its offset), and every
+# `S + 0x…` literal in src/ lands inside a region, or is the arena end on the
+# `brk-final` line.
 # Tags on a region line: `(cx only)` — the region exists only in the cx
 # driver's layout; `(not cx)` — the cx driver never touches it; `(nested` —
 # it deliberately lies inside another region (no overlap check). The gate
@@ -1009,7 +1009,7 @@ if (alloc_init() == 0) {
 alloc_init();
 #endif
 rp_vec = vec_new();
-# The region bases + caps, shared by six drivers. CHANGELOG [6.6.20]
+# The region bases + caps, shared by the seven native drivers. CHANGELOG [6.6.20]
 include "src/common/heap_regions.cyr"
 
 # Read input. Buffer is 256KB (v3.4.19, was 128KB before). If the source ever

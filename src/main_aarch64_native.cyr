@@ -162,7 +162,7 @@ _HEAP_INIT_SCRATCH(S);
 # v6.0.7 — init alloc and assign rp_vec (return-patch storage).
 alloc_init();
 rp_vec = vec_new();
-# The region bases + caps, shared by six drivers. CHANGELOG [6.6.20]
+# The region bases + caps, shared by the seven native drivers. CHANGELOG [6.6.20]
 include "src/common/heap_regions.cyr"
 
 # A TypeScript mode's `<file>` argument, else stdin. CHANGELOG [6.7.15]
