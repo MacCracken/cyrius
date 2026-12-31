@@ -21,6 +21,8 @@
 #       too, as `cyrius test --help` and the guide say: `3 passed, 1 failed` fails it, by name;
 #       `0 passed, 0 failed, 2 skipped` is a SKIP (rc 0, named); a line of another shape
 #       (`parity: 3 passed, 1 failed`) is not read (rc 0)
+#   X7c (6.8.8) a body that runs twice (a defined `main` and a top-level `main();` with no exit): the last summary counts both
+#       runs, so a failure of the first one fails the test though the second exits 0; one that holds both times passes
 #   X8  a refused [test] value: non-zero, nothing run
 #   X9  a dependency resolve that fails (an unknown stdlib leaf): non-zero, nothing run
 #   X10 a missing operand file: non-zero
@@ -41,6 +43,7 @@
 #   M8  build.cyr: the wait never records the signal (_run_last_signal stays 0)  X12
 #   M9  (6.7.21) tests.cyr: `_test_grade` reads the summary only when the source names
 #       assert_summary( (what the help text claimed before the review fix)       X7b
+# mutant: a_summary_that_failed_passes cbt/commands/tests.cyr _test_last_summary "                store64(out + 8, load64(&nf));" => "                store64(out + 8, 0);" -> "X7c: "
 # The contract held at this gate's first run (6.7.6): the rows pin it.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -131,6 +134,19 @@ step g test tests/ownshape.tcyr
 [ "$RC" = 0 ] && [ "$(cont)" = 1 ] && ! grep -q 'FAIL\|SKIP' "$W/err" \
     || { fail "X7b: a summary line of another shape was read — rc $RC"; show; }
 [ "$FAIL" = "$x" ] && echo "  ok X7b: no assert_summary( in the source — its printed summary still grades it (a failure fails, a skip-only one is a SKIP, another shape is not read)"
+
+# ── X7c: a body run twice, by the top level and by the program's end ──
+twice() { printf 'var n = 0;\nfn main(): i64 {\n    n = n + 1;\n    if (n == 1) { syscall(1, 1, "%s\\n", 19); } else { syscall(1, 1, "%s\\n", 19); }\n    return 0;\n}\nmain();\n' "$2" "$3" > "$W/g/tests/$1"; }
+twice twobad.tcyr '0 passed, 1 failed' '1 passed, 1 failed'
+twice twogood.tcyr '1 passed, 0 failed' '2 passed, 0 failed'
+x=$FAIL
+step g test tests/twobad.tcyr
+[ "$RC" != 0 ] && [ "$(cont)" = 0 ] && grep -qxF '1 passed, 1 failed' "$W/out" && grep -qxF '  FAIL: tests/twobad.tcyr (exit 0, but the assert summary reports failures)' "$W/err" \
+    || { fail "X7c: a failure in the first of two runs — rc $RC"; show; }
+step g test tests/twogood.tcyr
+[ "$RC" = 0 ] && [ "$(cont)" = 1 ] && grep -qxF '2 passed, 0 failed' "$W/out" \
+    || { fail "X7c: a body that holds in both runs — rc $RC"; show; }
+[ "$FAIL" = "$x" ] && echo "  ok X7c: a body run twice is graded on the summary that counts both runs"
 
 # ── X6: zero tests ──
 proj z <<'EOF'

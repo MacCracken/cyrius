@@ -109,6 +109,8 @@ The server writes what it does to standard error. Most editors show that in thei
 | `workspace/symbol` | a search over every indexed file, upper and lower case alike |
 | `textDocument/semanticTokens/full` | colors for functions, variables, structs, enums, enum members, keywords and parameters |
 | `initialize`, `initialized`, `shutdown`, `exit` | the protocol's own |
+| any other request | the protocol's error -32601, *method not found* (6.8.8; until then no answer) |
+| any other notification | nothing |
 
 Literals, operators, comments and the names of built-in types get no color from the server. An editor colors them from its
 grammar. For VS Code that is

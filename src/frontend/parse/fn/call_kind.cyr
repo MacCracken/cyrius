@@ -573,14 +573,19 @@ fn _sca_print_hint(S, fi, argc): i64 {
 fn _check_int_lit_cstring_arg(S, fi, argc, noff): i64 {
     if (fi < 0) { return 0; }
     if (_TYPE_CHECK_ENABLED() != 1) { return 0; }
-    if (PEEKT(S) != 1) { return 0; }
-    if (PEEKV(S) == 0) { return 0; }
+    var lt = GTI(S);
+    if (TOKTYP(S, lt) != 1) { if (TOKTYP(S, lt) != 10) { return 0; } }
     if (_pm_cstr(fi, argc) == 0) { return 0; }   # 6.6.17 (a10)
+    if (TOKTYP(S, lt) == 10) {   # 6.8.8: `(42)` is 42
+        if (_ik_lit(S, lt) == 0) { return 0; }
+        lt = _ie_pe - 1;
+    }
+    if (TOKVAL(S, lt) == 0) { return 0; }
     if (_derr_seen(GTI(S), "_check_int_lit_cstring_arg", (fi * 31 + argc) * 31 + noff, 0) == 1) { return 0; }   # 6.7.15
     _ew("error:", 6);
     _err_head(S);
     _ew(": passing integer literal ", 26);
-    PRNUM(PEEKV(S));
+    PRNUM(TOKVAL(S, lt));
     _ew(" to '", 5);
     PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, noff));
     _ew("' which expects a cstring (a POINTER, not a number)\n", 52);
@@ -951,4 +956,281 @@ fn _owncall_args_at(S, fi, noff, int0, p0, line): i64 {
 # The plain form (p0 = 0), its line the first argument's (cursor just past `(`).
 fn _owncall_args(S, fi, noff, int0): i64 {
     return _owncall_args_at(S, fi, noff, int0, 0, GTLINE(S, GTI(S)));
+}
+# ================================================================
+# WHAT THE COMPILER KNOWS IS AN INTEGER, by the tokens of a value: the `_int` overload route's question
+# ⛔ 6.8.8 (agent default b50) — THE SAME ANSWER IN EVERY SPELLING. `println(x)` reads its argument as a text unless the
+# compiler knows it is a number, and it asked only a bare name declared an integer and a call declared `: i64` (6.7.6,
+# 6.0.3). A range's variable, a const, an enum constant, a field declared `i64`, an `i32` element, `-x`, `x + 1`, `a == b` and
+# `f(): i32` were each read as the address of a text: SIGSEGV with no message. Now each of them is a number. What may be an
+# address stays one (ADR-002): an untyped name, field or call, an element of 8 bytes, `p + 1` of any pointer, a sum with an
+# operand that is not known, and a Str's own data pointer. CHANGELOG [6.8.8]
+#
+# 1 = the value [a, e) is an integer, in every reader here; 0 = not known to be one.
+fn _ik_val(S, a, e): i64 {
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    if (a >= e) { return 0; }
+    if (TOKTYP(S, a) == 15) { return _ik_if(S, a, e); }
+    var nt = 0;
+    while (TOKTYP(S, a) == 171) { a = a + 1; nt = 1; }   # `!x` is 0 or 1, whatever x is
+    var p = _gz_split(S, a, e);
+    if (p == 0 - 2) { return _ik_cmp(S, a, e); }
+    while (p >= 0) {
+        if (_ik_val(S, p + 1, e) == 0) { return 0; }
+        e = p;
+        p = _gz_split(S, a, e);
+    }
+    if (nt == 1) { return 1; }
+    return _ik_one(S, a, e);
+}
+# [a, e) holds an operator that is looser than `+`: a comparison or an `&&` / `||` link is 0 or 1, whatever it compares.
+# Two or more of `<` / `>` and nothing else may be a type list, and a closure is no number: not known.
+fn _ik_cmp(S, a, e): i64 {
+    var t = TOKTYP(S, a);
+    if (t == 35 || t == 54) { return 0; }
+    var n = 0;
+    var nt = 0;
+    var i = a;
+    while (i < e) {
+        t = TOKTYP(S, i);
+        if (t == 10 || t == 13 || t == 28) { i = _gz_close(S, i, e); }
+        elif (t == 17 || t == 18 || t == 21 || t == 22 || t == 53 || t == 54) { return 1; }
+        elif (t == 19 || t == 20) { n = n + 1; }
+        elif (t == 171) { if (nt == 0) { nt = i; } }
+        i = i + 1;
+    }
+    if (n == 1) { return 1; }
+    if (nt < a + 2) { return 0; }
+    if (_ik_val(S, a, nt - 1) == 0) { return 0; }   # `x + !y`: the operator is at `nt - 1`
+    return _ik_val(S, nt, e);
+}
+# `if (c) { x } elif (d) { y } else { z }`: an integer when each branch is one.
+fn _ik_if(S, a, e): i64 {
+    var i = a;
+    while (i < e) {
+        if (TOKTYP(S, i) != 23) { i = _gz_close(S, i + 1, e); }   # `if (c)`, `elif (c)`: on the `)`
+        i = i + 1;
+        if (TOKTYP(S, i) != 13) { return 0; }
+        a = _gz_close(S, i, e);
+        if (_ik_val(S, i + 1, a) == 0) { return 0; }
+        i = a + 1;
+    }
+    return 1;
+}
+# ... one operand, [a, e) with no operator between two of them.
+fn _ik_one(S, a, e): i64 {
+    var t = TOKTYP(S, a);
+    if (e == a + 1) {
+        if (t == 1 || t == 169 || t == 170) { return 1; }   # a literal, `true`, `false`
+        if (t == 2) { return _ik_name(S, TOKVAL(S, a)); }
+        return 0;
+    }
+    if (t == 7 || t == 37) { return _ik_val(S, a + 1, e); }   # `-x`, `~x`
+    if (t == 8) { return _ik_elem(_hl_pw(S, a + 1, e)); }
+    if (TOKTYP(S, e - 1) == 29) { return _ik_sub(S, a, e); }
+    if (t == 10) { if (_call_close(S, a) == e - 1) {
+            if (e == a + 2) { return 0; }   # `()` is no value, and stays what it is
+            return _ik_val(S, a, e);
+        } }
+    if (TOKTYP(S, a + 1) == 10) { if (_call_close(S, a + 1) == e - 1) {
+            # a builtin that gives a number of its own: load8 / 16 / 32, f64_to, the f64 comparisons, bitget
+            if (t == 25 || t == 42 || t == 43 || t == 67 || t == 102) { return 1; }
+            if (t == 68 || t == 69 || t == 70 || t == 164 || t == 165) { return 1; }
+            if (_ofs_at(S, a) == 1) { return 1; }
+            if (t == 2) { if (_is_ident_intrinsic(S, TOKVAL(S, a)) == 1) { return 1; } }
+        } }
+    t = _fi_steps(S, a, e);
+    if (t == 2) { return _ik_field(S, a, _fi_dot); }
+    if (t == 3) { return _ik_meth(S, a, _fi_dot); }
+    if (t == 4) { return _ik_call(S, a); }
+    return 0;
+}
+# A name, resolved as its read is (`_cst_fkind`): declared an integer or a `bool`, a range's variable (SLINTD), a const
+# that is a whole number or a bool, an enum's constant.
+fn _ik_name(S, noff): i64 {
+    if (_lc_n > 0) {
+        var lc = _lc_find(S, noff);
+        if (lc >= 0) {
+            lc = L64(_lc_tab + lc * 48 + 24);
+            if (lc == 0 || lc == 3) { return 1; }
+            return 0;
+        }
+    }
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) { return GLINTD(S, li) | GLBOOL(S, li); }
+        if (_hl_capn(S, noff) == 1) {   # a closure's capture of one
+            li = _cl_snap_find(S, noff);
+            if (_amp_cew(li) == 0x68) { return 1; }
+            return _cl_snap_intd(li);
+        }
+    }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    if (GVECP(S, vi) == 1) { return 1; }
+    return GVINTD(S, vi) | GVBOOL(S, vi);
+}
+# An element read through step word `w` (`p[i]`, `*p`), or of an array whose descriptor stands where a word keeps its kind: one
+# that is narrower than an address, or a `bool`. ⛔ An 8-byte one is not known to be a number: a `cstring[N]` takes no
+# subscript, so an `i64[N]` is how a program keeps a list of texts, and `println(names[i])` prints one (6.8.7 did). The
+# tree gives eight such elements to a `cstring` parameter, and each is a text.
+fn _ik_elem(w): i64 {
+    if (w <= 0) { return 0; }
+    if (_ps_pinned(w) == 1) { return 0; }
+    var d = (w >> 40) & 0xFF;
+    if (_ek_fk(d) == 16) { return 1; }
+    if (_ek_w(d) == 0 || _ek_w(d) >= 8) { return 0; }
+    if (_ek_lt(d) != 0) { return 0; }
+    return 1;
+}
+# ... the end of a range, the cursor on it. A range's variable is a number when its start or its end is known to be one:
+# `for p in s..s + 3` walks the addresses of a text.
+fn _ik_rend(S): i64 {
+    var e = _hdr_brace(S, GTI(S));
+    if (e < 0) { return 0; }
+    return _ik_val(S, GTI(S), e);
+}
+# `X[i]`, its `]` the last token: X a typed array's name, a `T[N]` field, or a typed pointer.
+fn _ik_sub(S, a, e): i64 {
+    var b = e - 1;
+    var d = 1;
+    while (d > 0) {
+        b = b - 1;
+        if (b <= a) { return 0; }
+        if (TOKTYP(S, b) == 29) { d = d + 1; }
+        if (TOKTYP(S, b) == 28) { d = d - 1; }
+    }
+    var k = _fi_steps(S, a, b);
+    if (k == 1) { d = _ik_aname(S, TOKVAL(S, a)); }
+    if (k == 2) {
+        k = _ik_fld(S, a, _fi_dot);
+        if (k < 0) { return 0; }
+        k = GETFTYPE(S, k >> 32, k & 0xFFFFFFFF);
+        if (IS_ARR_FIELD(k) == 1) {
+            d = ARR_ED(k);
+            if (_ed_sid(d) != 0) { return 0; }
+        }
+    }
+    if (d > 0) { return _ik_elem(d << 40); }
+    return _ik_elem(_hl_pw(S, a, b));
+}
+# The element descriptor of the array or slice `noff` names, 0 for neither.
+fn _ik_aname(S, noff): i64 {
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) {
+            if (GLSLICE(S, li) == 1) { return (GSLICE_W(S, li) >> 32) & 0xFF; }
+            return GLAEW(S, li);
+        }
+        if (_hl_capn(S, noff) == 1) { return _cl_snap_aew(_cl_snap_find(S, noff)); }
+    }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    return _arr_gdesc(S, vi);
+}
+# The slice word (`_slw`) of the slice that `noff` names, a local or a closure's capture; 0 for anything else.
+fn _ik_slw(S, noff): i64 {
+    if (GINFN(S) == 0) { return 0; }
+    var li = FINDLOCAL(S, noff);
+    if (li >= 0) {
+        if (GLSLICE(S, li) == 1) { return GSLICE_W(S, li); }
+        return 0;
+    }
+    if (_hl_capn(S, noff) == 1) { return _cl_snap_slw(_cl_snap_find(S, noff)); }
+    return 0;
+}
+# The struct before the `.` at token `dt` of the chain from token `a` (a `Str` field or call is one too), 0 for none.
+fn _ik_recv(S, a, dt): i64 {
+    var t = _pf_ty(S, a, dt);
+    if (t <= 0) { t = _hl_hstr(S, a, dt); }
+    if (t <= 0) { return 0; }
+    if (t >= 2048) { return 0; }
+    return t;
+}
+# The field that the chain from token `a` ends in, its `.` at token `dt`: its struct's index << 32 | its own, -1 for none.
+# Of an inline enum it is asked for `tag` alone, and (`_fi_steps`) never of a tuple: its vocabulary has no text, so an `i64`
+# there is how a tuple holds one.
+fn _ik_fld(S, a, dt): i64 {
+    var t = _ik_recv(S, a, dt);
+    if (t == 0) { return 0 - 1; }
+    var fi = FINDFIELD(S, t - 1, TOKVAL(S, dt + 1));
+    if (fi < 0) { return 0 - 1; }
+    return ((t - 1) << 32) | fi;
+}
+# ... declared an integer or a `bool`, or the `len` of a Str or a slice; and `E.A`, an enum's constant. A field declared `T` in a generic
+# struct has i64's cell and may hold anything, so an 8-byte one is known by its annotation's name alone.
+fn _ik_field(S, a, dt): i64 {
+    if (dt == a + 1) { if (_ofs_is_value(S, TOKVAL(S, a)) == 0) {
+            if (_enum_variant_in(S, TOKVAL(S, a), TOKVAL(S, dt + 1)) >= 0) { return 1; }
+        }
+        if (_ik_slw(S, TOKVAL(S, a)) != 0) { return _noff_is(S, TOKVAL(S, dt + 1), "len", 3); } }
+    var fi = _ik_recv(S, a, dt);
+    if (fi > 0) { if (_eu_is(S, fi) == 1) { return _noff_is(S, TOKVAL(S, dt + 1), "tag", 3); } }
+    fi = _ik_fld(S, a, dt);
+    if (fi < 0) { return 0; }
+    var si = fi >> 32;
+    fi = fi & 0xFFFFFFFF;
+    if (GFFK(S, si, fi) != 0) { return 0; }
+    if (GFBOOL(S, si, fi) == 1) { return 1; }
+    var ft = GETFTYPE(S, si, fi);
+    if (ft < 0) {
+        if (ft >= 0 - 4) { return 1; }   # i8 .. u32; below: a Vec, an array
+        return 0;
+    }
+    if (ft > 0) { return 0; }
+    if (_fld_ps_raw(S, si, fi) != 0) { return 0; }
+    if (si + 1 == _STR_SID(S)) { return _noff_is(S, TOKVAL(S, dt + 1), "len", 3); }
+    fi = _fld_nti_get(S, si, fi);
+    if (fi <= 0) { return 0; }
+    if (TOKTYP(S, fi + 1) != 49) { return 0; }
+    return _cstr_tok_int(S, fi + 2);
+}
+# A method call, its `.` at token `dt`, and a whole call at token `a`: by what the fn is declared to return.
+fn _ik_meth(S, a, dt): i64 {
+    var t = _ik_recv(S, a, dt);
+    if (t == 0) { return 0; }
+    return _ik_ret(S, _meth_fn_at(S, t, TOKVAL(S, dt + 1), dt + 1));
+}
+fn _ik_call(S, a): i64 {
+    if (_icall_open_at(S, a) >= 0) { return _ik_ret(S, _hl_ic_fi(S, a)); }
+    var fi = FINDFN(S, TOKVAL(S, a));
+    var o = _gcall_open(S, a);
+    if (o > a + 1) {   # `g<i32>(..)` declared `: T`. A T of i64 may hold anything: no list takes a `cstring`
+        var w = _gen_ret_tparam(S, fi);
+        if (w >= 0) {
+            _gen_call_targs(S, a, o, fi);
+            if (w == 0) { w = _gct_c0; } else { w = _gct_c1; }
+            if (w == 0 - 8) { return 0; }
+            return _ik_code(w);
+        }
+    }
+    return _ik_ret(S, fi);
+}
+fn _ik_ret(S, fi): i64 {
+    if (fi < 0) { return 0; }
+    if (_gen_ret_tparam(S, fi) >= 0) { return 0; }
+    return _ik_code(GFRS(S, fi));
+}
+# 1 = the type code c (a fn's return, a type argument) is an integer's: -1 .. -8.
+fn _ik_code(c): i64 {
+    if (c >= 0) { return 0; }
+    if (c < 0 - 8) { return 0; }
+    return 1;
+}
+# 1 = the argument at the cursor is a number for the `_int` overload route: what `_od_arg_kind` has read as one since
+# 6.0.3 and 6.7.6, else any value above. A literal by itself is not: it is refused by name (6.5.2), and 0 is a cstring's
+# NULL. Nor is a Str's data pointer, which prints as a text and is warned about.
+fn _ik_arg(S): i64 {
+    var a = GTI(S);
+    if (TOKTYP(S, a) == 2) { if (_od_arg_kind(S) == 8) { return 1; } }
+    if (_ik_lit(S, a) == 1) { return 0; }
+    return _ik_val(S, a, _arg_next(S, a));
+}
+# 1 = the argument at token `a` is one number literal, in any parentheses: `_ie_pe - 1` is its token.
+fn _ik_lit(S, a): i64 {
+    var b = _ie_unparen(S, a, _arg_next(S, a));
+    if (_ie_pe != b + 1) { return 0; }
+    if (TOKTYP(S, b) != 1) { return 0; }
+    return 1;
 }

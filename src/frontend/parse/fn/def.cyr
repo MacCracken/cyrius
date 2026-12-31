@@ -4176,115 +4176,113 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
     if (bp_x86 == 1) {
         var _kmode = L64(S + 0x18FCA0);
         if (_kmode <= 1) {
-            if (1 == 1) {   # (a test of the intermediate representation stood here until 6.5.54)
-                # v6.3.29: append the dead callee-saved save / restore nop_runs BEFORE reading
-                # _nrn, so the compactor below harvests them (same jump/fixup repair as
-                # the regalloc picker's runs). Default on; CYRIUS_FRAMETRIM=0 opts out.
-                if (_FRAMETRIM_OK == 1) { _ra_frame_trim(S, save_cp, fn_start, fi); }
-                # 6.7.20: then the in-place NOP fills of DSE, LASE and the inline-param harvest, as far as
-                # the run table has room (`_nopf_flush`).
-                _nopf_flush(S, fn_start);
-                var _nrn = L64(S + 0x1A2008);
-                var _jsn = L64(S + 0x1A0000);
-                # v6.5.20: `_swn <= 256` is the switch-table overflow gate. PARSE_SWITCH
-                # keeps counting past the 256-record cap, so an over-full fn fails this
-                # test and skips compaction entirely — correct code, just unoptimised.
-                # Dropping the pass is the ONLY safe response: compacting with an
-                # unrecorded table is the miscompile this stage exists to prevent.
-                #
-                # ⚠ A fn's OWN switches do not reach it: a table switch costs 5 jump targets, so the x86 LASE cap in
-                # backend/x86/jump.cyr bites first (204 in one fn compile, 205 give `error: function exceeds 1023
-                # jump targets`). Inlined ones do since 6.7.23, when a replay's targets stopped counting against that
-                # cap (`_jt_evict`): 300 `#inline` fns with one compile. In the shapes measured the NOP-run and
-                # jump-source tables are full by then and stop the pass as well, so this is the second guard; it is
-                # the only one that names the 4096-byte sw_tbl region (main.cyr heap map). CHANGELOG [6.7.23]
-                var _swn = L64(S + 0x1AC800);
-                if (_nrn > 0 && _nrn < 1024 && _jsn < 1024 && _swn <= 256) {
-                    # Sort the runs by CP and prefix-sum them first, so every stage's shift is a bisect
-                    # (`_nop_sort_prefix`). CHANGELOG [6.7.20]
-                    _nop_sort_prefix(S, _nrn);
-                    # Stage 1: update intra-fn jump disp32s.
-                    # For each tracked source CP: decode disp32, compute
-                    # target, recompute new disp using shift_at(src) and
-                    # shift_at(tgt). shift_at(p) = sum of nop lens where
-                    # nop_cp < p.
-                    var _ji = 0;
-                    while (_ji < _jsn) {
-                        var _src_cp = L64(S + 0x1A0008 + _ji * 8);
-                        var _da = _codebuf_base + _src_cp;
-                        var _disp = load8(_da) | (load8(_da + 1) << 8) | (load8(_da + 2) << 16) | (load8(_da + 3) << 24);
-                        if (_disp >= 0x80000000) { _disp = _disp - 0x100000000; }
-                        var _tgt_cp = _src_cp + 4 + _disp;
-                        var _nd = _disp - _nop_shift_at(S, _nrn, _tgt_cp) + _nop_shift_at(S, _nrn, _src_cp);
-                        store8(_da + 0, _nd & 0xFF);
-                        store8(_da + 1, (_nd >> 8) & 0xFF);
-                        store8(_da + 2, (_nd >> 16) & 0xFF);
-                        store8(_da + 3, (_nd >> 24) & 0xFF);
-                        _ji = _ji + 1;
-                    }
-                    # Stage 2: shift fixup-table CPs added during this fn.
-                    # FIXUP later patches via these CPs — they must reflect
-                    # post-compaction positions.
-                    # ⛔ 6.6.17: not `_fi` — until cybs's lexer arm for `_` (6.6.17), cybs (the
-                    # seed-built bootstrap compiler) dropped the leading `_`s of EVERY name, so
-                    # `_fi` WAS this fn's `fi` in gen1: the fn-end record went to the wrong slot,
-                    # harmless until the fn table grew past 2048 (`_fnt_codeend` then overran
-                    # into `_fnt_structmask`).
-                    var _fc0 = L64(S + 0x1A6010);
-                    var _fcn = GFCNT(S);
-                    var _fxi = _fc0;
-                    while (_fxi < _fcn) {
-                        var _fa = _fixup_base + _fxi * 16;
-                        var _fcp = L64(_fa);
-                        S64(_fa, _fcp - _nop_shift_at(S, _nrn, _fcp));
-                        _fxi = _fxi + 1;
-                    }
-                    # Stage 3: shift jump-target table entries.
-                    var _jtc = L64(S + 0x19E000);
-                    # AR-03 (v6.1.38): clamp to 1023 valid slots (the 1024 sentinel
-                    # from EJMP's overflow path would shift jump_src_cnt at 0x1A0000).
-                    if (_jtc > 1023) { _jtc = 1023; }
-                    var _jti = 0;
-                    while (_jti < _jtc) {
-                        var _jta = S + 0x19E008 + _jti * 8;
-                        var _jcp = L64(_jta);
-                        S64(_jta, _jcp - _nop_shift_at(S, _nrn, _jcp));
-                        _jti = _jti + 1;
-                    }
-                    # Stage 3b (v6.5.20): repair switch jump-table entries. MUST run
-                    # before stage 4 — it reads pre-compaction CPs like stages 1-3.
-                    _sw_tbl_repair(S, _nrn, _swn);
-                    # Stage 3d (v6.5.68): the whole-program registries hold PRE-compaction
-                    # CPs for this function's segment, and this pass is about to move those
-                    # bytes. ⛔ WITHOUT THIS the post-parse pass reads positions that were
-                    # already stale by up to a few hundred bytes per function, and repairs
-                    # the wrong instructions — a silent miscompile whose magnitude grows with
-                    # the program. Only THIS function's segment needs it: earlier functions'
-                    # entries are below every run here (`_nop_shift_at` returns 0) and later
-                    # ones do not exist yet. CHANGELOG [6.5.68]
-                    var _wpi = _wp_fn_js0;
-                    while (_wpi < _wpjs_n) {
-                        var _wpc = L64(_wpjs_base + _wpi * 8);
-                        S64(_wpjs_base + _wpi * 8, _wpc - _nop_shift_at(S, _nrn, _wpc));
-                        _wpi = _wpi + 1;
-                    }
-                    var _wsi = _wp_fn_sw0;
-                    while (_wsi < _wpsw_n) {
-                        var _wsc = L64(_wpsw_base + _wsi * 16);
-                        S64(_wpsw_base + _wsi * 16, _wsc - _nop_shift_at(S, _nrn, _wsc));
-                        _wsi = _wsi + 1;
-                    }
-                    # Stage 4: compact bytes (`_nop_compact_bytes`), from the save block, not fn_start:
-                    # the dead saves' run lies below fn_start, and a run the walk starts past is
-                    # never matched — every later run would be skipped with it. CHANGELOG [6.7.20]
-                    SCP(S, _nop_compact_bytes(S, _nrn, save_cp));
-                    # Invalidate emit-tracker globals — their CPs are stale.
-                    _last_push_cp = 0 - 1;
-                    _last_emovca_cp = 0 - 1;
-                    _last_movca_popr_cp = 0 - 1;
-                    _setcc_end = 0 - 1;   # 6.7.20 (ESETCC_FUSE)
-                    _kfold_reset();       # 6.7.20 (`_kfold_pop` / `_kfold_op`)
+            # v6.3.29: append the dead callee-saved save / restore nop_runs BEFORE reading
+            # _nrn, so the compactor below harvests them (same jump/fixup repair as
+            # the regalloc picker's runs). Default on; CYRIUS_FRAMETRIM=0 opts out.
+            if (_FRAMETRIM_OK == 1) { _ra_frame_trim(S, save_cp, fn_start, fi); }
+            # 6.7.20: then the in-place NOP fills of DSE, LASE and the inline-param harvest, as far as
+            # the run table has room (`_nopf_flush`).
+            _nopf_flush(S, fn_start);
+            var _nrn = L64(S + 0x1A2008);
+            var _jsn = L64(S + 0x1A0000);
+            # v6.5.20: `_swn <= 256` is the switch-table overflow gate. PARSE_SWITCH
+            # keeps counting past the 256-record cap, so an over-full fn fails this
+            # test and skips compaction entirely — correct code, just unoptimised.
+            # Dropping the pass is the ONLY safe response: compacting with an
+            # unrecorded table is the miscompile this stage exists to prevent.
+            #
+            # ⚠ A fn's OWN switches do not reach it: a table switch costs 5 jump targets, so the x86 LASE cap in
+            # backend/x86/jump.cyr bites first (204 in one fn compile, 205 give `error: function exceeds 1023
+            # jump targets`). Inlined ones do since 6.7.23, when a replay's targets stopped counting against that
+            # cap (`_jt_evict`): 300 `#inline` fns with one compile. In the shapes measured the NOP-run and
+            # jump-source tables are full by then and stop the pass as well, so this is the second guard; it is
+            # the only one that names the 4096-byte sw_tbl region (main.cyr heap map). CHANGELOG [6.7.23]
+            var _swn = L64(S + 0x1AC800);
+            if (_nrn > 0 && _nrn < 1024 && _jsn < 1024 && _swn <= 256) {
+                # Sort the runs by CP and prefix-sum them first, so every stage's shift is a bisect
+                # (`_nop_sort_prefix`). CHANGELOG [6.7.20]
+                _nop_sort_prefix(S, _nrn);
+                # Stage 1: update intra-fn jump disp32s.
+                # For each tracked source CP: decode disp32, compute
+                # target, recompute new disp using shift_at(src) and
+                # shift_at(tgt). shift_at(p) = sum of nop lens where
+                # nop_cp < p.
+                var _ji = 0;
+                while (_ji < _jsn) {
+                    var _src_cp = L64(S + 0x1A0008 + _ji * 8);
+                    var _da = _codebuf_base + _src_cp;
+                    var _disp = load8(_da) | (load8(_da + 1) << 8) | (load8(_da + 2) << 16) | (load8(_da + 3) << 24);
+                    if (_disp >= 0x80000000) { _disp = _disp - 0x100000000; }
+                    var _tgt_cp = _src_cp + 4 + _disp;
+                    var _nd = _disp - _nop_shift_at(S, _nrn, _tgt_cp) + _nop_shift_at(S, _nrn, _src_cp);
+                    store8(_da + 0, _nd & 0xFF);
+                    store8(_da + 1, (_nd >> 8) & 0xFF);
+                    store8(_da + 2, (_nd >> 16) & 0xFF);
+                    store8(_da + 3, (_nd >> 24) & 0xFF);
+                    _ji = _ji + 1;
                 }
+                # Stage 2: shift fixup-table CPs added during this fn.
+                # FIXUP later patches via these CPs — they must reflect
+                # post-compaction positions.
+                # ⛔ 6.6.17: not `_fi` — until cybs's lexer arm for `_` (6.6.17), cybs (the
+                # seed-built bootstrap compiler) dropped the leading `_`s of EVERY name, so
+                # `_fi` WAS this fn's `fi` in gen1: the fn-end record went to the wrong slot,
+                # harmless until the fn table grew past 2048 (`_fnt_codeend` then overran
+                # into `_fnt_structmask`).
+                var _fc0 = L64(S + 0x1A6010);
+                var _fcn = GFCNT(S);
+                var _fxi = _fc0;
+                while (_fxi < _fcn) {
+                    var _fa = _fixup_base + _fxi * 16;
+                    var _fcp = L64(_fa);
+                    S64(_fa, _fcp - _nop_shift_at(S, _nrn, _fcp));
+                    _fxi = _fxi + 1;
+                }
+                # Stage 3: shift jump-target table entries.
+                var _jtc = L64(S + 0x19E000);
+                # AR-03 (v6.1.38): clamp to 1023 valid slots (the 1024 sentinel
+                # from EJMP's overflow path would shift jump_src_cnt at 0x1A0000).
+                if (_jtc > 1023) { _jtc = 1023; }
+                var _jti = 0;
+                while (_jti < _jtc) {
+                    var _jta = S + 0x19E008 + _jti * 8;
+                    var _jcp = L64(_jta);
+                    S64(_jta, _jcp - _nop_shift_at(S, _nrn, _jcp));
+                    _jti = _jti + 1;
+                }
+                # Stage 3b (v6.5.20): repair switch jump-table entries. MUST run
+                # before stage 4 — it reads pre-compaction CPs like stages 1-3.
+                _sw_tbl_repair(S, _nrn, _swn);
+                # Stage 3d (v6.5.68): the whole-program registries hold PRE-compaction
+                # CPs for this function's segment, and this pass is about to move those
+                # bytes. ⛔ WITHOUT THIS the post-parse pass reads positions that were
+                # already stale by up to a few hundred bytes per function, and repairs
+                # the wrong instructions — a silent miscompile whose magnitude grows with
+                # the program. Only THIS function's segment needs it: earlier functions'
+                # entries are below every run here (`_nop_shift_at` returns 0) and later
+                # ones do not exist yet. CHANGELOG [6.5.68]
+                var _wpi = _wp_fn_js0;
+                while (_wpi < _wpjs_n) {
+                    var _wpc = L64(_wpjs_base + _wpi * 8);
+                    S64(_wpjs_base + _wpi * 8, _wpc - _nop_shift_at(S, _nrn, _wpc));
+                    _wpi = _wpi + 1;
+                }
+                var _wsi = _wp_fn_sw0;
+                while (_wsi < _wpsw_n) {
+                    var _wsc = L64(_wpsw_base + _wsi * 16);
+                    S64(_wpsw_base + _wsi * 16, _wsc - _nop_shift_at(S, _nrn, _wsc));
+                    _wsi = _wsi + 1;
+                }
+                # Stage 4: compact bytes (`_nop_compact_bytes`), from the save block, not fn_start:
+                # the dead saves' run lies below fn_start, and a run the walk starts past is
+                # never matched — every later run would be skipped with it. CHANGELOG [6.7.20]
+                SCP(S, _nop_compact_bytes(S, _nrn, save_cp));
+                # Invalidate emit-tracker globals — their CPs are stale.
+                _last_push_cp = 0 - 1;
+                _last_emovca_cp = 0 - 1;
+                _last_movca_popr_cp = 0 - 1;
+                _setcc_end = 0 - 1;   # 6.7.20 (ESETCC_FUSE)
+                _kfold_reset();       # 6.7.20 (`_kfold_pop` / `_kfold_op`)
             }
         }
     }

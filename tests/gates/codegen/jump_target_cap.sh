@@ -123,7 +123,7 @@ H=$(mktemp -d) && [ -d "$H" ] || { echo "FAIL: jump_target_cap H: mktemp -d fail
 trap 'rm -f "$T" "$E"; rm -rf "$H"' EXIT
 cp -R "$ROOT/src" "$ROOT/lib" "$H/"
 HF="$H/src/frontend/parse/fn/def.cyr"
-HA='                var _swn = L64(S + 0x1AC800);'
+HA='            var _swn = L64(S + 0x1AC800);'
 [ "$(grep -cxF "$HA" "$HF")" -eq 1 ] || { echo "FAIL: H: the compaction's read of the switch-table count is not one line of src/frontend/parse/fn/def.cyr — the probe has no anchor"; exit 1; }
 awk -v a="$HA" '{ print } $0 == a { print "                PRSTR(\"fs: \"); PRSTR(S + 0xEC00000 + L64(_fnt_names + fi * 8)); PRSTR(\" \"); PRNUM(L64(S + 0x19E000)); PRSTR(\" \"); PRNUM(_jsn); PRSTR(\" \"); PRNUM(_nrn); PRSTR(\"\\n\");" }' "$HF" > "$HF.p" && mv "$HF.p" "$HF"
 (cd "$H" && "$CC" < src/main.cyr > probe 2> probe.err) && [ -s "$H/probe" ] || { echo "FAIL: H: the probe compiler did not build: $(grep -m1 error "$H/probe.err")"; exit 1; }

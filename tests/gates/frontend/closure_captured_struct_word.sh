@@ -8,6 +8,8 @@
 # THE DEFECT (6.8.4 and before, every target). `100 - s` with `var s = K3 { 5, 6, 7 };` was 95 in the fn and, in a closure
 # that captured s, 100 minus the address of the closure's copy, with no message. Now: "'s' is the address of the closure's
 # copy here - write `&s` for the address, or a field: `s.x`".
+# 6.8.8 (agent default b51): a `Str` HANDLE (`var s = str_from("ab");`) behind `- * / % << >>` or a unary `-` / `~` was the address of
+# its header with no message; it is refused too, in words that are true of it (K10). Elsewhere a handle is its word (K7, K11).
 #
 # THE FIX. The read notes the name (`_cwp_note`, src/frontend/parse/expr/closure.cyr), what reads it as the struct takes the
 # note back (`_cwp_take`), and what is left at the end of the statement is refused (`_cwp_end`).
@@ -54,6 +56,16 @@
 # mutant: said_by_syntax_only src/frontend/parse/expr/closure.cyr _cwp_note "_panic + _syntax_only" => "_panic" -> "N2 "
 # mutant: notes_not_moved src/frontend/parse/expr/closure.cyr _cwp_grow "i < _cwp_n * 4" => "i < _cwp_n" -> "N3 "
 # mutant: operand_takes_inner_note src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (bare == 0) { ev = 0 - 1; }\n" => "" -> "P50 "
+# mutant: handle_not_noted src/frontend/parse/expr/closure.cyr _cwp_strh "    if (_cl_snap_type(esl) >= 0) { return 0; }" => "    if (_cl_snap_type(esl) >= 0 - 99999) { return 0; }" -> "K10 "
+# mutant: handle_operand_not_taken src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (fi >= 0) { _cwp_opd(S, rb); }\n" => "" -> "K11 "
+# mutant: a_pointer_to_one_refused src/frontend/parse/expr/closure.cyr _cwp_strh "    if (_cl_snap_ptrp(esl) == 1) { return 0; }\n" => "" -> "K13 "
+# mutant: a_left_operand_refused src/frontend/parse/expr/closure.cyr _cwp_strh "    if (e >= 2) { return 0; }" => "" -> "K13 "
+# mutant: a_pointers_distance_refused src/frontend/parse/expr/closure.cyr _cwp_strh "            if (_hl_name_pw(S, TOKVAL(S, a - 2)) != 0) { return 0; }\n" => "" -> "K13 "
+# mutant: an_address_of_a_name_refused src/frontend/parse/expr/closure.cyr _cwp_strh "            if (TOKTYP(S, a - 3) == 27) { return 0; }\n" => "" -> "K13 "
+# mutant: a_dereference_refused src/frontend/parse/expr/closure.cyr _cwp_strh "elif (t == 8) { if (e != 1) { if (e != 11) { if (e != 29) { return 0; } } } }" => "" -> "K13 "
+# mutant: handle_said_by_syntax_only src/frontend/parse/expr/closure.cyr _cwp_strh "_panic + _syntax_only" => "_panic" -> "N2h "
+# mutant: untyped_operand_refused src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (fi >= 0) { _cwp_opd(S, rb); }" => "    if (str == 1) { _cwp_opd(S, rb); }" -> "K12 "
+# mutant: distance_refused src/frontend/parse/expr/closure.cyr _cwp_strh "            if (_hl_name_ty(S, TOKVAL(S, a - 2)) != 0) { return 0; }\n" => "" -> "K11 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -258,6 +270,11 @@ one() {
     elif [ "$rc" = 0 ]; then bad "$1 $2: BUILT"; return 0; fi
     if cmp -s "$T/have" "$T/need"; then ok "$1 $2"; else bad "$1 $2: $N lines: $(head -3 "$T/got" | cut -c1-200 | tr '\n' ' ')"; fi
 }
+# zero <row>: ... and the program that it built ends with 0, its values as in the fn
+zero() {
+    rc=0; ( ulimit -c 0; timeout 20 "$T/o" > /dev/null 2>&1 ) || rc=$?
+    if [ "$rc" = 0 ]; then ok "$1 its values"; else bad "$1 its values: the program ends with $rc, not 0"; fi
+}
 c1() { echo "fn go(): i64 { $1 var f = |x| { $2 }; return fncall1(f, 0); }"; }
 ref() { echo "'$1$MSG$1\` for the address, or a field: \`$1.$2\`"; }
 
@@ -269,6 +286,39 @@ one K4 "a struct of two f64" "$(c1 'var p = Far { 1.5, 2.5 };' 'return 1 + p;')"
 one K5 "a by-value parameter" 'fn g(k: K3): i64 { var f = |x| 100 - k; return fncall1(f, 0); } fn go(): i64 { var s = K3 { 5, 6, 7 }; return g(s); }' "$(ref k x)"
 one K6 "a struct of 9 bytes" "$(c1 'var b: Bx<i8> = Bx<i8> { 5, 6 };' 'return 1 + b;')" "$(ref b v)"
 one K7 "a struct of 8 bytes, a handle and a Str handle are their word" "$(c1 'var a = K1 { 5 }; var h: K3 = alloc(24); var t: Str = str_from("ab");' 'return rd(a) + (rd(h) == 0) + (rd(t) == 0) - 5;')" ""
+zero K7
+# 6.8.8 (agent default b51): behind an operator that gives no address from one, a `Str` handle is refused as the inline `Str` is.
+# Each statement alone: refused with one line; the same on `s.len` builds.
+hs="' is the address of its Str's header here - write a field: \`s.data\`"
+red=""
+while IFS= read -r st; do
+    for want_ in refused builds; do
+        nm=s; [ "$want_" = refused ] || nm=s.len
+        { echo "$HD"; c1 'var s = str_from("abcd");' "var r = 5; $(echo "$st" | sed "s/@/$nm/") return r;"; echo 'alloc_init(); var e = go(); sys_exit(e);'; } > "$T/o.cyr"
+        comp "$CC" "$T/o.cyr" "$T/o"
+        if [ "$want_" = refused ]; then [ "$rc" != 0 ] && [ "$N" = 1 ] && [ "$(said)" = "'s$hs" ] || red="$red [$st: rc $rc, $(head -1 "$T/got")]"
+        else [ "$rc" = 0 ] && [ "$N" = 0 ] || red="$red [$st on s.len: rc $rc, $(head -1 "$T/got")]"; fi
+    done
+done <<'X'
+r = x - @;
+r = 100 - (@);
+r = (x + 1) * @;
+r = 100 / @;
+r = 100 % @;
+r = x << @;
+r = x -% @;
+r = -@;
+r = ~@;
+r -= @;
+return x - @;
+X
+if [ -z "$red" ]; then ok "K10 a Str handle behind an integer operator (11 statements)"; else bad "K10 a Str handle behind an integer operator:$red"; fi
+one K11 "a Str handle that is an operator fn's Str, its word or a distance is read" 'fn K3_mul(a: K3, b: Str): i64 { return b.len; } fn mk3(): K3 { var k = K3 { 1, 2, 3 }; return k; } '"$(c1 'var s = str_from("abcd"); var k = K3 { 1, 2, 3 };' 'var t: Str = s; if (s == 0) { return 1; } return k * s + mk3() * s - 4 + (t - s) + (s - s) + load64(s + 8) + load64(8 + s) - rd(s) + rd(s) - 12;')" ""
+zero K11
+one K12 "... and an operator fn's untyped parameter, whatever its left operand is" 'struct HK { k: K3; } fn K3_mul(a: K3, b): i64 { return load64(b + 8); } fn mk3(): K3 { var k = K3 { 1, 2, 3 }; return k; } '"$(c1 'var s = str_from("abcd"); var k = K3 { 1, 2, 3 }; var h: HK; h.k = k; var pk: *K3 = &k;' 'return k * s + mk3() * s + (k) * s + h.k * s + *pk * s + mk3() * (s) - 24;')" ""
+zero K12
+one K13 "... and where no operator stands before the name for it: a \`*Str\`, \`s * 0\`, \`u - s\` of a pointer, \`&n - s\`, \`*s\`" "$(c1 'var s = str_from("abcd"); var n = 3; var p: *Str = 0; var u: *u8 = s;' 'var d: Str = *s; return (x - p) + (x - s * 0) + (u - s) + (&n - s) * 0 + d.len - 4;')" ""
+zero K13
 one K8 "two in one expression: each has its line" "fn go(): i64 { $SETK var f = |x| x + s + o; return fncall1(f, 0); }" "$(ref s x)
 $(ref o x)"
 # 6.8.7 (the user's D3): the first operand of an expression body is judged as behind a `return` (O3), so `s == o` has O3's one line
@@ -404,6 +454,9 @@ one N1 "return s; and an expression body" "fn go(): i64 { $SETK var f = |x| { re
 printf '%s\n' 'struct K3 { x; y; z; }' "fn go(): i64 { $SETK var f = |x| other(s) + (100 - s); return 0; }" > "$T/y.cyr"
 comp "$CC" "$T/y.cyr" "$T/y" --syntax-only
 if grep -qF "$MSG" "$T/got"; then bad "N2 --syntax-only: $(head -1 "$T/got")"; else ok "N2 --syntax-only says nothing: other(s) may be another file's fn that takes a K3"; fi
+{ echo "$HD"; c1 'var s = str_from("abcd");' 'return other(x) * s;'; echo 'alloc_init(); var e = go(); sys_exit(e);'; } > "$T/y.cyr"
+comp "$CC" "$T/y.cyr" "$T/y" --syntax-only
+if grep -qF "$hs" "$T/got"; then bad "N2h --syntax-only: $(head -1 "$T/got")"; else ok "N2h ... nor of a \`Str\` handle: other(x) may give a struct with an operator fn"; fi
 { echo "$HD"; echo "fn go(): i64 { $SETK var f = |x| 0"; awk 'BEGIN { for (i = 0; i < 1500; i++) print "    + rd(s)"; }'; echo '    ; return 0; }'; echo 'alloc_init(); syscall(60, go());'; } > "$T/m.cyr"
 comp "$CC" "$T/m.cyr" "$T/m"
 m=$(grep -cF "$MSG" "$T/got" || true)

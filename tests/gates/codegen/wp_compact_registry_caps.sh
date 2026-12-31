@@ -19,9 +19,9 @@
 # each with CYRIUS_DCE=1 alone and with CYRIUS_RELEASE=1. The third registry's growth is dce_eliminates.sh's axis 6.
 #
 # mutant: sources_capped src/common/util.cyr _wpjs_add_raw "        if (_wpjs_grow(S) == 0) { _wpjs_ovf = 1; return 0; }" => "        if (_wpjs_base == 0) { _wpjs_grow(S); } else { _wpjs_ovf = 1; return 0; }" -> "sources: CYRIUS_DCE=1"
-# mutant: sources_at_the_old_place src/frontend/parse/fn/def.cyr - "                        S64(_wpjs_base + _wpi * 8, _wpc - _nop_shift_at(S, _nrn, _wpc));" => "                        S64(S + 0x60000 + _wpi * 8, _wpc - _nop_shift_at(S, _nrn, _wpc));" -> "sources: CYRIUS_DCE=1"
+# mutant: sources_at_the_old_place src/frontend/parse/fn/def.cyr - "                    S64(_wpjs_base + _wpi * 8, _wpc - _nop_shift_at(S, _nrn, _wpc));" => "                    S64(S + 0x60000 + _wpi * 8, _wpc - _nop_shift_at(S, _nrn, _wpc));" -> "sources: CYRIUS_DCE=1"
 # mutant: tables_capped src/common/util.cyr _wpsw_add "        if (_wpsw_grow(S) == 0) { _wpsw_ovf = 1; return 0; }" => "        if (_wpsw_base == 0) { _wpsw_grow(S); } else { _wpsw_ovf = 1; return 0; }" -> "tables: CYRIUS_DCE=1"
-# mutant: tables_at_the_old_place src/frontend/parse/fn/def.cyr - "                        S64(_wpsw_base + _wsi * 16, _wsc - _nop_shift_at(S, _nrn, _wsc));" => "                        S64(S + 0xF0000 + _wsi * 16, _wsc - _nop_shift_at(S, _nrn, _wsc));" -> "tables: CYRIUS_DCE=1"
+# mutant: tables_at_the_old_place src/frontend/parse/fn/def.cyr - "                    S64(_wpsw_base + _wsi * 16, _wsc - _nop_shift_at(S, _nrn, _wsc));" => "                    S64(S + 0xF0000 + _wsi * 16, _wsc - _nop_shift_at(S, _nrn, _wsc));" -> "tables: CYRIUS_DCE=1"
 # CHANGELOG [6.6.20], [6.7.14], [6.8.8]
 set -u
 G=wp_compact_registry_caps

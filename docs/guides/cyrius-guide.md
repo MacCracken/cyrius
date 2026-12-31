@@ -4940,7 +4940,9 @@ a `---` line is prose, never configuration. A mistyped value (`dce = "yes"`) is 
 
 ### The toolchain pin
 
-`[package] cyrius = "X.Y.Z"` picks the toolchain: the CLI re-runs itself from `versions/<v>` before any verb. cycc
+`[package] cyrius = "X.Y.Z"` picks the toolchain: the CLI re-runs itself from `versions/<v>` before any verb. Without a pin it is
+the version of the `cyrius` that runs: its compiler is the `cycc` in the folder of that program, called by a path or by its bare
+name (6.8.8; until then a bare `cyrius` from `versions/<v>/bin` in PATH compiled with `~/.cyrius/bin/cycc`). cycc
 also compares the pin in the working directory's
 `cyrius.cyml` with its own version on every compile: a drifted pin warns (`warning: cyrius.cyml
 pins 0.0.1 but cycc is 6.8.7 — toolchain drift …`; `CYRIUS_NO_WARN_PIN_DRIFT=1` silences it), and
@@ -5162,10 +5164,12 @@ refused by name BEFORE the dependency resolve (no clone, no `lib/`, no lock writ
 ### How `cyrius test` grades a test
 
 When a `.tcyr` calls `assert_summary(`, the LAST stdout line starting `N passed, M failed`
-must exist with N >= 1 and M == 0, on top of exit 0. So a test that dies before its summary with exit 0, runs its body
-twice (a defined `main` plus a
-top-level `main();` — the epilogue calls it again) or asserts nothing FAILS, by name. A test with a `main` returns
-`assert_summary()` from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`. A test
+must exist with N >= 1 and M == 0, on top of exit 0. So a test that dies before its summary with exit 0, or asserts nothing,
+FAILS, by name. A test with a `main` returns
+`assert_summary()` from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`. ⚠ A defined `main` and a
+top-level `main();` with no exit behind it run the body twice, for a program's end calls `main` itself. The second run's exit code
+is the test's, and the last summary counts both runs, so a failed assertion of either run fails the test; a body that holds both
+times passes, with twice the count. A test
 whose source does not call `assert_summary(` needs no summary: it is graded on its exit code and
 on any `N passed, M failed` line it prints. A summary line of another shape (a program's own `parity summary`) is not
 read. The test's stdout is captured and echoed back, and a run whose output could not be captured or echoed whole FAILS.
@@ -5240,6 +5244,15 @@ cyaudit, cyrsign, cyrsign-efi, cyrld, ark, cyriusly, cyrius-init) follow the sam
 named with the path it was looked for at, rc 127.
 
 ### Notes on single verbs
+
+**`cyrius check <file>` compiles each file by itself and keeps no output.** With `--with-deps` the `[deps]` modules stand in front, and
+a file with no `include` of its own is checked through the project's entry when that entry (`[build] entry`, then `src/main.cyr`)
+includes it, so that the names of its other modules are known: *check via src/main.cyr (src/x.cyr is a module)*. A file that no entry
+includes is compiled by itself, and it says so; one that is included only in an arm that is off for this target, `#ifdef
+CYRIUS_TARGET_WIN` on Linux, *was not checked*, exit 1 (6.8.8; until then each was `ok` whatever stood in it). An arm that hangs on a
+name of the program's own, `#ifdef MINE`, or on an `#if` value is not judged: the file goes through the entry and is parsed by itself
+too, as `cyrius lint` parses it. A file of `[build] modules` stands in front of the entry and goes through it. `--no-redirect`
+always takes the file itself.
 
 **In a cyrius checkout `self` and `soak` compile the fork that belongs to the host they run on**, not
 `src/main.cyr`: that file is the x86-64 **Linux** fork. The forks are `main.cyr` / `main_aarch64_native.cyr` /
@@ -5522,9 +5535,10 @@ error: cyrius.lock not re-locked: [package].cyrius moved from 6.6.6 to 6.6.7, an
     rm <file> && cyrius deps   drops them from lib/ and the lock
 ```
 
-So after a pin bump a full-vendored project runs `cyrius lib sync --full` first. `cyrius deps
---locked` names the same files and ways, and the bare `cyrius deps --lock` and a scoped `cyrius lib sync` (the declared
-`[deps] stdlib` subset) refuse at such a bump too, each with a message of its own.
+So after a pin bump a full-vendored project runs `cyrius lib sync --full` first, and one whose `lib/` holds the declared closure
+runs `cyrius deps` and nothing else. A scoped `cyrius lib sync` writes the modules that `[deps] stdlib` lists and not what they
+include, so it refuses at a bump that changes one of those, and `cyrius update` with it. `cyrius deps
+--locked` names the same files and ways, and the bare `cyrius deps --lock` refuses at such a bump too, each with a message of its own.
 
 ### `--locked`: the CI check (6.7.6)
 
@@ -6890,6 +6904,10 @@ name where a word is wanted is its first word. In a closure it would be the addr
 the address of the closure's copy here - write `&s` for the address, or a field: `s.x`*. `&s` and `s.x` mean the same in
 both.
 
+A `Str` that a call made, `var s = str_from("ab");`, is an address in the fn too, so its name stays its word: `s == 0`, `s + 8`, an
+argument. Behind `- * / % << >> >>>` and a unary `-` or `~` a closure refuses it (6.8.8), as `x - s` computes with an address there:
+*'s' is the address of its Str's header here - write a field: `s.data`*. The distance of two addresses, `t - s`, is read.
+
 ```
 struct K3 { x; y; z; }
 fn second(p): i64 { return load64(p + 8); }
@@ -7153,6 +7171,8 @@ f32/f64, or a type parameter in scope)*. For an enum write `i64`.
   of that instance, and `sizeof(Vec<i64>)` is 8, a handle.
 - **What takes a list takes the right one.** Too many is *'Box' takes 1 type argument, 2 given*. What is no generic takes
   none: *'Pt' is not a generic struct: it takes no type arguments*, *'nf' is not a generic fn: it takes no type arguments*.
+  One too few leaves the second parameter an `i64`: `g<Pt>(&p)` of `fn g<U, V>(x: *U)` is `g<Pt, i64>(&p)` (6.8.8: where the
+  generic names `V` as a type too, `D2<U, V>`).
   `Result` and an enum that declares type parameters read their list and stay the word that they are; `Option`, `cstring` and
   an enum without them take none.
 - **A generic hands its `T` on**: `fn outer<T>(p: T) { return inner<T>(p); }` calls the instance of `inner` for each `T`.
@@ -7600,10 +7620,34 @@ println(s)             # a string and a newline
 `memcpy`, `memmove` and `memset` run anywhere, in an aarch64 image with the MMU off or on Device memory too: on aarch64 no
 access is wider than its own alignment.
 
-**`println(x)` goes by its argument**: a `Str` to `println_str`, a number to `println_int`. A number is a call declared
-`: i64`, or a name declared `i8` .. `u64`, as the whole argument (`var n: i64 = 42; println(n);`). ⚠ An untyped name is taken
-for a string, for it may hold one: write `println_int(x)`, or give it a type. A fn of your own gets the same treatment when
-its first parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
+**`println(x)` goes by its argument**: a `Str` to `println_str`, a number to `println_int`. A number is any value that the compiler
+knows is an integer or a `bool` (6.8.8; until then only a name declared `i8` .. `u64` and a call declared `: i64`, and every other
+spelling crashed):
+
+```
+include "lib/string.cyr"
+
+struct Item { n: i64; name; }
+const MAX = 5;
+
+fn show(item: *Item, x: i64): i64 {
+    for i in 0..2 { println(i); }   # a range's variable
+    println(MAX);                   # a const, an enum's constant
+    println(item.n);                # a field, a method or a call declared an integer; an i32 element
+    println(x + 1);                 # a sum whose operands are all known; -x, a comparison, sizeof(Item)
+    println(item.name);             # declared nothing: taken for a string
+    return 0;
+}
+```
+
+⚠ What declares nothing is taken for a string, for it may hold one: an untyped name, field or call, and a sum with one of them
+(behind a call declared an integer, `f(x) + u`, it is a number). So is a pointer, a tuple's element (a tuple holds a string as an
+`i64`), a field declared `T` in a generic struct, `g<i64>(..)` of a fn declared `: T`, the variable of a range between two
+addresses (`for p in s..s + 3`), and an element of 8 bytes: an `i64[N]` is how a program keeps a list of strings, for a
+`cstring[N]` takes no subscript, so `println(names[i])` prints a string. Write `println_int(x)` for a number there. An `i32`, a
+`u8` or a `bool` element is a number. A string in a field declared `i64` prints as a number: declare that field `cstring`. A
+number written out is refused, `println(42)`: write `println_int(42)`. A fn of your own gets the same treatment when its first
+parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
 
 ## Standard Libraries
 

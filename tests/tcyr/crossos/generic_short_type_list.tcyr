@@ -1,0 +1,54 @@
+# generic_short_type_list.tcyr — 6.8.8: a call's type list one short of what its generic declares binds the second
+# parameter to i64, in every place that names it.
+#
+# `g<Z>(&z)` of `fn g<U, V>(x: *U): *D2<U, V>` counted V as an i64 in `sizeof(V)` and left it unbound for a type: the
+# definition was refused, "unknown type 'V' as a type argument", for a fn and a method alike, where `g(&z)` and
+# `g<Z, i64>(&z)` compiled. The two are one instance now.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+struct Z { a: i32; b: i32; }
+struct P { a: i64; b: i64; }
+struct D2<A, B> { x: A; y: B; n: i64; }
+struct Bx<T> { v: T; }
+var gb: i64 = 0;
+
+fn ptr<U, V>(x: *U): *D2<U, V> { return gb; }
+fn size<U, V>(x: *U): i64 { return sizeof(V); }
+fn val<U, V>(x: *U): D2<U, V> { var d: D2<U, V>; d.y = 5; d.n = 9; return d; }
+fn body<U, V>(x: *U): i64 { var d: D2<U, V>; d.n = sizeof(D2<U, V>); return d.n; }
+fn arg<U, V>(x: *U, y: V): V { return y; }
+fn on<T>(x: *T): i64 { return ptr<T>(x).n; }
+impl P {
+    fn msize<U, V>(self, x: *U): i64 { return sizeof(V); }
+    fn mptr<U, V>(self, x: *U): *D2<U, V> { return gb; }
+}
+
+fn tmain(): i64 {
+    var z = Z { 3, 4 };
+    var o = P { 1, 2 };
+    var d = D2<Z, i64> { 1, 2, 3, 9 };
+    gb = &d;
+    assert_eq(ptr<Z>(&z).n, 9, "G1: a field of the *D2<U, V> that a fn gives");
+    assert_eq(ptr<Z>(&z).y, 3, "G2: ... the field of V");
+    assert_eq(ptr<Z>(&z).x.b, 2, "G3: ... of U's struct");
+    assert_eq((*ptr<Z>(&z)).n, 9, "G4: ... behind a *");
+    assert_eq(size<Z>(&z), 8, "G5: sizeof(V)");
+    assert_eq(val<Z>(&z).n + val<Z>(&z).y, 14, "G6: a D2<U, V> by value");
+    assert_eq(body<Z>(&z), 24, "G7: a D2<U, V> in the body");
+    assert_eq(arg<Z>(&z, 5), 5, "G8: a parameter y: V");
+    assert_eq(o.mptr<Z>(&z).n, 9, "G9: a method's *D2<U, V>");
+    assert_eq(o.msize<Z>(&z), 8, "G10: a method's sizeof(V)");
+    var b: Bx<Z>;
+    assert_eq(ptr<Bx<Z>>(&b).n, 9, "G11: a nested list, its `>>`");
+    assert_eq(on(&z), 9, "G12: from a generic's own T");
+    var q: *D2<Z, i64> = ptr<Z>(&z);
+    assert_eq(q.n, 9, "G13: into a *D2<Z, i64>");
+    assert_eq(ptr<Z, i64>(&z).n + ptr(&z).n, 18, "G14: the whole list, and none");
+    return 0;
+}
+
+tmain();
+var r = assert_summary();
+syscall(60, r);

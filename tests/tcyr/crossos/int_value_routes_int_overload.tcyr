@@ -1,0 +1,229 @@
+# int_value_routes_int_overload.tcyr — 6.8.8 (agent default b50): what the compiler KNOWS is an integer goes to the
+# `_int` sibling of a base in every spelling, not only as a bare name or a call declared one (6.7.6, 6.0.3:
+# int_name_routes_int_overload.tcyr).
+#
+# `for i in 0..3 { println(i); }`, `println(N)` with `const N = 5;`, `println(s.n)` of a field declared `i64`, `println(x + 1)`
+# and `println(-x)` handed the number to println's `: cstring` body as a text's address: SIGSEGV (rc 139), no message. A value
+# that may be an address keeps the cstring base: an untyped name, field or call, a pointer and its arithmetic, a sum with one
+# operand that is not known, a tuple's element (its vocabulary has no text, so an i64 there is how it holds one), an element
+# of 8 bytes (a `cstring[N]` takes no subscript, so an `i64[N]` is how a program keeps a list of texts), and the variable
+# of a range from one address to another (`for p in s..s + 3`).
+#
+# ⚠ CROSS-HOST: the route is front-end only, but println_int's output path runs per target.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/slice.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+fn which(s: cstring): i64 { return 1; }
+fn which_int(n: i64): i64 { return 2; }
+
+enum Color { Red = 3; Green; }
+const NUM = 5;
+const TXT = "text";
+const YES = true;
+var G: i64 = 40;
+var GA: i32[4];
+var GT = "g";
+struct In { a: i64; b: i64; }
+struct Rec { n: i64; t; w: i32; b: bool; c: cstring; p: *u8; f: f64; g: f32; s: Str; q: In; arr: i64[2]; nar: i16[2]; v: Vec; }
+struct Box<T> { v: T; }
+enum Ev: union { Txt(cstring); Num(i64); }
+var GB: bool = true;
+impl Rec {
+    fn num(self): i64 { return self.n; }
+    fn txt(self) { return self.t; }
+    fn as<T>(self, x: T): T { return x; }
+    fn own(self): i64 { return which(self.n) * 10 + which(self.t); }
+}
+fn mk32(): i32 { return 9; }
+fn mktxt(): cstring { return "m"; }
+fn mkany() { return "a"; }
+fn mk64(): i64 { return 9; }
+fn idt<T>(x: T): T { return x; }
+fn first<T>(p: *T): i64 { return which(p[0]); }
+
+fn hi() { return 2; }
+
+fn names(): i64 {
+    var hits = 0;
+    for i in 0..3 { if (which(i) == 2) { hits = hits + 1; } }
+    assert_eq(hits, 3, "N1: a range's variable");
+    var seen = 0;
+    for i in 4..5 { var f = || { return which(i); }; seen = fncall0(f); }
+    assert_eq(seen, 2, "N2: a closure's capture of one");
+    var s = "xyz";
+    seen = 0;
+    for q in s..s + 3 { seen = seen * 10 + which(q); }
+    assert_eq(seen, 111, "N12: the variable of a range over a text's addresses");
+    seen = 0;
+    for q in s..s + 1 { var g = || { return which(q); }; seen = fncall0(g); }
+    assert_eq(seen, 1, "N13: ... a closure's capture of one");
+    var lo = 1;
+    seen = 0;
+    for q in lo..2 { seen = which(q); }
+    assert_eq(seen, 2, "N14: a range whose end is a number");
+    for q in lo - 1..hi() { seen = seen + which(q); }
+    assert_eq(seen, 4, "N15: ... neither end of which is known to be one");
+    for q in 0..hi() { seen = which(q); }
+    assert_eq(seen, 2, "N16: ... whose start is one");
+    assert_eq(which(NUM), 2, "N3: a const that is a whole number");
+    assert_eq(which(TXT), 1, "N4: a const that is a text stays one");
+    assert_eq(which(YES), 2, "N5: a const that is a bool");
+    const LOC = 6;
+    const LTX = "loc";
+    assert_eq(which(LOC), 2, "N6: a const of the fn");
+    assert_eq(which(LTX), 1, "N7: ... that is a text");
+    assert_eq(which(Green), 2, "N8: an enum's constant");
+    assert_eq(which(Color.Red), 2, "N9: ... by its enum's name");
+    var ok: bool = true;
+    assert_eq(which(ok), 2, "N10: a bool");
+    assert_eq(which(true), 2, "N11: `true`");
+    assert_eq(which(GB), 2, "N17: a global bool");
+    var fb = || { return which(ok); };
+    assert_eq(fncall0(fb), 2, "N18: a closure's capture of a bool");
+    return 0;
+}
+
+fn sums(x: i64, y: u8, u): i64 {
+    assert_eq(which(x + 1), 2, "S1: x + 1");
+    assert_eq(which(1 + x), 2, "S2: 1 + x (refused as the literal 1 until 6.8.8)");
+    assert_eq(which(-x), 2, "S3: -x");
+    assert_eq(which(~x), 2, "S4: ~x");
+    assert_eq(which(x * y - 3 % x), 2, "S5: a chain of declared integers and literals");
+    assert_eq(which((x)), 2, "S6: (x)");
+    assert_eq(which((x << 2) | (y & 1)), 2, "S7: shifts and bits, in parentheses");
+    assert_eq(which(-5), 2, "S8: -5");
+    assert_eq(which(1 + 2), 2, "S9: 1 + 2");
+    assert_eq(which(x == y), 2, "S10: a comparison is 0 or 1");
+    assert_eq(which(u != 0), 2, "S11: ... of an untyped name too");
+    assert_eq(which(x < y), 2, "S12: x < y");
+    assert_eq(which(!x), 2, "S13: !x");
+    assert_eq(which(x + !y), 2, "S14: x + !y");
+    assert_eq(which(x > 0 && u != 0), 2, "S15: an && link");
+    assert_eq(which(if (x) { x } elif (y) { 3 } else { y }), 2, "S16: an if-expression whose branches are integers");
+    assert_eq(which(G + NUM), 2, "S17: a global and a const");
+    assert_eq(which(u + 1), 1, "S18: an untyped name's sum may be an address");
+    assert_eq(which(x + u), 1, "S19: ... on either side");
+    assert_eq(which(u + !y), 1, "S20: ... beside a `!`");
+    assert_eq(which(if (x) { "a" } else { "b" }), 1, "S21: an if-expression of texts");
+    assert_eq(which(if (x) { u } else { 0 }), 1, "S22: ... of an untyped name and 0");
+    assert_eq(which("ab" + "cd"), 1, "S23: a joined literal");
+    assert_eq(which(GT + 0), 1, "S24: an untyped global's sum");
+    assert_eq(which(!u), 2, "S25: !u of an untyped name");
+    assert_eq(which(|a| a == 1), 1, "S26: a closure whose body compares");
+    return 0;
+}
+
+fn members(): i64 {
+    var r: Rec;
+    r.n = 11; r.t = "tt"; r.w = 3; r.b = true; r.c = "cc"; r.p = "pp"; r.s = str_from("str"); r.q.b = 2; r.arr[1] = "ra";
+    var p: *Rec = &r;
+    assert_eq(which(r.n), 2, "M1: a field declared i64");
+    assert_eq(which(p.n), 2, "M2: ... through a pointer");
+    assert_eq(which((r).n + 1), 2, "M3: ... in a sum");
+    assert_eq(which(r.w), 2, "M4: an i32 field");
+    assert_eq(which(r.b), 2, "M5: a bool field");
+    assert_eq(which(r.q.b), 2, "M6: a nested struct's field");
+    assert_eq(which(r.arr[1]), 1, "M7: an i64 array field's element may be a text");
+    assert_eq(which(p.nar[1]), 2, "M19: ... an i16 one's is a number");
+    assert_eq(which(r.s.len), 2, "M8: a Str's len");
+    assert_eq(which(r.s.len()), 2, "M9: a method declared i64, on a Str field");
+    assert_eq(which(r.num()), 2, "M10: a method declared i64");
+    assert_eq(which(r.t), 1, "M11: an untyped field");
+    assert_eq(which(r.c), 1, "M12: a cstring field");
+    assert_eq(which(r.p), 1, "M13: a pointer field");
+    assert_eq(which(r.f) * 10 + which(r.g), 11, "M20: an f64 and an f32 field are no integers");
+    assert_eq(which(r.s.data), 1, "M21: a Str's data pointer");
+    var e: Ev = Num(4);
+    assert_eq(which(e.tag), 2, "M22: an inline enum's tag");
+    assert_eq(which(r.v), 1, "M23: a Vec field is a handle");
+    assert_eq(which(r.as("x")), 1, "M24: a method declared T may give anything");
+    assert_eq(which(r.txt()), 1, "M14: a method that declares nothing");
+    assert_eq(r.own(), 21, "M15: self.n and self.t");
+    var b = Box<i64> { "boxed" };
+    assert_eq(which(b.v), 1, "M16: a field declared T may hold anything");
+    var d = Box<i32> { 5 };
+    assert_eq(which(d.v), 2, "M17: ... but an i32 one is a number");
+    var t = ("tup", 2);
+    assert_eq(which(t.0), 1, "M18: a tuple's element");
+    return 0;
+}
+
+fn elements(): i64 {
+    var a: i64[3];
+    var b: u8[4];
+    var q: *i64 = &a;
+    var c: *u8 = "xyz";
+    a[1] = "in an array";
+    assert_eq(which(a[1]), 1, "E1: an i64 array's element may be a text");
+    assert_eq(which(b[0]), 2, "E2: a u8 array's");
+    assert_eq(which(GA[2]), 2, "E3: a global array's");
+    assert_eq(which(q[1]), 1, "E4: ... through a pointer");
+    assert_eq(which(*q), 1, "E5: *q of a *i64");
+    var n: *i32 = &GA;
+    assert_eq(which(n[1]) * 10 + which(*n), 22, "E12: n[1] and *n of a *i32");
+    assert_eq(which(*n + 1), 2, "E13: ... in a sum");
+    assert_eq(which(a[1] + 1), 1, "E14: an i64 element's sum");
+    assert_eq(which(a[1] == 0), 2, "E15: ... and its comparison");
+    var pn: *i32 = &GA;
+    var pp: **i32 = &pn;
+    assert_eq(which(*pp) * 10 + which(**pp), 12, "E21: *pp of a **i32 is a pointer, **pp is a number");
+    var ff: f32[2];
+    assert_eq(which(ff[0]), 1, "E22: an f32 element is no integer");
+    var f: bool[2];
+    assert_eq(which(f[1]), 2, "E16: a bool array's");
+    var sn: slice<i32> = &GA;
+    var st: slice<i64> = &a;
+    assert_eq(which(sn[1]), 2, "E17: an element of a slice<i32>");
+    assert_eq(which(st[1]), 1, "E18: ... of a slice<i64> may be a text");
+    assert_eq(which(st.len), 2, "E19: a slice's len");
+    assert_eq(which(st.ptr), 1, "E20: ... its ptr");
+    assert_eq(which(c), 1, "E6: a pointer");
+    assert_eq(which(c + 1), 1, "E7: a pointer's sum");
+    var tx: i64[1];
+    tx[0] = "in a generic";
+    assert_eq(first(&tx), 1, "E8: an element of a generic's *T may be anything");
+    assert_eq(which(load8(c)), 2, "E9: load8");
+    assert_eq(which(load64(&tx)), 1, "E10: load64 may load an address");
+    assert_eq(which(sizeof(Rec)), 2, "E11: sizeof");
+    return 0;
+}
+
+fn calls(): i64 {
+    assert_eq(which(mk32()), 2, "C1: a call declared i32");
+    assert_eq(which(mktxt()), 1, "C2: a call declared cstring");
+    assert_eq(which(mkany()), 1, "C3: a call that declares nothing");
+    assert_eq(which(idt<i32>(5)), 2, "C4: a generic's T at i32");
+    assert_eq(which(idt<i64>("t")), 1, "C7: ... and at i64 it may be anything");
+    assert_eq(which(callptr(&mk32)), 2, "C5: callptr(&f)");
+    assert_eq(which(-mk32()), 2, "C6: a call under a minus");
+    var u = "u";
+    assert_eq(which(mk64() + u), 2, "C8: a call declared i64 first, whatever stands behind it (since 6.0.3)");
+    return 0;
+}
+
+fn prints(x: i64): i64 {
+    var s: Rec;
+    s.n = 11;
+    var r = 0;
+    for i in 0..2 { r = r + println(i); }
+    r = r + println(NUM) + println(s.n) + println(x + 1) + println(-x) + println(Green);
+    return r;
+}
+
+names();
+sums(41, 7, "txt");
+members();
+elements();
+calls();
+for k in 7..8 {
+    assert_eq(which(k), 2, "T1: a range's variable at top level");
+}
+assert_eq(prints(41), 0, "P1: println prints each of them");
+var r = assert_summary();
+syscall(60, r);

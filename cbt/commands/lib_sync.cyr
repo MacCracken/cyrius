@@ -603,6 +603,11 @@ fn _libsync_pin_move_refused(src_dir, pd, declared): i64 {
     _ew("  cyrius.lock records ONE pin for every row; a scoped sync would stamp ");
     _ew_shown(pin);
     _ew(" over these rows. Instead:\n");
+    # 6.8.8: the way of a project whose lib/ is what `cyrius deps` put there. Only --full was named, which vendors the
+    # whole snapshot into it. In a project that has the whole snapshot `deps` refuses too, and names --full. CHANGELOG [6.8.8]
+    _ew("    cyrius deps                re-vendors the declared closure at ");
+    _ew_shown(pin);
+    _ew(" and re-locks (a project that vendors that closure alone)\n");
     _ew("    cyrius lib sync --full     moves them to ");
     _ew_shown(pin);
     _ew(" and re-locks (a project that vendors the whole snapshot)\n");
