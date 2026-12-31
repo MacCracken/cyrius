@@ -3747,11 +3747,15 @@ fn _hl_dref_psid(S, a, e): i64 {
     return sid;
 }
 # 6.7.15 (D21 A) — the operand [a, e) of a dereference that is exactly `& NAME` inside any balanced parentheses, NAME
-# a typed pointer to a struct (`_amp_pw`): the struct (`*(&ps)` is ps, a `*Ps`), else 0.
+# a typed pointer to a struct (`_amp_pw`): the struct (`*(&ps)` is ps, a `*Ps`), else 0. 6.8.8: or an array of them (`_pa_aamp`).
 fn _hl_amp_psid(S, a, e): i64 {
     if (_amp_pw(S, a, e) == 0) { return 0; }
     var b = _ie_unparen(S, a, e);
-    return _hl_psid(S, b + 1, b + 2);
+    var s = _hl_psid(S, b + 1, b + 2);
+    if (s > 0) { return s; }
+    s = _pa_aamp(S, b + 1);
+    if (_pa_d != 2) { return 0; }
+    return s;
 }
 # The step word of the pointer expression [a, e) by its tokens: a name (a local or parameter, a closure capture, a
 # global — its slot / snapshot / global word), a whole call or method declared `: *T` / `: **T` (`_fn_rps`), a chain

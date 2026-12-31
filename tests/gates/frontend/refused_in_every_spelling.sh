@@ -32,6 +32,8 @@
 #             from an if-expression with such a branch: a handle that read Z's fields as P's. `= pz` and `= pp` are refused
 #   EL        `*(&az)`, the first element of an array of structs, where a number or another struct is wanted: its first word, and one word
 #             of the other struct stored. `*(&l)` is refused
+#   AP        the first element of an array of pointers, `*(&pa)` with `pa: *P[2]` (6.8.8), where another struct, a pointer to one or a
+#             number is wanted: Z's fields read as P's, or a crash. `*(&p)` with `p: *P` is refused in each
 #   DC        the count and the types of `var a, b, c = callptr(&f);`: three names over two values, two over one or over a struct of more
 #             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused. And the count of
 #             `return callptr(&f);`, as of `return f();` and `return fncall0(&f);`
@@ -600,6 +602,51 @@ with ELg "var x: Z = *(&gp);, a global array, at top level" "$(OCP '*(&gp)' x)" 
 g.a = 1;
 var x: Z @@= *(&gp);
 syscall(60, 0);'
+
+# ── AP ── the first element of an array of pointers, `*(&pa)`, beside its twin with a pointer
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct P { a: i64; b: i64; }
+struct Z { x: i64; y: i64; w: i64; }
+struct W { z: Z; q: *Z; s: Str; }
+var g: P = P { 1, 2 };
+var gz: Z = Z { 7, 8, 9 };
+fn tz(p: *Z): i64 { return p.w; }
+fn vz(z: Z): i64 { return z.w; }
+fn tk(n: i64): i64 { return n; }'
+for x in ' = 0' '[2]'; do
+    D="var X: *P$x;"
+    with AP "var q: *Z = *(&X); $D" "cannot initialise 'q: *Z' from '*(&X)', a '*P' $DT" "fn m(): i64 { $D store64(&X, &g); var q: *Z = @@*(&X); return q.w; }
+syscall(60, m());"
+    with APa "w.q = *(&X); $D" "cannot assign 'w.q: *Z' from '*(&X)', a '*P' $DT" "$D
+fn m(): i64 { store64(&X, &g); var w: W; w.q = @@*(&X); return w.q.w; }
+syscall(60, m());"
+    with APb "tz(*(&X)), in a closure and through &tz too; $D" "cannot pass '*(&X)' to a parameter of a different struct type in a call to 'tz'" "fn m(): i64 { $D store64(&X, &g); var f = |n| tz(@@*(&X)) + n; var c = callptr(&tz, @@*(&X)); return tz(@@*(&X)) + fncall1(f, 1) + c; }
+syscall(60, m());"
+    with APc "vz(**(&X)), in a generic; $D" "cannot pass '**(&X)' to a parameter of a different struct type in a call to 'vz'" "fn k<T>(t: T): i64 { $D store64(&X, &g); return vz(@@**(&X)); }
+fn m(): i64 { return k(1); }
+syscall(60, m());"
+    with APd "var z: Z = **(&X); z = **(&X); at top level; $D" "$(OCP '**(&X)' z)" "$D
+store64(&X, &g);
+var z: Z @@= **(&X);
+z = @@**(&X);
+syscall(60, z.w);"
+    with APe "z = *(&X); $D" "$(OCP '*(&X)' z)" "fn m(): i64 { $D store64(&X, &g); var z = gz; z = @@*(&X); return z.w; }
+syscall(60, m());"
+    with APf "tk(**(&X)); $D" "a struct value cannot be passed to an integer parameter - '**(&X)' is the struct 'P', passed to parameter 'n' of 'tk'" "fn m(): i64 { $D store64(&X, &g); return tk(@@**(&X)); }
+syscall(60, m());"
+    with APg "return **(&X); from a fn of an i64; $D" "a struct value cannot be returned as i64 - '**(&X)' is the struct 'P'" "fn m(): i64 { $D store64(&X, &g); return @@**(&X); }
+syscall(60, m());"
+    with APh "w.s = *(&X);, a Str; $D" "cannot copy '*(&X)' into a struct field of a different struct type: 's'" "fn m(): i64 { $D store64(&X, &g); var w: W; w.s = @@*(&X); return 1; }
+syscall(60, m());"
+    with APi "***(&X); $D" "cannot dereference '**(&X)': it is an inline struct value (struct 'P'), not a pointer - use '**(&X)' itself" "fn m(): i64 { $D store64(&X, &g); return @@***(&X); }
+syscall(60, m());"
+    with K20 "control: its own struct's places, and a word where a word is wanted; $D" 73 "fn m(): i64 { $D store64(&X, &g); var q: *P = *(&X); var a = *(&X); var h: P = *(&X); var z: Z = a; *(&X) = 0; *(&X) = a; return (q == a) + (h.b == 2) * 2 + (z.x == 1) * 4 + (**(&X)).b * 33; }
+syscall(60, m());"
+done
 with K9 "control: an array of integers, a byte array and a scalar of the name in a block stay words" 25 'fn m(): i64 { var a: i32[2]; a[0] = 4; var b[16]; store64(&b, 9); var az: P[2]; if (g.a) { var az = 5; return *(&a) + *(&b) + *(&az) + 7; } return load64(&az); }
 syscall(60, m());'
 
@@ -1159,7 +1206,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=1624   # 232 programs on 7 targets
+floor=1778   # 254 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

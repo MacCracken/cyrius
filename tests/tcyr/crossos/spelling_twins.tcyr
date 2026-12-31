@@ -11,6 +11,8 @@
 #   V*  ... of an f64 / f32 field or element of such a receiver, `var x = (l).d;`: an integer too
 #   K*  a generic's T by an argument that is a call through `&f`, `tw_sz(callptr(&tw_mks))`: T was an i64, whatever f returns
 #   A*  ... and by the address of an array of structs, `tw_w(&a)`, an i64 too; by `callptr(&f)` through a `**T`, or a struct that carries T
+#   P*  (6.8.8) the first element of an array of pointers, `*(&a)` with `a: *TwS[2]`, is a `*TwS` as `*(&p)` is with `p: *TwS`: `var o: TwS =
+#       **(&a);` crashed, a generic's `**T` was an i64, `(*(&a)).b` was refused
 #   G*  the types of `var a, b = callptr(&f);`: an f64 element was an integer
 #   M*  C2: a multi-value method with its type list in a generic, on a receiver the generic's read of its own text gives no type:
 #       `var a, b = (*pp).m<i64>(5);` was refused where the generic is written, called or not
@@ -189,6 +191,40 @@ fn a6() { return tw_id(&tw_ga).rg(3); }
 fn a7q() { var v = a7()?; return TwOk(v); }
 fn a7() { return tw_bp(callptr(&tw_mpc)).rg(3); }
 var tw_ga: TwS[2];
+
+# P: the first element of an array of pointers
+var tw_pa: *TwS[2];
+fn tw_of(t: TwS): i64 { return t.a * 10 + t.b; }
+fn tw_at(p: *TwS): i64 { return p.a * 10 + p.b; }
+fn p1(): i64 { var a: *TwS[2]; store64(&a, &tw_g); store64(&a + 8, &tw_g); var o: TwS = **(&a); return tw_of(o) * 100 + tw_of(**(&a)); }
+fn p2(): i64 {
+    var a: *TwS[2];
+    store64(&a, &tw_g);
+    var p: *TwS = *(&a);
+    var o = TwS { 3, 4 };
+    o = *(&a);
+    return ((*(&a)).b * 10 + p.a) * 100 + tw_of(o);
+}
+fn p3(): i64 { var a: *TwS[2]; var ai: *i32[2]; store64(&ai, &tw_i); var n = *(&ai) + 1; return tw_wp(&a) * 100 + tw_wp(&ai) * 10 + n - &tw_i; }
+fn p4(): i64 {   # through it, stored and stepped
+    var o = TwS { 3, 4 };
+    var q = TwS { 5, 6 };
+    var a: *TwS[2];
+    store64(&a, &o);
+    **(&a) = q;
+    *(&a) += 1;
+    var d = load64(&a) - &o;
+    *(&a) = &q;
+    return (tw_of(o) * 100 + d) * 100 + tw_at(*(&a));
+}
+fn p5(): i64 { var a: *i32[2]; var i: i32 = 0 - 7; store64(&a, &i); var r = **(&a); **(&a) = 5; return i * 10 + r + 9; }
+fn p6(): i64 { var a: *TwS[2]; store64(&a, &tw_g); var f = |k| { var o: TwS = **(&a); return tw_of(o) + (*(&a)).b * k; }; return fncall1(f, 10); }
+fn p7<T>(p: *T): i64 { var a: *T[2]; store64(&a, p); var o: T = **(&a); **(&a) = o; return tw_wp(&a) + tw_w(*(&a)); }
+fn p8q() { var v = p8()?; return TwOk(v); }
+fn p8() { return (*(&tw_pa)).rg(3); }
+fn p9q() { var v = p9()?; return TwOk(v); }
+fn p9() { return tw_to(&tw_pa).rg(3); }
+fn tw_to<T>(p: **T): *T { return *p; }
 
 # ── G ── a destructure
 fn tw_if(): (i64, f64) { return (3, 1.5); }
@@ -423,6 +459,20 @@ assert_eq(a4(tw_g) * 100 + a4(1), 1608, "A4 an array of a generic's own T");
 assert_eq(a5(), 161616, "A5 through a **T and a *TwB<T>: callptr(&f), and an array of instances");
 { var t, v = a6q(); assert_eq(t * 100 + v, 4, "A6 a forwarder below its caller, on a global array"); }
 { var t, v = a7q(); assert_eq(t * 100 + v, 4, "A7 ... on a carrier that a call through &f gives"); }
+
+test_group("P the first element of an array of pointers");
+assert_eq(p1(), 1212, "P1 var o: TwS = **(&a); and as an argument");
+assert_eq(p2(), 2112, "P2 (*(&a)).b, var p: *TwS = *(&a);, o = *(&a);");
+assert_eq(p3(), 1644, "P3 through a **T, of structs and of i32s, and the step");
+assert_eq(p4(), 561656, "P4 **(&a) = q; *(&a) += 1; *(&a) = &q;");
+assert_eq(p5(), 52, "P5 an i32 through it, read and stored at 4 bytes");
+assert_eq(p6(), 32, "P6 in a closure");
+assert_eq(p7(&tw_g) * 100 + p7(&tw_i), 3208, "P7 an array of a generic's own *T");
+store64(&tw_pa, &tw_g);
+var zp: TwS = **(&tw_pa);
+assert_eq(tw_of(zp) + (*(&tw_pa)).b, 14, "P8 a global one, at top level");
+{ var t, v = p8q(); assert_eq(t * 100 + v, 4, "P9 a forwarder below its caller, (*(&tw_pa)).rg(3)"); }
+{ var t, v = p9q(); assert_eq(t * 100 + v, 4, "P10 ... tw_to(&tw_pa).rg(3)"); }
 
 test_group("G a destructure of a call through &f takes the types of f's values");
 assert_eq(g1(), 33, "G1 var a, b = callptr(&tw_if), b an f64");

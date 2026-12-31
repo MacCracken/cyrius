@@ -960,6 +960,8 @@ fn _ic_pp_chain(S, a): i64 {
 # (D24 A): through `d` stars past two, `&pps` of a `**S` binds S as a `***S` does (its pointee is pps's word).
 fn _ic_pp_addr(S, i, d): i64 {
     if (_gsc_name_end(S, i) == 0) { return 0 - 8; }
+    var aw = _amp_aw(S, i);
+    if (aw != 0) { return _ic_pp_aw(S, i, aw, d); }
     var noff = TOKVAL(S, i);
     if (d > 2) { return _ic_pp_deep(S, _ic_pp_name(S, noff), d - 1); }
     var li = FINDLOCAL(S, noff);
@@ -981,6 +983,14 @@ fn _ic_pp_addr(S, i, d): i64 {
     if (vi < 0) { return 0 - 8; }
     if (_gv_ptr_sid(S, vi) <= 0) { return _ic_pscalar(_gv_ptr_word(S, vi)); }
     return _ic_pp_ok(S, _gv_ptr_sid(S, vi));
+}
+# ⛔ 6.8.8 — ... `&pa` OF AN ARRAY OF POINTERS BINDS WHAT ITS ELEMENTS POINT AT, as `&p` of one of them does: `wpp(&pa)` with
+# `pa: *S[2]` ran the i64 base (`sizeof(T)` 8). The array NAME at token i, `w` the step word of its element. CHANGELOG [6.8.8]
+fn _ic_pp_aw(S, i, w, d): i64 {
+    if (d > 2) { return _ic_pp_deep(S, w, d - 1); }
+    var s = _pa_aamp(S, i);
+    if (s > 0) { if (_pa_d == 2) { return _ic_pp_ok(S, s); } return 0 - 8; }
+    return _ic_pscalar(w);
 }
 # The LEAF field of the whole-argument chain at token a (`_gsc_chain`'s walk): its struct's sid in the high word and
 # its field index in the low, 0 when the argument is no such chain. `_ic_pp_chain` reads the leaf's step word.

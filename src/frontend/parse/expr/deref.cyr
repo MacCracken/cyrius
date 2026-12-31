@@ -349,7 +349,19 @@ fn _amp_pw(S, a, e): i64 {
     if (_ie_pe != b + 2) { return 0; }
     if (TOKTYP(S, b) != 27) { return 0; }
     if (TOKTYP(S, b + 1) != 2) { return 0; }
-    return _hl_name_pw(S, TOKVAL(S, b + 1));
+    var w = _hl_name_pw(S, TOKVAL(S, b + 1));
+    if (w != 0) { return w; }
+    return _amp_aw(S, b + 1);
+}
+# ⛔ 6.8.8 — ... AND OF THE ADDRESS OF AN ARRAY OF POINTERS IT IS ITS FIRST ELEMENT, a `*S` as `*(&p)` is with `p: *S`. `*(&pa)` with
+# `pa: *S[2]` was a word of no type: `var o: S = **(&pa);` took S's first field for an address (SIGSEGV), `(*(&pa)).b` was refused,
+# `var p: *S = *(&pa);` warned, and `tz(*(&pa))` into a `*Z` compiled. The array NAME at token n: the step word of its element as declared
+# (`_arr_elem_toks`), else 0. `*(&pa) + n` steps by what the element points at, as `*(&p) + n` does (AGENT DEFAULT b1). CHANGELOG [6.8.8]
+fn _amp_aw(S, n): i64 {
+    if (_arr_name_at(S, n, n + 1) < 0) { return 0; }
+    if (_arr_elem_toks(S, n) == 0) { return 0; }
+    if (TOKTYP(S, _aet_s) != 8) { return 0; }
+    return _pp_word_at(S, _aet_s, 0 - 1, 0 - 1);
 }
 # ⛔ 6.7.16 (D21, the user's decision, 2026-10-19) — A DEREFERENCE OF THE ADDRESS OF A NARROW INTEGER VARIABLE IS THAT
 # VARIABLE, AT ITS WIDTH: `*(&x)` with x an `i32` / `u8` / `i16` / ... reads x's bytes, sign- or zero-extended as x

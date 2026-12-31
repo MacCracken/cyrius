@@ -1631,10 +1631,14 @@ refused, and so is `*p += v`: write `*p = *p + b`. Any other value is stored as 
 `*p = 0` clears a 3-byte struct's 3 bytes, and a 16-byte struct's first 8.
 
 **A dereference of an address-of is the struct it names.** `*(&x)` is `x`, with x's type, wherever a value or a
-destination is wanted: an inline struct, an inline `Str`, a typed pointer (`**(&p)` is `*p`), an array of structs (its
-first element), and a scalar at its own width and type — a narrow integer, an `f64` / `f32`, a `bool` — a closure's
-captured copy too. `*(&x) OP= v` is judged as `x OP= v` is. `*(&h)` of a handle is the word in its slot. `&x + n` is a
-byte address, so `*(&x + 8)` is the word there.
+destination is wanted: an inline struct, an inline `Str`, a typed pointer (`**(&p)` is `*p`), an array of structs or of
+pointers (its first element), and a scalar at its own width and type — a narrow integer, an `f64` / `f32`, a `bool` — a
+closure's captured copy too. `*(&x) OP= v` is judged as `x OP= v` is. `*(&h)` of a handle is the word in its slot. `&x + n`
+is a byte address, so `*(&x + 8)` is the word there.
+
+With `var pa: *S[2]`, `*(&pa)` is a `*S`, as `*(&p)` is with `p: *S` (6.8.8): `(*(&pa)).b` is a field, `**(&pa)` the struct,
+`*(&pa) + 1` one S further, and a `**T` parameter of a generic takes S from `&pa`. The second element is a word,
+`load64(&pa + 8)`: `var h: S = load64(&pa + 8);` binds a handle to it.
 
 ### Returning a struct by value (v6.6.6)
 
@@ -1919,6 +1923,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `idv<i64>(t)`, `pick(1, t)`, `t` a struct over 8 bytes for a parameter `: U` that the call makes an integer | `w(t)` with `fn w(n: i64)` |
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct | `&z` |
 | `o = &z;`, `h = &z;`, `var x: P = if (c) { &z } else { .. };`, `z` another struct | `o = pz;` with `pz: *Z` |
+| `var q: *Z = *(&pa);`, `vz(**(&pa))`, `var n: i64 = **(&pa);`, `pa` an array of `*P` (6.8.8) | `*(&p)` with `p: *P` |
 | `h = hz;`, `var h: P = hz;`, `s = hz;`, a handle of another struct into one, a `Str`'s too (6.8.8) | `h = pz;` |
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |

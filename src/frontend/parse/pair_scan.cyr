@@ -784,7 +784,7 @@ fn _tok_pp_arg(S, a, i, at, d): i64 {
     var t = TOKTYP(S, at);
     if (t == 27) {
         if (_gsc_name_end(S, at + 1) == 0) { return 0; }
-        return _tpl_name(S, a, i, TOKVAL(S, at + 1), 1, d);
+        return _tpl_name(S, a, i, at + 1, 1, d);
     }
     if (t == 8) {   # 6.8.0 (a23): `*ppp` (`*` k times) through d stars is its operand through d + k (`_ic_pp_arg`)
         var b = _gs_dref_at(S, at);
@@ -793,7 +793,7 @@ fn _tok_pp_arg(S, a, i, at, d): i64 {
     }
     if (_tok_callee(S, at) == 0) { return 0; }
     var nt = TOKTYP(S, at + 1);
-    if (nt == 31 || nt == 11) { return _tpl_name(S, a, i, TOKVAL(S, at), 0, d); }
+    if (nt == 31 || nt == 11) { return _tpl_name(S, a, i, at, 0, d); }
     if (nt == 41) {
         var e = _tok_chain_end(S, at);
         if (TOKTYP(S, e) != 31) { if (TOKTYP(S, e) != 11) { return 0; } }
@@ -819,7 +819,7 @@ fn _tok_pp_arith(S, a, i, b, e, d): i64 {
         return _tok_pp_arith(S, a, i, b, k, d);
     }
     if (TOKTYP(S, b) == 2) {
-        if (e == b + 1) { return _tpl_name(S, a, i, TOKVAL(S, b), 0, d); }
+        if (e == b + 1) { return _tpl_name(S, a, i, b, 0, d); }
         if (TOKTYP(S, b + 1) == 41) { if (_tok_chain_end(S, b) == e) {
                 var c = _tpl_chain(S, a, i, b, e, d);
                 if (c > 0) { return c; }
@@ -843,7 +843,7 @@ fn _tok_pp_opnd(S, a, i, b, e, d): i64 {
         }
         if (TOKTYP(S, b) != 27) { return _tok_pp_arith(S, a, i, b, e, d); }
         if (e != b + 2) { return 0; }
-        return _tpl_name(S, a, i, TOKVAL(S, b + 1), 1, d);
+        return _tpl_name(S, a, i, b + 1, 1, d);
     }
     var h = _mch_hend(S, b);
     if (h > e) { return 0; }
@@ -857,19 +857,18 @@ fn _tok_pp_opnd(S, a, i, b, e, d): i64 {
     if (_tok_callee(S, b) == 0) { return 0; }
     return _tpl_call(S, a, i, b, d);
 }
-# The name noff (`amp` 1: `&name`) by scope from token i: a local's or a parameter's annotation with d - amp stars, else
-# a global's word (`_ic_pp_name` / `_ic_pp_addr`).
-fn _tpl_name(S, a, i, noff, amp, d): i64 {
+# The name at token at (`amp` 1: `&name`) by scope from token i: a local's or a parameter's annotation with d - amp stars (an array's:
+# its element's), else a global's word (`_ic_pp_name` / `_ic_pp_addr`).
+# 6.8.8: `&pa` of a global array of pointers is read from the array's declaration, as a local one's, wherever it stands: `return
+# gpp(&gpa).rg(3);` below its caller was no pair, so the `?` above it took the tag for a box (SIGSEGV). CHANGELOG [6.8.8]
+fn _tpl_name(S, a, i, at, amp, d): i64 {
+    var noff = TOKVAL(S, at);
     var dt = _tok_name_decl(S, a, i, noff);
     if (dt >= 0) {
         if (TOKTYP(S, dt + 1) != 49) { return 0; }
-        var k = dt + 2;
-        var n = amp;
-        while (TOKTYP(S, k) == 8) { n = n + 1; k = k + 1; }
-        if (n != d) { return 0; }
-        if (TOKTYP(S, k) != 2) { return 0; }
-        return 0 - (k + 1);
+        return _tpl_ann(S, dt + 2, amp, d);
     }
+    if (amp == 1) { if (_arr_gelem_toks(S, at) == 1) { return _tpl_ann(S, _aet_s, 1, d); } }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     var r = 0;
@@ -878,6 +877,13 @@ fn _tpl_name(S, a, i, noff, amp, d): i64 {
     else { r = _gv_ptr_sid(S, vi); }
     if (r <= 0) { return 0; }
     return r;
+}
+# ... the type written from token k, `*..*NAME` with d - n stars: `0 - (its token + 1)`, else 0.
+fn _tpl_ann(S, k, n, d): i64 {
+    while (TOKTYP(S, k) == 8) { n = n + 1; k = k + 1; }
+    if (n != d) { return 0; }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    return 0 - (k + 1);
 }
 # A whole field chain [at, e): its leaf field's word read d stars down (`_tok_ta_chain_to`'s walk).
 fn _tpl_chain(S, a, i, at, e, d): i64 {
