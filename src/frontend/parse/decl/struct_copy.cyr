@@ -1826,7 +1826,13 @@ fn _istr_hop(S, dt, dh, snoff): i64 {
 # the whole `*pp` is parsed, the `*Str` it reads). CHANGELOG [6.7.16]
 fn _istr_dxa(S, noff, ps, term): i64 {
     if (ps != _STR_SID(S)) { return 0; }
-    if (_istr_inl_dst(S, _agc_operand(S, noff)) == 0) { return _istr_dxh(S, noff, term); }
+    if (_istr_inl_dst(S, _agc_operand(S, noff)) == 0) {
+        # 6.8.8 (the user's D3): `o = *u;` into another struct, or into a handle of one, as `var o: S = *u;` is; it stored one word
+        if (_agc_t < 0 && _agc_t > 0 - 2048) { if (_dx_plain(S, 0 - _agc_t) == 1) {
+                if (_agg_dx_err(S, _agc_t, 0 - ps, noff) == 1) { _asg_tup_refd = 1; return 0; }
+            } }
+        return _istr_dxh(S, noff, term);
+    }
     var dli = _agc_li;
     var dgv = _agc_gvi;
     var h = _hl_dx_src(S);

@@ -47,7 +47,7 @@
 # mutant: f32_taken src/frontend/parse/fn/call_args.cyr _sfs_arg "elif (st == F32_TYID) { w = \"an f32\"; }" => "elif (st == F32_TYID) { w = 0; }" -> "S2 "
 # mutant: constant_taken src/frontend/parse/fn/call_args.cyr _sfs_arg "elif (_sfs_const(S, b, GTI(S)) == 1) {" => "elif (0 == 1) {" -> "S3 "
 # mutant: operand_unjudged src/frontend/parse/fn/call_agg.cyr _op_rhs "    _sfs_arg(S, fi, 1, rb, er);" => "" -> "S1 "
-# mutant: expression_unjudged src/frontend/parse/fn/call_agg.cyr _push_struct_expr_arg "    if (t == 0 - 2) { _sfs_arg(S, fi, argc, st, er); }" => "" -> "S7 "
+# mutant: expression_unjudged src/frontend/parse/fn/call_agg.cyr _push_struct_expr_arg "        _sfs_arg(S, fi, argc, st, er);" => "" -> "S7 "
 # mutant: argument_unjudged src/frontend/parse/expr/stamp.cyr _bx_pcmpe_arg "    _sfs_arg(S, fi, ord, t, en);" => "" -> "S6 "
 # mutant: own_error_then_refused src/frontend/parse/fn/call_args.cyr _sfs_arg "if (_err_n + _tsc_n != en) { return 0; }" => "" -> "S16 "
 # mutant: branch_error_uncounted src/frontend/parse/ctrl.cyr _ie_once "    _err_n = _err_n + 1;\n    return" => "    return" -> "S20 "

@@ -25,6 +25,7 @@
 #   IE  `o = if (c) { &o2 } else { &o3 };` copies too (6.8.8, the user's E1): 2 before, the address in o's first field
 #   IE+ ... a field, `*q`, a global, a for step, with captured names, at top level, in a generic; a `*S` in any spelling as a branch, an if
 #       inside an if; a handle rebinds, and `var x: S = if ..` declares the handle it did. Every size: the same crossos test
+#   IR  `return if (c) { &a } else { p };` from a fn of a struct of 8 bytes or less is the struct (6.8.8), as `return &a;`: its address before
 #   EL  `*(&az)` of an array of structs is its first element, as `*p` of `var p: *P = &az;` is: the declaration read the element's
 #       first word as an address (SIGSEGV), `*(&az) = o;` stored one word
 #   EL+ ... in the declaration zone, an array declared below its use or in another module by the same name, a module's by the name that
@@ -82,6 +83,7 @@
 # mutant: str_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_pa_amp(S, a + 1, e);" => "_hl_amp_es(S, a + 1);" -> "ADs (x86"
 # mutant: if_of_addresses_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }\n" => "" -> "IE (x86"
 # mutant: branches_step_alike src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    _hl_psamp = 1;" => "    _hl_psamp = 0;" -> "IE+b (x86"
+# mutant: returned_if_is_an_address src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "{ return _hl_pval_ra(S, _cur_fn_ret_sid); }" => "{ return 0; }" -> "IR (x86"
 # mutant: arrays_element_is_a_word src/frontend/parse/decl/handle.cyr _hl_dpsid "_hl_amp_es(S, b + 1)" => "_hl_amp_sid(S, TOKVAL(S, b + 1))" -> "EL (x86"
 # mutant: array_declared_below_has_no_type src/frontend/parse/decl/vector.cyr _arr_elem_toks "    return _arr_gelem_toks(S, n);" => "    return 0;" -> "EL+b (x86"
 # mutant: arrays_of_two_modules_are_one src/frontend/parse/decl/vector.cyr _arr_gdecl "    while (d >= 0) {" => "    while (0 == 1) {" -> "EL+m (x86"
@@ -527,6 +529,18 @@ fn u(o: S, c): i64 { o = if (c) { &g2 } else { &g3 }; return o.a * 10; }
 fn m(): i64 { var o = g; return u(o, 1) + o.k(1) + (o.a - 5); }
 syscall(60, m());'
 
+row IR 56 "a fn of a struct of 8 bytes: { &a } else { p }, an if inside one, a parameter's address, of 3 bytes" <<'P'
+struct Q { a: i64; }
+struct T3 { a: i8; b: i8; c: i8; }
+var g: Q = Q { 5 };
+fn f(c, p: *Q): Q { return if (c) { &g } else { p }; }
+fn k(c, p: *Q): Q { return (if (c == 1) { &g } else { if (c) { p } else { &g } }); }
+fn t(c, p: *T3): T3 { var l = T3 { 1, 2, 3 }; return if (c) { &l } else { p }; }
+fn m(): i64 { var q = Q { 6 }; var x = f(1, &q); var y = f(0, &q); var z = k(2, &q); g.a = 1; q.a = 1; var w = T3 { 4, 5, 6 }; var u = t(0, &w); var v = t(1, &w);
+    return x.a * 5 + y.a + z.a + u.a + u.b + u.c + v.b + v.c - 1; }
+syscall(60, m());
+P
+
 # ── EL ── the first element of an array of structs, `*(&az)`
 el() {   # <id> <what> <the program below the structs>: 56
     { cat <<'P'; printf '%s\n' "$3"; } > "$T/el"
@@ -661,7 +675,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=460   # 65 programs on 7 targets, 5 compiles in seconds
+floor=467   # 66 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

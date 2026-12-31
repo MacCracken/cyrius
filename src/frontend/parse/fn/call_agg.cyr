@@ -766,11 +766,27 @@ fn _push_struct_expr_arg(S, fi, argc, tail): i64 {
     if (t == 0 - 3) { t = _sc_small_temp(S); }   # 6.6.20
     if (t >= 0) { _sarg_escapes(fi, argc, tail); EFLADDR(S, t); }   # 6.6.20: a temp in this frame
     if (t == 0 - 1) { _refuse_toplevel_struct_call(S, _sc_fn); }
-    if (t == 0 - 2) { _sfs_arg(S, fi, argc, st, er); }   # 6.7.23 (a17): `take(-5)`, `take(d * 2.0)`
+    if (t == 0 - 2) {
+        if (fl == 0) { _sarg_dx(S, fi, argc, st); }
+        _sfs_arg(S, fi, argc, st, er);   # 6.7.23 (a17): `take(-5)`, `take(d * 2.0)`
+    }
     EPUSHR(S);
     return 1;
 }
 
+# ⛔ 6.8.8 (the user's D3) — `take(*u)` OF A `Str` u (OR A `*Str`) INTO ANOTHER STRUCT'S PARAMETER over 8 B, by value or `*S`, passed the header's
+# data word as the struct's address, with no message, where `take(u)` is refused: a `Str` is no struct that a dereference is parked for
+# (`_dro_take`). The argument [st, cursor), just parsed. 1 = refused. CHANGELOG [6.8.8]
+fn _sarg_dx(S, fi, argc, st): i64 {
+    if (GFPSID(S, fi, argc) <= 0) { return 0; }
+    var sid = _ess_deref(S, st);
+    if (sid <= 0) { return 0; }
+    var en = GTI(S);
+    STI(S, st);
+    var r = _sarg_type_errf(S, fi, argc, sid, 0 - 2, 0 - 1);
+    STI(S, en);
+    return r;
+}
 # ⛔ 6.6.20 — a whole method / operator result of 8 B or less (`_sc_whole` -3: the value is in rax,
 # no temp) given to an address-passed parameter: stored into a frame temp, whose slot is returned
 # for the caller to push the ADDRESS of. Its value was pushed, which only a `p: *S` parameter of

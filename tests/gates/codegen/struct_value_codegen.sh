@@ -175,8 +175,8 @@
 #       SIGSEGV at tcyr O8); A6 green (cx has no 16-byte pair return)
 #   M-O4 `_op_big_take` without the top-level pair-call refusal -> RED O5 (BUILT)
 #   M-S1 `_fls_note` recording nothing                       -> RED S1-S8 (each BUILT)
-#   (6.8.8: S2, S3, S7 and S9 are refused by `_sdp_err`, which reads the field's name before it is parsed: M-S4, M-S8 and M-S9
-#   leave them green. M-S2, the handle exemption of `_fls_asg_check`, went red at S9 while a handle of any struct rebound)
+#   (6.8.8: S2, S3, S7 and S9 are refused by `_sdp_err` and S4 by `_fsc_pbad`, which read the field's name by its tokens: M-S4,
+#   M-S5, M-S8 and M-S9 leave them green. M-S2, the handle exemption of `_fls_asg_check`, went red at S9 while a handle of any struct rebound)
 #   M-S3 `_push_struct_expr_arg` without its `_fls` check     -> RED S1 S8 (BUILT)
 #   M-S4 `_sc_var_receive` without its `_fls` check           -> RED S2 (BUILT)
 #   M-S5 `_fsc_expr` without its `_fls` check                 -> RED S4 (BUILT)
@@ -479,7 +479,7 @@ SCP="into a variable of a different struct/vector type"
 refused s01 "cannot pass 'name' $SPC 'bq'" "S1: bq(h.name), fn bq(b: Q) (the filed repro: built)" "${HSQ}fn bq(b: Q): i64 { return b.c; }\nfn main(): i64 { $HMK return bq(h.name); }$E"
 refused s02 "cannot copy 'h.name' $SCP: 'q'" "S2: var q: Q = h.name; (the filed repro: built)" "${HSQ}fn main(): i64 { $HMK var q: Q = h.name; return q.c; }$E"
 refused s03 "cannot copy 'h.name' $SCP: 'q'" "S3: q = h.name; into an inline Q" "${HSQ}fn main(): i64 { $HMK var q = Q { 1, 2, 3 }; q = h.name; return q.c; }$E"
-refused s04 "cannot copy 'name' into a struct field of a different struct type: 'q'" "S4: o.q = h.name;" "${HSQ}fn main(): i64 { $HMK var o = O { 0, 1, 2, 3 }; o.q = h.name; return o.n; }$E"
+refused s04 "cannot copy 'h.name' into a struct field of a different struct type: 'q'" "S4: o.q = h.name;" "${HSQ}fn main(): i64 { $HMK var o = O { 0, 1, 2, 3 }; o.q = h.name; return o.n; }$E"
 refused s05 "cannot pass 'name' $SPC 'Q_add'" "S5: q + h.name, fn Q_add(a: Q, b: Q)" "${HSQ}fn Q_add(a: Q, b: Q): i64 { return a.c + b.c; }\nfn main(): i64 { $HMK var q = Q { 1, 2, 3 }; return q + h.name; }$E"
 refused s06 "cannot pass 'name' $SPC 'b1'" "S6: b1(h.name), an 8-byte by-value parameter" "${HSQ}fn b1(b: S1): i64 { return b.v; }\nfn main(): i64 { $HMK return b1(h.name); }$E"
 refused s07 "cannot copy 'GH.name' $SCP: 'GQ'" "S7: var GQ: Q = GH.name; at top level" "${HSQ}var GH: H = H { 0, 7 };\nvar GQ: Q = GH.name;\nsyscall(60, GQ.c);\n"

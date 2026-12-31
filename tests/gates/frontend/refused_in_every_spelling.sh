@@ -45,6 +45,8 @@
 #             the header, data and length (8 for the filed program). A struct's field and a `Str` variable refuse them
 #   DM        a handle, a `Str`'s too, bound by `a, h = f();` to a pointer to another struct (34 for the filed program), and a `Str` among
 #             f's values bound to a pointer or a handle of another struct. `var h: *S` in its place, and `h = pz;`, are refused
+#   SW        a `Str` that a call through `&f` or a dereference gives, in another struct's place: its word went into the first field (2 for
+#             the filed program), or was the argument's address. `o = mks();` and `take(u)` are refused
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
@@ -80,6 +82,11 @@
 # mutant: inline_str_is_not_judged src/frontend/parse/assign.cyr _asg_dplain "    if (sid == _STR_SID(S)) { return 1; }" => "" -> "SFi (x86"
 # mutant: str_among_the_values_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_eann "    _ppd_h = 1;\n    _ppd_d = 1;\n    return s;" => "    return 0;" -> "SFm (x86"
 # mutant: destructure_binds_any_handle src/frontend/parse/types/ptr_ann.cyr _ppd_masg "                ds = _hl_hdl(S, t, t + 1);" => "                ds = 0;" -> "DM (x86"
+# mutant: handle_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_pbad "    if (u <= 0) { return 0; }" => "    if (u <= 0 || _ppd_h == 1) { return 0; }" -> "SWa (x86"
+# mutant: dereferenced_str_is_a_word src/frontend/parse/decl/struct_copy.cyr _istr_dxa "                if (_agg_dx_err(S, _agc_t, 0 - ps, noff) == 1) { _asg_tup_refd = 1; return 0; }\n" => "" -> "SWd (x86"
+# mutant: dereferenced_str_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_dstar "if (ps != _STR_SID(S) || _dx_plain(S, ft) == 0) { return 0; }" => "return 0;" -> "SWe (x86"
+# mutant: dereferenced_str_is_an_address src/frontend/parse/fn/call_agg.cyr _push_struct_expr_arg "        if (fl == 0) { _sarg_dx(S, fi, argc, st); }\n" => "" -> "SWp (x86"
+# mutant: small_struct_returns_any_word src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "    return _ret_sid_refuse(S, _pa_b, _istr_vpnm(S), 0 - 1, u, 4);" => "    return 0;" -> "SWr (x86"
 # mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
 # mutant: known_callee_is_the_wrapper src/frontend/parse/fn/call_args.cyr _mv_open_fi "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "MVq (x86"
 # mutant: known_callee_has_no_name src/frontend/parse/fn/call_args.cyr _mv_nm "    return TOKVAL(S, f);" => "    return noff;" -> "MVr (x86"
@@ -1028,8 +1035,54 @@ fn m(): i64 {
 alloc_init();
 syscall(60, m());'
 
+# ── SW ── a `Str` in another struct's place, from a call through `&f` or a dereference
+row SW no "o = callptr(&mks); the filed program" "6:42: cannot copy 'callptr(&mks)' into a variable of a different struct/vector type: 'o'" <<'P'
+include "lib/syscalls.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+struct P { a: i64; b: i64; }
+fn mks(): Str { return str_from("abc"); }
+fn m(): i64 { var o: P = P { 1, 2 }; o = callptr(&mks); return o.b; }
+alloc_init();
+syscall(60, m());
+P
+SWF() { echo "cannot copy '$1' into a struct field of a different struct type: 's'"; }
+with SWa "a field, in parentheses, by fncallN" "$(SWF 'fncall0(&mks)')" 'fn m(v: *V): i64 { v.s = @@fncall0(&mks); v.s = (@@fncall0(&mks)); var w: V; w.s = @@fncall0(&mks); return w.n; }
+syscall(60, m(0));'
+with SWq "through a pointer" "$(SFV 'callptr(&mks)' q)" 'fn m(q: *P): i64 { *q = @@callptr(&mks); *q = (@@callptr(&mks)); return q.b; }
+syscall(60, m(&g));'
+with SWn "the handle itself: o = s; into a struct" "$(SFV s o)" 'fn m(s: Str): i64 { var o = P { 1, 2 }; o = @@s; o = (@@s); return o.b; }
+syscall(60, m(0));'
+with SWd "a dereference, of a handle and of a *Str" "$(SFV '*u' o)" 'fn m(u: Str): i64 { var o = P { 1, 2 }; var h: P = &g; o = @@*u; { var u: *Str = mks(); o = @@*u; } return o.b; }
+syscall(60, m(0));'
+with SWe "... into a field" "$(SWF '*u')" 'fn m(u: *Str): i64 { var v: V; v.s = @@*u; return v.s.b; }
+syscall(60, m(0));'
+with SWp "... as an argument over 8 bytes" "cannot pass '*u' to a parameter of a different struct type in a call to 'take'" 'fn take(p: P): i64 { return p.b; }
+fn m(u: *Str): i64 { var n = take(@@*u); n = take((@@*u)); return n; }
+syscall(60, m(0));'
+with SWr "returned from a fn of a struct of 8 bytes" "a fn returning the struct \`Q\` takes a value of that struct, or a pointer to one — got \`callptr(&mks)\` (a \`*Str\`)" 'fn a(): Q { return @@callptr(&mks); }
+fn b(): Q { return (@@callptr(&mks)); }
+fn m(): i64 { return a().a + b().a; }
+syscall(60, m());'
+with SWs "... a branch that points at another struct" "a fn returning the struct \`Q\` takes a value of that struct, or a pointer to one — got \`&gz\` (a \`*Z\`)" 'fn a(c): Q { return if (c) { &gq } else { @@&gz }; }
+fn m(): i64 { return a(1).a; }
+syscall(60, m());'
+with SWt "at top level" "$(SFV 'callptr(&mks)' g)" 'g.a = 1;
+g = @@callptr(&mks);
+syscall(60, g.b);'
+with SWl "in a closure" "$(SFV 'callptr(&mks)' g)" 'fn m(): i64 { var f = |n| { g = @@callptr(&mks); return n; }; return fncall1(f, 1); }
+syscall(60, m());'
+with SWg "in a generic, called or not" "$(SFV 'callptr(&mks)' g)" 'fn k<T>(t: T): i64 { g = @@callptr(&mks); return g.b; }
+fn u<T>(t: T): i64 { g = @@callptr(&mks); return g.b; }
+fn m(): i64 { return k(1); }
+syscall(60, m());'
+with K18 "control: a callee held in a variable is a word, a field of the Str is one, and a struct of 8 bytes from its pointers" 98 'fn a(c, p: *Q): Q { return if (c) { p } else { &gq }; }
+fn m(): i64 { var p = &two; var v: V; v.s.b = 9; v.s = callptr(p); var s = mks(); var l = Q { s.len }; v.q = l; var q = Q { 1 }; return v.s.b * 10 + v.q.a + a(1, &q).a + a(0, &q).a; }
+alloc_init();
+syscall(60, m());'
+
 echo
-floor=1421   # 203 programs on 7 targets
+floor=1512   # 216 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

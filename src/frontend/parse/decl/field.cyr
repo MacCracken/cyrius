@@ -946,7 +946,7 @@ fn _fsc_call(S, ft, fnoff, term): i64 {
 fn _fsc_dstar(S, ft, fnoff, term): i64 {
     var ps = _hl_dstar_x(S, GTI(S), term, 1);
     if (ps <= 0) { return 0; }
-    if (_dx_plain(S, ps) == 0) { return 0; }
+    if (_dx_plain(S, ps) == 0) { if (ps != _STR_SID(S) || _dx_plain(S, ft) == 0) { return 0; } }   # 6.8.8: `o.s = *u` of a `Str`, as `o = *u`
     if (ps != ft) { _fsc_type_err(S, _hl_dname(S), fnoff, ps, ft); return 0; }   # 6.7.16: '*qq', as written
     _fsc_hsrc(_hl_dx_src(S));
     return 1;
@@ -977,11 +977,12 @@ fn _fsc_psrc(S, ft, fnoff, term): i64 {
     return 1;
 }
 # 6.8.7 (the user's D4) — ... a value [a, e) that points at a struct through another number of stars (`o.s = &p;`, `= pp`), or a branch of an
-# if-expression that points at another struct: refused, as into a name (`_hl_psrc_bad`). 0.
+# if-expression that points at another struct: refused, as into a name (`_hl_psrc_bad`). 6.8.8 (D3): and a handle of another struct, whose
+# word went into the first field: `o.s = callptr(&mks);` with mks `: Str`, as `o.s = mks();` is. 0.
 fn _fsc_pbad(S, ft, fnoff, a, e): i64 {
     if (_dx_plain(S, ft) == 0) { return 0; }
     var u = _ppd_bad(S, a, e, ft, 1);
-    if (u <= 0 || _ppd_h == 1) { return 0; }
+    if (u <= 0) { return 0; }
     return _fsc_perr(S, _istr_vpnm(S), fnoff, u, ft, _pa_b);
 }
 # ... said at the value's own token `at` (6.8.8: it was at a parenthesis or the `if` before it). 0.
