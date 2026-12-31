@@ -456,6 +456,7 @@ fn _fe_call(p, op): i64 {
     if (op == FZ_CALLI) { _o_get(10, 1, load64(p + N_BV)); }
     _fe_args(p);
     if (op == FZ_SYSC) { return _fe_sysc(load64(p + N_X)); }
+    if (_fz_clears() == 1) { _fe_zregs(0x104, load64(p + N_X)); }    # rdx, r8: see `_fe_clear`
     if (op == FZ_CALLI) { _o1(0x41); _o2(0xD2FF); }                  # call r10
     else {
         _o1(0xE8);
@@ -570,13 +571,24 @@ fn _fe_epi(): i64 {
 }
 
 # ---- a return, and what it leaves behind ----
-# 1 when what node i makes may be a call's first result; dp: how many moves to follow.
+# 1 when node i is a call whose results the fn may hand on: `return f(x);`, so nothing but moves, a jump and the return
+# is behind it.
+fn _fz_lastcall(i): i64 {
+    var op = load64(_zn(i) + N_OP);
+    if (op != FZ_CALL && op != FZ_CALLI) { return 0; }
+    while (op != FZ_JMP && op != FZ_RET) {
+        i = i + 1;
+        if (i >= _z(Z_N)) { return 1; }
+        op = load64(_zn(i) + N_OP);
+        if (op > FZ_MOV && op != FZ_AMOV && op != FZ_GDX && op != FZ_JMP && op != FZ_RET) { return 0; }
+    }
+    return 1;
+}
+# 1 when what node i makes may be such a call's first result; dp: how many moves to follow.
 fn _fz_ndcall(i, dp): i64 {
     var p = _zn(i);
     var op = load64(p + N_OP);
-    if (op >= FZ_ADD && op <= FZ_LD) { return 0; }
-    if (op == FZ_SETC || op == FZ_MULH) { return 0; }
-    if (op != FZ_MOV && op != FZ_AMOV) { return 1; }
+    if (op != FZ_MOV && op != FZ_AMOV) { return _fz_lastcall(i); }
     if (load64(p + N_AK) != 1) { return 0; }
     var v = load64(p + N_AV);
     if (v < _z(Z_NG) || dp == 0) { return 1; }
@@ -584,41 +596,61 @@ fn _fz_ndcall(i, dp): i64 {
     if (v < 0) { return 1; }
     return _fz_ndcall(v, dp - 1);
 }
-# 1 when (k, v) may be.
+# 1 when (k, v), which the fn returns, may be. The last global that was asked for is kept with its answer: most fns
+# return A.
 fn _fz_handson(k, v): i64 {
-    if (k == 2) { return 0; }
-    if (k != 1) { return 1; }
+    if (k > 1) { return 0; }
+    if (k == 0) { return 1; }
+    if (v >= _z(Z_NG)) {
+        if (load64(_zv(v) + V_DEF) < 0) { return 1; }
+        return _fz_ndcall(load64(_zv(v) + V_DEF), 4);
+    }
+    if (_z(Z_HOV) == v) { return _z(Z_HOA); }
+    store64(_fzs + Z_HOV, v);
+    store64(_fzs + Z_HOA, 1);
     var i = 0;
     while (i < _z(Z_N)) {
         var p = _zn(i);
         if (load64(p + N_DST) == v && load64(p + N_OP) != FZ_NOP) { if (_fz_ndcall(i, 4) == 1) { return 1; } }
         i = i + 1;
     }
+    store64(_fzs + Z_HOA, 0);
     return 0;
 }
-# 0 into every new place of the frame.
+# 0 into every new place of the frame, where the fn wipes.
 fn _fe_homes(): i64 {
-    if (_z(Z_BARE) == 1) { return 0; }
+    if (_z(Z_BARE) == 1 || _z(Z_WK) == 0) { return 0; }
     var i = 1;
     while (i <= _z(Z_XS)) { _fe_zero(0 - _z(Z_XB) - i * 8); i = i + 1; }
     return 0;
 }
 # ⛔ A fn that wipes, and one with a large array (`_fe_hole`), hands back 0 in the registers that the pass gives to
-# values and no caller reads: the emitters keep no local there, so before the pass no key word was. rdx and r8 too,
-# but only where what it returns, (k, v), is no call's result: else they may be the second and third result of that
-# call, which this fn hands on and nothing in it loads. two: it has a second result of its own.
-fn _fe_clear(k, v, two): i64 {
-    if (_z(Z_WK) != 0) { _fe_homes(); }
-    elif (_z(Z_BIG) < 0) { return 0; }
-    if (_fz_handson(k, v) == 0) {
-        if (two == 0) { _o2(0xD231); }                               # xor edx, edx
-        _o1(0x45); _o2(0xC031);                                      # r8
-    }
-    _o2(0xC931); _o2(0xF631); _o2(0xFF31);                           # ecx, esi, edi
-    _o1(0x45); _o2(0xC931);                                          # r9
-    _o1(0x45); _o2(0xD231);                                          # r10
-    _o1(0x45); _o2(0xDB31);                                          # r11
+# values and no caller reads: the emitters keep no local there, so before the pass no key word was. (1 when this is such
+# a fn.) rdx and r8 too, but not where the fn returns what a call gave it, (k, v): they may be the second and third
+# result of that call, which this fn hands on and nothing in it loads. So they are 0 before each call that takes no
+# argument in them. two: the fn has a second result of its own.
+fn _fz_clears(): i64 {
+    if (_z(Z_WK) != 0 || _z(Z_BIG) >= 0) { return 1; }
     return 0;
+}
+# 0 in the registers `set`, a bit each, but for those of the first n arguments of a call.
+fn _fe_zregs(set, n): i64 {
+    var i = 0;
+    while (i < n && i < 6) { set = set & ((1 << _fz_areg(i)) ^ (0 - 1)); i = i + 1; }
+    i = 0;
+    while (i < 12) {
+        if ((set & (1 << i)) != 0) { _o_movi(i, 0); }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _fe_clear(k, v, two): i64 {
+    if (_fz_clears() == 0) { return 0; }
+    _fe_homes();
+    var set = 0xFC6;                                                 # rcx, rdx, rsi, rdi, r8 - r11
+    if (two != 0) { set = 0xFC2; }
+    if (_fz_handson(k, v) == 1) { set = 0xEC2; }
+    return _fe_zregs(set, 0);
 }
 # The return. With two results rdx goes first, and the one that is in rdx already waits in r11.
 fn _fe_ret(p): i64 {
@@ -697,7 +729,7 @@ fn _fe_node(i): i64 {
     if (op == FZ_XST) { return _fe_xmem(p, 0x11); }
     if (op == FZ_TJMP) {
         _fe_args(p);
-        if (_z(Z_WK) != 0) { _fe_homes(); }
+        if (_fz_clears() == 1) { _fe_homes(); _fe_zregs(0xFC6, x); }
         _fe_epi();
         _o1(0xE9);
         _o_fix(load64(p + N_BV));
@@ -814,6 +846,7 @@ fn _fe_goto(b, tb): i64 {
 fn _fz_emit(): i64 {
     store64(_fzs + Z_O, 0);
     store64(_fzs + Z_NJ, 0);
+    store64(_fzs + Z_HOV, 0 - 1);
     _fe_pro();
     var b = 0;
     while (b < _z(Z_NB) && _z(Z_WHY) == 0) {

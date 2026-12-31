@@ -119,6 +119,8 @@ enum FzState {
     Z_REP = 0x2A8; Z_WHYP = 0x2B0; Z_RN = 0x2B8; Z_RB = 0x2C0; Z_LN = 0x2C8; Z_LB = 0x2D0; Z_NWHY = 0x2D8;
     # ... and of the reader: 1 = the callee of the call whose note was read last is `#naked`
     Z_NK = 0x2E0;
+    # ... and of the writer: the global that `_fz_handson` was asked for last (-1), and its answer
+    Z_HOV = 0x2E8; Z_HOA = 0x2F0;
 }
 # Its small tables: what each register holds and the pushed values (a kind and a value each); a byte for each slot
 # that stays in memory, as the reading assumed and as it found; for each register the first interval, the first that
