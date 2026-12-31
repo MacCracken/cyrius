@@ -287,6 +287,11 @@ fn _fe_alu(p, op): i64 {
     var t = d;                  # a register to work in: the result's, or r11
     if (d > 15) { t = 11; }
     if (load64(p + N_BK) == 2) {
+        if (bv == 0xFFFFFFFF) {                                      # mov r32, r/m32: the 32 bits above are 0
+            if (a < 16) { _o_n(0xC08B40 | ((t >> 3) << 2) | (a >> 3) | ((t & 7) << 19) | ((a & 7) << 16), 3); }
+            else { _o2(0x8B40 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }
+            return _o_put(d, t);
+        }
         if (d != a) {
             if (op == FZ_ADD && a < 16) { _o_lea(t, a, 0 - 1, 0, bv); return _o_put(d, t); }
             _o_rl(0x8B, t, a);
@@ -331,6 +336,11 @@ fn _fe_cmp(p, tst): i64 {
         if (tst == 0) {
             if (bv == 0 && a < 16) { return _o_rr(0x85, a, a); }
             return _o_g1i(7, a, bv);
+        }
+        if (bv == 0xFFFFFFFF) {                                      # test r32, r32; or cmp of the word in the frame with 0
+            if (a < 16) { return _o_n(0xC08540 | (a >> 3) * 5 | ((a & 7) * 9 << 16), 3); }
+            _o1(0x83); _o_bp(7, _fz_disp(a));
+            return _o1(0);
         }
         if (a < 16) { _o_n(0xC0F748 | (a >> 3) | ((a & 7) << 16), 3); }
         else { _o2(0xF748); _o_bp(0, _fz_disp(a)); }
@@ -791,19 +801,56 @@ fn _fe_blob(p): i64 {
     store64(_fzs + Z_O, _z(Z_O) + load64(p + N_Y));
     return 0;
 }
-# movsd (movss for an f32) between memory at node p's address and its xmm register: `op` 0x10 from it, 0x11 to it.
-fn _fe_xmem(p, op): i64 {
-    var x = load64(p + N_X);
-    _fe_ea(p, 11);
-    if (load64(p + N_Y) == 4) { _o1(0xF3); } else { _o1(0xF2); }
-    var rex = _o_rex(0, x, _z(Z_EA_B), _z(Z_EA_I));
-    if (rex != 0x40) { _o1(rex); }
-    _o1(0x0F); _o1(op);
-    return _o_ea(x, _z(Z_EA_B), _z(Z_EA_I), _z(Z_EA_S), _z(Z_EA_D));
+# An SSE or AVX instruction up to its opcode, w its word (fn_read.cyr); rex: the bits R, X and B of its three registers.
+fn _o_ins(w, rex): i64 {
+    var m = (w >> 8) & 3;
+    var o = (w >> 10) & 255;
+    if ((w & 0x80000) != 0) {
+        if (m == 1 && (rex & 3) == 0 && o < 128) { _o1(0xC5); _o1(o | (((rex ^ 4) & 4) << 5)); }
+        else { _o1(0xC4); _o1(m | ((rex ^ 7) & 7) << 5); _o1(o); }
+    } else {
+        if (o != 0) { _o1(o); }
+        rex = 0x40 | (rex & 7) | ((w >> 15) & 8);
+        if (rex != 0x40) { _o1(rex); }
+        _o1(0x0F);
+        if (m > 1) { _o1(0x34 + m * 2); }
+    }
+    return _o1(w & 255);
 }
-# movq between xmm register x and a general one, r: 0x6E to it, 0x7E from it.
-fn _fe_xmmr(op, x, r): i64 {
-    return _o_n(0xC0000F4866 | (r & 8) << 5 | (op << 24) | (x << 35) | ((r & 7) << 32), 5);
+# One with memory at node p's address.
+fn _fe_xmem(p): i64 {
+    var x = load64(p + N_X);
+    var w = load64(p + N_Y);
+    _fe_ea(p, 11);
+    _o_ins(w, _o_rex(0, x, _z(Z_EA_B), _z(Z_EA_I)));
+    _o_ea(x, _z(Z_EA_B), _z(Z_EA_I), _z(Z_EA_S), _z(Z_EA_D));
+    if ((w & 0x100000) != 0) { _o1((w >> 21) & 255); }
+    return 0;
+}
+# One between register `reg` and place l, a register or a word of the frame.
+fn _fe_xrl(w, reg, l): i64 {
+    if (l < 16) { _o_ins(w, _o_rex(0, reg, l, 0 - 1)); return _o1(0xC0 | ((reg & 7) << 3) | (l & 7)); }
+    _o_ins(w, _o_rex(0, reg, 5, 0 - 1));
+    return _o_bp(reg, _fz_disp(l));
+}
+# A general value to an xmm register: a move or a conversion.
+fn _fe_xg(p): i64 {
+    var w = load64(p + N_Y);
+    var x = load64(p + N_X);
+    if (load64(p + N_AK) == 1) { return _fe_xrl(w, x, _fl(load64(p + N_AV))); }
+    if (load64(p + N_AK) == 2 && load64(p + N_AV) == 0 && (w & 255) == 0x6E) { return _fe_xrl(0x157, x, x); }      # xorps
+    _o_get(11, load64(p + N_AK), load64(p + N_AV));
+    return _fe_xrl(w, x, 11);
+}
+# One from an xmm register, to place d.
+fn _fe_gx(p, d): i64 {
+    var w = load64(p + N_Y);
+    var x = load64(p + N_X);
+    if (d > 15 && w == 0x5997E) { return _fe_xrl(w, x, d); }
+    var t = d;
+    if (d > 15) { t = 11; }
+    if ((w & 255) == 0x7E) { _fe_xrl(w, x, t); } else { _fe_xrl(w, t, x); }
+    return _o_put(d, t);
 }
 # A node of the plain operations, FZ_MOV to FZ_NEG.
 fn _fe_plain(p, op): i64 {
@@ -827,8 +874,7 @@ fn _fe_node(i): i64 {
     if (op == FZ_LD) { return _fe_ld(p); }
     if (op == FZ_ST) { return _fe_st(p); }
     if (op == FZ_RET) { return _fe_ret(p); }
-    if (op == FZ_XLD) { return _fe_xmem(p, 0x10); }
-    if (op == FZ_XST) { return _fe_xmem(p, 0x11); }
+    if (op == FZ_XLD || op == FZ_XST) { return _fe_xmem(p); }
     if (op == FZ_TJMP) {
         _fe_args(p);
         _fe_homes();
@@ -838,12 +884,7 @@ fn _fe_node(i): i64 {
         _o_fix(load64(p + N_BV));
         return _o4(0);
     }
-    if (op == FZ_XG) {
-        var g = 11;
-        if (load64(p + N_AK) == 1) { if (_fl(load64(p + N_AV)) < 16) { g = _fl(load64(p + N_AV)); } }
-        if (g == 11) { _o_get(11, load64(p + N_AK), load64(p + N_AV)); }
-        return _fe_xmmr(0x6E, x, g);
-    }
+    if (op == FZ_XG) { return _fe_xg(p); }
     # What is left makes a value, in d; -1 where nobody reads it.
     var d = load64(p + N_DST);
     if (d >= 0) { d = _fl(d); }
@@ -863,9 +904,9 @@ fn _fe_node(i): i64 {
         _o_n(0xE3F749 | (x << 19), 3);                               # mul or imul r11
         return _o_put(d, 2);
     }
+    if (op == FZ_GX) { return _fe_gx(p, d); }
     var t = d;
     if (d > 15) { t = 11; }
-    if (op == FZ_GX) { _fe_xmmr(0x7E, x, t); return _o_put(d, t); }
     _fe_cmp(p, 0);                                                   # FZ_SETC: setCC t; movzx t, t
     _o4(0xC0000F40 | (t >> 3) | ((x + 16) << 16) | ((t & 7) << 24));
     _o4(0xC0B60F40 | ((t >> 3) * 5) | ((t & 7) * 0x9000000));

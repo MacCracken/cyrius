@@ -30,10 +30,10 @@
 #                  = the callee is `#naked`: the last one is in rax too; 2 = it never comes back, and the node ends its block
 #   FZ_RET         3 in a fn that loads a third result: all three are in Z_ARGS as a call's arguments are, a kind 0 for one
 #                  that is not known
-#   FZ_XG, FZ_GX, FZ_XLD, FZ_XST   the xmm register; N_Y 4 = the last two move an f32, else 8 bytes
+#   FZ_XG, FZ_GX, FZ_XLD, FZ_XST   the xmm register; N_Y is the instruction (its word: src/backend/x86/fn_read.cyr)
 #   FZ_SUB         (`_fz_div`) the power of two that this is the remainder by; N_Y is the dividend
 #   FZ_MULH        1 = signed
-#   FZ_BLOB        the registers it reads and writes, a bit each; N_Y is its length; N_SC 1 = it names the frame
+#   FZ_BLOB        the registers it reads and writes, a bit each; N_Y is its length
 # N_CP is the code position the node was read from, in the code as the emitters left it: FZ_BLOB copies its bytes from
 # there, and it is what a line table needs to say which line a node belongs to.
 enum FzNode {
@@ -46,7 +46,7 @@ enum FzNode {
 #   GDX   rdx after a call              MULH  the high word of a product            SETC  a comparison as 0 or 1
 #   GR8   r8 after a call, where the fn takes a third result
 #   BLOB  float code copied as it is    XG    an xmm register from a value          GX    a value from an xmm register
-#   XLD, XST  an xmm register from memory, to memory                                ENTRY the parameters arrive
+#   XLD       a float or vector instruction that reads memory, XST one that writes it  ENTRY the parameters arrive
 enum FzOp {
     FZ_NOP = 0; FZ_MOV = 1; FZ_ADD = 2; FZ_SUB = 3; FZ_AND = 4; FZ_OR = 5; FZ_XOR = 6; FZ_MUL = 7; FZ_SHL = 8;
     FZ_SHR = 9; FZ_SAR = 10; FZ_NEG = 11; FZ_DIV = 12; FZ_MOD = 13; FZ_LD = 14; FZ_ST = 15; FZ_SETC = 16;
@@ -103,8 +103,8 @@ enum FzState {
     # nodes there were, its code position
     Z_PD_OP = 0x160; Z_PD_AK = 0x168; Z_PD_AV = 0x170; Z_PD_BK = 0x178; Z_PD_BV = 0x180; Z_PD_SG = 0x188;
     Z_PD_AT = 0x190; Z_PD_P = 0x198;
-    # ... what an SSE instruction reads and writes of rax, rcx, rdx (a bit each), its memory (1 some, 2 the frame)
-    Z_BL_R = 0x1A0; Z_BL_W = 0x1A8; Z_BL_M = 0x1B0;
+    # ... 1 = the fn has a vector loop
+    Z_VEC = 0x1A0;
     # ... the ModR/M operand (`_fz_modrm`): its form, the reg field, base or register, index, scale, displacement,
     # fixup
     Z_G_K = 0x1B8; Z_G_RG = 0x1C0; Z_G_RM = 0x1C8; Z_G_IX = 0x1D0; Z_G_SC = 0x1D8; Z_G_DP = 0x1E0; Z_G_FX = 0x1E8;
@@ -500,13 +500,21 @@ fn _fz_st(k, v, w, bk, bv): i64 {
     var mat = 0;
     if (bk > 2) { mat = 1; }
     if (bk == 2 && w == 8) { mat = 1 - _fz_s32(bv); }
+    if (bk == 1 && w < 8) { _fz_low(1, bv, (1 << (w * 8)) - 1); bv = _rv(); }
     if (mat == 1) { _fz_mat(bk, bv); bk = 1; bv = _rv(); }
     _fz_addr(k, v);
     if (_z(Z_WHY) != 0) { return 0; }
-    # what a `movq rax, xmmN` made goes from the xmm register, if that still has it
+    # what `movq rax, xmmN` made (`movd` for four bytes) goes from the xmm register, if that still has it
     var d = _fz_def(bk, bv, FZ_GX);
-    if (w == 8 && d >= 0) {
-        if (_fz_xclean(d) == 1) { return _fz_mnd(FZ_XST, 0 - 1, 0, 0, load64(_zn(d) + N_X)); }
+    if (d >= 0 && w > 3) {
+        var y = load64(_zn(d) + N_Y);
+        if (y == 0x5997E || y == 0x1997E && w == 4) {
+            if (_fz_xclean(d) == 1) {
+                d = _fz_mnd(FZ_XST, 0 - 1, 0, 0, load64(_zn(d) + N_X));
+                store64(_zn(d) + N_Y, 0x3C911 + (8 - w) * 0x100);
+                return 0;
+            }
+        }
     }
     return _fz_mnd(FZ_ST, 0 - 1, bk, bv, w);
 }
@@ -563,7 +571,7 @@ fn _fz_alu(op, ak, av, bk, bv): i64 {
         if (bv == 0 && op != FZ_AND && op != FZ_MUL) { return _rset(ak, av); }
         var d = 0 - 1;
         if (op == FZ_ADD) { d = _fz_def(ak, av, FZ_ADD); }
-        if (_fz_s32(bv) == 0) { _fz_mat(2, bv); bk = 1; bv = _rv(); }
+        if (_fz_s32(bv) == 0) { if (op != FZ_AND || bv != 0xFFFFFFFF) { _fz_mat(2, bv); bk = 1; bv = _rv(); } }
         elif (d >= 0) {      # (x + c) + d
             var q = _zn(d);
             if (load64(q + N_BK) == 2 && _fz_same(1, load64(q + N_AV), d) == 1) {
@@ -719,6 +727,7 @@ fn _fz_to(tcp, said): i64 {
 #   -4        the fn has a `secret var`
 #   -5        the next note is no third result: a slice's index waits in that register for the length
 #   -6        the next note's call never comes back
+#   -7        four bytes of a jump that is in no registry: a vector loop's way out
 # ⛔ Neither a call's arguments nor a second result can be told from the bytes: both guesses gave wrong programs.
 #inline
 fn _fz_npos(i): i64 { return load64(_fzs + Z_NOTES + i * 16); }
@@ -1553,7 +1562,10 @@ fn _fz_dump(): i64 {
                     _ew(" of", 3);
                     while (n > 0) { _fz_popnd(load64(a), load64(a + 8)); a = a + 16; n = n - 1; }
                 }
-                elif (o == FZ_XLD || o == FZ_XST) { if (load64(p + N_Y) == 4) { _ew(" f32", 4); } }
+                elif (o == FZ_XLD || o == FZ_XST) {
+                    if ((load64(p + N_Y) | 1) == 0x3CD11) { _ew(" f32", 4); }
+                    elif ((load64(p + N_Y) | 1) != 0x3C911) { _ew(" i", 2); PRNUM(load64(p + N_Y) & 255); }
+                }
                 _ew("\n", 1);
             }
             i = i + 1;

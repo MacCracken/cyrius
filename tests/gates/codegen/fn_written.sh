@@ -16,7 +16,8 @@
 #               structs, divisions, shifts, globals of each width, more locals than registers, 300 slots, floats, an f64 result
 #               that the caller takes from rax, three results handed on, an address made from a slot that has another value now,
 #               two and three results handed on by a fn that wipes, or asked for where the arms of a replayed body meet; slices;
-#               three results loaded, handed on and taken.
+#               three results loaded, handed on and taken; masks of 32 bits; vector loops over memory of each width, with lanes
+#               behind the last whole register; float operations and compares with memory; x87 code.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
@@ -43,7 +44,7 @@
 # mutant: unread_remainder_goes src/common/fn_nodes.cyr _fz_pure "    if (op >= FZ_MOV && op <= FZ_NEG) { return 1; }" => "    if (op >= FZ_MOV && op <= FZ_MOD) { return 1; }" -> "X a "
 # mutant: address_of_an_old_value src/common/fn_nodes.cyr _fz_addr "        if (_fz_same(load64(p + N_AK), av, d) == 0 || _fz_same(bk, bv, d) == 0) { return 0; }\n" => "" -> "B plain"
 # mutant: index_of_an_old_value src/common/fn_nodes.cyr _fz_adix "    if (_fz_same(1, load64(e + N_AV), load64(_zv(bv) + V_DEF)) == 0) { return 0; }\n" => "" -> "B plain"
-# mutant: f64_result_not_in_rax src/backend/x86/fn_read.cyr _fz_movq " && _fz_isret(_z(Z_P) + 5) == 0) {" => ") {" -> "B plain"
+# mutant: f64_result_not_in_rax src/backend/x86/fn_read.cyr _fz_insreg " && _fz_isret(_z(Z_P) + n) == 0) {" => ") {" -> "B plain"
 # mutant: older_value_not_asked_for src/common/fn_nodes.cyr _fz_live "{ _fz_bail(88); return 0; }" => "{ }" -> "B plain"
 # mutant: given_back_and_forgotten src/frontend/parse/fn/body_pass.cyr _agg_bar "    while (b < _flc_hwm && b < 256) {" => "    while (b < 0) {" -> "G "
 # mutant: other_results_cleared src/backend/x86/fn_write.cyr _fz_onway " || op == FZ_BLOB) { return 1; }" => ") { return 1; }" -> "B plain"
@@ -52,6 +53,8 @@
 # mutant: fixups_filled_too_soon src/backend/x86/fn_write.cyr _o_fix "{ return _o_wait(0 - 2, fx); }" => "{ store64(_fixup_base + fx * 16, 0 - 1); return _o_wait(0 - 2, fx); }" -> "R "
 # mutant: padding_the_other_way src/backend/x86/fn_write.cyr _fz_odd "    return (n + _z(Z_BARE) + 1) & 1;" => "    return (n + _z(Z_BARE)) & 1;" -> "S rsp"
 # mutant: third_result_on_the_way src/backend/x86/fn_write.cyr _fz_clobn "    if (op == FZ_GR8) { _fz_iadd(8, i * 2 - 1, i * 2); }" => "    if (op == FZ_NOP) { return 0; }" -> "B plain"
+# mutant: mask_in_the_frame src/backend/x86/fn_write.cyr _fe_alu "else { _o2(0x8B40 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }" => "else { _o2(0x8B41 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }" -> "C plain"
+# mutant: mask_asked_for_as_64_bits src/backend/x86/fn_write.cyr _fe_cmp "        if (bv == 0xFFFFFFFF) {" => "        if (bv == 0xFFFFFFFE) {" -> "B plain"
 # mutant: frame_a_slot_short src/backend/x86/fn_write.cyr _fz_frame "            n = (s + 1 + _cur_fn_regalloc) * 8;" => "            n = (s + _cur_fn_regalloc) * 8;" -> "B plain"
 # mutant: rbp_for_nothing src/backend/x86/fn_read.cyr _fz_lift0 "    store64(_fzs + Z_BARE, 2);" => "    store64(_fzs + Z_BARE, 1);" -> "S frames"
 # mutant: stack_arguments_without_rbp src/common/fn_nodes.cyr _fz_met "    elif (_z(Z_BARE) == 2) { store64(_fzs + Z_BARE, 1); }\n" => "" -> "S rsp"
@@ -235,6 +238,37 @@ fn t_f32(x): (i64, i64, f64) { return (x, x + 1, 0.75); }
 fn t_hand(x): (i64, i64, f32) { return t_f32(x * 2); }
 fn t_late(a, b): i64 { var x, y, z = three(a, b); return ((z * z + z) ^ y) * y * z - x; }
 fn b_results(x): i64 { var t = t_late(x, 9); for i in 0..9 { var a, b, c = t_five(i, x, 3, 4, 5); t = t * 7 + a + b * 10 + c * 100; } var d, e, f = t_hand(x); return t * 100 + d + e + f; }
+# 32 bits of a value: kept, stored, asked for, of locals in registers and in the frame
+fn b_mask(x): i64 {
+    var a = x * 0x100000003; var b = a * 7; var c = b ^ a; var d = c * 5; var e = d + b; var f = e * 3; var h = f - c; var i = h * 9; var j = i ^ d; var k = j * 11; var l = k + e; var m = l * 13; var n = 0; var t = 0;
+    while (n < 6) {
+        a = (a * 5 + b) & 0xFFFFFFFF; b = (b ^ c) & 0xFFFFFFFF; c = c + (d & 0xFFFFFFFF); d = (d - e) & 0xFFFFFFFF; e = e * 3 + (f & 0xFFFFFFFF); f = (f + h) & 0xFFFFFFFF; h = h ^ i; i = (i * 7) & 0xFFFFFFFF; j = j + k; k = (k ^ l) & 0xFFFFFFFF; l = l + m; m = (m * 3) & 0xFFFFFFFF;
+        if ((a & 0xFFFFFFFF) == 0) { t = t + 1; } if (((l << 32) & 0xFFFFFFFF) == 0) { t = t + 2; } if ((c & 0xFFFFFFFF) != 0) { t = t + 4; }
+        store32(&g_w + 24, c); t = t + load32(&g_w + 24) - (c & 0xFFFFFFFF); n = n + 1;
+    }
+    return ((a ^ b ^ c ^ d) + (e ^ f ^ h ^ i) * 3 + (j ^ k ^ l ^ m) * 7 + t) & 0xFFFFFFFFFFFF;
+}
+# vector loops over memory and the lanes behind the last whole register, each width; a count known when it runs
+var v_a: i64[8]; var v_b: i64[8]; var v_r: i64[8]; var v_t = 0;
+fn v_set(): i64 { for i in 0..64 { store8(&v_a + i, i * 7 + 3); store8(&v_b + i, i * 13 + 5); store8(&v_r + i, 0); } return 0; }
+fn v_sum(w): i64 { for i in 0..8 { v_t = v_t * 31 + v_r[i] + w; } v_set(); return 0; }
+fn v_ints(n, k): i64 {
+    v_set();
+    iv_add(&v_r, &v_a, &v_b, n * 4, 1); v_sum(1); iv_sub(&v_r, &v_a, &v_b, n * 2, 2); v_sum(2); iv_mul(&v_r, &v_a, &v_b, n + 1, 4); v_sum(3); iv_mul(&v_r, &v_a, &v_b, n, 8); v_sum(4);
+    iv_mul(&v_r, &v_a, &v_b, n * 3, 2); v_sum(5); iv_xor(&v_r, &v_a, &v_b, n + 9, 1); v_sum(6); iv_and(&v_r, &v_a, &v_b, n + 3, 4); v_sum(7); iv_or(&v_r, &v_a, &v_b, n, 8); v_sum(8);
+    iv_shl(&v_r, &v_a, k, n * 5, 1); v_sum(9); iv_shr(&v_r, &v_a, k, n * 5, 1); v_sum(10); iv_shl(&v_r, &v_a, k, n + 6, 2); v_sum(11); iv_shr(&v_r, &v_a, k, n + 2, 4); v_sum(12); iv_shr(&v_r, &v_a, k, n, 8); v_sum(13);
+    iv_tbl8(&v_r, &v_b, &v_a, n * 7); v_sum(14); v_t = v_t * 31 + iv_dp8(&v_a, &v_b, n * 7);
+    return v_t;
+}
+fn v_floats(n): i64 {
+    var a: f64[9]; var b: f64[9]; var r: f64[9]; var x: f32[9]; var y: f32[9]; var z: f32[9]; var s: f64 = 0.0;
+    for i in 0..9 { a[i] = f64_from(i * 3 + 1); b[i] = f64_from(20 - i); r[i] = 0.0; x[i] = f32_from(f64_from(i + 2)); y[i] = f32_from(f64_from(9 - i)); z[i] = f32_from(0.0); }
+    f64v_add(&r, &a, &b, n); s += f64v_dot(&r, &a, n); f64v_fmadd(&r, &a, &b, &r, n); s += r[n - 1]; f64v_scale(&r, &r, 0.5, n); s += r[0]; f64v_axpy(&r, &a, 2.0, n); s += r[n - 1];
+    f64v_sqrt(&r, &r, 1); f32v_mul(&z, &x, &y, n); s += f32_to(z[n - 1]); s += f32_to(f32v_dot(&z, &x, n));
+    if (a[n] > s) { s = 0.0; } if (s < b[0]) { s = 1.0; }
+    return f64_to(s * 4.0) * 1000 + f64_to(f64_exp(0.0) * 100.0 + f64_log2(8.0) * 10.0 + f64_ln(1.0) + a[2] / b[0] * 20.0);
+}
+fn b_vecs(x): i64 { return v_ints(x, 3) + v_ints(x - 1, 1) * 7 + v_floats(x + 2) * 11 + v_floats(x); }
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -242,7 +276,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -278,6 +312,8 @@ third 27380320
 slots 127021
 wiped 5545353529
 slice 303499716426086
+mask 98041424807692
+vecs 5237738168690576660
 results 92663262654629
 meet 12351611160510
 calls 26

@@ -13,8 +13,7 @@
 #   L <target>  the standard library, all of it in one program: the share of the fns and of their bytes, in thousandths; and
 #               no other reasons than the ones that are known, so that no integer code is left alone for its shape.
 #   P <test>    the same of the shapes of some tests.
-#   W <fn>      each reason that a small program can have, by its name: asm, #naked, a closure, defer, secret var, .. And a
-#               vector loop, whose jumps are in no registry: read, it would be code that nobody comes back to.
+#   W <fn>      each reason that a small program can have, by its name: asm, #naked, a closure, defer, secret var, .. 
 #   F <fn>      `(a && b) || c`: the value of `a && b` is tested where its two ways meet, by the flags that both left. And
 #               what stands behind an `if` with a `return` in both arms makes no node, though a jump lands there. A call's
 #               second result is kept for the place where the arms of a replayed body meet, and its third where one is asked for.
@@ -32,18 +31,22 @@
 # mutant: flags_asked_too_late src/backend/x86/fn_read.cyr _fz_jmp "    _fz_to(t, _fz_said());\n    _fz_bend();\n" => "    _fz_bend();\n    _fz_to(t, _fz_said());\n" -> "F r_nested"
 # mutant: a_register_too_many src/backend/x86/emit.cyr ESCPOPS "_fz_cnote(S, 2048 + n);" => "_fz_cnote(S, 2049 + n);" -> "S "
 # mutant: macos_errors_unknown src/backend/x86/fn_read.cyr _fz_sysc "0xD8F7480373" => "0xD8F7480374" -> "C macos"
-# mutant: jumps_not_in_the_registry src/common/fn_nodes.cyr _fz_to "    if (load32(_fz_mark(tcp)) == 0) { return _fz_bail(87); }\n" => "" -> "W f64v2_add_ptr"
+# mutant: a_vector_loops_way_out src/backend/x86/fn_read.cyr _fz_lift0 " _fz_lands(_fz_npos(i)); }" => " }" -> "L linux"
+# mutant: a_vector_loops_counter src/backend/x86/fn_read.cyr _fz_bend "    if (_z(Z_VEC) != 0) {" => "    if (_z(Z_VEC) == 2) {" -> "L linux"
 # mutant: second_result_not_kept src/backend/x86/fn_read.cyr _fz_bend2 "FZ_GDX) < 0) { return 0; }" => "FZ_GDX) != 0) { return 0; }" -> "F r_meet"
 # mutant: number_at_run_time_is_a_call src/backend/x86/fn_read.cyr _fz_onereg "if (_fz_i32(q) == 0 - 5) { return _fz_bail(85); }" => "" -> "W m_number"
 # mutant: a_shape_unlearned src/backend/x86/fn_read.cyr _fz_onem "    if (o == 0x69 || o == 0x6B) {" => "    if (o == 0x69) {" -> "L "
-# mutant: callee_run_unknown src/backend/x86/fn_read.cyr _fz_macro "0x4DD3430F4DE38949" => "0x4DD3430F4DE38948" -> "C linux"
-# mutant: callee_run_spends_rcx src/backend/x86/fn_read.cyr _fz_blobrun "if ((w & 2) != 0) { _ss(1, 0, 0); }" => "if (w != 0) { _ss(1, 0, 0); }" -> "A a_callee"
-# mutant: float_moves_by_their_bytes src/backend/x86/fn_read.cyr _fz_blobrun "    if ((load8(b) & 0xFE) == 0xF2) {" => "    if (load8(b) == 0) {" -> "A a_f64"
-# mutant: f32_as_f64 src/backend/x86/fn_read.cyr _fz_xmov "== 0xF3) {" => "== 0) {" -> "A a_f32"
+# mutant: callee_run_unknown src/backend/x86/fn_read.cyr _fz_run1 "0x4DD3430F4DE38949" => "0x4DD3430F4DE38948" -> "C linux"
+# mutant: callee_run_spends_rcx src/backend/x86/fn_read.cyr _fz_run1 "_fz_copy(p, 22, 1, 5);" => "_fz_copy(p, 22, 1, 7);" -> "A a_callee"
+# mutant: float_moves_unknown src/backend/x86/fn_read.cyr _fz_inskind "        if (o >= 0x10 && o < 0x18) { return 1; }\n" => "" -> "A a_f64"
+# mutant: f32_as_f64 src/backend/x86/fn_read.cyr _fz_ins "|| o == 0xF3) { w = w | (o << 10);" => "|| o == 0xF3) { w = w | ((o & 0xFE) << 10);" -> "A a_f32"
 # mutant: a_trap_that_comes_back src/backend/x86/fn_read.cyr _fz_note "elif (v == 0 - 6) { nk = 8192; }" => "" -> "A a_slice"
 # mutant: an_index_is_a_result src/common/fn_nodes.cyr _fz_third "if (_fz_nval(i - 1) == 0 - 5) { return 0; }" => "" -> "A a_slice"
 # mutant: an_index_not_kept src/backend/x86/fn_read.cyr _fz_jcc "    if (load64(_fzs + Z_REGS + 128) != 0) { _fz_keep(tcp); }\n" => "" -> "A a_slice"
 # mutant: third_not_asked_again src/backend/x86/fixup.cyr _fz_run "        store64(_fzs + Z_GET8, 1);\n" => "        return 0;\n" -> "F w_takes_three"
+# mutant: an_index_of_the_other_register src/backend/x86/fn_read.cyr _fz_ins "rex = o; w = w | ((o & 8) << 15);" => "w = w | ((o & 8) << 15);" -> "L linux"
+# mutant: a_mask_that_is_wanted src/backend/x86/fn_read.cyr _fz_low "(load64(p + N_BV) & m) == m" => "(load64(p + N_BV) & m) != 0" -> "A a_low"
+# mutant: x87_code_unknown src/backend/x86/fn_read.cyr _fz_x87 "    return n + 11;" => "    return 0;" -> "L linux"
 # mutant: scale_forgotten src/backend/x86/fn_read.cyr _fz_gaddr "if (_z(Z_G_SC) > 0)" => "if (_z(Z_G_SC) > 3)" -> "A a_elem"
 # mutant: displacement_without_sign src/backend/x86/fn_read.cyr _fz_modrm "dp = _fz_i8(q + n);" => "dp = load8(_codebuf_base + q + n);" -> "A a_byte"
 # mutant: dead_arms_are_read src/backend/x86/fn_read.cyr _fz_land "    if (alive == 0 && (load32(a) | 0x8000) == 0x8000) { return 0; }\n" => "" -> "F r_dead"
@@ -80,15 +83,12 @@ who() {
   case $2 in *.*) _w="code $(echo "$2" | tr . ' ')" ;; *) _w="reason $2," ;; esac
   grep '^fz: left alone: ' "$T/$1.r" | grep -F "$_w" | sed -n 's/^fz: left alone: /          /; 1,3p'
 }
-# The reasons that a fn of a library or a test may have, and the code: vector code, and a float operation, compare or
-# conversion with memory of its own, which the reader takes in the frame and at a plain register only (`83 e2`: a vector
-# shift's count). A plain load or store of a float is read wherever it is. 71: x87 code, which works on the stack; 75: the
-# carry of a u128; 87: the vector code over memory, whose emitters write loops of their own.
+# The reasons that a fn of a library or a test may have. 75: the carry of a u128. For macOS 71 and the code are what stands
+# around some system calls. No float and no vector code is among them: all that the emitters write is read.
 known() {
   case $1 in
-    15|61|62|63|65|71|75|80|81|82|83|84|85|87) return 0 ;;
-    0f.1*|0f.2e.*|66.0f.*|66.4*.0f|f[23].0f.5*|c[45].*|83.e2.*) return 0 ;;
-    78.0[89].*|48.f7.f1) [ "$2" = macos ] && return 0 ;;      # what fork, pipe and nanosleep have behind their system call
+    15|61|62|63|65|75|81|82|83|84|85) return 0 ;;
+    71|78.0[89].*|48.f7.f1) [ "$2" = macos ] && return 0 ;;      # what fork, pipe and nanosleep have behind their system call
   esac
   return 1
 }
@@ -131,9 +131,9 @@ library() {      # <target> <fns, thousandths> <bytes, thousandths>
   elif [ -s "$T/odd" ]; then bad "L $1: fns left alone for something new"; cat "$T/odd"
   else ok "L $1: $r of $n fns read ($f of 1000), $rb of $nb bytes ($b of 1000)"; fi
 }
-library linux 967 936
-library macos 966 934
-library agnos 968 935
+library linux 994 991
+library macos 993 990
+library agnos 995 991
 
 # ── P: the shapes of tests ───────────────────────────────────────────────────────────────────
 for t in crossos/operand_shapes crossos/argument_shapes crossos/generated_programs crossos/inline_struct_values \
@@ -199,8 +199,6 @@ for w in "w_asm 81, inline asm" "w_naked 82, #naked" "w_closure 83, a closure in
   g=$(why w "${w%% *}")
   if [ "$g" = "reason ${w#* }" ]; then ok "W ${w%% *}: $g"; else bad "W ${w%% *}: '$g', not 'reason ${w#* }'"; fi
 done
-g=$(why l_linux f64v2_add_ptr)
-if [ "$g" = "reason 87, a jump that the emitter did not write down" ]; then ok "W f64v2_add_ptr: $g"; else bad "W f64v2_add_ptr: '$g', not reason 87"; fi
 g=$(sed -n 's/^fz: left alone: [^ ]*w_await[^ ]* at .* bytes: \(.*\)/\1/p' "$T/w.r")
 if [ "$g" = "reason 62, a coroutine" ]; then ok "W w_await: $g"; else bad "W w_await: '$g', not a coroutine"; fi
 report wm "$T/w.cyr" CYRIUS_ASYNC=1 CYRIUS_MACHO=1 || bad "W: the program does not build for macOS: $(grep -v '^fz' "$T/wm.e" | sed -n 1p)"
@@ -225,8 +223,9 @@ for t in linux macos agnos; do
 done
 
 # ── A: the addresses and the arguments ───────────────────────────────────────────────────────
-# v0, v1, .. are the parameters, in order; `ix v1 sc3 dp8` is + v1 * 8 + 8. op14 a load, 15 a store, 29 and 30 the same of an
-# xmm register, 26 an indirect call, 31 a system call; op22 float code, or the run that makes a callee's address.
+# v0, v1, .. are the parameters, in order; `ix v1 sc3 dp8` is + v1 * 8 + 8. op14 a load, 15 a store, 29 and 30 float or
+# vector code with memory (`i` and its opcode when it is no plain move), 27 a value to an xmm register, 28 one from it, 26 an
+# indirect call, 31 a system call; op22 float code between xmm registers, or the run that makes a callee's address.
 cat > "$T/a.cyr" <<'CYR'
 include "lib/syscalls.cyr"
 include "lib/slice.cyr"
@@ -248,6 +247,10 @@ fn a_f64s(p: *f64, i, x: f64): i64 { p[i] += x; return 0; }
 fn a_f32(p: *P, x: f32): i64 { p.g = x * x; return 0; }
 fn a_f32s(p: *f32, i, x: f32): i64 { p[i + 1] = p[i] * x; return 0; }
 fn a_slice(p, i): i64 { var s: [i64] = 0; store64(&s, p); store64(&s + 8, 5); return s[i + 1] - o(s[i]) * s[i + 2]; }
+fn a_f64m(p: *f64, i, x: f64): i64 { return f64_to(x * p[i] + f64_from(i)); }
+fn a_f32m(p: *P, x: f32): i64 { if (x < p.g) { return 1; } return 0; }
+fn a_vec(p: *i64, q: *i64): i64 { iv_add(p, q, q, 3, 4); return 0; }
+fn a_low(p, x): i64 { store32(p, x & 0xFFFFFFFF); store32(p + 4, x & 0xFFFF); return x & 0xFFFFFFFF; }
 fn a_callee(f, x, y): i64 { return callptr(f, x, y, 7); }
 fn a_sys(fd, p, n): i64 { return syscall(1, fd, p, load64(p + n * 8)); }
 fn a_sys6(a, p): i64 { return syscall(9, a, 1, load64(p), 3, a, load64(p + a * 8)); }
@@ -261,7 +264,7 @@ CYRIUS_FZ=3 "$CC" < "$T/a.cyr" 2>&1 > /dev/null | awk '
     if (match($0, / v[0-9]+@(3|1[2-5]|10[0-9][0-9]) =/)) kept[substr($0, RSTART, RLENGTH)] = 1
     sub(/^  [0-9]+ at [0-9]+ \([0-9 ]*\): /, ""); gsub(/@-?[0-9]+/, ""); sub(/ dp0/, "")
     if (f == "a_slice" && $1 ~ /^op(17|19|21)$/) { gsub(/ v[2-9][0-9]/, " t"); gsub(/(&|fp)[0-9]+/, "\\&"); r = r (r == "" ? "" : "; ") $0 }
-    if (f != "a_slice" && $1 ~ /^op(14|15|22|26|29|30|31)$/) { gsub(/ v[2-9][0-9]/, " t"); r = r (r == "" ? "" : "; ") $0 }
+    if (f != "a_slice" && $1 ~ /^op(14|15|22|26|27|28|29|30|31)$/) { gsub(/ v[2-9][0-9]/, " t"); r = r (r == "" ? "" : "; ") $0 }
   }
   END { out() }' > "$T/a" || true
 while read -r f want; do
@@ -277,10 +280,14 @@ a_call op15 . = v0 v2 x8 ix t sc3
 a_right op14 t = v0 - x8 ix v1 sc3 dp16
 a_twice op14 t = v0 - x8 dp8; op15 . = v0 t x8 dp8
 a_arg op14 t = v1 - x8 ix v2 sc3
-a_f64 op22 . = - - x0; op30 . = v0 - x0 ix v1 sc3 dp8
-a_f64s op29 . = v0 - x0 ix v1 sc3; op22 . = - - x0; op30 . = v0 - x0 ix v1 sc3
-a_f32 op22 . = v1 - x1; op22 . = v1 - x1; op22 . = - - x0; op30 . = v0 - x0 dp24 f32
-a_f32s op29 . = v0 - x0 ix v1 sc2 f32; op22 . = v2 - x1; op22 . = - - x0; op30 . = v0 - x0 ix v1 sc2 dp4 f32
+a_f64 op27 . = v2 - x0; op27 . = #4611686018427387904 - x1; op22 . = - - x0; op30 . = v0 - x0 ix v1 sc3 dp8
+a_f64s op29 . = v0 - x0 ix v1 sc3; op27 . = v2 - x1; op22 . = - - x0; op30 . = v0 - x0 ix v1 sc3
+a_f32 op27 . = v1 - x0; op27 . = v1 - x1; op22 . = - - x0; op30 . = v0 - x0 dp24 f32
+a_f32s op29 . = v0 - x0 ix v1 sc2 f32; op27 . = v2 - x1; op22 . = - - x0; op30 . = v0 - x0 ix v1 sc2 dp4 f32
+a_f64m op27 . = v2 - x0; op29 . = v0 - x0 ix v1 sc3 i89; op22 . = - - x0; op27 . = v1 - x0; op22 . = - - x0; op22 . = - - x0; op22 t = - - x3
+a_f32m op27 . = v1 - x0; op29 . = v0 - x0 dp24 i46; op22 t = - - x3
+a_vec op29 . = v3 - x0 ix t sc2 i16; op29 . = v4 - x1 ix t sc2 i16; op22 . = - - x0; op30 . = v2 - x0 ix t sc2 i17; op14 t = v3 - x4 ix t sc2; op14 t = v4 - x4 ix t sc2; op15 . = v2 t x4 ix t sc2
+a_low op15 . = v0 v1 x4; op15 . = v0 t x4 dp4
 a_slice op17 . = t #0 x140; op17 . = t t x140; op19 . = - & x0 of; op17 . = v1 #0 x140; op17 . = v1 t x140; op19 . = - & x0 of; op19 v6 = - & x1 of t; op17 . = t #0 x140; op17 . = t t x140; op19 . = - & x0 of; op21 . = t - x0 of; 4 ends, 2 kept
 a_callee op22 t = v3 - x1; op26 t = - t x4 of v1 v2 #7 t
 a_sys op14 t = v1 - x8 ix v2 sc3; op31 t = - - x4 of #1 v0 v1 t
