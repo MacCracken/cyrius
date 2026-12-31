@@ -3875,6 +3875,9 @@ _chk_gate "$ROOT/tests/gates/codegen/aarch64_short_addresses.sh"
 # 6.8.7 — x86_64: an operator's operands are in registers or in its own address, not on the stack (src/backend/x86/opnd.cyr).
 # What is gone is counted in the bytes of small fns and of the compiler; the values are crossos/operand_shapes.tcyr's.
 _chk_gate "$ROOT/tests/gates/codegen/operands_without_the_stack.sh"
+# 6.8.8 — x86_64: with CYRIUS_FZ=1 every fn is read back from its own code as nodes and left as it was: the same bytes for the
+# compiler and seven tests in five modes; and that it does read, where each node was read, and the layout of its state.
+_chk_gate "$ROOT/tests/gates/codegen/fn_nodes.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"
