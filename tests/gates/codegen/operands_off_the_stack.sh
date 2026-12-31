@@ -4,7 +4,8 @@
 #
 # WHY. Both backends pushed the left side of every operator and every address, evaluated the other side and popped:
 # `a - g` was nine instructions on riscv64, three of them the subtraction's. src/backend/common/operand_words.cyr takes
-# the push away where the other side is a leaf, and makes one of the two values in the second register. The load of a
+# the push away where the other side is straight code, and makes one of the two values in the second register. Since 6.8.8
+# that side may have any number of steps, in spare registers (`a - (b - i)` was 8 and 10 instructions, and is 5). The load of a
 # local that the last instruction stored is left out. A constant on the right is the operator's own immediate, and a
 # condition branches on its comparison without a 0 or 1 made of it. The last step of an address, a constant or an
 # index, is the load's or the store's own. By a constant power of two nothing is divided. An index that is a constant
@@ -58,9 +59,9 @@
 # mutant: rv_subtracts_wrong src/backend/riscv64/emit.cyr _rv_kop "    if (neg == 1) { v = 0 - v; }\n" => "" -> "R riscv64 DCE=0"
 # mutant: rv_any_constant_is_0 src/backend/riscv64/jump.cyr ECMPR "if (_kfold_v == 0) {" => "if (_kfold_v < 2) {" -> "R riscv64 DCE=0"
 # mutant: rv_zero_loaded src/backend/riscv64/jump.cyr ECMPR "if (_kfold_v == 0) {" => "if (_kfold_v < 0 - 9) {" -> "W riscv64 if (a == 0) { return 1; }"
-# mutant: outer_push_not_found src/backend/common/operand_words.cyr _ow_open "    p = c;\n" => "    return 0 - 1;\n" -> "W riscv64 load16(a + b * 2)"
-# mutant: leaf_reads_a0 src/backend/riscv64/emit.cyr _bow_leaf "        if (((have >> rs) & 1) == 0) { return 0; }\n" => "" -> "R riscv64 DCE=0"
-# mutant: leaf_reads_x0 src/backend/aarch64/emit.cyr _bow_leaf "        if (((have >> rn) & 1) == 0) { return 0; }\n" => "" -> "R aarch64 DCE=0"
+# mutant: outer_push_not_found src/backend/common/operand_words.cyr _ow_at "load64(_ow_ps + (d & 63) * 8)" => "_last_push_cp" -> "W riscv64 load16(a + b * 2)"
+# mutant: leaf_reads_a0 src/backend/riscv64/emit.cyr _bow_use "return 5; }         # an immediate operand; a load" => "return 1; }" -> "R riscv64 DCE=0"
+# mutant: leaf_reads_x0 src/backend/aarch64/emit.cyr _bow_use_mem "    var r = 4;\n" => "    var r = 0;\n" -> "R aarch64 DCE=0"
 # mutant: a64_odd_offset src/backend/aarch64/emit.cyr _a64_mem "(k & ((1 << sz) - 1)) == 0 && " => "" -> "R aarch64 DCE=0"
 # mutant: a64_unscaled_too_far src/backend/aarch64/emit.cyr _a64_mem "k <= 255" => "k <= 511" -> "R aarch64 DCE=0"
 # mutant: address_waits_for_the_stack src/backend/common/operand_words.cyr _ow_pop_at "    if (p < 0 || p >= c) { return 0; }\n" => "    return 0;\n" -> "W riscv64 s.y = v"
@@ -92,7 +93,16 @@
 # mutant: flags_of_another_word src/backend/aarch64/emit.cyr ETESTAZ "c >= 4 && c != _fx_lbl" => "c >= 4" -> "R aarch64 DCE=0"
 # mutant: pad_left src/backend/aarch64/fixup.cyr FIXUP "    if ((cp & 7) != 0) { EW(S, 0xD503201F); }\n" => "" -> "P aarch64"
 # mutant: rv_pad_left src/backend/riscv64/fixup.cyr FIXUP "    if ((GCP(S) & 7) != 0) { EW(S, 0x00000013); }   # nop\n" => "" -> "P riscv64"
-# CHANGELOG [6.8.7]
+# mutant: second_register_kept src/backend/common/operand_words.cyr _ow_pop "    if (_ow_clear(p, c - 4, k, _BOW_R1) == 0) { return 0; }\n" => "" -> "R aarch64 DCE=0"
+# mutant: address_run_over src/backend/common/operand_words.cyr _ow_popc "    if (_ow_clear(p, c, k, _BOW_R1) == 0) { return 0; }\n" => "" -> "R riscv64 DCE=0"
+# mutant: pushed_value_not_followed src/backend/common/operand_words.cyr _ow_popc "    if (li == 1) { _ow_ren_in(p, c, _BOW_R0, _BOW_R1); }\n" => "" -> "R aarch64 DCE=0"
+# mutant: step_lifted_from_its_reader src/backend/common/operand_words.cyr _ow_popc "            if (li == 0) {\n" => "            if (li < 2) {\n" -> "R riscv64 DCE=0"
+# mutant: pushed_value_renamed src/backend/common/operand_words.cyr _ow_ren "        if (on == 1) { x = _ow_rd(w, u, a, n); }\n" => "        x = _ow_rd(w, u, a, n);\n" -> "R aarch64 DCE=0"
+# mutant: value_run_over src/backend/common/operand_words.cyr _ow_pop_at "        if (m == c) { if (_ow_clear(p, c, k, _BOW_R0) == 0) { return 0; } }\n" => "        if (m == c) { }\n" -> "R aarch64 DCE=0"
+# mutant: any_spare src/backend/common/operand_words.cyr _ow_free "    k = _BOW_SPARE & (0 - 1 - k);\n" => "    k = _BOW_SPARE;\n" -> "R riscv64 DCE=0"
+# mutant: one_level src/backend/common/operand_words.cyr _ow_clear "    var f = _ow_free(k);\n" => "    var f = _ow_free(k);\n    if ((k & _BOW_SPARE) != 0) { return 0; }\n" -> "W aarch64 a - (b - (i - (v - (a - (b - i)))))"
+# mutant: half_an_address src/backend/common/operand_words.cyr _ow_ret "(_bow_use(w) & 67) != 1" => "(_bow_use(w) & 3) != 1" -> "R aarch64 DCE=0"
+# CHANGELOG [6.8.7] [6.8.8]
 set -u
 ulimit -c 0
 G=operands_off_the_stack
@@ -118,8 +128,8 @@ skip() { skips=$((skips + 1)); echo "  SKIP: $1"; }
 # value's. Every fn takes the same four parameters, so their frames are the same.
 cat > "$T/table" <<'EOT'
 return a + b;|3|3
-return a - g;|6|4
-return g - a;|6|4
+return a - g;|5|4
+return g - a;|5|4
 return a - 7;|2|2
 return a + 4000;|2|4
 return a & 255;|2|2
@@ -128,14 +138,18 @@ return a & 0xFFFFFFFF;|2|5
 return a - 65536;|2|3
 return a << 3;|2|2
 return a >>> 63;|2|2
-return a - (b - i);|8|10
+return a - (b - i);|5|5
+return a - (b - (i - (v - (a - (b - i)))));|13|13
+return (a + b) * (i - v);|7|7
+return a - i % 7;|6|5
+return (a < b) + (i == 7);|8|8
 return a - (b * 8 + 1);|5|5
 return a < b;|4|3
 return q[i];|3|5
 return q[3];|2|2
-return e[2];|4|3
-e[5] = v;|6|4
-return e[i] - a;|7|8
+return e[2];|3|3
+e[5] = v;|4|4
+return e[i] - a;|6|8
 return s.y;|2|2
 return b - s.y;|4|4
 return load64(a + b);|3|4
@@ -143,14 +157,18 @@ return load64(a + 8);|2|2
 return load16(a + b * 2);|3|5
 return load64(a + b * 8 + 16);|4|5
 return f(a, b);|7|11
-b8[i] = v;|7|6
-b8[3] = v;|6|4
+b8[i] = v;|6|6
+b8[3] = v;|4|4
 q[i] = v;|5|6
 store64(a + 8, v);|4|4
 s.y = v;|3|3
-gs.y = v;|5|4
+gs.y = v;|4|4
 store8(a + 4095, v);|4|7
 store64(a + b * 8, v);|6|7
+q[i] = b * 3 + v;|9|10
+q[i] += v;|7|8
+q[i + 1] = q[i] - v;|10|13
+s.y += b - v;|8|8
 if (a == b) { return 1; }|6|7
 if (a < 100) { return 1; }|5|7
 if (a == 0) { return 1; }|5|6
@@ -182,7 +200,7 @@ EOT
     echo 'syscall(60, end(0));'
 } > "$T/shapes.cyr"
 NSHAPE=$(grep -c . "$T/table")
-[ "$NSHAPE" -ge 48 ] || bad "W: the table has lost rows ($NSHAPE)"
+[ "$NSHAPE" -ge 56 ] || bad "W: the table has lost rows ($NSHAPE)"
 
 # sizes <driver>: "<fn> <instructions>" for each fn of the program, from the addresses CYRIUS_SYMS writes, in address order
 sizes() {
@@ -201,7 +219,7 @@ fn _ow_audit(S, h, c): i64 {
     while (q >= 0 && q >= h - 1024) {
         var t = _backend_rel_at(q, c);
         if (t >= h && t <= c) {
-            PRSTR("AUDIT: the word before "); PRNUM(h); PRSTR(" is changed, and the branch at "); PRNUM(q); PRSTR(" lands behind it\n");
+            PRSTR("AUDIT: the code at "); PRNUM(h); PRSTR(" or before it is changed, and the branch at "); PRNUM(q); PRSTR(" lands in it\n");
             _die(1);
         }
         q = q - 4;
@@ -213,8 +231,12 @@ EOT
 audited() {
     rm -rf "$T/au"; mkdir "$T/au" && cp -r src lib "$T/au/" || return 1
     o="$T/au/src/backend/common/operand_words.cyr"
-    [ "$(grep -c '^ *if (_bow_ret([a-z]* - 4) == [01]) {' "$o")" = 2 ] && [ "$(grep -c '_bow_ret([a-z]* -' "$o")" = 2 ] || return 1
-    sed 's/^\( *\)if (_bow_ret(\([a-z]*\) - 4) == [01]) {/\1_ow_audit(S, \2, c);\n&/' "$o" > "$T/o" && cat "$T/o" "$T/audit.cyr" > "$o"
+    [ "$(grep -c '^fn _ow_ret(S, at, r): i64 {$' "$o")" = 1 ] && [ "$(grep -c '^    return have & ' "$o")" = 1 ] || return 1
+    # A word that is changed alone: nothing lands behind it. A run that is taken: nothing lands in it.
+    awk '/^    return have & / { print "    _ow_audit(S, p0, c);" }
+         { print }
+         /^fn _ow_ret\(S, at, r\): i64 \{$/ { print "    _ow_audit(S, at + 4, GCP(S));" }
+         /^fn _ow_run\(S, p, c\): i64 \{$/ { print "    var p0 = p;" }' "$o" > "$T/o" && cat "$T/o" "$T/audit.cyr" > "$o"
     if [ "${3:-}" = blind ]; then
         for f in "$T"/au/src/backend/aarch64/emit.cyr "$T"/au/src/backend/riscv64/emit.cyr; do
             sed '/^ *_fx_lbl = GCP(S); .*(common\/operand_words.cyr)$/d' "$f" > "$T/o" && cat "$T/o" > "$f"
@@ -366,5 +388,5 @@ done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red"; exit 1; fi
 if [ "$skips" -ne 0 ]; then echo "SKIP: $G: $skips target(s) could not run here; every row that ran is green (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G: $GATE_ROWS rows: operands that are leaves stay off the stack, and no word a branch skips is changed"
+echo "PASS: $G: $GATE_ROWS rows: operands that are straight code stay off the stack, and no word a branch skips is changed"
 exit 0

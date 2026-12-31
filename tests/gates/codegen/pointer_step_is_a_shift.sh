@@ -38,7 +38,7 @@ muls() {
     case $(drv "$1" backend) in
         x86) od -An -v -tx1 "$T/m" | tr '\n' ' ' | tr -s ' ' | { grep -oE ' 48 (f7 e9|6b c[09]|69 c[09]|0f af)' || :; } | wc -l ;;
         aarch64) od -An -v -tx4 "$T/m" | tr -s ' ' '\n' | grep -cE '^9b[01][0-9a-f]7c[0-3][0-9a-f]$' || : ;;
-        riscv64) od -An -v -tx4 "$T/m" | tr -s ' ' '\n' | grep -cx '02b50533' || : ;;
+        riscv64) od -An -v -tx4 "$T/m" | tr -s ' ' '\n' | grep -cE '^0[23][0-9a-f]{2}[08][0-9a-f][3b]3$' || : ;;   # mul, of any registers
         cx) od -An -v -tx4 "$T/m" | tr -s ' ' '\n' | grep -cx '01000012' || : ;;
         *) echo x ;;
     esac

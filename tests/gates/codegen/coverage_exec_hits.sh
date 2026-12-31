@@ -840,8 +840,8 @@ if command -v objdump > /dev/null 2>&1; then
 fi
 
 # ── DW: Darwin's O_WRONLY | O_CREAT | O_APPEND is 0x209 (Linux's 1089 = 0x441 would be O_WRONLY |
-# O_NONBLOCK | ... there): x86 Mach-O `mov eax, 0x209` (b8 09 02 00 00), arm64 Mach-O `movz x0,
-# #0x209` (20 41 80 d2) — and the Linux immediate in neither. Compile-verified here; the run is the
+# O_NONBLOCK | ... there): x86 Mach-O `mov eax, 0x209` (b8 09 02 00 00), arm64 Mach-O `movz xN,
+# #0x209` (20 41 80 d2 for x0, any N) — and the Linux immediate in neither. Compile-verified here; the run is the
 # ach / ecb leg (P5B-7). ─────────────────────────────────────────────────────────────────────────
 hexs() { od -An -v -tx1 "$1" | tr -d '\n' | tr -s ' ' | { grep -o "$2" || true; } | wc -l | tr -d ' '; }   # 0 matches is an answer
 dw() {   # <writer> <compiler> <darwin bytes> <linux bytes> [env...]
@@ -852,7 +852,7 @@ dw() {   # <writer> <compiler> <darwin bytes> <linux bytes> [env...]
     else bad "DW $w: rc $rc; Darwin 0x209 x$nd (want >= 1), Linux 0x441 x$nl (want 0)"; fi
 }
 dw "x86 Mach-O (CYRIUS_MACHO=1)" "$CC" ' b8 09 02 00 00' ' b8 41 04 00 00' CYRIUS_MACHO=1
-if [ -x "$T/cc_a64" ]; then dw "arm64 Mach-O (CYRIUS_MACHO_ARM=1)" "$T/cc_a64" ' 20 41 80 d2' ' 20 88 80 d2' CYRIUS_MACHO_ARM=1
+if [ -x "$T/cc_a64" ]; then dw "arm64 Mach-O (CYRIUS_MACHO_ARM=1)" "$T/cc_a64" ' [23][0-9a-f] 41 80 d2' ' [23][0-9a-f] 88 80 d2' CYRIUS_MACHO_ARM=1
 else bad "DW arm64 Mach-O: src/main_aarch64.cyr did not build"; fi
 
 # ── E on the other targets ────────────────────────────────────────────────────────────────────

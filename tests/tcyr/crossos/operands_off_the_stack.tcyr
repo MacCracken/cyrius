@@ -21,6 +21,9 @@
 #      sets the flags for the comparison behind it, unless another way leads there
 #   H  a constant added to an address, or an index, is the load's or the store's own: at the ends of the fields, at
 #      offsets that are no multiple of the size, at every width, for floats, and where the address is used again
+#   K  a right side of several steps, made in the second register and spare ones (6.8.8): nested deeper than there are
+#      spare registers, longer than is looked at, one that begins with what was pushed (`q[i] += v`, a struct of five
+#      bytes stored in two pieces), a remainder, a comparison, a float in it
 #   G  a constant right operand is the instruction's own where a field holds it: each operator at the ends of the fields
 #      (12 bits signed and unsigned, a run of ones, a count of 0 to 63) and one past them
 # Every operator here gives another number when its sides are swapped. The expected values are literals.
@@ -276,6 +279,55 @@ fn j_left(): i64 {   # the words of j_secret's array that are not 0 once it has 
     var n = (load64(at) != 0) + (load64(at + 8) != 0) + (load64(at + 16) != 0) + (load64(at + 24) != 0);
     n = n + (load64(at + 32) != 0) + (load64(at + 40) != 0) + (load64(at + 48) != 0) + (load64(at + 56) != 0);
     return (n + (load64(at + 64) != 0)) * 10 + (r == 8);
+}
+
+# --- K
+fn k_nest(a, b, c, d): i64 { return a - (b - (c - (d - g1))); }
+fn k_deep(a, b, c, d): i64 {
+    return a - (b - (c - (d - (a * 3 - (b * 5 - (c * 7 - (d * 11 - (a * 13 - (b - (c << 1))))))))));
+}
+fn k_both(a, b, c, d): i64 { return (a + b) * (c - d) - (a - c) * (b + d); }
+fn k_rem(a, b, c, d): i64 { return a - (b - c % d) + (a - b % c) * (d - a / b); }
+fn k_cmp(a, b, c, d): i64 { return a * 2 - ((b < c) + (c == d) * 4 + (a >= d + b) * 8); }
+fn k_long(a, b): i64 {   # 80 words behind the push
+    return a - (b * 3 + a * 5 - b * 7 + a * 11 - b * 13 + a * 17 - b * 19 + a * 23 - b * 29 + a * 31 - b * 37 + a * 41 -
+      b * 43 + a * 47 - b * 53 + a * 59 - b * 61 + a * 67 - b * 71 + a * 73 - b * 79);
+}
+fn k_added(q: *i64, i, v): i64 {
+    q[i] += v;
+    q[i + 1] -= v * 2 - q[i];
+    q[i - 1] ^= q[i + 1] & (v + 3);
+    q[g1 - 9] *= v - i;
+    return q[i - 1] * 1000000 + q[i] * 1000 + q[i + 1];
+}
+fn k_bytes(p: *u8, i, v): i64 {
+    p[i + 2] = v * 3 - i;
+    p[p[i + 2] - v] = p[i + 2] + (v - i);
+    return p[i + 2] * 1000 + p[i + 2 + v];
+}
+fn k_field(p: *Wide, v): i64 {
+    p.a = v * 3 - (v - 1);
+    p.b += p.a * v;
+    p.e = (p.a - v) * (p.b - v);
+    p.e -= p.a - (p.b - v);
+    return p.a * 1000000 + p.b * 1000 + p.e;
+}
+fn k_float(x: f64, y: f64, n): i64 { return n - (f64_to(x * y - 1.5) - (n - f64_to(x + y))); }
+#inline
+fn k_in(x, y): i64 { var z = x * 2 - y; return z - (y - x); }
+fn k_stored(a, b): i64 {   # an assignment's own store in the right side, through an inlined fn's parameters
+    return a - (k_in(b - 1, a) - k_in(a, b - 2));
+}
+
+struct Small { a: i32; b: u8; }
+struct One { a: i64; }
+fn k_small(p: *Small, i, v): i64 { var l = Small { v, v + 1 }; *(p + i) = l; var q: *Small = p + i; return q.a * 100 + q.b; }
+fn k_one(p: *One, i, v): i64 { var l = One { v * 7 }; *(p + i) = l; var q: *One = p + i; return q.a; }
+fn k_named(v): i64 {   # to a global's own address
+    store64(&g1, v * 2);
+    store32(&g2, v + 1);
+    store8(&g3, v - 1);
+    return g1 * 10000 + g2 * 100 + g3;
 }
 
 # --- I
@@ -1263,6 +1315,34 @@ fn main(): i64 {
     var y5: Five = j_end(3);
     assert_eq(y5.a + y5.b * 10 + y5.c * 100 + y5.d * 1000 + y5.e * 10000, 33333, "five words, given");
     assert_eq(j_left(), 1, "a secret array of nine words is wiped whole");
+    test_group("K: a right side of several steps");
+    g1 = 11;
+    assert_eq(k_nest(9, 4, 20, 6), 30, "k_nest(9, 4, 20, 6)");
+    assert_eq(k_nest(0 - 9, 400, 0 - 20, 1), 0 - 419, "k_nest(-9, 400, -20, 1)");
+    assert_eq(k_deep(9, 4, 20, 6), 253, "k_deep(9, 4, 20, 6)");
+    assert_eq(k_deep(0 - 3, 70000, 5, 0 - 12), 0 - 489857, "k_deep(-3, 70000, 5, -12)");
+    assert_eq(k_both(9, 4, 20, 6), 292, "k_both(9, 4, 20, 6)");
+    assert_eq(k_both(0 - 3, 7, 5, 0 - 12), 28, "k_both(-3, 7, 5, -12)");
+    assert_eq(k_rem(9, 4, 20, 6), 27, "k_rem(9, 4, 20, 6)");
+    assert_eq(k_rem(0 - 30, 7, 5, 0 - 12), 224, "k_rem(-30, 7, 5, -12)");
+    assert_eq(k_cmp(9, 4, 20, 6), 17, "k_cmp(9, 4, 20, 6)");
+    assert_eq(k_cmp(0 - 3, 7, 5, 5), 0 - 10, "k_cmp(-3, 7, 5, 5)");
+    assert_eq(k_cmp(11, 1, 2, 10), 13, "k_cmp(11, 1, 2, 10)");
+    assert_eq(k_long(9, 4), 0 - 1721, "k_long(9, 4)");
+    assert_eq(k_long(0 - 70000, 123456), 76603504, "k_long(-70000, 123456)");
+    clear();
+    var kq = &w64;
+    var ki = 0;
+    while (ki < 6) { store64(kq + ki * 8, ki * 2 + 3); ki = ki + 1; }
+    assert_eq(k_added(kq, 3, 5), 30014015, "`+=`, `-=`, `^=` and `*=` to elements");
+    assert_eq(k_bytes(&b8, 1, 6), 17000, "a byte at an index of several steps, and through one");
+    var kw: Wide = Wide { 0, 2, 0, 0, 0 };
+    assert_eq(k_field(&kw, 4), 9038195, "fields, each of the ones before it");
+    assert_eq(k_float(2.5, 4.0, 30), 46, "f64 operations inside");
+    assert_eq(k_stored(7, 12), 0 - 11, "two inlined calls inside");
+    assert_eq(k_small(&w64, 2, 44), 4445, "a struct of five bytes through an address");
+    assert_eq(k_one(&w64, 2, 44), 308, "a struct of one word through an address");
+    assert_eq(k_named(21), 422220, "a global's address, pushed");
     return assert_summary();
 }
 var r = main();

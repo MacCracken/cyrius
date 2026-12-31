@@ -140,7 +140,7 @@ fn EMOVI(S, v): i64 {
 # 6.8.4: every push and pop of an expression's value counts in `_xdepth` (common/util.cyr), one whatever its 16 bytes:
 # an `await` in the middle of an expression saves what is pending in the coroutine's frame. CHANGELOG [6.8.4]
 # push x0: STR x0, [sp, #-16]! (pre-decrement)
-fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; EW(S, 0xF81F0FE0); _last_push_cp = GCP(S); return 0; }
+fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; EW(S, 0xF81F0FE0); _last_push_cp = GCP(S); return _ow_note(S); }
 # pop x1 (into scratch): LDR x1, [sp], #16 (post-increment)
 fn EPOPC(S): i64 {
     _xdepth = _xdepth - 1;
@@ -195,10 +195,19 @@ fn EPOPR(S): i64 {
 fn EMOVCA(S): i64 { EW(S, 0xAA0003E1); _last_emovca_cp = GCP(S); return 0; }
 
 # What common/operand_words.cyr asks (6.7.20 folded an operand of one word here, 30,217 literals and 2,397 locals in the
-# native compiler). CHANGELOG [6.7.20] [6.8.7]
+# native compiler). x9 (a far slot's address), x16 and x17 are the emitters' scratch: a run may write them, and none is
+# given out. CHANGELOG [6.7.20] [6.8.7] [6.8.8]
 var _BOW_PUSH = 4;
 var _BOW_MOV1 = 0xAA0003E1;      # mov x1, x0
+var _BOW_R0 = 0;
 var _BOW_R1 = 1;
+var _BOW_SD = 0;
+var _BOW_SN = 5;
+var _BOW_SM = 16;
+var _BOW_SA = 10;
+var _BOW_ANY = 0xA0000000;       # x29, and 31, which is xzr wherever `_bow_use` knows the word
+var _BOW_MAY = 0x3FEFF;          # x0-x17 but x8, a call's hidden result pointer
+var _BOW_SPARE = 0xFC00;         # x10-x15
 fn _bow_rd(w): i64 { return w & 31; }
 fn _bow_step(w): i64 { if ((w & 0xFF8003FF) == 0x91000021) { return 1; } return 0; }   # add x1, x1, #k{, lsl #12}
 fn _bow_push_at(at): i64 {
@@ -206,73 +215,66 @@ fn _bow_push_at(at): i64 {
     if (load32(_codebuf_base + at) == 0xF81F0FE0) { return 1; }   # str x0, [sp, #-16]!
     return 0;
 }
-# A leaf's words: movz / movn / movk, add / sub of an immediate, a bitfield move, adrp (its fixup moves with it), and an
-# integer's load at an immediate offset. Each starts from x29, from nothing, or from what the leaf has written: x0, x9
-# (a far slot's address), or x1 (a global's), which is not read any more once x0 holds a value.
-fn _bow_leaf(p, c): i64 {
-    var have = 1 << 29;
-    var k = 1;
-    var w = 0;
-    while (p < c) {
-        w = load32(_codebuf_base + p);
-        var rd = w & 31;
-        var rn = (w >> 5) & 31;
-        if (rd != 0 && rd != 1 && rd != 9) { return 0; }
-        var ok = 0;
-        if ((w & 0x9F000000) == 0x90000000) { rn = 29; ok = 1; }                       # adrp
-        elif ((w & 0x1F800000) == 0x12800000) {
-            ok = 1;
-            if ((w & 0x60000000) == 0x60000000) { rn = rd; } else { rn = 29; }         # movk keeps what rd held
+# By the architecture's own groups, bits 28 to 25. Register 31 is sp in an address and in the sums and masks of an
+# immediate, but for the ones that set flags: such a word is not known here.
+fn _bow_use(w): i64 {
+    var g = (w >> 25) & 15;
+    if ((g & 5) == 4) { return _bow_use_mem(w); }                                      # loads and stores
+    if ((g & 14) == 8) { return _bow_use_imm(w); }                                     # an immediate operand
+    if ((g & 7) == 5) {                                                                # register operands
+        g = (w >> 24) & 31;
+        if (g == 11) { if ((w & 0x200000) != 0) { return 0; } g = 10; }                # add, sub; extended: sp
+        if (g == 10) {                                                                 # and, orr, eor; bic, orn (mvn)
+            if ((w & 31) == 31) { return 12; }                                         # cmp, tst
+            return 13;
         }
-        elif ((w & 0x3F000000) == 0x11000000) { ok = 1; }                              # add / sub, no flags
-        elif ((w & 0x1F800000) == 0x13000000) { if ((w & 0x60000000) != 0x20000000) { ok = 1; } }   # sbfm / ubfm
-        elif ((w & 0x3F000000) == 0x39000000 || (w & 0x3F200C00) == 0x38000000) {      # ldr / ldur
-            if (((w >> 22) & 3) != 0) { ok = 1; }
-        }
-        if (ok == 0) { return 0; }
-        if (((have >> rn) & 1) == 0) { return 0; }
-        if (rd == 1) {
-            if ((have & 1) != 0) { return 0; }
-            k = 2;
-        }
-        have = have | (1 << rd);
-        if (rd == 0) { have = have & 0xFFFFFFFD; }
-        p = p + 4;
+        if (g == 27) { return 29; }                                                    # madd, msub, umulh
+        if (g != 26) { return 0; }
+        g = (w >> 21) & 7;
+        if (g == 0 || g == 4) { return 13; }                                           # adc, sbc; csel, csinc (cset)
+        if (g != 6) { return 0; }
+        if ((w & 0x40000000) != 0) { return 5; }                                       # clz, rbit, rev
+        return 13;                                                                     # sdiv, udiv, lslv, lsrv
     }
-    if ((w & 31) == 0) { return k; }
-    if ((w & 31) == 1) { return 3; }                                                   # x0 is not written: rd 1 above
+    if ((w & 0x5F000000) == 0x1F000000) { return 32; }                                 # fmadd
+    if ((w & 0x5F200000) != 0x1E200000) { return 0; }                                  # a vector
+    if ((w & 0xFC00) != 0) { return 32; }                                              # a float operation
+    g = (w >> 16) & 7;
+    if (g == 2 || g == 3 || g == 7) { return 4; }                                      # scvtf, fmov d0, x0
+    return 1;                                                                          # fcvtzs, fmov x0, d0
+}
+fn _bow_use_imm(w): i64 {
+    var g = (w >> 23) & 7;
+    if (g < 2) { return ((w >> 31) & 1) * 65; }                                        # adrp (its fixup moves with it)
+    if (g == 5) {
+        if ((w & 0x60000000) == 0x60000000) { return 3; }                              # movk keeps what rd held
+        return 1;                                                                      # movz, movn
+    }
+    if (g == 6) {
+        if ((w & 0x60000000) == 0x20000000) { return 7; }                              # bfm keeps the rest of rd
+        return 5;                                                                      # sbfm, ubfm: a shift, an extension
+    }
+    if (g == 2) {                                                                      # add, sub
+        if (((w >> 5) & 31) == 31) { return 0; }
+        if ((w & 31) != 31) { return 5; }
+        if ((w & 0x20000000) != 0) { return 4; }                                       # cmp
+        return 0;
+    }
+    if (g != 4) { return 0; }
+    if ((w & 31) != 31) { return 5; }                                                  # and, orr, eor
+    if ((w & 0x60000000) == 0x60000000) { return 4; }                                  # tst
     return 0;
 }
-# Those words with register b in place of a.
-fn _bow_ren(p, c, a, b): i64 {
-    while (p < c) {
-        var w = load32(_codebuf_base + p);
-        if ((w & 31) == a) { w = w - a + b; }
-        if ((w & 0x1F800000) != 0x12800000 && (w & 0x1F000000) != 0x10000000) {        # movz and adrp have no Rn
-            if (((w >> 5) & 31) == a) { w = w - (a << 5) + (b << 5); }
-        }
-        store32(_codebuf_base + p, w);
-        p = p + 4;
-    }
-    return 0;
-}
-fn _bow_to1(p, c): i64 { return _bow_ren(p, c, 0, 1); }
-fn _bow_scr(p, c): i64 { return _bow_ren(p, c, 1, 16); }
-fn _bow_ret(at): i64 {
-    var w = load32(_codebuf_base + at);
-    if ((w & 31) != 0) { return 0; }
-    var ok = 0;
-    if ((w & 0x3F000000) == 0x39000000 || (w & 0x3F200C00) == 0x38000000 || (w & 0x3F200C00) == 0x38200800) {
-        if (((w >> 22) & 3) != 0) { ok = 1; }                                          # a load of an integer
-    }
-    elif ((w & 0x0E000000) == 0x0A000000) { ok = 1; }                                  # register operands
-    elif ((w & 0x1F000000) == 0x11000000) { ok = 1; }                                  # add / sub immediate
-    elif ((w & 0x1F800000) == 0x12000000) { ok = 1; }                                  # logical immediate
-    elif ((w & 0x1F800000) == 0x12800000 || (w & 0x1F800000) == 0x13000000) {          # movz / movn; sbfm / ubfm
-        if ((w & 0x60000000) == 0 || (w & 0x60000000) == 0x40000000) { ok = 1; }
-    }
-    if (ok == 1) { store32(_codebuf_base + at, w | 1); }
-    return ok;
+# At an immediate offset or that of a register; a pair, an atomic and one that moves its base are not known.
+fn _bow_use_mem(w): i64 {
+    var r = 4;
+    if (((w >> 5) & 31) == 31) { return 0; }
+    if ((w & 0x3B200C00) == 0x38200800) { r = 12; }
+    elif ((w & 0x3B000000) != 0x39000000 && (w & 0x3B200C00) != 0x38000000) { return 0; }
+    if ((w & 0x4000000) != 0) { return r; }                                            # of a float's register
+    if ((w & 0xC00000) == 0) { return r | 2; }                                         # a store
+    if ((w & 0x800000) != 0 && (w >> 31) == 1) { if ((w & 0x40400000) != 0) { return 0; } }   # prfm, or none
+    return r | 1;
 }
 fn _bow_keval(w): i64 {
     var v = ((w >> 5) & 0xFFFF) << (((w >> 21) & 3) * 16);
@@ -611,7 +613,7 @@ fn _a64_store(S, sz): i64 {
         EW(S, _a64_mem(sz, 0, 1, k));
         return 0;
     }
-    k = _a64_stepk(_ow_w(S), 1, 0);      # add x1, x0, #k (behind an adrp nothing is lifted: `_bow_ret`)
+    k = _a64_stepk(_ow_w(S), 1, 0);      # add x1, x0, #k (behind an adrp nothing is lifted: `_ow_ret`)
     if (_a64_mem(sz, 0, 1, k) == 0) { k = 0; }
     elif (_ow_lift(S) == 0) { k = 0; }
     EW(S, _a64_mem(sz, 0, 1, k));

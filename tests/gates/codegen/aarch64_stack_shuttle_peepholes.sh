@@ -63,8 +63,8 @@
 # mutant: join_forgotten src/backend/aarch64/jump.cyr EPATCH "    _setcc_end = 0 - 1;\n" => "" -> "B2"
 # mutant: operand_not_folded src/backend/aarch64/emit.cyr EPOPR "        if (_ow_pop(S) == 1) { return 0; }\n" => "" -> "A2"
 # mutant: stamps_kept src/backend/common/operand_words.cyr _ow_done "    _cg_stamps_void(lo, hi);\n" => "" -> "A4"
-# mutant: register_kept src/backend/aarch64/emit.cyr _bow_to1 "return _bow_ren(p, c, 0, 1);" => "return 0;" -> "A1"
-# mutant: last_word_alone src/backend/aarch64/emit.cyr _bow_to1 "return _bow_ren(p, c, 0, 1);" => "return _bow_ren(c - 4, c, 0, 1);" -> "A1"
+# mutant: register_kept src/backend/common/operand_words.cyr _ow_pop "    _ow_ren(p, c - 4, _BOW_R0, _BOW_R1);\n" => "" -> "A1"
+# mutant: last_word_alone src/backend/common/operand_words.cyr _ow_pop "    _ow_ren(p, c - 4, _BOW_R0, _BOW_R1);" => "    _ow_ren(c - 8, c - 4, _BOW_R0, _BOW_R1);" -> "A1"
 set -euf   # -f: the operator list holds `*`
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
