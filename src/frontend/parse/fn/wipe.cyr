@@ -1,0 +1,152 @@
+# PARSER — a wiped local has no callee-saved register (`_wz_*`), 6.8.8.
+# ================================================================
+# ⛔ `k = 0;` TAKES THE VALUE OUT OF MEMORY (the user's E7, 2026-12-30). The register picker (`_fn_ra_pick`) gave k rbx or r12 to r15.
+# Each fn that k's fn calls and that takes the same register saves it in its own frame first. That copy lies below, and `k = 0;`
+# cleared the register alone: a word of the key was left in dead stack behind 18 % of 16,909 generated fns that set every local of a
+# key to 0. So a local that is wiped, and that a call would meet in its register, stays in its frame slot, which the store clears.
+#
+# A WIPE is a store W of a local when one of these holds:
+#   1  W assigns a constant (`k = 0;`, 1, -1, a const's name, `k ^= k`), stands in no loop, and no store of the local comes behind it;
+#   2  W assigns a constant, and on some way out of the fn nobody reads the local behind W (an early return, a `break`, the last round
+#      of a loop), or on no way at all;
+#   3  W is the local's last reference in the text, whatever it stores, and on no way does anybody read it (`k = z;`, `k &= 0;`, a zero
+#      struct copied over one with a key in it).
+# An ordinary `i = 0;` is followed by an `i += 1;` and read again on every way: i keeps its register. A local that never held anything
+# but constants (a flag) has nothing to wipe.
+#
+# WHAT IT COSTS. 256 of the 16,412 locals of the compiler's own source are barred. Its self compile takes 0.2 % more instructions, most
+# of them this reading, and under 0.5 % more loads. The rule without the ways, every local that is ever assigned a constant, bars 962:
+# 8 % more loads, for each counter that is set back between two loops leaves its register. Rule 1 inside a loop too bars 334, an
+# interpreter's accumulator among them (benches/loops.cyr `loop_run`, `default: { a = 0; }`).
+#
+# WHO KNOWS WHAT. The parser notes each store of a constant into a slot (`_wz_note`), and the picker asks the fn's finished code
+# (`_wz_bar`; the readers are in backend/x86/decode.cyr), so a replayed `#inline` body, a `defer`, a method and a generic's instance
+# are judged as what they became. aarch64 and riscv64 keep no local in a register that a callee saves. A key that an expression
+# holds beside a call has no name to wipe: docs/guides/cyrius-guide.md, *Wiping a key*. tests/gates/codegen/wiped_local_leaves_no_word.sh,
+# tests/tcyr/crossos/dead_stack_holds_no_key.tcyr. CHANGELOG [6.8.8]
+
+# The notes of the fn being compiled: (the code position behind the store * 256 + the slot) * 2, + 1 for an assignment's (0: a declaration's).
+# A fn compiled inside another empties them for both, and the outer one's locals have no registers (`_cur_fn_has_closure`).
+var _wz_vec = 0;
+var _wz_top = 0;   # where the last one stands or stood, never less: `_fx_shift` asks it, 120,000 times in a self compile
+# What the picker's scan and the readers work in, 10 KB: 256 places to go on from, 256 pairs of what was walked (`_wz_ways`), and for each
+# slot its last store and how many of its stores are no noted constant's.
+var _wz_tb = 0;
+fn _wz_len(): i64 {
+    if (_wz_vec == 0) { return 0; }
+    return vec_len(_wz_vec);
+}
+fn _wz_drop(): i64 {
+    if (_wz_vec != 0) { vec_truncate(_wz_vec, 0); }
+    return 0;
+}
+# Slot `li` was just stored, by an assignment (`asg` 1) or by its declaration: noted when it was a constant.
+fn _wz_note(S, li, asg): i64 {
+    if (_BACKEND_X86_CODE != 1) { return 0; }
+    if (_cur_fn_regalloc <= 0 || li < 0 || li >= 256) { return 0; }
+    var cp = GCP(S);
+    if (_wz_konst(cp - 7) == 0) { return 0; }
+    if (_wz_vec == 0) { _wz_vec = vec_new(); }
+    vec_push(_wz_vec, (cp * 256 + li) * 2 + asg);
+    _wz_top = cp;
+    return 0;
+}
+# The scan's table (`_ra_scan_refs`), for a fn that assigns a constant to a local, else 0: 256 words, a slot's last store, and 256, how many
+# stores it has. Emptied for `n` slots.
+fn _wz_stores(n): i64 {
+    if (_wz_tb == 0) { _wz_tb = alloc(10240); }
+    var i = _wz_len();
+    var a = 0;
+    while (i > 0 && a == 0) {
+        i = i - 1;
+        a = vec_get(_wz_vec, i) & 1;
+    }
+    if (a == 0) { return 0; }
+    while (n > 0) {
+        n = n - 1;
+        store64(_wz_tb + 8192 + n * 8, 0);
+    }
+    return _wz_tb + 6144;
+}
+# Bars each wiped local of the fn that ends at `hi` in `uns`: slots [pslots, flc), for a parameter is in its frame slot always. `st` is
+# `_wz_stores`', the other tables are the scan's and the loop finder's (`be_n` < 0: the code could not be read).
+fn _wz_bar(hi, pslots, flc, st, cnt, fst, lst, uns, be_t, be_s, be_n): i64 {
+    if (st != 0) {
+        var i = 0;
+        var n = _wz_len();
+        while (i < n) {   # a slot's count keeps its stores of no constant: 0, and there is nothing to wipe
+            var m = vec_get(_wz_vec, i);
+            if (_wz_there(m) == 1) { _wz_less(st + 2048 + ((m >> 1) & 255) * 8); }
+            i = i + 1;
+        }
+        i = 0;
+        while (i < n) {
+            var w = vec_get(_wz_vec, i);
+            var li = (w >> 1) & 255;
+            if ((w & 1) == 1 && li >= pslots && li < flc && load64(st + 2048 + li * 8) != 0) {
+                if (load64(cnt + li * 8) > 1 && load8(uns + li) == 0 && _wz_there(w) == 1) {
+                    var r = 0;
+                    if (load64(st + li * 8) == (w >> 9) - 7) { r = _wz_once(w >> 9, be_t, be_s, be_n); }
+                    if (r == 0) { r = _wz_ways(_codebuf_base, hi, w >> 9, _wz_disp(li), _wz_tb, 1); }
+                    if (r == 1) { _wz_put(hi, li, load64(fst + li * 8), load64(lst + li * 8), uns, be_t, be_s, be_n); }
+                }
+            }
+            i = i + 1;
+        }
+    }
+    while (pslots < flc) {
+        if (load64(cnt + pslots * 8) > 1 && load8(uns + pslots) == 0) {
+            var e = load64(lst + pslots * 8);
+            var own = 1;
+            if (st != 0) { own = load64(st + 2048 + pslots * 8); }
+            if (own != 0 && load8(_codebuf_base + e + 1) == 0x89) {
+                if (_wz_ways(_codebuf_base, hi, e + 7, _wz_disp(pslots), _wz_tb, 0) == 1) {
+                    _wz_put(hi, pslots, load64(fst + pslots * 8), e, uns, be_t, be_s, be_n);
+                }
+            }
+        }
+        pslots = pslots + 1;
+    }
+    return 0;
+}
+# 1 = position `p` lies in no loop.
+fn _wz_once(p, be_t, be_s, be_n): i64 {
+    while (be_n > 0) {
+        be_n = be_n - 1;
+        if (load64(be_t + be_n * 8) <= p && load64(be_s + be_n * 8) >= p) { return 0; }
+    }
+    return 1;
+}
+fn _wz_less(a): i64 { store64(a, load64(a) - 1); return 0; }
+# Slot `li`'s displacement, as the 32 bits of an instruction (`_ra_scan_refs` has the formula).
+fn _wz_disp(li): i64 { return (0 - (li + 1 + _cur_fn_regalloc) * 8 - _cur_fn_ret_stash) & 0xFFFFFFFF; }
+# 1 = note `m`'s store stands where it was noted; DSE_PASS may have taken it out, for another one that follows.
+fn _wz_there(m): i64 {
+    var b = _codebuf_base + (m >> 9) - 7;
+    if ((load32(b) & 0xFFFFFF) != 0x858948) { return 0; }
+    if (load32(b + 3) != _wz_disp((m >> 1) & 255)) { return 0; }
+    return 1;
+}
+# A wiped slot `li`, its references in [f, l]: barred when a call comes while a register would hold it. A call in a loop round them counts:
+# what a register held in one round is there in the next.
+fn _wz_put(hi, li, f, l, uns, be_t, be_s, be_n): i64 {
+    var go = 1;
+    while (go == 1 && be_n > 0) {
+        go = 0;
+        l = _ra_loop_extend(be_t, be_s, be_n, f, l, hi);
+        var i = 0;
+        while (i < be_n) {
+            var t = load64(be_t + i * 8);
+            if (t < f && load64(be_s + i * 8) >= f) { f = t; go = 1; }
+            i = i + 1;
+        }
+    }
+    if (be_n >= 0) { if (_wz_calls(_codebuf_base, f, l) == 0) { return 0; } }
+    store8(uns + li, 1);
+    if (_ra_dump_enabled == 1) {
+        _ew("wz:   lidx=", 11);
+        PRNUM(li);
+        _ew("\n", 1);
+    }
+    return 0;
+}

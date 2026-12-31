@@ -2692,6 +2692,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
         var fs = _fld_slot(S, idx, off, fst_sz);
         if (fs >= 0) {
             _fld_st_slot(S, fs);
+            _wz_note(S, fs, 1);   # 6.8.8: `s.k = 0;` (parse/fn/wipe.cyr)
             return _fst_end(S, term);
         }
     }

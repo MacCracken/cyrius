@@ -1574,6 +1574,7 @@ fn _fx_shift(S, p, d): i64 {
         f = f - 1;
     }
     if (_prov_p0 >= p || _prov_p1 >= p) { _prov_reset(); }
+    if (_wz_top > p) { _wz_shift(p, d); }   # 6.8.8: and the notes of a constant stored in a local (parse/fn/wipe.cyr)
     _fx_shift_frk(p, d);   # 6.8.0: the float emitters' records (`_frk_note`) move with their code
     if (_nopf_vec == 0) { return 0; }
     var v = vec_len(_nopf_vec) - 2;
@@ -1598,6 +1599,18 @@ fn _fx_shift_frk(p, d): i64 {
         w = w - 1;
     }
     _frk_sorted = 0;
+    return 0;
+}
+# ... and the notes of a wiped local's constants (6.8.8, parse/fn/wipe.cyr): an operand with a replayed body in it.
+fn _wz_shift(p, d): i64 {
+    _wz_top = _wz_top + d;
+    var i = _wz_len() - 1;
+    while (i >= 0) {
+        var m = vec_get(_wz_vec, i);
+        if ((m >> 9) <= p) { return 0; }
+        vec_set(_wz_vec, i, m + d * 512);
+        i = i - 1;
+    }
     return 0;
 }
 # 1 = a fixup is recorded at code offset `at`: the address there is written last, so its instruction may move.

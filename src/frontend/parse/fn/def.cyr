@@ -3940,7 +3940,8 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 }
                 # One walk fills the counts, the intervals and the unsafe map (two walks through 6.7.19).
                 # CHANGELOG [6.7.20]
-                _ra_scan_refs(ra_start, ra_end, pc, ra_flc, &ra_counts, &ra_first, &ra_last, &ra_unsafe);
+                var ra_st = _wz_stores(ra_flc);   # 6.8.8: the stores, for a fn that assigns a constant (parse/fn/wipe.cyr)
+                _ra_scan_refs(ra_start, ra_end, pc, ra_flc, &ra_counts, &ra_first, &ra_last, &ra_unsafe, ra_st);
                 # v5.6.19 O4a: dump per-fn intervals when CYRIUS_REGALLOC_DUMP=1.
                 # Output format (one fn-header + one line per local with refs):
                 #   ra: fi=<fi> fn_start=<cp> fn_end=<cp> flc=<n>
@@ -4050,12 +4051,13 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 var be_tn = L64(S + 0x1AC800);
                 if (be_tn > 256) { be_tn = 0 - 1; }
                 var be_n = 0;
+                var be_w = 0;
                 # 6.8.0: the walk also counts each candidate's references where an instruction starts, so it runs for
                 # one candidate too (its edges are then not read), and a local whose byte-scan count differs is barred
                 # (`_ra_scan_aligned`: a constant's bytes, or an instruction's tail, spelling a move was rewritten; a
                 # walk that cannot reach the end bars every candidate). CHANGELOG [6.8.0]
                 if (_ra_candidates_ge1(&ra_counts, ra_pslots, ra_flc) == 1) {
-                    var be_w = _ra_count_walk(S, ra_start, ra_end, &be_t, &be_s, be_tn, 1);
+                    be_w = _ra_count_walk(S, ra_start, ra_end, &be_t, &be_s, be_tn, 1);
                     if (_ra_candidates_ge2(&ra_counts, ra_pslots, ra_flc) == 1) { be_n = be_w; }
                     _ra_scan_aligned(S, ra_start, ra_end, ra_pslots, ra_flc, &ra_counts, &ra_unsafe, &be_t, &be_s,
                       be_tn);
@@ -4092,6 +4094,9 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 _ra_agg_mark(S, ra_flc, &ra_unsafe);
                 var fr_n = 0;
                 if (fr_on == 1) { fr_n = _fr_pick(S, ra_start, ra_end, ra_flc, &ra_unsafe); }
+                # 6.8.8 (the user's E7): a wiped local that a call would meet in its register stays in its slot (parse/fn/wipe.cyr). Behind
+                # the aggregate bar: a wiped word of a struct takes the register from itself alone.
+                _wz_bar(ra_end, ra_pslots, ra_flc, ra_st, &ra_counts, &ra_first, &ra_last, &ra_unsafe, &be_t, &be_s, be_w);
                 var iv_li = ra_pslots;
                 while (iv_li < ra_flc) {
                     var iv_c = load64(&ra_counts + iv_li * 8);
@@ -5106,6 +5111,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     vec_truncate(rp_vec, _rp_base);
     S64(S + 0x1AC020, _defer_base);  # defer_count = this fn's base
     _tcp_drop(S);   # 6.7.3: no in-loop tail call is left over from the previous body
+    _wz_drop();     # 6.8.8: nor a note of a constant stored in a local
     S64(S + 0x19E000, 0);  # jump_target_count = 0
     _jir_reset();          # 6.7.16: and this fn's instance ranges (`_jt_merge`)
     S64(S + 0x1A0000, 0);  # v5.6.27: jump_src_cnt = 0 (per-fn compaction)

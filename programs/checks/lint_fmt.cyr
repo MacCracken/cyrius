@@ -283,6 +283,7 @@ fn _parse_emit_drift_gate(): i64 {
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/impl.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/generic.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/body_pass.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/wipe.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/naked.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/held.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/sig.cyr"));

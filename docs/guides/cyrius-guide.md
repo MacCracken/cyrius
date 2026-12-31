@@ -3726,6 +3726,48 @@ What a defer guarantees on the way out:
 - **Nor is a function whose body holds a `?`** — `#inline` on one warns ``#inline ignored: body
   has a postfix `?` ``, and a small generic function stays a call.
 
+## Wiping a key
+
+What a function's frame held stays in memory after it returns, until another call writes over it. There are two ways to
+take a key out:
+
+```cyrius
+fn tag(key, msg, n): i64 {
+    secret var pad[64];              # 0 again on every way out of the function
+    var k = load64(key);
+    var t = mix(&pad, msg, n);
+    t = t ^ (k * n);
+    k = 0;                           # what k held is gone
+    return t;
+}
+```
+
+- **`secret var buf[N];` and `secret var t = (a, b);`** promise that the bytes of the array or the tuple are 0 when the
+  function returns, on every way out. The compiler writes the wipe. It covers those bytes alone: a word that you load from
+  them into a local is that local's to wipe.
+- **`k = 0;`**, for a local, a parameter or a field of a struct local, promises that the value which k held is in no memory
+  that this function, or one it called, left behind. The compiler keeps the store, and it keeps such a local out of the
+  registers that the functions it calls would save (6.8.8, x86_64: before, a called function's frame could hold the word).
+
+What counts as such a wipe is a constant (`0`, `1`, `-1`, a `const`'s name, `k ^= k`, `k = k - k`) that is
+
+- on some way out of the function the last thing done with k: before an early `return`, before a `break`, at the end of a
+  loop's round; or
+- the last assignment to k in the function, outside any loop, even when k is read behind it (`if (k != 0) { .. }`, `j = k;`);
+
+and any other assignment, `k = z;` or `k &= 0;`, that is the last mention of k when no way on reads it. An ordinary
+`i = 0;`, a counter that is set back and counts again, is no wipe and costs nothing. So give a key a local of its own: one
+that is set to 0, read, and then used for something else counts as a counter.
+
+What no assignment reaches:
+
+- **A copy without a name.** In `(k ^ f(x)) & 255` the stack holds k while `f` runs. Call first: `var y = f(x);`, then
+  `(k ^ y) & 255`.
+- **A copy with another name**: `var j = k;`, and the parameter of a function that you pass k to. Each is wiped where it lives.
+- **An argument on the stack.** A call with more than six arguments, on Windows more than four, hands some of them over there.
+  Pass the key's address.
+- **A scratch register** may hold the word until an instruction uses the register again.
+
 ## Math Builtins
 
 ```

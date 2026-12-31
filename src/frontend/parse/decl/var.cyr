@@ -659,6 +659,7 @@ fn PARSE_VAR(S): i64 {
                 } else {
                     SLTYPE(S, li, 0);
                     EFLSTORE(S, li);
+                    _wz_note(S, li, 0);
                 }
             } else {
                 # v5.10.4 — fold inferred sid (peeked pre-PCMPE) into
@@ -702,6 +703,7 @@ fn PARSE_VAR(S): i64 {
                     _sl_ptr_type(S, li, pscale, ann_ti);   # 6.6.16: 8 bytes; 6.6.17: `*Struct` dot syntax
                 }
                 EFLSTORE(S, li);
+                _wz_note(S, li, 0);   # 6.8.8: a local that only ever holds constants has nothing to wipe
             }
             # v5.8.14 §6: per-local slice element width (0 = not a slice).
             SSLICE_W(S, li, slice_elt_w);
