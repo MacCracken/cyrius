@@ -31,6 +31,7 @@
 #   N <fn>       a call: no push and no pop, and no more copies of rax than named: arguments that are slots, sums, loads and
 #                constants, one that is a call and stands first, six of them (the last two are made in rax), a tail call. One
 #                that is a call and stands second leaves the first on the stack, and the pad for it: they are seen.
+#                (6.8.8) A system call, whose number is loaded last. One with a call in an argument is seen as well.
 #   S <fn>       `p[i] OP= v` leaves the stack alone: v a slot, a sum of products, a quotient; one with a call in v leaves the
 #                address there: it is seen.
 #   L <fn>       a float goes from memory to its operation and back without rax: a product of two elements, a compare, a
@@ -62,6 +63,8 @@
 # mutant: constant_through_rax src/backend/x86/opnd.cyr _sa_const "    var b = _codebuf_base + p;\n" => "    var b = _codebuf_base + p;\n    if (n > 0) { return 0; }\n" -> "W const"
 # mutant: zero_nobody_reads src/backend/x86/emit.cyr EZERO_BACK "    if (c != _xz_end) {" => "    if (c > 0) {" -> "W st"
 # mutant: offset_waits_with_the_address src/backend/x86/opnd.cyr _rx_park "if (load64(_ps_r + 16) == 1 && load64(_ps_r + 40) != 0) {" => "if (load64(_ps_r + 16) == 9) {" -> "W fadd1"
+# mutant: syscall_arguments_on_the_stack src/backend/x86/opnd.cyr _ag_syscall "    if (n < 1 || _ps_tb == 0) { return n + 1; }" => "    return n + 1;" -> "N scall"
+# mutant: number_taken_from_under_a_call src/backend/x86/opnd.cyr _ag_syscall "    if (_ag_all == 0 || p < 1" => "    if (left > 0 || p < 1" -> "X a system call"
 # mutant: chain_start_forgotten src/backend/x86/opnd.cyr _rx_void "    if (ll < lo) { _ll_st = ll; }" => "" -> "W elem1"
 # mutant: right_side_on_the_stack src/backend/x86/opnd.cyr _rx_pop "if (p < 0 || cp != _last_emovca_cp) { return 0; }" => "return 0;" -> "P sub"
 # mutant: left_side_on_the_stack src/backend/x86/opnd.cyr _rx_popc "if (p < 0) { return 0; }" => "return 0;" -> "A elem8"
@@ -231,6 +234,8 @@ fn calls(n): i64 {
     while (i != 50) { s = s + id3(k, i + 1, s); k = id2(s - k, i); i = i + 1; }
     return s;
 }
+fn scall(a, b): i64 { return syscall(1000, a + 8, b - (a ^ 1), 3, a, b); }
+fn scall1(a, b): i64 { return syscall(1000, a, id1(b)); }
 fn last(): i64 { return 0; }
 syscall(60, 0);
 PROBE
@@ -306,7 +311,7 @@ for f in is0 isnt0 both0; do
     n=$(grep -cE '^(a8|a9|48 85) ' "$T/b" || :); s=$(grep -cE '^48 (99|01|29|c1|83|89 c2)' "$T/b" || :)
     if [ "$n" -ge 1 ] && [ "$s" = 0 ]; then ok "T $f"; else bad "T $f: $s instructions that work the remainder out (want 0), $n tests"; fi
 done
-for f in slots:0:0 sums:0:0 pairs:0:0 six:0:2 first:0:1 tail:0:0 second:4:1; do
+for f in slots:0:0 sums:0:0 pairs:0:0 six:0:2 first:0:1 tail:0:0 second:4:1 scall:0:2 scall1:4:1; do
     w=${f#*:}; f=${f%%:*}; c=${w#*:}; w=${w%:*}
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :); m=$(grep -cE '^4[89] 89 c[0-9a-f] ' "$T/b" || :)
@@ -384,6 +389,9 @@ for m in 0 3; do
     CYRIUS_IR=$m "$CC" < "$T/x.cyr" > "$T/x" 2> /dev/null && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
     if [ "$rc" = 7 ]; then ok "X CYRIUS_IR=$m"; else bad "X CYRIUS_IR=$m: exit $rc, the last value is 7"; fi
 done
+printf 'fn f(a): i64 { return a + 2; }\nvar x = 1;\nsyscall(60, f(39) + x);\n' > "$T/x.cyr"
+"$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
+if [ "$rc" = 42 ]; then ok "X a system call with a call in it"; else bad "X a system call with a call in it: exit $rc, want 42: $(grep -m1 '^error' "$T/err")"; fi
 # a store that is a statement is worth 0 to a program without a global, and to a fn with an `asm` block that ends with it
 printf 'fn f(a): i64 { asm { nop; } store64(a, 9); }\nfn g(): i64 { var t: i64[2]; return f(&t); }\nsyscall(60, g());\n' > "$T/x.cyr"
 "$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?

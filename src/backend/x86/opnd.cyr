@@ -1020,8 +1020,15 @@ fn _dm_cmp0(S, op): i64 {
 # ⛔ rax HOLDS THE LAST ARGUMENT AT THE CALL NO MORE, which no ABI promises. A direct call to a `#naked` fn keeps it: its
 # `asm` is all there is, and a filed program reads it (`_call_lo`, parse/fn/sig.cyr).
 #
-# The register of argument `i`.
+# The register of argument `i`; of a system call's (`_ag_sys` 1), whose number is no argument here.
+var _ag_sys = 0;
 fn _ag_reg(i): i64 {
+    if (_ag_sys == 1) {
+        if (i < 2) { return 7 - i; }                                  # rdi, rsi
+        if (i == 2) { return 2; }                                     # rdx
+        if (i == 3) { return 10; }                                    # r10
+        return i + 4;                                                 # r8, r9
+    }
     if (_TARGET_PE == 1) {
         if (i < 2) { return i + 1; }                                  # rcx, rdx
         return i + 6;                                                 # r8, r9
@@ -1067,7 +1074,9 @@ fn _ag_kind(S, a, e, i): i64 {
 }
 # ECALLPOPS for `n` arguments, all in registers and all pushed: how many are left to pop. `lo`: where the first one's
 # code begins, 0 = not known. From the last one back, so that the positions before it stand.
+var _ag_all = 0;   # not 0: every one is a chain
 fn _ag_fold(S, n, lo): i64 {
+    _ag_all = 0;
     if (n < 1 || _ps_tb == 0) { return n; }
     var c = GCP(S);
     var p = _ag_at(n - 1, n);
@@ -1088,6 +1097,7 @@ fn _ag_fold(S, n, lo): i64 {
         k0 = _ag_kind(S, lo, st, 0);
         if (k0 > 0) { st = lo; }
     }
+    _ag_all = k0;
     if (_ir_enabled != 0) { _ea_rec(S, st); }
     var k = n - 1;
     while (k > j) {
@@ -1103,6 +1113,29 @@ fn _ag_fold(S, n, lo): i64 {
     }
     _xdepth = _xdepth - (n - j);
     return j;
+}
+
+# ESCPOPS for a number and `n` arguments, all pushed (6.8.8): how many of all of them are left to pop. The number was pushed
+# first and is wanted in rax: a constant is loaded there at the end, after the arguments, which may use rax; another one
+# waits on the stack, and so does each before an argument that is no chain: a call in it was aligned with the push open.
+fn _ag_syscall(S, n): i64 {
+    if (n < 1 || _ps_tb == 0) { return n + 1; }
+    var r = _ag_rec(0 - 1, n);
+    var p = _ag_at(0 - 1, n);
+    var k = load64(r + 144);
+    _ag_sys = 1;
+    var left = _ag_fold(S, n, p);
+    _ag_sys = 0;
+    if (_ag_all == 0 || p < 1 || k < 1 || k >= p) { return left + 1; }
+    if (_sa_const(k, p - 1 - k) == 0) { return 1; }
+    var v = _sa_v;
+    if (_ir_enabled != 0) { _ea_rec(S, k); }
+    _fx_shift(S, p, k - p);
+    _rx_void(S, k, GCP(S) + p - k);
+    store64(r, 0);
+    _xdepth = _xdepth - 1;
+    EMOVI(S, v);
+    return 0;
 }
 
 # ================================================================

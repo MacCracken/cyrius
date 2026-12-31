@@ -1391,14 +1391,15 @@ var _msx_argc = 7;
 # emit syscall pops for N args then syscall
 fn ESCPOPS(S, n, lit): i64 {   # lit: the syscall number when it is a compile-time literal, else -1
     if (_sc_argc_refuse(S, n) == 1) { return 0; }   # > 6 arguments: no backend can pass them
+    var left = _ag_syscall(S, n - 1);   # 6.8.8: the arguments are made in their registers, as a call's (x86/opnd.cyr)
     var _ire = _ir_enabled; if (_ire >= 1) { ir_emit1(S, IR_CALL_POPS, n); }
-    if (n >= 7) { EPOPR9(S); }
-    if (n >= 6) { EPOPR8(S); }
-    if (n >= 5) { EPOPR10(S); }
-    if (n >= 4) { EPOPRDX(S); }
-    if (n >= 3) { EPOPRSI(S); }
-    if (n >= 2) { EPOPRDI(S); }
-    if (n >= 1) { EPOPR(S); }
+    if (left >= 7) { EPOPR9(S); }
+    if (left >= 6) { EPOPR8(S); }
+    if (left >= 5) { EPOPR10(S); }
+    if (left >= 4) { EPOPRDX(S); }
+    if (left >= 3) { EPOPRSI(S); }
+    if (left >= 2) { EPOPRDI(S); }
+    if (left >= 1) { EPOPR(S); }
     if (n < 5) { if (_TARGET_AGNOS == 1) { E3(S, 0xD23145); } }   # xor r10d, r10d
     _msx_argc = n;          # EMACHO_SYSXLAT's pointer-carrying rows key on it (see _msx_short)
     _msx_lit = lit;         # x86 Mach-O folds a compile-time number (_msx_syscall). CHANGELOG [6.7.12]
