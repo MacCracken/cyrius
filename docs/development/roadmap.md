@@ -42,14 +42,15 @@ placements and links; an item's text is its proposal or its section, here or in 
 4. **One pass over the fixed-width backends, aarch64 and riscv64 together** (✅ 6.8.4, with S2's parts that change no behaviour. After S1; "later in 6.8.3+", the user, 2026-12-23): the compaction repair model
    ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (for
    aarch64 and riscv64; cx refuses an `async fn` that suspends in its body). PE, x86_64 Mach-O, x86_64 `--pie` and `shared;`
-   followed in 6.8.6. Left: what of the stdlib review's S2 changes behaviour ([stdlib-review.md](stdlib-review.md) § *S2*).
+   followed in 6.8.6. What of the stdlib review's S2 changes behaviour is 6.8.10's ([stdlib-review.md](stdlib-review.md) § *S2*).
    Record: CHANGELOG [6.8.4].
 5. **Dead-code elimination as the default build** — ✅ 6.8.6 (the user, 2026-12-27: "default build will be DCE after we
    include Windows and Intel macOS targets capabilities"): every verb of the CLI that compiles a program leaves out what nothing
    uses; `dce = false`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keep it
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4, which stood beside it,
-   remain. Record: CHANGELOG [6.8.6].
-6. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
+   are 6.8.11 and 6.8.10. Record: CHANGELOG [6.8.6].
+6. **What is left after 6.8.8** (the user, 2026-12-31: "Yes, all four"): 6.8.9 the source limits and repairs, 6.8.10 the stdlib's conventions and its documents,
+   6.8.11 the stdlib's speed, 6.8.12 the v6.8.x closeout. Each has its paragraph below.
 
 **6.8.5** — ✅ a slice is given its length or refused and its elements are reached in place, the first bites of the stdlib
 review's S3 (niyama's search, decimal text), `--poison` gives no address a second owner, and the repairs of the language, the
@@ -87,12 +88,20 @@ take a key off the stack](issues/2026-12-30-setting-a-local-to-0-does-not-wipe-a
 sweep of that day added two (the user: "caught for repair in 6.8.8"): [`none()?` crashes](issues/2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md), and [its
 small finds](issues/2026-12-30-small-finds-of-the-documentation-sweep.md).
 
-**6.8.9** — the first repair release after it, before the closeout (the user, 2026-12-31: "makes sense to get it in before closeout"): [64 MiB of source, the tables
-that would be the next limit with it, and a warning before a limit is reached](issues/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
-("lets get it to 64MB for time being"). What else it holds is the user's, at its open.
+**The four releases after 6.8.8** (proposed on 2026-12-31 and confirmed by the user the same day: "Yes, all four"). They run in this order; what each one holds in detail is
+settled in its question round, at its open.
 
-The rest of S3 waits for a size from the user
-(neither was chosen for 6.8.5, 2026-12-25).
+**6.8.9** — the source limits and repairs (the user, 2026-12-31: "makes sense to get it in before closeout"): [64 MiB of source, the tables
+that would be the next limit with it, and a warning before a limit is reached](issues/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
+("lets get it to 64MB for time being"), and what 6.8.8 leaves open.
+
+**6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
+nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
+changes programs: each convention and each removal is the user's decision, in one round at the open.
+
+**6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and the twelve folds on the latest pin.
+
+**6.8.12** — the v6.8.x closeout ([cycle-discipline.md](cycle-discipline.md)).
 
 **v6.9.x** (the user, 2026-12-27: "will be apart of 6.9.x work"), after the v6.8.x closeout
 
@@ -199,8 +208,8 @@ modules one by one for hardening or their API.
 | S3 optimization | P0's bench rows re-run pinned on anshan as the new baseline (no comparison with archaemenid's figures), rows for the modules 6.7.x did not bench, the hot paths S0 finds | outputs identical; interleaved A/B, min of five, load stated; no row slower beyond its spread |
 | S4 docs | `docs/stdlib-reference.md` covers every public module, vidya's stdlib entries | `doc --check` green; the coverage count derived, not quoted |
 
-S0 ✅ shipped in 6.8.1 ([stdlib-review.md](stdlib-review.md)), S1 ✅ in 6.8.3; the phases after it (of S2 what changes no behaviour ✅ in 6.8.4, of S3 the first bites ✅ in 6.8.5) ride the following RISC-V releases in order, sized at each
-release's open against what the port's lanes touch (a family the port is editing that release waits for the next).
+S0 ✅ shipped in 6.8.1 ([stdlib-review.md](stdlib-review.md)), S1 ✅ in 6.8.3, of S2 what changes no behaviour ✅ in 6.8.4, of S3 the first bites ✅ in 6.8.5. The rest of S2 is 6.8.10
+with S4, the rest of S3 is 6.8.11 (the user, 2026-12-31): § *The line after 6.8.1*.
 
 ## Placed arcs — open by design (moved out of the bug queue)
 
