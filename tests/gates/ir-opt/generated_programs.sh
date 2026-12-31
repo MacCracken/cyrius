@@ -21,6 +21,9 @@
 #   C  aarch64 and riscv64 (qemu) and cx (cxvm, which has no coroutines), built from src/: no wrong result. A target that
 #      cannot run is named, and the gate then exits 77
 #   F  fns that reach their `}` without a `return` hand back 0
+#   N  6.8.8: programs that nobody has seen, for the first seed is the clock's, with whole fns written again (CYRIUS_FZ=1,
+#      src/common/fn_nodes.cyr): plain, CYRIUS_DCE=1, CYRIUS_PIE=1 and as an Intel macOS program. Every defect of that pass
+#      which the corpus does not see was found by such programs, one in some thousand. A red row names the seed: --reduce it
 #
 # WHICH PROFILE SEES WHAT, of the defects planted by hand on 2026-12-29 (the first seed that fails). norm, CYRIUS_IR=3: a jump
 # to a seam of two removed runs 860, the store of a callee 185, a store read through a pointer 1, a fold before a
@@ -42,6 +45,8 @@
 # mutant: quotient_landing src/backend/riscv64/emit.cyr _bow_div "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "C wide"
 # mutant: byval_not_copied src/frontend/parse/fn/ret_agg.cyr _sptr_params_localize "{ if (_pending_coro == 0) {" => "{ if (_pending_coro == 5) {" -> "X wide"
 # mutant: await_order src/frontend/parse/expr/stamp.cyr _await_unspill "        EFLLOAD(S, s0 + i);" => "        EFLLOAD(S, s0 + d - 1 - i);" -> "X coro"
+# mutant: rdx_not_spent src/backend/x86/fn_write.cyr _fz_clobs "elif (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { _fz_spend(i, 5); }" => "elif (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { _fz_spend(i, 1); }" -> "N div"
+# mutant: own_slot_of_a_wide_local src/common/fn_nodes.cyr _fz_taint "if (s >= 0 && s < 256) { store8(_fzs + Z_MEMNOW + s, 1); }" => "" -> "N wide"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -113,10 +118,11 @@ rrc=0; r=$(CYRIUS_REPO="$ROOT" "$T/oracle" --cc "$T/planted/cycc" --out "$T/w" -
 if [ "$rrc" = 2 ] && [ "$r" = "oracle: not a number: x" ]; then ok "R --reduce reads --timeout"
 else bad "R --reduce with --timeout x: exit $rrc, $(echo "$r" | tail -n 1) (want exit 2: not a number)"; fi
 
-# ── X / C: _part <row> <seeds> <option>... ───────────────────────────────────────────────────────
+# ── X / C: _part <row> <seeds> <option>..., from seed $P1 on ─────────────────────────────────────
+P1=1
 _part() {
     pr=$1; pn=$2; shift 2
-    prc=0; po=$(_or "$@" 1 "$pn") || prc=$?
+    prc=0; po=$(_or "$@" "$P1" $((P1 + pn - 1))) || prc=$?
     pl=$(echo "$po" | tail -n 1)
     case "$pl" in *" WRONG 0") [ "$prc" = 0 ] && { ok "$pr: $pl"; return; } ;; esac
     echo "$po" | grep -v '^RAN ' | head -n 5 | sed 's/^/         /' || true
@@ -152,6 +158,21 @@ if [ -n "$M" ]; then
     _part "C wide" 300 --prof wide --modes "$M"
 fi
 if [ -n "$N" ]; then _part "C coro" 100 --prof coro --modes "$N"; fi
+
+# ── N: new programs, whole fns written again ─────────────────────────────────────────────────────
+P1=$(($(date +%s) * 1000))
+if "$CC" < tests/fixtures/darwin_x86_run.cyr > "$T/dxr" 2> /dev/null && [ -s "$T/dxr" ]; then chmod +x "$T/dxr"
+else bad "N tests/fixtures/darwin_x86_run.cyr does not build"; fi
+while read -r p n; do _part "N $p" "$n" --prof "$p" --modes x86.f,x86.df,pie.f,mx.f --dxr "$T/dxr"; done <<'EOF'
+norm 200
+loop 100
+trap 40
+div 100
+wide 200
+coro 20
+fall 60
+EOF
+P1=1
 
 # ── F ────────────────────────────────────────────────────────────────────────────────────────────
 _part "F x86_64" 200 --prof fall --modes x86,x86.3d

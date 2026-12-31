@@ -13,6 +13,7 @@
 #   --modes L     default: x86,x86.d,x86.3,x86.3d. Each is <target>[.<flags>]; targets: x86 pie a64 (qemu) rv or
 #                 rv64 (qemu) cx (cxvm) pe (wine) mx (x86_64 Mach-O, by --dxr); flags: d CYRIUS_DCE=1,
 #                 3 CYRIUS_IR=3, b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
+#                 and f CYRIUS_FZ=1, whole fns written again (x86, pie and mx alone: no other target has the pass)
 #   --cc FILE     the compiler (default $CYCC, else <checkout>/build/cycc); the cross compilers (cycc_aarch64,
 #                 cycc_riscv64, cycc_cx) and cxvm are taken from the directory it is in
 #   --env N=V     set for every compile, and repeats: a switch that has no flag above
@@ -100,6 +101,12 @@ fn r_mode(name): i64 {
         elif (c == '3') { hc_env_setc(env, "CYRIUS_IR", "3"); }
         elif (c == 'b') { hc_env_setc(env, "CYRIUS_BOUNDS", "1"); }
         elif (c == 'w') { hc_env_setc(env, "CYRIUS_WX", "0"); }
+        elif (c == 'f') {
+            if (hc_eqc(t, "x86") == 0 && hc_eqc(t, "pie") == 0 && hc_eqc(t, "mx") == 0) {
+                r_die(hc_ccat("flag f is for x86, pie and mx, not ", name));
+            }
+            hc_env_setc(env, "CYRIUS_FZ", "1");
+        }
         else { r_die(hc_ccat("no such flag: ", name)); }
     }
     if (hc_findb(fl, 'd', 0) < 0) { hc_env_setc(env, "CYRIUS_DCE", "0"); }
