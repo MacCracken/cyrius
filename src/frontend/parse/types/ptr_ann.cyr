@@ -357,7 +357,11 @@ fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     if (_syntax_only == 1) { return 0; }
     if (_panic == 1) { return 0; }
     var sa = _ppd_bad(S, ti, e, ds, dd);
-    if (sa <= 0) { return 0; }
+    if (sa <= 0) {
+        if (dd != 1 || ds != _STR_SID(S)) { return 0; }
+        if (kind != 0 && kind != 1 && kind != 3) { return 0; }
+        return _ppd_sval(S, kind, ti, e, ds, dn);
+    }
     var h = _ppd_h;
     var d = _pa_d;
     var b = _pa_b;
@@ -382,6 +386,49 @@ fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     _ppd_tail(S, d + h, dd);
     if (d + h == dd) { _tps_adv_at(S, b, pe); }
     PRSTR("\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    _gth_close(S, w);
+    return 1;
+}
+# ⛔ 6.8.8 — A STRUCT VALUE OF 8 BYTES OR LESS IS NO `*Str`: `pst = u;`, `w.pst = u;`, `*pp = u;`, `var p: *Str = u;` with u a `struct Q { a: i64; }`
+# stored u's word as the pointer, in silence, where they are refused into a `*S` (`_hl_psrc_copy`, `_sci_*`) and `take(u)` is into both; a
+# wider u is refused already (D106). In the places where the `*S` is: into a returned value and a literal's element it keeps its word, and a
+# declaration from a call or `*q` warns (6.8.0's a33, a34). 1 = refused. CHANGELOG [6.8.8]
+fn _ppd_sval(S, kind, ti, e, ds, dn): i64 {
+    if (e <= ti) { return 0; }
+    var b = _ie_unparen(S, ti, e);
+    var pe = _ie_pe;
+    if (TOKTYP(S, b) == 15) {   # each branch
+        if (kind == 0 || _pa_iend(S, b) != pe) { return 0; }
+        while (b < pe) {
+            var o = _pa_iopen(S, b);
+            var c = _pa_brace(S, o);
+            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }
+            b = c + 1;
+        }
+        return 0;
+    }
+    if (kind == 0 && pe != b + 1) { if (TOKTYP(S, pe - 2) != 41) { return 0; } }   # a name, or a field
+    if (_gz_split(S, b, pe) != 0 - 1) { return 0; }
+    var sa = _hl_dinl(S, b, pe);
+    if (sa <= 0 || sa == ds) { return 0; }
+    if (_dx_plain(S, sa) == 0 || STRUCTSZ(S, sa - 1) > 8) { return 0; }
+    _tp_refd_at = b;
+    var w = _ppd_hold(S, sa, ds);
+    if (_tn_once(S, b) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, b);
+    _ew("error:", 6);
+    _err_head(S);
+    if (kind == 0) { PRSTR(": cannot initialise '"); } else { PRSTR(": cannot assign '"); }
+    if (kind == 3) { dn = _src_span_nm(S, _ppd_ds, _ppd_de, dn); }
+    _ppd_to(S, dn, ds, 1);
+    PRSTR(S + 0xEC00000 + _src_span_nm(S, b, pe, TOKVAL(S, pe - 1)));
+    PRSTR("', which is the struct '");
+    _pa_tyname(S, sa, 0);
+    PRSTR("' - a struct value is no pointer to a different struct type\n");
     _err_excerpt(S);
     STI(S, sv);
     _had_error = 1;
@@ -471,7 +518,7 @@ fn _ppd_fld(S, ti, e, eq, si, fi): i64 {
     if (ds <= 0) { return 0; }
     var dd = _ppd_d;
     var nm = GETFNAME(S, si, fi);
-    if (eq == 0) { return _ppd_say(S, 1, ti, e, ds, dd, nm); }
+    if (eq == 0) { return _ppd_say(S, 5, ti, e, ds, dd, nm); }   # 5: as 1, a literal's element
     return _ppd_dst(S, _vsl_sbeg(S, eq), eq, ti, e, ds, dd, nm);
 }
 # The struct the `*S` / `**S` field points through to, `_ppd_d` its stars; else 0.

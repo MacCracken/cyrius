@@ -48,6 +48,7 @@
 #   LS        a string literal in a `Str` place (6.8.8): the address of its bytes went in as the header, so the length was read out of what
 #             stands behind them (0 for the filed program), or into t.data of an inline `Str`. An argument is wrapped in `str_from`: in
 #             parentheses, and for a generic's `x: T` at T = Str, it was not (K21)
+#   PS        a struct of 8 bytes or less for a `*Str` (6.8.8): its word was the pointer, where a `*P` and a `*Str` parameter refuse it
 #   CS        a value declared `: cstring` in a `Str` place (6.8.8, the agent default b16): the same address, by a name, a field, a call, a
 #             capture, a global, one of several values
 #   DM        a handle, a `Str`'s too, bound by `a, h = f();` to a pointer to another struct (34 for the filed program), and a `Str` among
@@ -96,6 +97,9 @@
 # mutant: declared_str_takes_a_literal src/frontend/parse/decl/handle.cyr _sdp_err "    if (sid == _STR_SID(S)) { if (_strw_err(S, b, e) == 1) { return 1; } }" => "" -> "LS (x86"
 # mutant: str_place_takes_a_literal src/frontend/parse/decl/struct_copy.cyr _istr_vpt "    if (_strw_err(S, st, e) == 1) { return 0; }" => "" -> "LSf (x86"
 # mutant: str_among_the_values_takes_a_literal src/frontend/parse/types/ptr_ann.cyr _ppd_mret "{ if (_strw_err(S, t, GTI(S)) == 1) { return 1; } }" => "{ }" -> "LSr (x86"
+# mutant: small_struct_is_a_strs_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_say "        return _ppd_sval(S, kind, ti, e, ds, dn);" => "        return 0;" -> "PS (x86"
+# mutant: small_struct_in_a_branch src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }\n" => "" -> "PS (x86"
+# mutant: returned_word_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "        if (kind != 0 && kind != 1 && kind != 3) { return 0; }\n" => "" -> "K23 (x86"
 # mutant: cstring_is_a_str src/frontend/parse/types/ptr_ann.cyr _strw_err "    if (a < 0) { return 0; }" => "    if (a >= 0 || a < 0) { return 0; }" -> "CS (x86"
 # mutant: cstring_is_unmarked src/frontend/parse/types/dyn_call.cyr _dsc_name "    if (_dyn_nx == 0) { if (_csv_nm(S, TOKVAL(S, ann)) == 0) { return 0; } }" => "    if (_dyn_nx == 0) { return 0; }" -> "CS (x86"
 # mutant: global_cstring_is_unmarked src/frontend/parse/types/dyn_call.cyr _gv_tn_set "        if (nm == 0) { return 0; }" => "        if (_dyn_nx == 0) { return 0; }" -> "CSt (x86"
@@ -1139,6 +1143,51 @@ fn k<T>(t: T): i64 { var h: Str = @@"ab"; return str_len(h); }
 fn u<T>(t: T): i64 { var w: W; w.st = @@"ab"; return w.n; }
 fn m(): i64 { var x = G<Str> { @@"ab", 1 }; x.v = @@"ab"; return k(1) + x.n; }
 syscall(60, m());'
+# ── PS ── a struct of 8 bytes or less where a `*Str` is wanted
+PSE() { echo "cannot $1 from '$2', which is the struct 'Q' - a struct value is no pointer to a different struct type"; }
+PSF='struct X { p: *Str; s: *P; n: i64; }
+struct Y { q: Q; n: i64; }
+fn mkq(): Q { var q = Q { 5 }; return q; }
+impl Q { fn me(self): Q { return *self; } }'
+with PS "assigned, in parentheses, in a for step, a branch, a parameter, a capture" "$(PSE "assign 'p: *Str'" u)" "$PSF"'
+fn m(p: *Str): i64 { var u = Q { 5 }; p = @@u; p = (@@u); for (var i = 0; i < 1; p = @@u) { i += 1; } p = if (g.a) { @@u } else { u }; var f = |k| { var p: *Str = 0; p = @@u; return k; }; return p.len + fncall1(f, 1); }
+alloc_init();
+syscall(60, m(0));'
+with PSa "declared by a name, in a fn, at top level" "$(PSE "initialise 'p: *Str'" gq)" "$PSF"'
+fn m(): i64 { var p: *Str = @@gq; return p.len; }
+g.a = 1;
+var p: *Str = @@gq;
+syscall(60, m());'
+with PSz "... in the declaration zone" "$(PSE "initialise 'p: *Str'" gq)" "$PSF"'
+var p: *Str = @@gq;
+syscall(60, 0);'
+with PSb "... by a field" "$(PSE "initialise 'p: *Str'" y.q)" "$PSF"'
+fn m(y: *Y): i64 { var p: *Str = @@y.q; return p.len; }
+syscall(60, 0);'
+with PSf "into a field, through a pointer" "$(PSE "assign 'x.p: *Str'" u)" "$PSF"'
+fn m(x: *X): i64 { var u = Q { 5 }; x.p = @@u; x.p = if (g.a) { @@u } else { u }; return x.n; }
+syscall(60, 0);'
+for v in 'mkq()' 'u.me()' 'callptr(&mkq)' '*q' 'y.q'; do
+    with PSc "$v" "$(PSE "assign 'p: *Str'" "$v")" "$PSF
+fn m(p: *Str, q: *Q, y: *Y): i64 { var u = Q { 5 }; p = @@$v; return p.len; }
+syscall(60, 0);"
+done
+with PSp "through a **Str" "$(PSE "assign '*pp: *Str'" u)" "$PSF"'
+fn m(pp: **Str): i64 { var u = Q { 5 }; *pp = @@u; return (*pp).len; }
+syscall(60, 0);'
+with PSt "its twin, a *P: assigned" "cannot copy 'u' into a variable of a different struct/vector type: 'p'" "$PSF"'
+fn m(): i64 { var u = Q { 5 }; var p: *P = 0; p = @@u; return p.a; }
+syscall(60, 0);'
+with K23 "control: what a *Str takes: a Str, its address, 0, an untyped name; and where a *P keeps the word of such a struct, a *Str does" 30 "$PSF"'
+fn r(): *Str { return gq; }
+fn rs(): *P { return gq; }
+fn m(): i64 {
+    var p: *Str = mks(); var n = p.len; p = &gt; n += p.len; p = gt; n += p.len; p = 0; n += (p == 0); var a = gt; p = a; n += p.len;
+    var x = X { gq, gq, 1 }; var y = Q { 9 }; return n + (r() == 4) + (rs() == 4) + (x.p == 4) + (x.s == 4) + y.a + x.n;
+}
+alloc_init();
+syscall(60, m());'
+
 # ── CS ── a value declared `: cstring` where a `Str` is wanted (the agent default b16)
 CSE() { echo "'$1' is a cstring, the address of its bytes, no 'Str' (a {data, len} header): write str_from($1)"; }
 with CS "var s: Str = p; with p: cstring, a parameter; assigned, in parentheses, in a for step, a branch" "$(CSE p)" 'fn m(p: cstring, s: Str): i64 {
@@ -1486,7 +1535,7 @@ alloc_init();
 syscall(60, m());'
 
 echo
-floor=2205   # 315 programs on 7 targets
+floor=2296   # 328 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
