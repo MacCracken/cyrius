@@ -26,7 +26,8 @@
 #             `w.p = w.mq();` and `p = mkq();` are refused
 #   OD        a pointer of another depth assigned to a struct, `o = &p;` of a pointer, `o = &h;` of a handle, `o = pp;`: its word went into
 #             the first field. `var o: P = pp;` is refused
-#   OB        ... and an if-expression with a branch that points at another struct
+#   OB        ... and an if-expression with a branch that points at another struct (OBs, 6.8.8: at a `Str`, and the address of an array
+#             of `Str`, into a field: its word went into the first field)
 #   DA        a struct declared from the address of another, `var x: P = &z;`, of an array of another, of a pointer or a handle (a `**S`), or
 #             from an if-expression with such a branch: a handle that read Z's fields as P's. `= pz` and `= pp` are refused
 #   EL        `*(&az)`, the first element of an array of structs, where a number or another struct is wanted: its first word, and one word
@@ -58,6 +59,7 @@
 # mutant: declared_from_an_address_is_a_handle src/frontend/parse/decl/handle.cyr _sci_ppsrc "    return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);" => "    var a = _ie_unparen(S, b, _gz_end(S, b));\n    if (TOKTYP(S, a) == 27) { return 0; }\n    return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);" -> "DA (x86"
 # mutant: another_struct_at_an_i64_is_wrong_everywhere src/frontend/parse/decl/handle.cyr _sdp_err "        w = _ppd_hold(S, u, sid);\n" => "" -> "K10 (x86"
 # mutant: deeper_pointer_is_a_word src/frontend/parse/assign.cyr _hl_psrc_copy "if (ps <= 0) { return _hl_psrc_bad(S, noff, a, e); }" => "if (ps <= 0) { return 0; }" -> "OD (x86"
+# mutant: str_pointer_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_psrc "if (ps <= 0 || _dx_plain(S, ps) == 0) {" => "if (_dx_plain(S, ps) == 0) { return 0; }\n    if (ps <= 0) {" -> "OBs (x86"
 # mutant: deeper_pointer_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_psrc "return _fsc_pbad(S, ft, fnoff, a, pe);" => "return 0;" -> "ODf (x86"
 # mutant: forwarded_known_callee_is_unknown src/frontend/parse/fn/ret.cyr _ret_whole_call "    if (o >= 0) { fi = _dt_call_fn(S); }" => "    if (o >= 0) { if (PEEKT(S) != 137) { fi = _dt_call_fn(S); } }" -> "DCr (x86"
 # mutant: handle_takes_any_pointer src/frontend/parse/assign.cyr _hl_psrc_bad "if (_agc_hdl() == 1) { if (_agc_ovr_is(noff) == 1 || _mv_dst_sid(S, noff) == 0) { return 0; } }" => "if (_agc_hdl() == 1) { return 0; }" -> "HR (x86"
@@ -499,6 +501,14 @@ with OB "o = if (c) { &gz } else { &gz };" "$(OCP '&gz' o)" 'fn m(): i64 { var o
 syscall(60, m());'
 with OBp "a field, w.s = if (c) { &g } else { pz };" "$(FCP pz)" 'fn m(): i64 { var w: W; var pz: *Z = &gz; w.s = @@if (g.a) { &g } else { pz }; return w.s.b; }
 syscall(60, m());'
+with OBs "a field, a Str: w.s = &names; and { &u } else { ps }" "$(FCP '&names')" 'include "lib/string.cyr"
+include "lib/str.cyr"
+fn m(): i64 { var w: W; var names: Str[2]; w.s = @@&names; w.s = @@if (g.a) { &names } else { &names }; return w.s.b; }
+syscall(60, m());'
+with OBt "... an inline Str and a *Str" "$(FCP '&u')" 'include "lib/string.cyr"
+include "lib/str.cyr"
+fn m(): i64 { var w: W; var u = Str { "ab", 2 }; var ps: *Str = &u; w.s = @@&u; w.s = @@if (g.a) { &u } else { ps }; return w.s.b; }
+syscall(60, m());'
 with K11 "control: what points at no struct is stored as a *i64 is, a handle and a pointer rebind" 9 'fn m(): i64 {
     var o = P { 1, 2 }; var n = 7; var pn: *i64 = &n; var b[16]; var r = 0;
     o = pn; r += (o.a == pn);
@@ -812,7 +822,7 @@ with K15 "control: what a Str handle is bound to: a Str, by its handle, its addr
 syscall(60, m());'
 
 echo
-floor=1113   # 159 programs on 7 targets
+floor=1127   # 161 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

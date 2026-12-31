@@ -966,8 +966,7 @@ fn _fsc_psrc(S, ft, fnoff, term): i64 {
     var a = _ie_unparen(S, ti, e);
     var pe = _ie_pe;
     var ps = _hl_psrc_asg(S, a, pe);
-    if (ps <= 0) { return _fsc_pbad(S, ft, fnoff, a, pe); }
-    if (_dx_plain(S, ps) == 0) { return 0; }
+    if (ps <= 0 || _dx_plain(S, ps) == 0) { return _fsc_pbad(S, ft, fnoff, a, pe); }   # 6.8.8: `= &names`, an array of `Str`, was a word
     if (ps != ft) { _fsc_type_err(S, _hl_pname(S), fnoff, ps, ft); return 0; }   # 6.7.16: 'gq(&q)', as written
     var amp = _hl_psamp;
     PCMPE(S);

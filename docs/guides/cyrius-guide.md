@@ -1581,7 +1581,7 @@ or less that the image holds from the start (a literal of constants) may stand b
 
 | Left | Right | What happens |
 |---|---|---|
-| a struct value: an inline variable, a by-value parameter, a struct-typed field, `*p` | a struct value, a handle, a `*P3` (a name, a field, a call, `p + 1`), `*p`, `&l`, the address of an array of the struct | the struct is copied |
+| a struct value: an inline variable, a by-value parameter, a struct-typed field, `*p` | a struct value, a handle, a `*P3` (a name, a field, a call, `p + 1`), `*p`, `&l`, the address of an array of the struct, an if-expression of these pointers | the struct is copied |
 | a handle, a `*P3` | a struct value | copied INTO the struct that the left side points at; it still points there |
 | a handle, a `*P3` | a handle, a `*P3`, `&l`, `alloc(..)`, an untyped address, `0` | rebound: it points at the other |
 | a `*P3` slot reached through a dereference or a field, `*ppq`, `w.pq` | a struct value | copied into the struct that the slot points at |
@@ -1596,8 +1596,10 @@ or less that the image holds from the start (a literal of constants) may stand b
 - **A call that returns several values is no struct**: *a multi-value call 'mk' is not assigned to struct 'P2' - bind it
   first*.
 - **What points at no struct is one word**, stored in the first field: the address of a scalar, a tuple, a vector or an
-  array of numbers, a `*i64`, an untyped word. ⚠ So is an if-expression of pointers: bind the pointer first,
-  `var p: *P3 = if (c) { &l } else { &m }; q = p;`.
+  array of numbers, a `*i64`, an untyped word.
+- **An if-expression whose every branch points at the struct is that pointer** (6.8.8): `q = if (c) { &l } else { p };` copies
+  the struct that is chosen. Through 6.8.7 the address went into the first field of `q`. With a branch that has no type (`0`,
+  an untyped word) the whole is one word.
 - **An address of the frame does not leave it.** `return l;` of an inline local, or of its field, from a fn returning
   `*P3` is refused: *cannot return the inline P3 'l' from a fn returning \*P3 - it lives in this frame and would dangle
   (return a handle: ..)*. An inline global's address is static and may be returned. A field of a call's result lives in

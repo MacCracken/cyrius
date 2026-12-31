@@ -20,6 +20,9 @@
 #   AD  `o = &o2;` of two structs of one type copies o2, as `o = o2;` and `o = p;` do (the user's D4): it stored the address in
 #       o's first field. The filed program asks for that address, 1 before
 #   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
+#   IE  `o = if (c) { &o2 } else { &o3 };` copies too (6.8.8, the user's E1): 2 before, the address in o's first field
+#   IE+ ... a field, `*q`, a global, a for step, with captured names, at top level, in a generic; a `*S` in any spelling as a branch, an if
+#       inside an if; a handle rebinds, and `var x: S = if ..` declares the handle it did. Every size: the same crossos test
 #   EL  `*(&az)` of an array of structs is its first element, as `*p` of `var p: *P = &az;` is: the declaration read the element's
 #       first word as an address (SIGSEGV), `*(&az) = o;` stored one word
 #   EL+ ... in the declaration zone, an array declared below its use or in another module by the same name, a module's by the name that
@@ -74,6 +77,8 @@
 # mutant: address_steps_a_byte src/frontend/parse/assign.cyr _hl_psrc_copy "    if (_hl_psamp == 0) { if" => "    if (0 == 0) { if" -> "AD+a (x86"
 # mutant: address_is_no_fields_source src/frontend/parse/decl/field.cyr _fsc_psrc "_hl_psrc_asg(S, a, pe)" => "_hl_psrc(S, a, pe)" -> "AD+b (x86"
 # mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_hl_amp_es(S, a + 1)" => "_hl_amp_sid(S, TOKVAL(S, a + 1))" -> "AD+c (x86"
+# mutant: if_of_addresses_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }\n" => "" -> "IE (x86"
+# mutant: branches_step_alike src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    _hl_psamp = 1;" => "    _hl_psamp = 0;" -> "IE+b (x86"
 # mutant: arrays_element_is_a_word src/frontend/parse/decl/handle.cyr _hl_dpsid "_hl_amp_es(S, b + 1)" => "_hl_amp_sid(S, TOKVAL(S, b + 1))" -> "EL (x86"
 # mutant: array_declared_below_has_no_type src/frontend/parse/decl/vector.cyr _arr_elem_toks "    return _arr_gelem_toks(S, n);" => "    return 0;" -> "EL+b (x86"
 # mutant: arrays_of_two_modules_are_one src/frontend/parse/decl/vector.cyr _arr_gdecl "    while (d >= 0) {" => "    while (0 == 1) {" -> "EL+m (x86"
@@ -430,6 +435,70 @@ adr AD+b "var w: W; w.s = &o2; return w.s.a * 10 + w.s.b;"
 adr AD+c "var az: TT[2]; store64(&az, 5); store64(&az + 8, 6); o = &az; return o.a * 10 + o.b;"
 adr AD+d "var h: TT = &o; h = &o2; o2.a = 5; return h.a * 10 + h.b + (o.a - 1);"
 
+# ── IE ── an if-expression of such addresses, or of pointers, assigned to a struct
+row IE 6 "o = if (o.a) { &o2 } else { &o3 };" <<'P'
+struct S { a: i64; b: i64; }
+fn m(): i64 { var o = S { 1, 2 }; var o2 = S { 5, 6 }; var o3 = S { 7, 8 }; o = if (o.a) { &o2 } else { &o3 }; return o.b; }
+syscall(60, m());
+P
+iex() {   # <id> <what> <the program below the structs>: 56
+    { cat <<'P'; printf '%s\n' "$3"; } > "$T/iex"
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct S { a: i64; b: i64; }
+struct W { n: i64; s: S; p: *S; }
+struct Bx<T> { v: T; k: i64; }
+var g: S = S { 1, 2 };
+var g2: S = S { 5, 6 };
+var g3: S = S { 7, 8 };
+fn gp(k): *S { if (k) { return &g2; } return &g3; }
+P
+    row "$1" 56 "$2" < "$T/iex"
+}
+iex IE+a "o2 is another struct after it" 'fn m(): i64 { var o = g; var o2 = g2; o = if (o.a) { &o2 } else { &g3 }; o2.a = 9; return o.a * 10 + o.b; }
+syscall(60, m());'
+iex IE+b "a field, from a pointer and an address" 'fn m(): i64 { var w: W; w.n = 0; w.p = &g3; var p: *S = &g2; w.s = if (w.n) { &g3 } else { p }; return w.s.a * 10 + w.s.b + w.n + (w.p != &g3); }
+syscall(60, m());'
+iex IE+c "*q, an if inside an if, in parentheses" 'fn m(): i64 { var o = g; var q: *S = &o; *q = (if (o.a) { if (o.b == 9) { q } else { (&g2) } } else { q }); return o.a * 10 + o.b; }
+syscall(60, m());'
+iex IE+d "a global, in a for step" 'fn m(): i64 { for (var i = 0; i < 1; g = if (i) { &g2 } else { &g3 }) { i += 1; } return g.a * 10 + g.b; }
+syscall(60, m());'
+iex IE+e "every spelling of a pointer: a call, a field, *pp, p + n, an array of S, an elif" 'fn m(): i64 {
+    var o = g; var w: W; w.p = &g3; var p: *S = &g2; var pp: **S = &p; var az: S[2]; var r = 0;
+    o = if (o.a) { gp(1) } else { w.p }; r += o.b;
+    o = if (o.a == 9) { &az } elif (o.a) { w.p } else { p }; r += o.b;
+    o = if (r) { *pp } else { &g3 }; r += o.b;
+    o = if (r) { p + 1 - 1 } else { callptr(&gp, 0) }; r += o.b;
+    p = &az; p.a = 30; p.b = 9;
+    o = if (r) { &az } else { p }; return r + o.a;
+}
+syscall(60, m());'
+iex IE+f "a handle is rebound, and a declaration declares one" 'fn m(): i64 { var o = g; var o2 = g; var h: S = &o; h = if (o.a) { &o2 } else { &o }; var x: S = if (o.a) { &o2 } else { &o }; o2.a = 5; x.b = 6; return h.a * 10 + h.b + (o.a - 1); }
+syscall(60, m());'
+iex IE+g "in a closure, of captured names, and through a captured pointer" 'fn m(): i64 {
+    var o2 = g2; var o = g; var p: *S = &g3; var q: *S = &o;
+    var f = |n| { var l = S { 1, 2 }; l = if (n) { &o2 } else { p }; *q = if (n) { p } else { &o2 }; return l.a * 10 + l.b; };
+    return fncall1(f, 1) + (o.a * 10 + o.b != 78);
+}
+alloc_init();
+syscall(60, m());'
+iex IE+h "at top level: a global, its field, *q" 'var w: W = W { 1, 2, 3, 0 };
+var q: *S = &g3;
+g.a = 1;
+g = if (g.a) { &g2 } else { q };
+w.s = if (g.a) { &g } else { q };
+*q = if (w.n) { &g2 } else { q };
+g2.a = 9;
+syscall(60, g.a * 6 + w.s.b * 2 + g3.a + g3.b + 3);'
+iex IE+i "in a generic, of its own instance, at 8 and 16 bytes of T" 'fn h<T>(x: T): i64 { var a = Bx<T> { x, 5 }; var o = Bx<T> { x, 1 }; var b = Bx<T> { x, 6 }; o = if (o.k == 1) { &a } else { &b }; a.k = 9; return o.k; }
+fn m(): i64 { return h(1) * 10 + h(g) + 1; }
+syscall(60, m());'
+iex IE+j "a parameter, and *self" 'impl S { fn k(self, c): i64 { *self = if (c) { &g2 } else { self }; return self.b; } }
+fn u(o: S, c): i64 { o = if (c) { &g2 } else { &g3 }; return o.a * 10; }
+fn m(): i64 { var o = g; return u(o, 1) + o.k(1) + (o.a - 5); }
+syscall(60, m());'
+
 # ── EL ── the first element of an array of structs, `*(&az)`
 el() {   # <id> <what> <the program below the structs>: 56
     { cat <<'P'; printf '%s\n' "$3"; } > "$T/el"
@@ -564,7 +633,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=376   # 53 programs on 7 targets, 5 compiles in seconds
+floor=453   # 64 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
