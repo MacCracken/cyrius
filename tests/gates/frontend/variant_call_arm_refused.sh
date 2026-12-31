@@ -26,7 +26,7 @@
 # mutant: parenthesised_called src/frontend/parse/switch.cyr _mva_shape "while (TOKTYP(S, i) == 10) { i = i + 1; k = k + 1; }" => "" -> "A10 "
 # mutant: qualified_unread src/frontend/parse/switch.cyr _mva_shape "if (TOKTYP(S, i + 1) == 41) {" => "if (0 == 1) {" -> "A11 "
 # mutant: stack_advice_lost src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "_var_ctor_set(vcnt, ck + is_stack_enum * 4);" => "_var_ctor_set(vcnt, ck);" -> "A6 "
-# mutant: constructor_assumed src/frontend/parse/switch.cyr _mva_err "if (ctor == 0) {" => "if (0 == 1) {" -> "A17 "
+# mutant: constructor_assumed src/frontend/parse/switch.cyr _mva_err "if (ctor == 0 || ctor == 4) {" => "if (0 == 1) {" -> "A17 "
 # mutant: stack_nullary_refused src/frontend/parse/switch.cyr _mva_refused "if (_var_ctor_get(vi) == 5) { vi = 0 - 1; }" => "" -> "K1 "
 # mutant: payload_assumed src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (ctor_arity == 0) { ck = 1; }" => "" -> "A5 "
 # mutant: own_fn_refused src/frontend/parse/switch.cyr _mva_refused "if (_var_ctor_get(vi) < 8) { vi = 0 - 1; }" => "" -> "K5 "
