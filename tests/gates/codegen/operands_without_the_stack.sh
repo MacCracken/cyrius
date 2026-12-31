@@ -51,7 +51,8 @@
 #                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
 #                twenty times slower, with every value right.)
 #   X            a program that ends without an exit of its own ends with its last value, under CYRIUS_IR=3 too: the exit's move of
-#                it is no part of the global's load before it. A `store64(..);` that ends a fn with an `asm` block leaves 0.
+#                it is no part of the global's load before it. A `store64(..);` that ends a fn with an `asm` block leaves 0,
+#                and a call's constant is there for an `asm` block behind it.
 #   I            CYRIUS_IR=1 records and changes nothing: the default build's bytes, for the shapes test and the compiler.
 #
 # Mutants: tests/data/mutants/operands.txt and here:
@@ -65,6 +66,8 @@
 # mutant: field_at_zero_added src/backend/x86/opnd.cyr _rx_store "elif (c == _rx_end) {" => "elif (c == 0) {" -> "W const0"
 # mutant: constant_through_rax src/backend/x86/opnd.cyr _sa_const "    var b = _codebuf_base + p;\n" => "    var b = _codebuf_base + p;\n    if (n > 0) { return 0; }\n" -> "W const"
 # mutant: zero_nobody_reads src/backend/x86/emit.cyr EZERO_BACK "    if (c != _xz_end) {" => "    if (c > 0) {" -> "W st"
+# mutant: value_gone_before_asm src/frontend/parse/stmt.cyr _stmt_drop "_cur_fn_asm == 0" => "_fo_asm == 0" -> "X a call before an asm block"
+# mutant: asm_forgotten_by_an_instance src/frontend/parse/state.cyr _fnst_restore "    _cur_fn_asm = load64(b + 448);\n" => "" -> "X a call before an asm block"
 # mutant: offset_waits_with_the_address src/backend/x86/opnd.cyr _rx_park "if (load64(_ps_r + 16) == 1 && load64(_ps_r + 40) != 0) {" => "if (load64(_ps_r + 16) == 9) {" -> "W fadd1"
 # mutant: syscall_arguments_on_the_stack src/backend/x86/opnd.cyr _ag_syscall "    if (n < 1 || _ps_tb == 0) { return n + 1; }" => "    return n + 1;" -> "N scall"
 # mutant: number_taken_from_under_a_call src/backend/x86/opnd.cyr _ag_syscall "    if (_ag_all == 0 || p < 1" => "    if (left > 0 || p < 1" -> "X a system call"
@@ -422,6 +425,11 @@ if [ "$rc" = 42 ]; then ok "X a system call with a call in it"; else bad "X a sy
 printf 'fn f(a): i64 { asm { nop; } store64(a, 9); }\nfn g(): i64 { var t: i64[2]; return f(&t); }\nsyscall(60, g());\n' > "$T/x.cyr"
 "$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
 if [ "$rc" = 0 ]; then ok "X a store behind an asm block"; else bad "X a store behind an asm block: exit $rc, want 0: $(grep -m1 '^error' "$T/err")"; fi
+# ... and to an `asm` block that comes behind it: the block finds a call's value in rax, inlined or not (`mov [rbp-8], rax`), also when
+# the instance of a generic fn, which holds no block, was compiled in between
+printf '#inline\nfn k(): i64 { return 42; }\nfn ge<T>(x: T): T { var y = x; if (y > 5) { y = y - 1; } return y; }\nfn f(): i64 { var r = 7; k(); asm { 0x48; 0x89; 0x45; 0xF8; } return r; }\nfn i(): i64 { var r = 7; r = ge<i16>(7); k(); asm { 0x48; 0x89; 0x45; 0xF8; } return r; }\nsyscall(60, (f() == 42) + (i() == 42) * 2);\n' > "$T/x.cyr"
+"$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
+if [ "$rc" = 3 ]; then ok "X a call before an asm block"; else bad "X a call before an asm block: exit $rc, want 3: $(grep -m1 '^error' "$T/err")"; fi
 # F: the compiler with `_check_mem_cap` open; two arrays of 1.5 GB and a global behind them, in live code and in dead code
 mkdir "$T/cap" && cp -R src lib "$T/cap/" && awk '/^    if \(extent <= lim\) \{ return 0; \}$/ { print "    if (extent > 0) { return 0; }"; n++; next } { print } END { exit n != 1 }' \
     src/common/util.cyr > "$T/cap/src/common/util.cyr" && (cd "$T/cap" && "$CC" < src/main.cyr > "$T/capless" 2> "$T/err") && chmod +x "$T/capless"

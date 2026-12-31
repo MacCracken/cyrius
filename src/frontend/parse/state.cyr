@@ -694,7 +694,7 @@ fn _fnst_get_val(b): i64 {
 # Words 280..303 were free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36); 6.8.0's replay
 # state takes them.
 fn _fnst_save(S): i64 {
-    var b = alloc(448);
+    var b = alloc(456);
     _fnst_put_val(b + 352);
     _lc_enter(S, b + 328);
     store64(b, GLVAR(S));
@@ -723,6 +723,7 @@ fn _fnst_save(S): i64 {
     store64(b + 344, _nk_ti);           # 6.8.5: a nested body's slots are its own, `#naked` though the enclosing fn is
     _nk_ti = 0;
     store64(b + 440, _fo_asm);          # 6.8.7: ... and its `asm` blocks
+    store64(b + 448, _cur_fn_asm);      # 6.8.8: ... also those that come behind the nested body (`_stmt_drop`)
     _fo_start();
     _fnst_put_cg(b);
     _fnst_put_coro(b);
@@ -785,6 +786,7 @@ fn _fnst_restore(S, b): i64 {
     _tcp_base = load64(b + 320);
     _nk_ti = load64(b + 344);
     _fo_asm = load64(b + 440);
+    _cur_fn_asm = load64(b + 448);
     _fnst_get_cg(b);
     _fnst_get_coro(b);
     return 0;
