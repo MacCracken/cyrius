@@ -591,16 +591,27 @@ fn _fe_epi(): i64 {
 }
 
 # ---- a return, and what it leaves behind ----
-# 1 when node i is a call whose results the fn may hand on: `return f(x);`, so nothing but moves, a jump and the return
-# is behind it.
+# 1 when an operation may stand between a call and the return that hands on its results: moves, a jump, and float code,
+# for a result that is an f32 may be widened there, and an f64 goes to xmm0.
+fn _fz_onway(op): i64 {
+    if (op <= FZ_MOV || op == FZ_JMP || op == FZ_RET || op == FZ_BLOB) { return 1; }
+    if (op == FZ_AMOV || op == FZ_XG || op == FZ_GX || op == FZ_GDX) { return 1; }
+    return 0;
+}
+# 1 when node i makes a call's result, or what float code made of it, and the fn may hand on the others: `return f(x);`,
+# so nothing else is behind the call.
 fn _fz_lastcall(i): i64 {
     var op = load64(_zn(i) + N_OP);
-    if (op != FZ_CALL && op != FZ_CALLI) { return 0; }
+    while (op != FZ_CALL && op != FZ_CALLI) {
+        if (_fz_onway(op) == 0 || op == FZ_JMP || i == 0) { return 0; }
+        i = i - 1;
+        op = load64(_zn(i) + N_OP);
+    }
     while (op != FZ_JMP && op != FZ_RET) {
         i = i + 1;
         if (i >= _z(Z_N)) { return 1; }
         op = load64(_zn(i) + N_OP);
-        if (op > FZ_MOV && op != FZ_AMOV && op != FZ_GDX && op != FZ_JMP && op != FZ_RET) { return 0; }
+        if (_fz_onway(op) == 0) { return 0; }
     }
     return 1;
 }

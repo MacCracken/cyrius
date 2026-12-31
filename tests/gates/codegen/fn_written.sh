@@ -14,7 +14,8 @@
 #               build, the pass in three modes, and for Intel macOS through tests/fixtures/darwin_x86_run.cyr. `(a && b) || c`
 #               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
 #               structs, divisions, shifts, globals of each width, more locals than registers, 300 slots, floats, an f64 result
-#               that the caller takes from rax, three results handed on, an address made from a slot that has another value now.
+#               that the caller takes from rax, three results handed on, an address made from a slot that has another value now,
+#               two and three results handed on by a fn that wipes.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0.
@@ -33,6 +34,7 @@
 # mutant: address_of_an_old_value src/common/fn_nodes.cyr _fz_addr "        if (_fz_same(load64(p + N_AK), av, d) == 0 || _fz_same(bk, bv, d) == 0) { return 0; }\n" => "" -> "B plain"
 # mutant: index_of_an_old_value src/common/fn_nodes.cyr _fz_adix "    if (_fz_same(1, load64(e + N_AV), load64(_zv(bv) + V_DEF)) == 0) { return 0; }\n" => "" -> "B plain"
 # mutant: f64_result_not_in_rax src/backend/x86/fn_read.cyr _fz_movq " && _fz_isret(_z(Z_P) + 5) == 0) {" => ") {" -> "B plain"
+# mutant: other_results_cleared src/backend/x86/fn_write.cyr _fz_onway " || op == FZ_BLOB) { return 1; }" => ") { return 1; }" -> "B plain"
 # mutant: third_result_lost src/common/fn_nodes.cyr _fz_gloc "if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }" => "if (_fz_try(h, s, e) == 1) { r = h; }" -> "B plain"
 # mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "
 # mutant: fixups_filled_too_soon src/backend/x86/fn_write.cyr _o_fix "{ return _o_wait(0 - 2, fx); }" => "{ store64(_fixup_base + fx * 16, 0 - 1); return _o_wait(0 - 2, fx); }" -> "R "
@@ -180,6 +182,14 @@ fn b_slots(i, j): i64 {
     g_a[plus3(i * 2)] = plus3(j * 2);
     return g_a[i + 1] * 1000 + g_a[i * 2 + 3];
 }
+# a fn that wipes clears rdx and r8 at its end, but not the other results of a call whose first one is made an f64 on the way
+fn h_two(x): (f32, i64) { var y: f32 = 1.5; return (y, x * 7); }
+fn h_three(x): (f32, i64, i64) { var y: f32 = 2.5; return (y, x * 7, x * 9); }
+fn h_wide(x): (f64, i64) { return (3.25, x * 11); }
+fn wipe2(x): (f64, i64) { var k = x * 3; g_i = k; k = 0; return h_two(x); }
+fn wipe3(x): (f64, i64, i64) { var k = x * 3; g_i = k; k = 0; return h_three(x); }
+fn wipe1(x): f64 { var k = x * 3; g_i = k; k = 0; return (h_wide(x)); }
+fn b_wiped(x): i64 { var a, b = wipe2(x); var c, d, e = wipe3(x); var f, h = wipe1(x); return f64_to((a + c + f) * 4.0) + b * 100 + d * 10000 + e * 1000000 + load64(&h) * 100000000; }   # (h is typed as f is)
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -187,7 +197,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -221,6 +231,7 @@ over 23
 back 1897
 third 27380320
 slots 127021
+wiped 5545353529
 calls 25
 WANT
 values() {      # <row> <out> <program...>
