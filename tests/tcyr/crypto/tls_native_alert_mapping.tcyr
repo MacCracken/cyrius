@@ -32,6 +32,10 @@
 # client's Certificate, its CertificateVerify, either Finished; the open error not failing the ctx
 # at a continuation record, the client's Certificate, its CertificateVerify. The 6.6.13 lib fails
 # 22 of the 182.
+#
+# 6.8.8: tls_native_get_peer_alert says which alert it was. Every row that ends with TLS_ERR_ALERT asks for the number the
+# peer sent, and every other row for 0, at the same sites; the sites' numbers differ, so one kept from elsewhere is seen.
+# The mutants of its writers are in tests/data/mutants/tls_fallback.txt.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -101,8 +105,9 @@ var _am_then_plain = 0;        # AM_PARTIAL13: this PLAINTEXT kind instead of th
 var _am_writes = 0;
 
 # A client-under-test row's observations: [connect rc, read 1, read 2, read 3, state, last error,
-# first byte read, child status].
+# first byte read, child status], and the number of the peer's alert.
 var _am_obs: i64[8];
+var _am_num = 0;
 
 fn _am_write_all(fd, buf, n): i64 {
     var off = 0;
@@ -308,6 +313,15 @@ fn _am_reset(): i64 {
     _am_writes = 0;
     var i = 0;
     while (i < 8) { _am_obs[i] = 0 - 99; i = i + 1; }
+    _am_num = 0 - 99;
+    return 0;
+}
+
+# The number tls_native_get_peer_alert answers for a handshake that ended with `got`: the alert's, or 0 for no alert.
+fn _am_said(got): i64 {
+    var want = 0;
+    if (got == TLS_ERR_ALERT) { want = _am_desc; }
+    assert_eq(_am_num, want, "  ... and the peer's alert is told by its number, 0 for none");
     return 0;
 }
 
@@ -363,6 +377,7 @@ fn _am_client_row(script): i64 {
     }
     _am_obs[4] = tls_native_get_state(c);
     _am_obs[5] = tls_native_get_last_error(c);
+    _am_num = tls_native_get_peer_alert(c);
     tls_native_close(c);
     sys_close(cfd);
     var st[4];
@@ -416,6 +431,7 @@ fn _am_server_row(verify, with_cert, use_accept12, out_le): i64 {
     else { rc = tls_native_accept(srv, sfd); }
     tls_native_set_transport(0, 0, 0);
     store64(out_le, tls_native_get_last_error(srv));
+    _am_num = tls_native_get_peer_alert(srv);
     sys_close(sfd);
     var st[4];
     sys_waitpid(pid, &st, 0);
@@ -441,6 +457,7 @@ fn test_app_phase_alerts(): i64 {
     assert_eq(_am_obs[3], TLS_ERR_ALERT, "and again");
     assert_eq(_am_obs[4], TLS_STATE_ERROR, "the ctx is failed");
     assert_eq(_am_obs[5], TLS_ERR_ALERT, "LAST_ERR = TLS_ERR_ALERT");
+    assert_eq(_am_num, TLS_AD_BAD_RECORD_MAC, "the alert's number: 20");
     assert_eq(_am_obs[7], 0, "the server sent the row (child exit 0)");
 
     _am_reset();
@@ -452,6 +469,7 @@ fn test_app_phase_alerts(): i64 {
     assert_eq(_am_obs[3], 0, "and still 0");
     assert_eq(_am_obs[4], TLS_STATE_CONNECTED, "a clean close does not fail the ctx");
     assert_eq(_am_obs[5], 0, "no LAST_ERR");
+    assert_eq(_am_num, 0, "no alert to tell of");
     assert_eq(_am_obs[7], 0, "the server sent the row (child exit 0)");
 
     _am_reset();
@@ -473,6 +491,7 @@ fn test_app_phase_alerts(): i64 {
     _am_desc = TLS_AD_UNRECOGNIZED_NAME;
     _am_client_row(AS_ALERT_THEN_DATA);
     assert_eq(_am_obs[1], TLS_ERR_ALERT, "any other description, even at warning level: TLS_ERR_ALERT");
+    assert_eq(_am_num, TLS_AD_UNRECOGNIZED_NAME, "a warning that ends the connection is told: 112");
     assert_eq(_am_obs[2], TLS_ERR_ALERT, "re-read: TLS_ERR_ALERT");
 
     _am_reset();
@@ -486,11 +505,13 @@ fn test_app_phase_alerts(): i64 {
     _am_reset();
     _am_client_row(AS_UC_FIN);
     assert_eq(_am_obs[1], TLS_ERR_IO, "user_canceled, then FIN with no close_notify: TLS_ERR_IO, never 0");
+    assert_eq(_am_num, 0, "the user_canceled is not what ended the connection: no number");
 
     _am_reset();
     _am_client_row(AS_ALERT3);
     assert_eq(_am_obs[1], TLS_ERR_BAD_RECORD, "an alert record of 3 bytes: TLS_ERR_BAD_RECORD");
     assert_eq(_am_obs[2], TLS_ERR_BAD_RECORD, "re-read: TLS_ERR_BAD_RECORD");
+    assert_eq(_am_num, 0, "3 bytes are no alert: no number");
     return 0;
 }
 
@@ -532,6 +553,7 @@ fn _am_hs_client(at, kind, keep, expect, label): i64 {
     _am_client_row(AS_NONE);
     assert_eq(_am_obs[0], expect, label);
     assert_eq(_am_obs[5], expect, "  ... and LAST_ERR says the same");
+    _am_said(expect);
     return 0;
 }
 
@@ -553,6 +575,7 @@ fn test_client_handshake_sites(): i64 {
       "an over-length header in place of ServerHello: BAD_RECORD, not IO");
     if (_am_ver12 == 0) {
         _am_hs_client(2, AM_SEALED13, 0, TLS_ERR_ALERT, "an alert sealed in place of the server's flight");
+        _am_desc = TLS_AD_INTERNAL_ERROR;
         _am_hs_client(2, AM_PARTIAL13, 0, TLS_ERR_ALERT, "an alert sealed after a partial flight record");
         _am_hs_client(2, AM_OVERLONG, 0, TLS_ERR_BAD_RECORD,
           "an over-length header in place of the flight: BAD_RECORD");
@@ -561,6 +584,7 @@ fn test_client_handshake_sites(): i64 {
           "an over-length header after a partial flight record: BAD_RECORD");
         _am_then_overlong = 0;
         # 6.6.14: the peer's PLAINTEXT alert where an encrypted record is due is its alert.
+        _am_desc = TLS_AD_UNSUPPORTED_EXTENSION;
         _am_hs_client(2, AM_PLAIN_ALERT, 0, TLS_ERR_ALERT,
           "a PLAINTEXT alert in place of the encrypted flight: TLS_ERR_ALERT (6.6.14)");
         _am_hs_client(2, AM_PLAIN_HS, 0, TLS_ERR_DECRYPT,
@@ -580,9 +604,12 @@ fn test_client_handshake_sites(): i64 {
           "  …and a 3-byte plaintext alert there is BAD_RECORD");
         _am_then_plain = 0;
     } else {
+        _am_hs_client(2, AM_PLAIN_ALERT, 0, TLS_ERR_ALERT, "a plaintext alert in place of the server's ChangeCipherSpec");
+        _am_desc = TLS_AD_DECRYPT_ERROR;
         _am_hs_client(3, AM_SEALED12, 0, TLS_ERR_ALERT, "an alert sealed in place of the server's Finished");
         _am_hs_client(3, AM_OVERLONG, 0, TLS_ERR_BAD_RECORD,
           "an over-length header in place of the server's Finished: BAD_RECORD");
+        _am_desc = TLS_AD_ILLEGAL_PARAMETER;
         _am_hs_client(3, AM_PLAIN_ALERT, 0, TLS_ERR_ALERT,
           "a PLAINTEXT alert in place of the server's Finished: TLS_ERR_ALERT (6.6.14)");
         _am_hs_client(3, AM_PLAIN_HS, 0, TLS_ERR_DECRYPT,
@@ -602,6 +629,7 @@ fn _am_hs_server(at, kind, keep, verify, with_cert, use_accept12, expect, label)
     var le = 0;
     assert_eq(_am_server_row(verify, with_cert, use_accept12, &le), expect, label);
     assert_eq(le, expect, "  ... and LAST_ERR says the same");
+    _am_said(expect);
     return 0;
 }
 
@@ -622,6 +650,7 @@ fn test_server_handshake_sites(): i64 {
         _am_hs_server(2, AM_SEALED13, 0, vn, 0, 0, TLS_ERR_ALERT, "an alert sealed in place of the client's Finished");
         _am_hs_server(2, AM_OVERLONG, 0, vn, 0, 0, TLS_ERR_BAD_RECORD,
           "an over-length header in place of the client's Finished: BAD_RECORD");
+        _am_desc = TLS_AD_UNKNOWN_CA;
         _am_hs_server(2, AM_SEALED13, 0, vp, 0, 0, TLS_ERR_ALERT,
           "mTLS: an alert sealed in place of the client's Certificate");
         _am_hs_server(2, AM_OVERLONG, 0, vp, 0, 0, TLS_ERR_BAD_RECORD,
@@ -631,6 +660,7 @@ fn test_server_handshake_sites(): i64 {
         _am_hs_server(2, AM_OVERLONG, 1, vp, 1, 0, TLS_ERR_BAD_RECORD,
           "mTLS: an over-length header in place of the CertificateVerify: BAD_RECORD");
         # 6.6.14: the peer's PLAINTEXT alert where an encrypted record is due is its alert.
+        _am_desc = TLS_AD_CERTIFICATE_EXPIRED;
         _am_hs_server(2, AM_PLAIN_ALERT, 0, vn, 0, 0, TLS_ERR_ALERT,
           "a PLAINTEXT alert in place of the client's Finished: TLS_ERR_ALERT (6.6.14)");
         _am_hs_server(2, AM_PLAIN_ALERT, 0, vp, 0, 0, TLS_ERR_ALERT,
@@ -653,6 +683,9 @@ fn test_server_handshake_sites(): i64 {
         _am_hs_server(2, AM_PLAIN_ALERT, 0, vn, 0, 0, TLS_ERR_ALERT, "a plaintext alert in place of ClientKeyExchange");
         _am_hs_server(2, AM_OVERLONG, 0, vn, 0, 0, TLS_ERR_BAD_RECORD,
           "an over-length header in place of ClientKeyExchange: BAD_RECORD");
+        _am_hs_server(3, AM_PLAIN_ALERT, 0, vn, 0, 0, TLS_ERR_ALERT,
+          "a plaintext alert in place of the client's ChangeCipherSpec");
+        _am_desc = TLS_AD_BAD_CERTIFICATE;
         _am_hs_server(4, AM_SEALED12, 0, vn, 0, 0, TLS_ERR_ALERT, "an alert sealed in place of the client's Finished");
         _am_hs_server(4, AM_OVERLONG, 0, vn, 0, 0, TLS_ERR_BAD_RECORD,
           "an over-length header in place of the client's Finished: BAD_RECORD");
@@ -699,6 +732,7 @@ fn test_wrapper(): i64 {
         var b[16];
         assert_eq(tls_read(c, &b, 16), TLS_ERR_ALERT, "tls_read: a sealed fatal alert is TLS_ERR_ALERT");
         assert_eq(tls_read(c, &b, 16), TLS_ERR_ALERT, "tls_read again: TLS_ERR_ALERT");
+        assert_eq(tls_native_get_peer_alert(load64(c)), TLS_AD_BAD_RECORD_MAC, "the alert's number: 20");
     }
     if (c != 0) { tls_close(c); }
     sys_close(cfd);

@@ -1,0 +1,19 @@
+# tls_fallback.txt — 6.8.8: what the peer said when it ended a TLS connection (tls_native_get_peer_alert), and a second
+# try with TLS 1.2 that is announced (tls_native_set_fallback).
+# One mutant for each place that keeps the alert's number (alert_*). TLS_ERR_ALERT is right without it, so the row that
+# asks for the number is what catches it.
+# ⚠ An anchor names the module's text as it stands at 6.8.8. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+alert_handshake_read lib/tls_native_conn.cyr _tn_hs_expect_ct "        _tn_keep_alert(ctx, body, n);\n" => "" -> crypto/tls_native_alert_mapping.tcyr "  ... and the peer's alert is told by its number, 0 for none"
+alert_client_flight_opened lib/tls_native_hs12.cyr _tn_srv_next_msg "        if (is13 == 1) { body = hb + hl; }\n" => "" -> crypto/tls_native_alert_mapping.tcyr "  ... and the peer's alert is told by its number, 0 for none"
+alert_later_record lib/tls_native_hs13.cyr tls_native_client_recv_flight "TLS_CT_HANDSHAKE, plain + plen, more)" => "TLS_CT_HANDSHAKE, plain, more)" -> crypto/tls_native_alert_mapping.tcyr "  ... and the peer's alert is told by its number, 0 for none"
+alert_plain_before_sealed lib/tls_native_conn.cyr _tn_hs_plain_alert "    _tn_keep_alert(ctx, rec + TLS_RECORD_HEADER_LEN, 2);\n" => "" -> crypto/tls_native_alert_mapping.tcyr "  ... and the peer's alert is told by its number, 0 for none"
+alert_for_the_ccs lib/tls_native_conn.cyr _tn_read_rec "                _tn_keep_alert(ctx, buf + TLS_RECORD_HEADER_LEN, rl - TLS_RECORD_HEADER_LEN);\n" => "" -> crypto/tls_native_alert_mapping.tcyr "  ... and the peer's alert is told by its number, 0 for none"
+alert_inside_a_hello lib/tls_native_conn.cyr _tn_hello_join "            _tn_keep_alert(ctx, body, n);\n" => "" -> crypto/tls_hello_split_records.tcyr "C13 a TLS 1.3 ClientHello: and its number is kept"
+alert_after_the_handshake lib/tls_native_hs13.cyr _tn_open_alert "    if (d == TLS_ERR_ALERT) { _tn_keep_alert(ctx, out, n); }\n" => "" -> crypto/tls_native_alert_mapping.tcyr "the alert's number: 20"
+alert_that_ends_nothing lib/tls_native_hs13.cyr _tn_open_alert "    if (d == TLS_ERR_ALERT) { _tn_keep_alert(ctx, out, n); }\n" => "    _tn_keep_alert(ctx, out, n);\n" -> crypto/tls_native_alert_mapping.tcyr "the user_canceled is not what ended the connection: no number"
+alert_its_level lib/tls_native_ctx.cyr _tn_keep_alert "load8(al + 1) & 0xFF" => "load8(al) & 0xFF" -> crypto/tls_native_alert_mapping.tcyr "the alert's number: 20"
+alert_queued_plain lib/tls_native_conn.cyr _tn_hs_queued_alert "            _tn_keep_alert(ctx, inbuf + TLS_RECORD_HEADER_LEN, rl - TLS_RECORD_HEADER_LEN);\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "  with the alert's number, 0 for none"
+alert_queued_sealed lib/tls_native_conn.cyr _tn_hs_queued_alert "        _tn_keep_alert(ctx, plain, n);\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "  with the alert's number, 0 for none"
+alert_queued_warning lib/tls_native_conn.cyr _tn_queued_app "                _tn_keep_alert(ctx, plain, 2);                 # one of the two warnings, or `n` were TLS_ERR_ALERT\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "  with the alert's number, 0 for none"

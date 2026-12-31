@@ -94,7 +94,7 @@ fn _hw_dial(port): i64 {
 #   the server's  h HelloRetryRequest   i ServerHello   j 1.3 flight   k 1.2 flight   l ChangeCipherSpec   m Finished
 #   sent          s an alert as that peer protects it   p a plaintext alert   h one under its 1.3 handshake keys
 #                 c a ChangeCipherSpec, then s   d a ChangeCipherSpec, then p   t a ticket / application data, then s
-#                 w a warning close_notify   u all but its last byte of p   n nothing
+#                 w a warning close_notify   x a warning user_canceled   u all but its last byte of p   n nothing
 var _hw_out = 0;               # what it sends, in ONE write: a first record alone would end the wait for the rest
 var _hw_outn = 0;
 fn _hw_put(h, buf, n): i64 {
@@ -125,6 +125,7 @@ fn _hw_send(p, fd, how): i64 {
         _hw_outn = tls_native_record_seal(load64(p + TLS_CTX_OFF_CIPHER), load64(p + TLS_CTX_OFF_SRV_HS_KEY),
           load64(p + TLS_CTX_OFF_SRV_HS_IV), p + TLS_CTX_OFF_SRV_SEQ, TLS_CT_ALERT, "\x02\x28", 2, _hw_out, 128);
     } elif (how == 'w') { _hw_outn = _tn_seal_ct(p, TLS_CT_ALERT, "\x01\x00", 2, _hw_out, 128); }
+    elif (how == 'x') { _hw_outn = _tn_seal_ct(p, TLS_CT_ALERT, "\x01\x5a", 2, _hw_out, 128); }
     else {
         tls_native_set_transport(0, &_hw_put, 0);                # the library's own alert, into our buffer
         _tn_send_fatal_alert(p, fd, TLS_AD_HANDSHAKE_FAILURE);
@@ -309,6 +310,11 @@ fn _hw_row(scn, want, name): i64 {
     if (live == 1) { assert(ms < HW_PROMPT_MS, "  …at once, the peer alive"); }
     var b[16];
     assert_eq(tls_native_get_last_error(c), want, "  the ctx keeps it");
+    var num = 0;                                       # the alert's number (6.8.8): 40, but for three rows
+    if (want == TLS_ERR_ALERT && how != 'w') { num = TLS_AD_HANDSHAKE_FAILURE; }     # a close_notify's is 0
+    if (how == 'x') { num = TLS_AD_USER_CANCELED; }
+    if (st == 'r') { num = TLS_AD_BAD_CERTIFICATE; }                                 # the server's own refusal
+    assert_eq(tls_native_get_peer_alert(c), num, "  with the alert's number, 0 for none");
     assert_eq(tls_native_read(c, &b, 16), want, "  and a later read answers it");
     tls_native_close(c);
     sock_close(_hw_fd);
@@ -352,6 +358,7 @@ fn _hw_filed(): i64 {
     }
     #endif
     assert_eq(r, TLS_ERR_ALERT, "the ClientHello's write fails on the reset: TLS_ERR_ALERT (it was TLS_ERR_IO)");
+    assert_eq(tls_native_get_peer_alert(x), TLS_AD_HANDSHAKE_FAILURE, "  with the alert's number");
     assert_eq(tls_native_read(x, &b, 16), TLS_ERR_ALERT, "  and a later read answers it");
     sock_close(c);
     c = _hw_pair("", 0, 1);
@@ -424,6 +431,7 @@ fn _hw_run(): i64 {
     _hw_row("ch", TLS_ERR_ALERT, "1.3 Finished, an alert under the handshake keys: TLS_ERR_ALERT");
     _hw_row("ct", TLS_ERR_ALERT, "1.3 Finished, a ticket and the alert: TLS_ERR_ALERT");
     _hw_row("cw", TLS_ERR_ALERT, "1.3 Finished, a close_notify: TLS_ERR_ALERT, as every handshake read has it");
+    _hw_row("cx", TLS_ERR_ALERT, "1.3 Finished, a user_canceled: TLS_ERR_ALERT, for the same reason");
     _hw_row("dp", TLS_ERR_ALERT, "1.2 ClientHello, a plaintext alert: TLS_ERR_ALERT");
     _hw_row("es", TLS_ERR_ALERT, "1.2 ClientKeyExchange, a plaintext alert: TLS_ERR_ALERT");
     _hw_row("fs", TLS_ERR_ALERT, "1.2 client ChangeCipherSpec, a plaintext alert: TLS_ERR_ALERT");

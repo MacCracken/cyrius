@@ -379,6 +379,7 @@ fn _sh_strict(what, side, nth): i64 {
     assert_eq(_sh_broken(side, nth, _R_CCS, TLS_ERR_PROTOCOL, TLS_AD_UNEXPECTED_MESSAGE), 1,
       _sh_name(what, ": a ChangeCipherSpec is refused with unexpected_message"));
     assert_eq(_sh_broken(side, nth, _R_FATAL, TLS_ERR_PROTOCOL, 0), 1, _sh_name(what, ": a fatal alert is refused"));
+    assert_eq(tls_native_get_peer_alert(_sh_ctx), TLS_AD_HANDSHAKE_FAILURE, _sh_name(what, ": and its number is kept"));
     assert_eq(_sh_broken(side, nth, _R_CANCELED, TLS_ERR_PROTOCOL, 0), 1, _sh_name(what, ": so is user_canceled"));
     assert_eq(_sh_broken(side, nth, _R_CLOSE, TLS_ERR_ALERT, 0), 1,
       _sh_name(what, ": a close_notify is the peer's alert"));

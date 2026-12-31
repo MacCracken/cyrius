@@ -1067,7 +1067,9 @@ fn _tn_srv_next_msg(ctx, fd, rbuf, rcap, hb, hcap, hlenp, hposp, is13): i64 {
             pl = tls_native_server_open_handshake(ctx, rbuf, rl, hb + hl, hcap - hl, &ct);
             if (pl < 0) { return _tn_ctx_fail(ctx, pl); }              # 6.6.14: an open error fails the ctx
         }
-        var hx = _tn_hs_expect_ct(ctx, ct, TLS_CT_HANDSHAKE);
+        var body = rbuf + TLS_RECORD_HEADER_LEN;
+        if (is13 == 1) { body = hb + hl; }
+        var hx = _tn_hs_expect_ct(ctx, ct, TLS_CT_HANDSHAKE, body, pl);
         if (hx != TLS_OK) { return hx; }
         if (pl <= 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
         if (is13 == 0) {
@@ -1725,9 +1727,10 @@ fn tls_native_connect_12(ctx, sock_fd): i64 {
     while (fdone == 0) {
         var rl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_REFUSE);
         if (rl < 0) { return _tn_read_fail(ctx, rl); }
-        var hx_rec = _tn_hs_expect_ct(ctx, load8(inbuf) & 0xFF, TLS_CT_HANDSHAKE);
-        if (hx_rec != TLS_OK) { return hx_rec; }
         var paylen = rl - TLS_RECORD_HEADER_LEN;
+        var hx_rec = _tn_hs_expect_ct(ctx, load8(inbuf) & 0xFF, TLS_CT_HANDSHAKE,
+          inbuf + TLS_RECORD_HEADER_LEN, paylen);
+        if (hx_rec != TLS_OK) { return hx_rec; }
         # A zero-length handshake record makes no progress; reject it so a peer
         # streaming empty records can't spin this loop forever. See CHANGELOG [6.0.83].
         if (paylen <= 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
@@ -1825,7 +1828,7 @@ fn tls_native_connect_12(ctx, sock_fd): i64 {
     var sct = 0;
     var sfinlen = tls_native_12_open(ctx, inbuf, srl, sfin, 64, &sct);
     if (sfinlen < 0) { return _tn_ctx_fail(ctx, sfinlen); }
-    var hx_sfin = _tn_hs_expect_ct(ctx, sct, TLS_CT_HANDSHAKE);
+    var hx_sfin = _tn_hs_expect_ct(ctx, sct, TLS_CT_HANDSHAKE, sfin, sfinlen);
     if (hx_sfin != TLS_OK) { return hx_sfin; }
     var vr = tls_native_12_verify_finished(ctx, sfin, sfinlen, "server finished");
     if (vr != TLS_OK) { return _tn_ctx_fail(ctx, vr); }
@@ -1978,7 +1981,7 @@ fn _tn_12_server_hs(ctx, sock_fd, ch_msg, ch_len): i64 {
     var fct = 0;
     var cfinlen = tls_native_12_open(ctx, inbuf, crl, cfin, 64, &fct);
     if (cfinlen < 0) { return _tn_ctx_fail(ctx, cfinlen); }
-    var hx_cfin = _tn_hs_expect_ct(ctx, fct, TLS_CT_HANDSHAKE);
+    var hx_cfin = _tn_hs_expect_ct(ctx, fct, TLS_CT_HANDSHAKE, cfin, cfinlen);
     if (hx_cfin != TLS_OK) { return hx_cfin; }
     var vr = tls_native_12_verify_finished(ctx, cfin, cfinlen, "client finished");
     if (vr != TLS_OK) { return _tn_ctx_fail(ctx, vr); }

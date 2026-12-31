@@ -461,7 +461,8 @@ while (serving) {
   in its allocator.
 - **`tls_connect_complete` or `tls_accept_complete` answers 0**: the ctx is still the caller's, who MUST call
   `tls_close`. Nothing resumes the handshake. Why it failed: on native `tls_native_get_last_error(handle)`, on the
-  handle the hook received (`TLS_ERR_CERT_HOSTNAME_MISMATCH`, `TLS_ERR_CERT_INVALID`, `TLS_ERR_ALERT`, …); on libssl the
+  handle the hook received (`TLS_ERR_CERT_HOSTNAME_MISMATCH`, `TLS_ERR_CERT_INVALID`, `TLS_ERR_ALERT`, …), and for
+  `TLS_ERR_ALERT` which alert it was, `tls_native_get_peer_alert(handle)` (6.8.8); on libssl the
   next `tls_read(ctx, …)` answers the code. A libssl handshake on a non-blocking socket without a deadline fails so: set
   one.
 - **A read or a write answers a code below 0**: the connection is over, but for the three codes named above. `tls_close`

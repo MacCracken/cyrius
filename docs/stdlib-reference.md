@@ -2103,6 +2103,7 @@ An alert that a peer sent before it reset the connection is the answer of a writ
 | `tls_native_get_peer_cert_der` | `tls_native_get_peer_cert_der(ctx, buf, bufmax) → len/err` | Peer leaf certificate DER |
 | `tls_native_get_peer_spki_der` | `tls_native_get_peer_spki_der(ctx, buf, bufmax) → len/err` | Peer SubjectPublicKeyInfo DER |
 | `tls_native_get_last_error` | `tls_native_get_last_error(ctx) → code` | Last error (`TLS_ERR_*`) |
+| `tls_native_get_peer_alert` | `tls_native_get_peer_alert(ctx) → number/err` | Which alert the peer ended the connection with, `TLS_AD_*`: 70 protocol_version, 40 handshake_failure, 48 unknown_ca and so on. 0: none, or, when the last error is `TLS_ERR_ALERT`, a close_notify in the middle of a handshake (6.8.8) |
 | `tls_native_get_key_algo` | `tls_native_get_key_algo(ctx) → algo` | The kind of a server's own private key, `SIG_PRIVKEY_*`: 1 Ed25519, 2 P-256, 3 P-384; 0 before it is loaded |
 | `tls_native_get_group` | `tls_native_get_group(ctx) → group` | Selected ECDH group (`TLS_GROUP_*`) |
 
