@@ -30,7 +30,7 @@
 # mutant: float_probe_refused lib/fmt.cyr - "fn fmt_float(val, decimals): i64 {" => "fn fmt_float_gone(val, decimals): i64 {" -> "axis3: the float probe did not compile"
 #   (axis 3 answered SKIP, exit 77, when its probe did not compile with the compiler under test. CHANGELOG [6.7.22])
 # Then 6.8.1's: a removed fn's switch table kept in the registry, and the audit walking with the count from before the move
-# mutant: dead_table_kept src/common/ir.cyr wp_compact "if (_wp_removed_at(S, sc) == 0) {" => "if (sc >= 0) {" -> "axis11"
+# mutant: dead_table_kept src/backend/x86/compact.cyr wp_compact "if (_wp_removed_at(S, sc) == 0) {" => "if (sc >= 0) {" -> "axis11"
 # mutant: audit_reads_old_count src/backend/x86/fixup.cyr _fx_dce_compact "if (_dw_tn >= 0) { _dw_tn = _wpsw_n; }" => "" -> "axis11"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)

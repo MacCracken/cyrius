@@ -51,8 +51,7 @@
 #   M10d `_fsc_expr` not arming `_fla_stp` for a step     -> RED A (tcyr T6: one word of `z.k`, 76)
 #   M11 `_asg_struct_refused` never refusing              -> RED R10-R16 (each BUILDS; R10 exits 13, measured)
 #   M12 `_err_in_sync` without its `_tn_once` latch       -> RED R17 R18 (2 error lines, one per instance)
-# (The IR_RAW_EMIT record at the address and the flags-tracker clear after the load are defensive:
-# no row kills them — measured.)
+# (The flags-tracker clear after the load is defensive: no row kills it — measured.)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}

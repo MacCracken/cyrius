@@ -111,8 +111,6 @@
 #   the CYRIUS_RELOADELIM read deleted                   -> reloadelim-PE, reloadelim-ELF, row 13 RED
 #   the CYRIUS_ELF64_KERNEL read deleted                 -> elf64-kernel-src, row 13 RED
 #   the `_x86_regalloc_knobs()` call deleted             -> picker-cap-PE, auto-cap-PE, row 13 RED
-#   `_x86_ir_passes` back to the fork's analysis-only block -> the six ir3 cases, row 13 RED
-#   `_x86_ir_mode` back to the held pointer              -> ir2-dump (2 lines, not 21,608), row 13 RED
 # HARDWARE: measured on real cass at 6.6.10 (cycc.exe, CYRIUS_TARGET_WIN=0, object; → .o
 # identical to Linux); wine is the local approximation. 6.7.21 (a31), on cass: cycc.exe's ELF of
 # the repro, stdlib_obj's .o, the repro's Mach-O (CYRIUS_MACHO=1) and efi_probe's UEFI image are

@@ -1,7 +1,7 @@
 # ================================================================
 # What a backend says about itself — the questions shared code asks
 # ================================================================
-# parse/, common/ir.cyr and the two FIXUPs' shared half (runtime.cyr) serve every backend, and through 6.8.0 they asked
+# parse/ and the two FIXUPs' shared half (runtime.cyr) serve every backend, and through 6.8.0 they asked
 # one thing of it, `_AARCH64_BACKEND`: 0 on x86 AND on cx, so `== 0` was no x86 test (6.6.5 closed five passes that
 # scanned cx bytecode through it), and neither value was right for a third architecture. Now each line asks what it
 # means, and every backend answers each question for itself, in its own emit.cyr. There is no default here on purpose:

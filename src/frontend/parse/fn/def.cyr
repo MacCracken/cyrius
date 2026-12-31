@@ -4171,12 +4171,7 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
     if (bp_x86 == 1) {
         var _kmode = L64(S + 0x18FCA0);
         if (_kmode <= 1) {
-            # v6.5.54 — was `IR_ENABLED(S) == 0`, which disabled NOP harvesting for every IR
-            # mode. MEASURED cost on a cycc self-compile: CYRIUS_IR=3 carried 19,067 NOP
-            # instructions against the default path's 44 (+65,320 bytes of .text, +6.2 %, and
-            # 670 -> 694 ms), and 10,748 of those were REGALLOC/frame-trim NOPs this very pass
-            # would have collected. The blocker was stale IR node CPs, now repaired by stage 3c.
-            if (1 == 1) {
+            if (1 == 1) {   # (a test of the intermediate representation stood here until 6.5.54)
                 # v6.3.29: append the dead callee-saved save / restore nop_runs BEFORE reading
                 # _nrn, so the compactor below harvests them (same jump/fixup repair as
                 # the regalloc picker's runs). Default on; CYRIUS_FRAMETRIM=0 opts out.
@@ -4239,8 +4234,7 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                         S64(_fa, _fcp - _nop_shift_at(S, _nrn, _fcp));
                         _fxi = _fxi + 1;
                     }
-                    # Stage 3: shift jump-target table entries (used by LASE
-                    # / BB analysis at IR>0; harmless to update at IR=0).
+                    # Stage 3: shift jump-target table entries.
                     var _jtc = L64(S + 0x19E000);
                     # AR-03 (v6.1.38): clamp to 1023 valid slots (the 1024 sentinel
                     # from EJMP's overflow path would shift jump_src_cnt at 0x1A0000).
@@ -4262,8 +4256,7 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                     # the wrong instructions — a silent miscompile whose magnitude grows with
                     # the program. Only THIS function's segment needs it: earlier functions'
                     # entries are below every run here (`_nop_shift_at` returns 0) and later
-                    # ones do not exist yet, which is the same argument stage 3c makes for
-                    # IR node CPs. CHANGELOG [6.5.68]
+                    # ones do not exist yet. CHANGELOG [6.5.68]
                     var _wpi = _wp_fn_js0;
                     while (_wpi < _wpjs_n) {
                         var _wpc = L64(_wpjs_base + _wpi * 8);
@@ -4275,25 +4268,6 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                         var _wsc = L64(_wpsw_base + _wsi * 16);
                         S64(_wpsw_base + _wsi * 16, _wsc - _nop_shift_at(S, _nrn, _wsc));
                         _wsi = _wsi + 1;
-                    }
-                    # Stage 3c (v6.5.54): repair IR node CPs. THE REASON THE COMPACTOR USED TO
-                    # BE DISABLED UNDER IR MODE. The IR records a code position per node; this
-                    # pass deletes bytes, so every recorded CP above a deleted run is stale, and
-                    # the IR fixpoint (main.cyr, after ALL parsing) would then read and rewrite
-                    # code at the wrong offsets — measured: lifting the gate without this makes
-                    # the IR=3-built cycc die with `alloc_init: mmap failed`.
-                    # ⚠ Shifting EVERY node is correct even though this pass is per-fn: nodes
-                    # from earlier fns have CPs below every run in `nop_run_tbl`, so
-                    # `_nop_shift_at` returns 0 for them, and later fns have not been emitted.
-                    if (IR_ENABLED(S) != 0) {
-                        var _irn = IR_NCNT(S);
-                        var _iri = IR_CLO();
-                        while (_iri < _irn) {
-                            var _ircp = IR_NODE_CP(S, _iri);
-                            IR_SNODE_CP(S, _iri, _ircp - _nop_shift_at(S, _nrn, _ircp));
-                            _iri = _iri + 1;
-                        }
-                        IR_SCLO(_irn);
                     }
                     # Stage 4: compact bytes (`_nop_compact_bytes`), from the save block, not fn_start:
                     # the dead saves' run lies below fn_start, and a run the walk starts past is

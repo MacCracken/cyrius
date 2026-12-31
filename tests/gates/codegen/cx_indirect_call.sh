@@ -28,7 +28,7 @@
 # (axis 4), the indirect call's scratch on the argument registers r14 / r15 (axis 5); and every argument popped one
 # register high, which both call forms share (axis 1).
 # mutant: both_forms_wrong src/backend/cx/emit.cyr ECALLPOPS "CX_EMIT(S, 129, 3 + i, 0, 0);" => "CX_EMIT(S, 129, 4 + i, 0, 0);" -> "x + 1"
-# mutant: fn_addr_stub src/backend/cx/emit.cyr ELOAD_FN_ADDR "_IR_REC0(S, IR_RAW_EMIT);" => "if (S != 0) { return 0; }" -> "&fn is 0"
+# mutant: fn_addr_stub src/backend/cx/emit.cyr ELOAD_FN_ADDR "    S64(fnaddr, GCP(S));" => "    if (S != 0) { return 0; }\n    S64(fnaddr, GCP(S));" -> "&fn is 0"
 # mutant: fixup_base_unset src/main_cx.cyr - "_fixup_base = S + 0x150B000;" => "" -> "cx compile rc="
 # mutant: pushc_shadowed programs/cxvm.cyr - "elif (op == 97) { cx_call_return(); }" => "elif (op == 97) { cx_call_return(); }\n        elif (op == 98) { _cx_pc = _cx_pc; }" -> "duplicate cxvm dispatch opcode(s): 98"
 # mutant: scratch_on_args src/backend/cx/emit.cyr ECALLIND "_cx_fpaddr(S, _cx_ldisp(idx));" => "CX_EMIT(S, 2, 14, 253, 0); CX_MOVI(S, 15, _cx_ldisp(idx)); CX_EMIT(S, 17, 251, 14, 15);" -> "12 args"

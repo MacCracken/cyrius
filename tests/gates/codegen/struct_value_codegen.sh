@@ -114,6 +114,7 @@
 #      '.'" (`_icall_chain` after `_icall_result`; a 9-16 B result's temp from `_sc_pre_c`). Top level is refused once by
 #      name, a callee in a variable by name (its result is a word, D31); --syntax-only reports nothing (FP32). FP20 /
 #      FPw4 the filed repro verbatim; tcyr FC1-FC14 on B1-B7
+#   (EV, IW and IF tell of passes that 6.8.8 took out, with the records they read: the programs stay)
 #   EV (6.7.11, the call-arguments lane) under CYRIUS_IR=3, LASE kept a just-stored local's rax image
 #      across EFLADDR's `lea rax, [rbp+d]`, which recorded no IR node, and dropped the reload after it:
 #      `o.with2(x)` / `bs(h, x)` / `var b: B = mk(x)` right after `var x = 5;` passed the aggregate's

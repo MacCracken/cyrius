@@ -11,7 +11,6 @@
 # uses that layout (every `S + 0x…` offset lives in the shared modules).
 # tests/gates/memory/heapmap.sh FAILS if a fork carries a map line: the
 # copies that stood here had drifted from the live layout. CHANGELOG [6.6.20]
-# The IR regions are x86-family only — this fork never enables CYRIUS_IR.
 # ================================================================
 
 
@@ -32,11 +31,6 @@ include "src/backend/aarch64/emit.cyr"
 include "src/backend/common/operand_words.cyr"
 include "src/backend/aarch64/jump.cyr"
 include "src/backend/common/foreign_shims.cyr"
-# v5.6.13: parse/*.cyr references `IR_RAW_EMIT` unconditionally
-# (the v5.6.12 instrumentation markers), so aarch64 needs the
-# IR opcode enum available too. ir.cyr's lowering fns dispatch
-# to emit helpers (EADDR, ECMPR, …) which exist on both backends.
-include "src/common/ir.cyr"
 include "src/frontend/lex/lex.cyr"
 # The TypeScript front end and the JS emitter, as src/main.cyr includes them (6.7.15's D38:
 # --lex-ts / --parse-ts / --emit-js run them on every compiler). CHANGELOG [6.7.15]
@@ -144,7 +138,6 @@ if (_vn > 0) {
 var S = syscall(SYS_BRK, 0);
 # The arena runs to the brk-final line of src/main.cyr's heap map (0xF600000,
 # 246 MiB, where lexid_entries ends) — the one layout every driver shares. The
-# IR regions inside it are never touched here (no CYRIUS_IR on aarch64); the
 # memory is lazy, so untouched bands cost nothing.
 # 6.6.20: the extension is CHECKED. An rlimit (ulimit -v / -d) that refuses it left the arena
 # unmapped and cycc died on its first heap store with SIGSEGV 139 and no message; the Mach-O

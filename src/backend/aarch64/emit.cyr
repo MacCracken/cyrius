@@ -2647,19 +2647,15 @@ fn EFNEPI(S): i64 {
 }
 
 # v5.11.35 path-A named ops — Class D refactor. aarch64 stubs
-# preserve the IR record (matches current behavior — IR record
-# fires when regalloc >= 1 regardless of arch) but skip emits
-# because regalloc-save/restore is x86-callee-save-list specific.
+# emit nothing, because regalloc-save/restore is x86-callee-save-list specific.
 # aarch64 never auto-enables `_cur_fn_regalloc >= 1` today, so
 # these stubs are dead paths in practice. See x86/emit.cyr for
 # the active implementations + docs/audit/2026-04-27-cx-direct-emit-inventory.md.
 fn EREGALLOC_SAVE(S, n): i64 {
-    if (n >= 1) { _IR_REC0(S, IR_RAW_EMIT); }
     return 0;
 }
 
 fn EREGALLOC_RESTORE(S, n): i64 {
-    if (n >= 1) { _IR_REC0(S, IR_RAW_EMIT); }
     return 0;
 }
 
@@ -2667,7 +2663,6 @@ fn EREGALLOC_RESTORE(S, n): i64 {
 # code (parse/expr/factor.cyr PE syscall stubs are gated by _TARGET_PE).
 # Stub provided for completeness; never reached at compile time.
 fn EDROPI64(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     return 0;
 }
 
@@ -2678,7 +2673,6 @@ fn EDROPI64(S): i64 {
 # ELOAD_FN_ADDR — load fn-address into x0. See x86/emit.cyr
 # for full semantics; aarch64 differs only in emit shape.
 fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     S64(fnaddr, GCP(S));
     S64(fnaddr + 8, (3 << 56) | fni);
     SFCNT(S, fc + 1);
@@ -2692,7 +2686,6 @@ fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 {
 # 3 mod 4 and corrupted aarch64 instruction alignment — the
 # arch-specific encoding is mandatory not optional.
 fn ELOAD_LOCAL_ADDR(S, adisp): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     var fo = _ECORO_DISP_OFF(S, adisp);
     if (fo >= 0) { return _a64_coro_addr(S, 0, fo); }
     var disp_abs = 0 - adisp;
@@ -2835,12 +2828,10 @@ fn EF64_ABS(S): i64 {
 # the chain path (`_BACKEND_JUMP_TABLE` 0, parse/switch.cyr); these ops
 # are defined for include-time symmetry but never invoked at compile time.
 fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     return 0;
 }
 
 fn ESWITCH_DISPATCH_TABLE(S, range): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     return 0;
 }
 
@@ -2894,7 +2885,7 @@ fn ECALLFIX(S, fnidx): i64 {
 # args so it survives ECALLPOPS. Mirror EFLLOAD_W's [x29,#disp] addressing
 # but load into x6 (NOT x0 — x0 holds arg0 after ECALLPOPS; x6 is outside
 # cyrius's 6 arg regs x0-x5 and isn't the x9 >6-arg shuffle scratch), then
-# blr x6. aarch64 emits directly (no IR record layer; cf. ECALLFIX). disp
+# blr x6. disp
 # matches EFLLOAD_W exactly (ret_stash only — aarch64 has no regalloc slots).
 # ── v6.5.17 closure ABI — aarch64 peer of the x86 ECLTAG/ECLENV/ECLNORM trio.
 # A capturing closure's value is its heap env object with bit 63 SET, so an
@@ -2961,14 +2952,12 @@ fn ECALLIND(S, idx): i64 {
 # ESUBRSP's two patchable slots, so a frame of 4 KiB or more is still encoded (imm12 + LSL #12)
 # rather than masked. Serves Linux, Mach-O arm64 and the native fork. Returns the patch offset.
 fn ETLFRAME_OPEN(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     EFNPRO(S);
     var patch = ESUBRSP(S);
     return patch;
 }
 # sp stays 16-aligned (the frame is rounded to 16); the result stays in x0.
 fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     EPATCHFRAME(S, patch, ((nslots * 8 + 15) / 16) * 16);
     EW(S, 0x910003BF);  # mov sp, x29
     EW(S, 0xA8C17BFD);  # ldp x29, x30, [sp], #16
@@ -3746,7 +3735,6 @@ fn _ESTORE_ODD_X1(S, w): i64 {
 # named helper so the cx backend can sit alongside as a peer
 # without parse/decl/field.cyr having to grow another arch arm.
 fn EFIELD_LOAD_W(S, width): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     var sz = 3;
     var op = 1;                                # ldr x0
     if (width == 1 || width == 0 - 1) { sz = 0; }
@@ -3775,7 +3763,6 @@ fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
     if (stash_disp < 0 - 256) {
         ERR_MSG(S, "struct return by value: stash_disp out of LDUR imm9 range — increase regalloc-aware fallback", 94);
     }
-    _IR_REC0(S, IR_RAW_EMIT);
     _EFP_ADDR_X9(S, src_disp);
     var off9 = stash_disp & 0x1FF;
     EW(S, 0xF84003AA | (off9 << 12));               # ldur x10, [x29, #stash_disp]
@@ -5746,7 +5733,6 @@ fn _vq_op(S, op, dbl, d, a, b): i64 {
 # first store: the destination may be an operand. An operand v0 (v0:v1) holds is not loaded; it is read where it is,
 # never swapped with the other (of two NaNs the first operand's payload is the result's).
 fn _vq_direct(S, op, dst_li, a_li, b_li, dbl, n): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     _prov_read(a_li);
     _prov_read(b_li);
     var a = 0;
@@ -5767,7 +5753,6 @@ fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return _vq_direct(S, o
 fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return _vq_direct(S, op, dst_li, a_li, b_li, dbl, 2); }
 # x0 = the `w` bytes at [x29 + disp], zero-extended: a lane of a vector local (`_lane_ld`). CHANGELOG [6.8.2]
 fn EVLANE_LD(S, disp, w): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     var sz = 3;
     if (w == 4) { sz = 2; }
     if (w == 2) { sz = 1; }
@@ -6014,7 +5999,6 @@ fn _lb_held(S, li): i64 {
 }
 # [x29+disp] = the low `w` bytes (8 or 4) of x0: a lane's value, put by until every lane's is known (`_lb_stmt`).
 fn EVLANE_ST(S, disp, w): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     if (disp >= 0 - 256) {
         if (w == 8) { EW(S, 0xF80003A0 | ((disp & 0x1FF) << 12)); }    # stur x0, [x29, #disp]
         else { EW(S, 0xB80003A0 | ((disp & 0x1FF) << 12)); }           # stur w0, [x29, #disp]
@@ -6054,21 +6038,18 @@ fn _vla_half(S, w, x, k, z, d): i64 {
 }
 # v0 (and v1 for 32 bytes) = `n` lanes of `w` bytes, as a vector is returned (q0, q0:q1).
 fn EVLANES(S, w, n, z, d): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     _vla_half(S, w, 0, 0, z, d);
     if (w * n == 32) { _vla_half(S, w, 1, 16 / w, z, d); }
     return 0;
 }
 # The same, every lane the low `w` bytes of x0.
 fn EVSPLAT(S, w, n): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     if (w == 8) { EW(S, 0x4E080C00); } else { EW(S, 0x4E040C00); }       # dup v0.2d, x0 / dup v0.4s, w0
     if (w * n == 32) { EW(S, 0x4EA01C01); }                               # mov v1.16b, v0.16b
     return 0;
 }
 # [x29+disp] = the `by` bytes of v0 (and v1): v written, where the fn returns it through memory.
 fn EVLANES_ST(S, disp, by): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
     if (disp >= 0 - 256) {
         EW(S, 0x3C8003A0 | ((disp & 0x1FF) << 12));                       # stur q0, [x29, #disp]
         if (by == 32) { EW(S, 0x3C8003A1 | (((disp + 16) & 0x1FF) << 12)); }   # stur q1, [x29, #disp + 16]

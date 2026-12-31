@@ -5,7 +5,7 @@
 # a root, and a live fn makes live what it calls (and what it takes the address of: runtime.cyr's `_dce_t3_*`). With
 # CYRIUS_DCE=1 the bodies nothing reaches are taken out, and the words that stay are written for where they are now. The
 # two architectures differ in what target.cyr asks of them, and in two words, their return and their nop. x86 walks
-# bytes through its length decoder (x86/fixup.cyr) and has a compaction of its own (common/ir.cyr wp_compact).
+# bytes through its length decoder (x86/fixup.cyr) and has a compaction of its own (x86/compact.cyr wp_compact).
 # `live` is FIXUP's bitmap, a bit a fn; `acp` bounds a target. CHANGELOG [6.8.1] [6.8.4]
 
 # Marks the fn that starts at code offset `tgt` live; its index when it was not live before, else -1.

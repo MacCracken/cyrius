@@ -525,7 +525,6 @@ fn _gk_run(S): i64 {
     var tc = GTCNT(S);
     var cv = _cov_mode;
     _cov_mode = 0;
-    _ir_enabled = 0;
     _gk_out = 0;
     _gk_seed(S);
     _gk_he = he;

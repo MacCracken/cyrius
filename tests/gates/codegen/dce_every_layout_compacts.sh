@@ -28,7 +28,7 @@
 # mutant: layout_left src/backend/x86/fixup.cyr _fx_relay "_pe_layout(S); _pe_reloc_layout(S);" => "_pe_reloc_layout(S);" -> "twin: PE"
 # mutant: addresses_left src/backend/x86/fixup.cyr _fx_relay "if (_had_error == 0) { _fx_patch(S, entry, dbase, pfx, kmode); }" => "" -> "twin: PE"
 # mutant: data_left src/backend/x86/fixup.cyr _fx_relay "if (_wx_active(S) == 0) { dbase = entry + GCP(S); }" => "" -> "twin: x86_64 Mach-O"
-# mutant: init_left src/common/ir.cyr wp_compact "if (L64(S + 0x18FCA0) == 2) { var io" => "if (L64(S + 0x18FCA0) == 99) { var io" -> "twin: shared;"
+# mutant: init_left src/backend/x86/compact.cyr wp_compact "if (L64(S + 0x18FCA0) == 2) { var io" => "if (L64(S + 0x18FCA0) == 99) { var io" -> "twin: shared;"
 # mutant: gone_named src/backend/x86/fixup.cyr _fx_fn_is_zero "if (_dce_is_gone(idx) == 1) { return 1; }" => "" -> "kept: PE"
 # mutant: gone_called src/backend/x86/fixup.cyr _fx_patch "_fx_patch_call(coff, _dce_fn_at(idx));" => "_fx_patch_call(coff, L64(_fnt_offsets + idx * 8));" -> "kept: PE"
 # mutant: gone_uncounted src/backend/common/runtime.cyr _dce_dead_count "if (_dce_had_body(fi) == 1) {" => "if (_dce_fn_at(fi) >= 0) {" -> "cliff: 4096"

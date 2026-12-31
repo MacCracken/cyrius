@@ -204,8 +204,6 @@
 #   MA1  the auto-call's `ECALLTO` dropped from src/main_cx.cyr    -> RED 3 of 254: L5 cx H1 (exit 0, the
 #        header alone), E6 / E7 cx (exit 0, not 134 / 1)
 # NOT MUTATION-PROVABLE, said by name (plan §5; the 6.7.10 review), kept as defensive lines:
-#   - the two `_IR_REC0(S, IR_RAW_EMIT)` marks in `_cov_hit`: P11 measured identical output without them;
-#     the IR=3 rows are pinned by M2.
 #   - `_cfo = 0` in `_cov_hit` and in `_cov_call_dump` (src/frontend/parse/cov.cyr). Every factor that can
 #     precede a fold clears or re-arms `_cfo` itself (a variable load, a call, a unary operator, the
 #     syscall builtin), so a fold armed before the hit or the dump call is never consulted after it.

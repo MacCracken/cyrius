@@ -1060,13 +1060,6 @@ fn PARSE_WHILE(S): i64 {
     _cg_landing_reset();   # v6.3.30: loop-top is a back-edge target → kill the landing-cleared trackers
     S64(S + 0x18F838, loop_top);
     S64(S + 0x18F840, 0);
-    # v5.6.14: record IR_NOP landing pad so BB construction splits
-    # the enclosing block at loop_top. Without this, JMP_BACK targets
-    # land mid-BB and LASE eliminates LOAD_LOCALs whose corresponding
-    # STORE_LOCAL only ran on first-entry (not loop-back iterations).
-    # a1 = loop_top (non-zero → triggers BB split per ir_build_bbs).
-    var _ire_lt = IR_ENABLED(S);
-    if (_ire_lt >= 1) { ir_emit(S, IR_NOP, 0, loop_top, 0); }
     var he = _hdr_end(S, GTI(S));
     if (PEEKT(S) != 10) { ERR_EXPECT(S, 10); }
     STI(S, GTI(S) + 1);
@@ -1107,7 +1100,7 @@ fn _loop_stmt(S, typ): i64 {
 # Every loop form DECLARES its own per-loop state at its top, and each one missed is a silent
 # miscompile: the `continue` mode (0 = a direct jump to the top; a nested loop must not inherit a
 # `for`'s forward mode — 6.6.3), the landing-cleared trackers (`_cg_landing_reset`: the top is a
-# back-edge target — v6.3.30) and the IR_NOP landing pad (the BB split at the top — v5.6.14).
+# back-edge target — v6.3.30).
 # `_flags_reflect_rax` is reset too, defensively: every condition and statement emits a defining
 # instruction first. Returns the loop top; the caller has saved the enclosing loop's slots.
 fn _loop_open(S): i64 {
@@ -1117,8 +1110,6 @@ fn _loop_open(S): i64 {
     _flags_reflect_rax = 0;
     S64(S + 0x18F838, top);
     S64(S + 0x18F840, 0);
-    var ire = IR_ENABLED(S);
-    if (ire >= 1) { ir_emit(S, IR_NOP, 0, top, 0); }
     return top;
 }
 # The loop's end: patch its break chain to here (the PARSE_WHILE walk — not `_brk_chain_end`, which
@@ -2045,9 +2036,6 @@ fn PARSE_FOR(S): i64 {
                 S64(S + 0x18F838, fitop);
                 S64(S + 0x18F840, 0);
                 var ficfwb = _cont_open(S);   # 6.6.20: see `_cont_vec`
-                # v5.6.14: IR_NOP landing pad at for-in loop top.
-                var _ire_fi1 = IR_ENABLED(S);
-                if (_ire_fi1 >= 1) { ir_emit(S, IR_NOP, 0, fitop, 0); }
                 _HTLOAD(S, fili);
                 EPUSHR(S);
                 _HTLOAD(S, filen);
@@ -2105,9 +2093,6 @@ fn PARSE_FOR(S): i64 {
             S64(S + 0x18F838, fitop);
             S64(S + 0x18F840, 0);
             var ficfwb2 = _cont_open(S);   # 6.6.20: see `_cont_vec`
-            # v5.6.14: IR_NOP landing pad at range-for loop top.
-            var _ire_fi2 = IR_ENABLED(S);
-            if (_ire_fi2 >= 1) { ir_emit(S, IR_NOP, 0, fitop, 0); }
             # Condition: var < end
             _HTLOAD(S, fili);
             EPUSHR(S);
@@ -2163,9 +2148,6 @@ fn PARSE_FOR(S): i64 {
     # `for` directly in a `for`, 6.6.20 through a `while` / closure / generic instance —
     # the base is the length of `_cont_vec` (parse/state.cyr). CHANGELOG [6.6.3] [6.6.20]
     var cfwb = _cont_open(S);
-    # v5.6.14: IR_NOP landing pad at classic-for loop top.
-    var _ire_for = IR_ENABLED(S);
-    if (_ire_for >= 1) { ir_emit(S, IR_NOP, 0, ltop, 0); }
     var cpat = ECOND(S);
     if (fs2 > GTI(S)) { ERR_EXPECT(S, 5); STI(S, fs2); }   # 6.8.4: the step begins past the `;`, not at what is left of the condition
     _expect_step(S, 5);

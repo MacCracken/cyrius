@@ -1,0 +1,369 @@
+# x86/compact.cyr — whole-program compaction: the dead bodies of CYRIUS_DCE=1 leave the code
+#
+# FIXUP's dead-code sweep records each dead body as a run (`_wpnr_add`, common/util.cyr); `wp_compact` takes the runs
+# out of the code buffer and repairs every table that holds a position in it. x86 only: aarch64 and riscv64 keep no
+# position tables of this shape and have a pass of their own that reads the words (backend/common/dce_words.cyr), and
+# cx is bytecode. It stood in src/common/ir.cyr until 6.8.8, beside the passes over the intermediate representation,
+# whose NOPs it took out too. CHANGELOG [6.8.8]
+#
+# ⛔ WHY A SECOND COMPACTOR EXISTS AT ALL. `_PARSE_FN_DEF_IMPL`'s pass runs per function, during parsing. Which fn is
+# dead is known only when the last one is parsed.
+#
+# ⭐ THE WHOLE DIFFICULTY IS POSITION REPAIR, NOT DELETION. Moving bytes invalidates every
+# stored code position in the compiler, and ONE unrepaired table is a silent miscompile.
+#
+# INVARIANT: every stage reads PRE-compaction positions and writes POST-compaction values,
+# and the byte move is LAST. `_wp_shift(p)` is a pure function of the frozen run table, so
+# the repair stages may run in any order among themselves — the only hard constraint is
+# that the two stages which write into the CODE BUFFER (disp32s, switch tables) run before
+# the move that would relocate what they wrote.
+# CHANGELOG [6.5.68]
+
+# Sort WPNR by cp, COALESCE overlaps, then fill the prefix sum in the third slot.
+fn _wp_sort_prefix(S): i64 {
+    var n = _wpnr_n;
+    # Bottom-up mergesort, not the per-fn pass's insertion sort: the sweep records the dead bodies in
+    # the order of the fn table, which is not the code's (a generic instance, a closure). Scratch is the
+    # upper half of the WPNR region: records [cap, 2 cap), which `_wpnr_grow` sizes every table for.
+    # CHANGELOG [6.7.14]
+    var SCR = _wpnr_cap;
+    var w = 1;
+    while (w < n) {
+        var i = 0;
+        while (i < n) {
+            var lo = i;
+            var mid = i + w;
+            var hi = i + w + w;
+            if (mid > n) { mid = n; }
+            if (hi > n) { hi = n; }
+            var a = lo;
+            var b = mid;
+            var o = lo;
+            while (o < hi) {
+                var take_a = 0;
+                if (a < mid) {
+                    if (b >= hi) { take_a = 1; }
+                    elif (L64(_wpnr_base + a * 24) <= L64(_wpnr_base + b * 24)) { take_a = 1; }
+                }
+                var src = b;
+                if (take_a == 1) { src = a; a = a + 1; } else { b = b + 1; }
+                S64(_wpnr_base + (SCR + o) * 24, L64(_wpnr_base + src * 24));
+                S64(_wpnr_base + (SCR + o) * 24 + 8, L64(_wpnr_base + src * 24 + 8));
+                o = o + 1;
+            }
+            i = i + w + w;
+        }
+        var k = 0;
+        while (k < n) {
+            S64(_wpnr_base + k * 24, L64(_wpnr_base + (SCR + k) * 24));
+            S64(_wpnr_base + k * 24 + 8, L64(_wpnr_base + (SCR + k) * 24 + 8));
+            k = k + 1;
+        }
+        w = w + w;
+    }
+    # Coalesce overlapping and abutting runs into maximal disjoint ones. An overlapping
+    # pair would both double-count in the prefix sum AND defeat the move loop's
+    # `rp == run.cp` test for the contained run, so fewer bytes would be removed than
+    # `_wp_shift` claims and every position above would be repaired wrongly.
+    # ⛔ The dead-code sweep registers such pairs: a generic instance is
+    # emitted inside the body of the fn that asked for it, and since 6.8.1 every dead body is
+    # judged before one is filled, so a dead instance in a dead fn is registered beside its host.
+    # Without the merge CYRIUS_DCE=1 takes 1,091 bytes of such a program for its 785 dead ones and
+    # the image crashes. tests/gates/diagnostics/dce_note_not_after_error.sh, row B `nested`, and
+    # its mutant runs_not_merged. CHANGELOG [6.8.1]
+    var wq = 0;
+    var rq = 1;
+    while (rq < n) {
+        var pcp = L64(_wpnr_base + wq * 24);
+        var plen = L64(_wpnr_base + wq * 24 + 8);
+        var ccp = L64(_wpnr_base + rq * 24);
+        var clen = L64(_wpnr_base + rq * 24 + 8);
+        if (ccp <= pcp + plen) {
+            var nend = ccp + clen;
+            if (pcp + plen > nend) { nend = pcp + plen; }
+            S64(_wpnr_base + wq * 24 + 8, nend - pcp);
+        } else {
+            wq = wq + 1;
+            S64(_wpnr_base + wq * 24, ccp);
+            S64(_wpnr_base + wq * 24 + 8, clen);
+        }
+        rq = rq + 1;
+    }
+    if (n > 0) { n = wq + 1; _wpnr_n = n; }
+    var cum = 0;
+    var k2 = 0;
+    while (k2 < n) {
+        S64(_wpnr_base + k2 * 24 + 16, cum);
+        cum = cum + L64(_wpnr_base + k2 * 24 + 8);
+        k2 = k2 + 1;
+    }
+    _wp_deleted = cum;
+    return cum;
+}
+
+# Bytes deleted strictly BELOW code position p — O(log n) over the sorted, prefix-summed
+# table (the per-fn `_nop_shift_at` bisects its own table the same way since 6.7.20; a
+# linear scan would be 32,438 sources x 2,079 runs per stage here). CHANGELOG [6.7.20]
+fn _wp_shift(S, p): i64 {
+    var lo = 0;
+    var hi = _wpnr_n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (L64(_wpnr_base + mid * 24) < p) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    if (lo == 0) { return 0; }
+    var idx = lo - 1;
+    # ⛔ Of the run p stands in, the part below p. Two runs that abut are one (`_wp_sort_prefix`), and a jump may aim
+    # between them: counted whole, the run sent it below what follows it, into an instruction. CHANGELOG [6.8.6]
+    var l = L64(_wpnr_base + idx * 24 + 8);
+    var o = p - L64(_wpnr_base + idx * 24);
+    if (o < l) { l = o; }
+    return L64(_wpnr_base + idx * 24 + 16) + l;
+}
+
+# Is p strictly INSIDE a deleted run? Such a position has no image after compaction, so a
+# table still holding it must be VOIDED rather than "shifted" to a plausible-looking wrong
+# address. ⚠ BINARY SEARCH — it requires the run table already sorted, which is why every
+# caller lives after `_wp_sort_prefix`. Calling it before the sort searches unsorted data and
+# silently returns wrong answers; that is exactly the defect that made the v6.5.69 attempt at
+# dead-code elimination produce a SIGSEGV-ing compiler.
+fn _wp_inside(S, p): i64 {
+    var lo = 0;
+    var hi = _wpnr_n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (L64(_wpnr_base + mid * 24) < p) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    if (lo == 0) { return 0; }
+    var idx = lo - 1;
+    var c = L64(_wpnr_base + idx * 24);
+    var l = L64(_wpnr_base + idx * 24 + 8);
+    if (p > c) { if (p < c + l) { return 1; } }
+    return 0;
+}
+
+# Is p a REMOVED byte — inside a deleted run, its first byte included? `_wp_inside` leaves the
+# start out because a position there still has an image (whatever follows the run); a call AIMED
+# at the start of a removed fn has no target at all. Same sorted-table precondition.
+fn _wp_removed_at(S, p): i64 {
+    var lo = 0;
+    var hi = _wpnr_n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (L64(_wpnr_base + mid * 24) <= p) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    if (lo == 0) { return 0; }
+    var idx = lo - 1;
+    if (p < L64(_wpnr_base + idx * 24) + L64(_wpnr_base + idx * 24 + 8)) { return 1; }
+    return 0;
+}
+
+# `ud2; ud2; nop` over the 5-byte call/jmp whose opcode is at code offset op — FIXUP's sentinel
+# for a call that has no target.
+fn _wp_ud2(op): i64 {
+    var pu = _codebuf_base + op;
+    store8(pu + 0, 0x0F);
+    store8(pu + 1, 0x0B);
+    store8(pu + 2, 0x0F);
+    store8(pu + 3, 0x0B);
+    store8(pu + 4, 0x90);
+    return 0;
+}
+
+# 6.7.11 — the pass removes only FIXUP's dead fns, and a live caller keeps its callee,
+# so a rel32 that SURVIVES while its target is REMOVED sits in a dead body kept for a byte the
+# length decoder cannot size (a data byte in an `asm`). Shifting it like any other lands it on whatever
+# moved into the hole — an unrelated live fn, or the kept body itself. A call / jmp becomes the
+# ud2 sentinel; any other opcode is refused (no repair is known for it). 1 = handled here.
+fn _wp_dead_xfer(S, src, tgt): i64 {
+    if (_wp_removed_at(S, src) == 1) { return 0; }
+    if (_wp_removed_at(S, tgt) == 0) { return 0; }
+    var op = load8(_codebuf_base + src - 1);
+    if (op == 0xE8 || op == 0xE9) { _wp_ud2(src - 1); return 1; }
+    _ew("error: dead-code elimination: the rel32 at code offset ", 55);
+    PRNUM(src);
+    _ew(" (opcode byte ", 14);
+    PRNUM(op);
+    PRSTR(") survives but aims into removed code, and only a call or jmp can be neutralised;");
+    PRSTR(" refusing to emit\n");
+    _had_error = 1;
+    return 1;
+}
+
+# The redefined fns' losing bodies (`_fnr_add`, util.cyr) move like the fn ranges: the relayed image's debug
+# information reads them (fae/dust.cyr). CHANGELOG [6.7.14]
+fn _wp_fnr_shift(S): i64 {
+    var i = 0;
+    while (i < _fnr_n) {
+        var a = _fnr_base + i * 16;
+        var lo = L64(a);
+        S64(a, lo - _wp_shift(S, lo));
+        var hi = L64(a + 8);
+        S64(a + 8, hi - _wp_shift(S, hi));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Zero the gap between the moved code's end and the new code end, then set it.
+fn _wp_pad_to(S, wp, ncp): i64 {
+    var z = wp;
+    while (z < ncp) { store8(_codebuf_base + z, 0); z = z + 1; }
+    SCP(S, ncp);
+    return 0;
+}
+
+fn wp_compact(S): i64 {
+    if (_wpnr_n == 0) { return 0; }
+    # A saturated registry means an INCOMPLETE repair list, and a partial repair is worse
+    # than none. Decline the whole pass: correct code, merely unoptimised.
+    if (_wpnr_ovf == 1) { return 0; }
+    if (_wpjs_ovf == 1) { return 0; }
+    if (_wpsw_ovf == 1) { return 0; }
+    _wp_sort_prefix(S);
+    # Stage 0 — VOID every fixup whose CP lands strictly inside a run about to vanish. A dead
+    # function's calls are still in the fixup table; shifting such a CP yields a plausible
+    # address INSIDE LIVE CODE that the re-patch would then write a rel32 over — a miscompile
+    # manufactured by the repair itself. The patch loop skips a negative CP.
+    # ⚠ MUST run after `_wp_sort_prefix`: `_wp_inside` binary-searches.
+    var vfi = 0;
+    while (vfi < GFCNT(S)) {
+        var vfa = _fixup_base + vfi * 16;
+        var vcp = L64(vfa);
+        if (vcp >= 0) { if (_wp_inside(S, vcp) == 1) { S64(vfa, 0 - 1); } }
+        vfi = vfi + 1;
+    }
+
+    # Stage 1 — every recorded disp32 source. Source and target each move by their own
+    # amount, so the displacement is recomputed rather than adjusted by one delta.
+    var ji = 0;
+    while (ji < _wpjs_n) {
+        var src = L64(_wpjs_base + ji * 8);
+        var da = _codebuf_base + src;
+        var disp = load8(da) | (load8(da + 1) << 8) | (load8(da + 2) << 16) | (load8(da + 3) << 24);
+        if (disp >= 0x80000000) { disp = disp - 0x100000000; }
+        var tgt = src + 4 + disp;
+        if (_wp_dead_xfer(S, src, tgt) == 0) {
+            var nd = disp - _wp_shift(S, tgt) + _wp_shift(S, src);
+            store8(da + 0, nd & 0xFF);
+            store8(da + 1, (nd >> 8) & 0xFF);
+            store8(da + 2, (nd >> 16) & 0xFF);
+            store8(da + 3, (nd >> 24) & 0xFF);
+        }
+        ji = ji + 1;
+    }
+    # Stage 2 — every fixup-table CP. FIXUP patches through these once more after this pass (x86/fixup.cyr _fx_relay), so
+    # no value a fixup wrote is repaired here. CHANGELOG [6.8.6]
+    # ⚠ ALL of [0, GFCNT), not the per-fn pass's [fn_start_fcnt, GFCNT) window.
+    var fcnt = GFCNT(S);
+    var fi = 0;
+    while (fi < fcnt) {
+        var fa = _fixup_base + fi * 16;
+        var fcp = L64(fa);
+        if (fcp >= 0) { S64(fa, fcp - _wp_shift(S, fcp)); }
+        fi = fi + 1;
+    }
+    # Stage 3 — the fn start/end tables. NEW HERE, and absent from the issue file's list: the
+    # per-fn pass never had to touch them, because a function's own start is below all of its
+    # own runs and `SFNE` is called after its compaction. Whole-program, both move.
+    # ⚠ Skip the -1/-2 undefined-fn sentinels rather than "shifting" them into real offsets.
+    var fnc = GFNC(S);
+    var qi = 0;
+    while (qi < fnc) {
+        var foff = L64(_fnt_offsets + qi * 8);
+        if (foff >= 0) { S64(_fnt_offsets + qi * 8, foff - _wp_shift(S, foff)); }
+        var fend = L64(_fnt_codeend + qi * 8);
+        if (fend > 0) { S64(_fnt_codeend + qi * 8, fend - _wp_shift(S, fend)); }
+        qi = qi + 1;
+    }
+    # `shared;`: _cyrius_init's code offset (DT_INIT) waits in the slot the image's length takes later.
+    if (L64(S + 0x18FCA0) == 2) { var io = L64(S + 0x1903F8); S64(S + 0x1903F8, io - _wp_shift(S, io)); }
+    _wp_fnr_shift(S);   # the losing bodies' ranges
+    # Stage 4 — switch jump tables. A table is DATA living inside `.text`, holding
+    # `target_cp - table_cp` deltas; both ends move independently, so each entry is
+    # recomputed from scratch rather than adjusted by one delta — the same argument
+    # `_sw_tbl_repair` makes per function. Writes into the CODE BUFFER, so it must precede
+    # the move.
+    # It is needed where bytes go from between a table and its later targets: the first instance of an
+    # `#inline` generic is emitted inside the `case` body that uses it. Every call of it is replayed
+    # inline, so the instance is dead and goes.
+    # Without this stage the next dispatch lands in the middle of an instruction and the program dies, as an
+    # ELF and as a Mach-O (row `runs` of dce_x86_macho_compaction.sh). No program of the corpus
+    # has the shape, so a green corpus says nothing of this stage. The per-fn pass has the same repair
+    # (`_sw_tbl_repair`, v6.5.20). CHANGELOG [6.8.6]
+    var si = 0;
+    while (si < _wpsw_n) {
+        var tcp = L64(_wpsw_base + si * 16);
+        var nent = L64(_wpsw_base + si * 16 + 8);
+        var new_tcp = tcp - _wp_shift(S, tcp);
+        var ei = 0;
+        while (ei < nent) {
+            var ea = _codebuf_base + tcp + ei * 4;
+            var rel = load8(ea) | (load8(ea + 1) << 8) | (load8(ea + 2) << 16) | (load8(ea + 3) << 24);
+            if (rel >= 0x80000000) { rel = rel - 0x100000000; }
+            var tg = tcp + rel;
+            var nrel = tg - _wp_shift(S, tg) - new_tcp;
+            store8(ea + 0, nrel & 0xFF);
+            store8(ea + 1, (nrel >> 8) & 0xFF);
+            store8(ea + 2, (nrel >> 16) & 0xFF);
+            store8(ea + 3, (nrel >> 24) & 0xFF);
+            ei = ei + 1;
+        }
+        si = si + 1;
+    }
+    # Stage 5 — move the bytes. Last, and identical in shape to the per-fn pass's stage 4.
+    var end = GCP(S);
+    var wp = L64(_wpnr_base);
+    var rp = wp;
+    var ri = 0;
+    while (rp < end) {
+        var skip = 0;
+        if (ri < _wpnr_n) {
+            if (rp == L64(_wpnr_base + ri * 24)) {
+                rp = rp + L64(_wpnr_base + ri * 24 + 8);
+                ri = ri + 1;
+                skip = 1;
+            }
+        }
+        if (skip == 0) {
+            store8(_codebuf_base + wp, load8(_codebuf_base + rp));
+            wp = wp + 1;
+            rp = rp + 1;
+        }
+    }
+    SCP(S, wp);
+    # The registries describe the NEW layout from here on: the audit of the surviving bodies walks by the
+    # tables' new places (x86/fixup.cyr _fx_dce_after).
+    # A record whose bytes were removed is dropped: it has no image, and its shifted position is the
+    # start of whatever follows the run — the audit's walk of that fn meets a table there that is not
+    # its own and refuses the program. CHANGELOG [6.8.1]
+    var rj = 0;
+    var jk = 0;
+    while (rj < _wpjs_n) {
+        var rc = L64(_wpjs_base + rj * 8);
+        if (_wp_removed_at(S, rc) == 0) {
+            S64(_wpjs_base + jk * 8, rc - _wp_shift(S, rc));
+            jk = jk + 1;
+        }
+        rj = rj + 1;
+    }
+    _wpjs_n = jk;
+    var rs = 0;
+    var sk = 0;
+    while (rs < _wpsw_n) {
+        var sc = L64(_wpsw_base + rs * 16);
+        if (_wp_removed_at(S, sc) == 0) {
+            S64(_wpsw_base + sk * 16 + 8, L64(_wpsw_base + rs * 16 + 8));
+            S64(_wpsw_base + sk * 16, sc - _wp_shift(S, sc));
+            sk = sk + 1;
+        }
+        rs = rs + 1;
+    }
+    _wpsw_n = sk;
+    var _done = _wp_deleted;
+    _wpnr_n = 0;
+    return _done;
+}

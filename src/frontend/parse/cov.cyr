@@ -159,15 +159,12 @@ fn _cov_mark(S, fi, ti, nk): i64 {
     return 0;
 }
 
-# The hit: `counter[fi] += 1`, every register dead (the body start). IR-recorded but the two `add`s
-# (raw bytes on x86, marked as the slice read marks its frame base).
+# The hit: `counter[fi] += 1`, every register dead (the body start).
 fn _cov_hit(S, fi): i64 {
     EVADDR(S, _cov_hv);
-    _IR_REC0(S, IR_RAW_EMIT);
     EADDRA_IMM(S, fi * 8);
     EPUSHR(S);
     ELOAD64(S);
-    _IR_REC0(S, IR_RAW_EMIT);
     EADDRA_IMM(S, 1);
     EPOPC(S);
     ESTOC(S);

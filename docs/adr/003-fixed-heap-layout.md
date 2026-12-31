@@ -33,7 +33,7 @@ offset and move out of the fixed region when they are full:
 | 6.3.0 | the tables of variables | 8,192 | 1,048,576 |
 | 6.6.9 | the globals that are initialized at the start | 4,096 | memory |
 | 6.6.20, 6.7.14 | what the dead-code pass records | 49,152 jumps, 4,096 gaps, 4,096 jump tables | memory |
-| 6.7.14 | the tables of the intermediate representation: one allocation, made only with `CYRIUS_IR` | | memory |
+| 6.7.14 | the tables of the intermediate representation: one allocation, made only with `CYRIUS_IR`. 6.8.8 took that switch out, and the tables with it | | memory |
 | 6.7.19 | the `#derive` registrations | 512 types | memory |
 | 6.7.22 | the map from lines to files | 1,024 entries | memory |
 

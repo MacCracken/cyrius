@@ -8,7 +8,7 @@
 #   cat src/main_riscv64.cyr | ./build/cycc > build/cycc_riscv64
 # and the same source, compiled by that, is the compiler that runs on riscv64 (there is no _native twin, as aarch64's
 # has): a raw system-call number under 1000 is x86_64's on riscv64 and is translated, so `Sys` below serves both.
-# The heap map is src/main.cyr's (tests/gates/memory/heapmap.sh). No CYRIUS_IR here: the IR regions are x86's.
+# The heap map is src/main.cyr's (tests/gates/memory/heapmap.sh).
 # CHANGELOG [6.8.1]
 
 # ================================================================
@@ -28,7 +28,6 @@ include "src/backend/riscv64/syscalls.cyr"
 include "src/backend/riscv64/float.cyr"
 include "src/backend/riscv64/vector.cyr"
 include "src/backend/common/foreign_shims.cyr"
-include "src/common/ir.cyr"
 include "src/frontend/lex/lex.cyr"
 # The TypeScript front end and the JS emitter (--lex-ts / --parse-ts / --emit-js), on every compiler.
 include "src/frontend/ts/lex.cyr"

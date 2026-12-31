@@ -112,8 +112,8 @@ fn _mode_unsupported(S): i64 {
 # cliff: 4,096 dead fns compacted to 4,456 B, 4,097 left 201,064 B (one-line fns) — misdiagnosed on
 # record as a DECODE_WALK_OK bail; since 6.7.14 the registries grow (util.cyr _wpnr_grow /
 # _wpsw_grow) and decline only when an alloc fails. The x86 FIXUP gates wp_compact on `why == 0`, so the note
-# cannot drift from the decision; wp_compact keeps its own guards (the CYRIUS_IR=3 seam uses
-# them) and FIXUP flags any refusal this does not classify. 0 = compaction will run.
+# cannot drift from the decision; wp_compact keeps its own guards
+# and FIXUP flags any refusal this does not classify. 0 = compaction will run.
 # Since 6.8.6 every layout compacts, so only an alloc that failed declines, on every backend. Through 6.8.5 PE, x86_64
 # Mach-O, --pie and `shared;` did, for addresses the pass did not repair: x86/fixup.cyr _fx_relay writes them again.
 # CHANGELOG [6.6.18] [6.8.6]
@@ -123,8 +123,7 @@ fn _dce_compact_why(S): i64 {
     }
     return _wp_registry_why();
 }
-# A saturated repair registry, named — shared by the CYRIUS_DCE=1 note above and the
-# CYRIUS_IR=3 seam in main.cyr, which declined on the same flags and said nothing. 0 = none.
+# A saturated repair registry, named, for the CYRIUS_DCE=1 note above. 0 = none.
 # CHANGELOG [6.6.20] — all three registries grow since 6.7.14, so each reason is a failed alloc
 # (the run and switch-table ones named a 4,096-record cap). CHANGELOG [6.7.14]
 fn _wp_registry_why(): i64 {
@@ -167,7 +166,7 @@ fn _dce_nop_tail(S, why, nbytes): i64 {
 # The CYRIUS_DCE-unset hint. It promised "set CYRIUS_DCE=1 to eliminate" on every target, including
 # the ones that can never eliminate (dce_eliminates.sh records that broken promise from v6.5.72).
 # Unset, FIXUP still records the dead-code runs, so a run registry that could not grow shows here
-# too; the jump and switch registries record only under CYRIUS_DCE=1 / CYRIUS_IR, so theirs cannot.
+# too; the jump and switch registries record only under CYRIUS_DCE=1, so theirs cannot.
 fn _dce_hint_tail(S, why): i64 {
     if (why == 0) {
         PRSTR(" bytes — set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)\n");
@@ -1536,8 +1535,7 @@ fn _cg_stamps_void(lo, hi): i64 {
 #                          patch rewrites those moves. 0 (cx): no vector is asked.
 #   EFREG_PATCH(S, lo, hi, n)  rewrite every reference of a slot given a register (field 4: the register's number), in
 #                          place, the rest of the old instruction a recorded NOP run — none inside a jump the NOP
-#                          compactor cannot repair (x86 `_fr_uj_note`); each rewritten reference's position into
-#                          `_frs_rw` (the IR re-tag, `ir_retag_raw`).
+#                          compactor cannot repair (x86 `_fr_uj_note`).
 # and the facts the shortcuts rest on, which only its float emitters know: where a move into a float register leaves
 # the integer register dead (`_frk_note`). A slot's word must read back the same 64 bits however it was written: an
 # `f32` local read as an integer word gives its 32 bits zero-extended (rv64's fmv.x.w sign-extends — its rewrite must

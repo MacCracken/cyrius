@@ -91,7 +91,7 @@ iters = int(sys.argv[2])
 # Diverse valid seeds: closures, generics, structs, a real program, compiler src.
 corpus = [
     "tests/tcyr/lang/closures.tcyr", "tests/tcyr/codegen/struct_local_codegen.tcyr",
-    "tests/tcyr/lang/element_typed_array.tcyr", "programs/calc.cyr", "src/common/ir.cyr",
+    "tests/tcyr/lang/element_typed_array.tcyr", "programs/calc.cyr", "src/common/fn_nodes.cyr",
 ]
 seed = 0x2545F4914F6CDD1D
 def rnd():

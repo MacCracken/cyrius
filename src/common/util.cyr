@@ -364,8 +364,8 @@ var _fnt_structmask = 0;  # 0xA3A000 fn_param_struct_mask (v6.3.36 issue [5]): b
 # 0 = non-generic fn. LAZY-alloc'd at the first generic capture (SFTP) to the MAX fn
 # cap (32768 slots × 8 B = 256 KB) so it never needs to ride _fnt_grow; stays 0
 # (unallocated) for the entire default (_MONOMORPH_OK=0) self-host → zero overhead,
-# byte-identical. No fixed heap slot exists after the fn-table family (0xA3A000 is
-# ir_nodes on x86), so this is alloc-backed, not fixed-offset.
+# byte-identical. No fixed heap slot was free after the fn-table family, so this is
+# alloc-backed, not fixed-offset.
 var _fnt_tparams = 0;
 # v6.3.10 (instantiate-once): per-fn `fn`-keyword token index, so a non-i64 generic
 # instance can re-invoke PARSE_FN_DEF on the base's verbatim tokens. Lazy-alloc'd
@@ -506,7 +506,6 @@ fn _pp_inl_has(p): i64 {
     return 0;
 }
 var _pending_coro = 0;      # this fn's body awaits: reserve slot 0 before params
-var _wp_post_patch = 0;     # v6.5.72: this compaction runs AFTER FIXUP resolved its sites
 var _coro_was = 0;          # the body just emitted was a coroutine
 var _coro_flc = 0;          # that body's local-slot count (its frame size)
 var _async_gate_init = 0;
@@ -794,9 +793,8 @@ var _codebuf_base = 0;
 # The per-fn NOP compactor (parse/fn/def.cyr) repairs positions from three tables that are
 # ZEROED AT EVERY FUNCTION START — jump_src_tbl, sw_tbl, nop_run_tbl. That is fine for a
 # pass that runs inside `_PARSE_FN_DEF_IMPL`, and useless for one that runs after all
-# parsing: the IR fixpoint writes its NOPs into a table that has already been consumed
-# 1,275 times. So the whole-program pass keeps its own append-only registries, filled AT
-# THE MOMENT THE BYTES ARE WRITTEN.
+# parsing (`wp_compact`, x86/compact.cyr). So the whole-program pass keeps its own append-only
+# registries, filled AT THE MOMENT THE BYTES ARE WRITTEN.
 #
 # ⭐ REGISTER, DO NOT RE-SCAN — the failure modes are asymmetric. A registry that misses a
 # producer leaves bytes uncollected: a lost optimisation. A re-scan for `0x90` runs would
@@ -815,11 +813,9 @@ var _codebuf_base = 0;
 #   WPNR  0xC0000   4096 x 24B  (cp, len, cum) NOP runs + 4096 records of merge scratch — the
 #                   FIRST 4096; then alloc'd (below)
 #   WPSW  0xF0000   4096 x 16B  (table_cp, nent) switch jump tables — the FIRST 4096; then alloc'd
-# Measured on a cycc self-compile at 6.6.20 (CYRIUS_IR=3 and CYRIUS_DCE=1 alike): 43,028
-# sources, 2,605 runs, 0 switch tables (v6.5.68: 32,438 sources, 2,079 runs). WPNR is the one
-# that saturates: under CYRIUS_IR=3, 48 of the 482 tcyr files (the TLS, sandhi and ws programs
-# and the large-source tests) leave more than 4,096 IR NOP runs and the seam declines (6.6.20). A saturated
-# registry sets a flag and the whole pass declines — never a partial repair. CHANGELOG [6.5.68]
+# Measured on a cycc self-compile at 6.6.20 (CYRIUS_DCE=1): 43,028 sources, 2,605 runs, 0 switch
+# tables. A saturated registry sets a flag and the whole pass declines — never a partial repair.
+# CHANGELOG [6.5.68]
 #
 # 6.6.20 — WPJS GROWS. Its fixed 49,152 slots were 88 % used by cycc's own build, and one more
 # source past them declined the whole compaction. The 49,153rd moves the registry to alloc'd
@@ -863,9 +859,8 @@ fn _wpjs_grow(S): i64 {
     _wpjs_cap = nc;
     return 1;
 }
-# ⚠ The entry-trampoline form, which must record UNCONDITIONALLY. `IR_SENABLE` runs after the
-# trampoline is emitted (main.cyr), so at that moment `IR_ENABLED` is 0 even under CYRIUS_IR=3 —
-# gating this one would drop the single site nothing else repairs.
+# The form without a condition: the entry trampoline's jump, and a Mach-O stub's call, which is kept by its
+# index here on every build (`_msx_sl`, x86/emit.cyr).
 fn _wpjs_add_raw(S, cp): i64 {
     if (_wpjs_n >= _wpjs_cap) {
         if (_wpjs_grow(S) == 0) { _wpjs_ovf = 1; return 0; }
@@ -876,14 +871,13 @@ fn _wpjs_add_raw(S, cp): i64 {
 }
 # ⭐ GATED, because recording on a build that will never compact is pure cost — measured
 # 686 -> 712 ms self_compile when it was unconditional.
-# ⛔ THE GATE MUST NAME EVERY CONSUMER, NOT JUST THE FIRST. v6.5.68 gated this on `CYRIUS_IR`
-# alone — correct then. v6.5.71 added a second compaction for `CYRIUS_DCE=1` and the registry was
+# ⛔ THE GATE MUST NAME EVERY CONSUMER, NOT JUST THE FIRST. v6.5.68 gated this on its one consumer.
+# v6.5.71 added a second compaction for `CYRIUS_DCE=1` and the registry was
 # silently EMPTY for it, so the repair stage fixed no jump and the eliminated binary faulted on
 # the first call it should have repaired. A gate written against one caller disables the
 # machinery for the next one. `CYRIUS_DCE` is read lazily because FIXUP reads it far later.
 var _wp_rec = 0;            # 0 = undetermined, 1 = recording, 2 = off
 fn _wp_recording(S): i64 {
-    if (_ir_enabled != 0) { return 1; }   # 6.7.20 (ir.cyr `_IR_REC0`)
     if (_wp_rec == 0) {
         _wp_rec = 2;
         var _de = _read_env("CYRIUS_DCE");
@@ -4948,8 +4942,6 @@ var _fpk_name = 0;
 # ~30-line block; extraction here
 # saves ~150 LOC of duplication. Every driver's arena runs to 0xF600000
 # (the heap map's brk-final line), so the writes land in mapped memory.
-# (The IR state is no longer here: it is four globals in ir.cyr, zero at
-# start — CHANGELOG [6.7.14].)
 fn _HEAP_INIT_SCRATCH(S): i64 {
     # Compiler-state scalars (BL, CP, VCNT, TCNT, TI, NPOS)
     store64(S + 0x18C100, 0);

@@ -214,7 +214,6 @@
 #                                                         "pepie x86 / win_host / cycc.exe_wine <each env>" (15)
 #   (6.7.21, a39) the call dropped from main_win.cyr alone -> RED "pepie: src/main_win.cyr" + the win_host and
 #                                                         cycc.exe_wine rows (11; x86's green)
-#   (6.7.21) main_x86_macho.cyr's `_x86_ir_passes` call deleted -> RED "x86knobs: src/main_x86_macho.cyr ... _x86_ir_passes()"
 #   (6.7.21) main_x86_macho.cyr's initial jump back to EJMP0   -> RED "x86knobs: ... _wpjs_add_raw(S, jmp_patch)"
 #   (6.7.21) main_x86_macho.cyr's bit-32 test deleted          -> RED "x86knobs: ... --pie(bit 32)"
 #   (6.7.21) main_win.cyr's CYRIUS_FRAMETRIM read deleted      -> RED "x86knobs: src/main_win.cyr ... CYRIUS_FRAMETRIM"
@@ -380,7 +379,7 @@ for d in $(drivers backend=x86); do
     rows=$((rows + 1))
     sed 's/#.*//' "$f" > "$T/xk.code"
     miss=""
-    for h in _x86_regalloc_knobs _x86_ir_mode _x86_ir_passes; do grep -q "$h(" "$T/xk.code" || miss="$miss $h()"; done
+    grep -q "_x86_regalloc_knobs(" "$T/xk.code" || miss="$miss _x86_regalloc_knobs()"
     for k in CYRIUS_PIE CYRIUS_FRAMETRIM CYRIUS_RELOADELIM; do grep -qE "(_env_var_is_[01]|_read_env)\(\"$k\"" "$T/xk.code" || miss="$miss $k"; done
     grep -q '_wpjs_add_raw(S, jmp_patch)' "$T/xk.code" || miss="$miss _wpjs_add_raw(S, jmp_patch)"
     case $f in
@@ -394,8 +393,8 @@ done
 # src/main_x86_macho.cyr is `CYRIUS_MACHO=1 cycc` built to run on an Intel Mac, src/main_aarch64_macho.cyr
 # `CYRIUS_MACHO_ARM=1 cycc_aarch64` built to run on Apple Silicon: every CYRIUS_* name the twin's driver
 # (src/main.cyr, src/main_aarch64.cyr) passes to `_env_var_is_1` / `_env_var_is_0` / `_read_env` /
-# `_env_decimal` is passed to one of them in the fork (derived, floor 11 / 8 names; the shared readers
-# `_x86_regalloc_knobs` / `_x86_ir_*` are the x86knobs rows above), and the arm64 fork reads --pie (bit 32 of
+# `_env_decimal` is passed to one of them in the fork (derived, floor 11 / 8 names; the shared reader
+# `_x86_regalloc_knobs` is the x86knobs rows above), and the arm64 fork reads --pie (bit 32 of
 # the Darwin argv scan). Exempt by name: the knob that selects the fork's own format (CYRIUS_MACHO on the x86
 # fork, CYRIUS_MACHO_ARM on the arm64 one — fixed: Mach-O), CYRIUS_PROF (main.cyr's stderr phase timings) and
 # CYRIUS_DEBUG_PHASES (main_aarch64.cyr's stderr phase line) — no byte of an image. The other format knobs are

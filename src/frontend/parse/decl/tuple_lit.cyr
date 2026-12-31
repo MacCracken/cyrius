@@ -559,7 +559,6 @@ fn _tup_drain_push(S, n): i64 {
 fn _tup_drain_store(S, n, idx, sid): i64 {
     var k = n - 1;
     while (k >= 0) {
-        _IR_REC0(S, IR_RAW_EMIT);
         _resolve_field_base_addr(S, idx, sid);
         if (k > 0) { EADDIMM_X1(S, k * 8); }
         EPOPR(S);

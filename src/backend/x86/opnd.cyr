@@ -340,19 +340,6 @@ fn _rx_void(S, lo, hi): i64 {
     _cg_stamps_void(lo, hi);
     return 0;
 }
-# Under CYRIUS_IR the operand's nodes and its push's become one raw emit, where the push was: no pass reads them for
-# what they were (a load that is the operator's operand now, a push that is gone). 0 = the push has no node: change
-# nothing. None of them is a landing's, which would have to stay for the edges of the flow graph: nothing lands in a
-# chain.
-fn _rx_ir(S, p): i64 {
-    if (_ir_enabled == 0) { return 1; }
-    var k = _fx_ir_push(S, p);
-    if (k < 0) { return 0; }
-    var i = IR_NCNT(S) - 1;
-    while (i > k) { ir_drop(S, i); i = i - 1; }
-    _ir_set_node(S, k, _ir_pack_op(IR_RAW_EMIT, 0), 0, 0);
-    return 1;
-}
 # EPOPR, its `mov rcx, rax` the last emit, `p` the position after its push: form A. 1 = done.
 var _rx_st = 0;   # where the last form A or B starts
 var _rx_t = 0;    # the kind of form A's chain (`_rx_chain`)
@@ -412,7 +399,6 @@ fn _rx_pop(S, p): i64 {
     if (p < 0 || cp != _last_emovca_cp) { return 0; }
     var t = _rx_chain(S, p, cp - 3, 3);
     if (t == 0) { return 0; }
-    if (_rx_ir(S, p) == 0) { return 0; }
     _rx_from(p - 1);
     var xn = _rx_tail(cp - 3);
     var sh = _sh_end;
@@ -435,7 +421,6 @@ fn _rx_popc(S, p): i64 {
     if (p < 0) { return 0; }
     var t = _rx_chain(S, p, GCP(S), 3);
     if (t == 0) { return 0; }
-    if (_rx_ir(S, p) == 0) { return 0; }
     _rx_from(p - 1);
     _fx_shift(S, p, 2);
     var b = _codebuf_base + p - 1;
@@ -475,7 +460,6 @@ fn _rx_kadd(S): i64 {
     var n = _kimm_len(_rx_kv);
     var st = _rx_st - n;
     if (_kmv_is(st, _rx_kv) == 0) { return 0; }
-    if (_ir_enabled != 0) { _ea_rec(S, st); }
     _fx_shift(S, _rx_st + 3, 0 - 3 - n);
     _rx_void(S, st, GCP(S) + 3 + n);
     _rx_ren(S, st, GCP(S), 0, 1, 1);
@@ -497,9 +481,7 @@ fn _rx_kmul(S): i64 {
     var b = _codebuf_base + st;
     if (load8(b) != 0x48 || load8(b + 1) != 0x89 || load8(b + 2) != 0xC1) { return 0; }
     var v = _kmv_v;
-    if (_ir_enabled != 0) { _ir_back(S, st); }
     SCP(S, st);
-    _IR_REC(S, IR_MUL, 1, 0, v);
     _rx_void(S, st, c);
     return _imul_k(S, v);
 }
@@ -508,7 +490,6 @@ fn _rx_kmul(S): i64 {
 # slot, which would take a register from a local of the loop.
 fn EKONST_BACK(S, st): i64 {
     if (_kmv_st != st || _kmv_at(GCP(S)) == 0 || _kmv_v < 0) { return 0 - 1; }
-    if (_ir_enabled != 0) { _ir_back(S, st); }
     SCP(S, st);
     _kmv_st = 0 - 1;
     return _kmv_v;
@@ -545,8 +526,7 @@ fn _rx_op(S, op): i64 {
 # `~7`, `A * B` of two names. rax holds one and the right side, just folded (`_kfold_pop`), another: the result is a
 # constant again, so it can be the next operator's. Both fit in 32 bits with their sign; the result is any 64-bit value,
 # in the arithmetic of the program, which wraps. 1 = done.
-var _KK_DIV = 1000;
-var _KK_MOD = 1001;
+# `op`: the ALU row's digit (0 add, 1 or, 4 and, 5 sub, 6 xor), 8 + a shift's (12 shl, 13 shr, 15 sar), 16 mul, 17 div, 18 mod.
 fn _kk(S, op): i64 {
     var st = _kfold_st;
     if (st < 0 || _ps_tb == 0) { return 0; }
@@ -555,25 +535,24 @@ fn _kk(S, op): i64 {
     if (k < 1 || k >= st || GCP(S) != st + _kimm_len(b)) { return 0; }
     if (_kfold_shape(st, b) == 0 || _sa_const(k, st - k) == 0) { return 0; }
     var a = _sa_v;
-    if (op == IR_ADD) { a = a + b; }
-    elif (op == IR_SUB) { a = a - b; }
-    elif (op == IR_MUL) { a = a * b; }
-    elif (op == IR_AND) { a = a & b; }
-    elif (op == IR_OR) { a = a | b; }
-    elif (op == IR_XOR) { a = a ^ b; }
-    elif (op == IR_SHL) { a = a << (b & 63); }
-    elif (op == IR_SHR) { a = a >> (b & 63); }
-    elif (op == IR_ASHR) { if (a < 0) { a = ~(~a >> (b & 63)); } else { a = a >> (b & 63); } }
+    if (op == 0) { a = a + b; }
+    elif (op == 5) { a = a - b; }
+    elif (op == 16) { a = a * b; }
+    elif (op == 4) { a = a & b; }
+    elif (op == 1) { a = a | b; }
+    elif (op == 6) { a = a ^ b; }
+    elif (op == 12) { a = a << (b & 63); }
+    elif (op == 13) { a = a >> (b & 63); }
+    elif (op == 15) { if (a < 0) { a = ~(~a >> (b & 63)); } else { a = a >> (b & 63); } }
     else {
         if (b == 0) { return 0; }                                     # the program stops there
-        if (op == _KK_DIV) { a = a / b; } else { a = a % b; }
+        if (op == 17) { a = a / b; } else { a = a % b; }
     }
     return _kk_mov(S, k, a) + 1;
 }
 # The code from `k` on made a constant: it goes, and `v` is loaded there.
 fn _kk_mov(S, k, v): i64 {
     var c = GCP(S);
-    if (_ir_enabled != 0) { _ir_back(S, k); }
     SCP(S, k);
     _rx_void(S, k, c);
     EMOVI(S, v);
@@ -757,29 +736,8 @@ fn _ea_take(S): i64 {
     var st = _ea_low();
     if (st == c) { return 0; }
     _ea_cut(S, c, 0);
-    _ea_rec(S, st);
     _rx_void(S, st, c);
     return 1;
-}
-# The IR record of what stands from `st` on, the load about to be written included: one raw emit.
-fn _ea_rec(S, st): i64 {
-    if (_ir_enabled == 0) { return 0; }
-    _ir_back(S, st);
-    _IR_REC0(S, IR_RAW_EMIT);
-    IR_SNODE_CP(S, IR_NCNT(S) - 1, st);
-    return 0;
-}
-# The nodes of the code from `st` on go with it. A landing's at `st` stays: without it the block before runs on into
-# this one, and the flow graph loses its edge (12,500 of them in the compiler once, and CYRIUS_IR=3 took twenty times
-# as long).
-fn _ir_back(S, st): i64 {
-    var i = IR_NCNT(S) - 1;
-    while (i >= 0) {
-        if (IR_NODE_CP(S, i) < st || IR_NODE_OP(S, i) == IR_NOP) { return 0; }
-        ir_drop(S, i);
-        i = i - 1;
-    }
-    return 0;
 }
 # The load of `w` bytes (negative: signed) into rax, from register `r` (0 rax, 1 rcx) + the sum `_ea_take` took.
 fn _ea_load(S, w, r): i64 {
@@ -853,7 +811,6 @@ fn _ea_field(S, w): i64 {
     }
     elif (k == 0) { return 0; }
     SCP(S, e);
-    _ea_rec(S, e);
     _rx_void(S, e, c);
     if (r == 1) { if (_lx_st >= 0 && _lx_st < e) { if (_lx_st + _rx_ins(S, _lx_st) == e) { _ll_st = _lx_st; } } }
     _ea_ix = 0;
@@ -872,11 +829,11 @@ fn _ea_field(S, w): i64 {
 # has one division: a `u64` is divided as signed too. Nothing traps that did not (K is no 0 and no -1). ⚠ rcx does not
 # hold K afterwards, nor rdx the remainder: nothing reads them. Another constant is below.
 
-# k when the last emit is the constant right side 2^k, taken back now with its node; else 0.
+# k when the last emit is the constant right side 2^k, taken back now; else 0.
 fn _dv_pow(S): i64 {
     var v = _kfold_v;
     if (v < 2 || (v & (v - 1)) != 0) { return 0; }
-    if (_kfold_take(S, IR_RAW_EMIT) == 0) { return 0; }
+    if (_kfold_take(S) == 0) { return 0; }
     var k = 0;
     while (v > 1) { v = v >> 1; k = k + 1; }
     return k;
@@ -884,7 +841,7 @@ fn _dv_pow(S): i64 {
 # 1 when the last emit is the constant right side 1, taken back now: x / 1 is x (6.8.8).
 fn _dv_one(S): i64 {
     if (_kfold_v != 1) { return 0; }
-    if (_kfold_take(S, IR_RAW_EMIT) == 0) { return 0; }
+    if (_kfold_take(S) == 0) { return 0; }
     _flags_reflect_rax = 0;
     return 1;
 }
@@ -929,7 +886,7 @@ fn _dv_magic(d): i64 {
 fn _dv_rec(S, rem): i64 {
     var d = _kfold_v;
     if (d < 3) { return 0; }
-    if (_kfold_take(S, IR_RAW_EMIT) == 0) { return 0; }
+    if (_kfold_take(S) == 0) { return 0; }
     var near = _dv_magic(d);
     E3(S, 0xC18948);                                                  # mov rcx, rax
     E2(S, 0xBA48);                                                    # movabs rdx, M
@@ -956,7 +913,7 @@ fn _dv_rec(S, rem): i64 {
     return 1;
 }
 fn EDIVR(S): i64 {
-    if (_kk(S, _KK_DIV) == 1 || _dv_one(S) == 1) { return 0; }
+    if (_kk(S, 17) == 1 || _dv_one(S) == 1) { return 0; }
     var k = _dv_pow(S);
     if (k == 0) {
         if (_dv_rec(S, 0) == 1) { return 0; }
@@ -971,7 +928,7 @@ fn EDIVR(S): i64 {
     return 0;
 }
 fn EMODR(S): i64 {
-    if (_kk(S, _KK_MOD) == 1) { return 0; }
+    if (_kk(S, 18) == 1) { return 0; }
     if (_dv_one(S) == 1) { EB(S, 0x31); EB(S, 0xC0); _flags_set(S); return 0; }   # xor eax, eax
     var k = _dv_pow(S);
     if (k == 0) {
@@ -999,7 +956,6 @@ fn _dm_test(S, e): i64 {
     if (e < 1 || e != _dm_end) { return 0; }
     var hi = GCP(S);
     var m = (1 << _dm_k) - 1;
-    if (_ir_enabled != 0) { _ea_rec(S, _dm_at); }
     SCP(S, _dm_at);
     if (m < 256) { EB(S, 0xA8); EB(S, m); }                           # test al, m
     else { EB(S, 0xA9); _kimm32(S, m); }                              # test eax, m
@@ -1105,7 +1061,6 @@ fn _ag_fold(S, n, lo): i64 {
         if (k0 > 0) { st = lo; }
     }
     _ag_all = k0;
-    if (_ir_enabled != 0) { _ea_rec(S, st); }
     var k = n - 1;
     while (k > j) {
         _ag_put(S, _ag_at(k - 1, n), _ag_at(k, n), _ag_reg(k), load64(_ag_rec(k, n) + 128));
@@ -1137,7 +1092,6 @@ fn _ag_syscall(S, n): i64 {
     if (_ag_all == 0 || p < 1 || k < 1 || k >= p) { return left + 1; }
     if (_sa_const(k, p - 1 - k) == 0) { return 1; }
     var v = _sa_v;
-    if (_ir_enabled != 0) { _ea_rec(S, k); }
     _fx_shift(S, p, k - p);
     _rx_void(S, k, GCP(S) + p - k);
     store64(r, 0);
@@ -1278,7 +1232,6 @@ fn _sa_first(S, w, c): i64 {
     _ea_sum();
     var st = _rx_lo;
     if (t == 0) { st = _ea_low(); }
-    if (_ir_enabled != 0) { _ea_rec(S, st); }
     _sa_make(S, _rx_lo, a, a + 3, t);
     _sa_c = _sa_const(GCP(S) - n, n);
     if (_sa_c == 1) { SCP(S, GCP(S) - n); }
@@ -1342,7 +1295,6 @@ fn _sa_last(S, w, c, p): i64 {
         if (t == 0) { return _sa_pop(S, w, c, a); }
     }
     var v = _sa_val(S, w, _ps_r, p - 1);
-    if (_ir_enabled != 0) { _ea_rec(S, v); }
     if (t > 0) { _sa_make(S, p, a, c, t); }
     else {
         SCP(S, e);
@@ -1365,7 +1317,6 @@ fn _sa_load(S): i64 {
 fn _sa_pop(S, w, c, a): i64 {
     if (_ea_d == 0) { return 0; }
     var st = _ea_low();
-    if (_ir_enabled != 0) { _ea_rec(S, st); }
     a = _ea_cut(S, a, 0);
     SCP(S, a + 3);                                                    # mov rcx, rax
     _rx_void(S, st, c);
@@ -1385,7 +1336,6 @@ fn _sa_rcx(S, w, c): i64 {
     }
     var v = _sa_val(S, w, _ps_r, _rx_st);
     if (e == c && _sa_c == 0 && _sa_slot == 0) { return 0; }
-    if (_ir_enabled != 0) { _ea_rec(S, v); }
     SCP(S, e);
     if (v != _rx_st) { _fx_shift(S, _rx_st, v - _rx_st); }
     _rx_void(S, v, c);
@@ -1422,7 +1372,6 @@ fn _rx_park(S, p): i64 {
             q = load64(_ps_r + 48);
         }
     }
-    if (_ir_enabled != 0) { if (_pk_k == 0) { _fx_ir_left(S, p, q, 3); } else { _ea_rec(S, q); } }
     if (_pk_k != 0 && m > 0) { _pk_disp(S, m); }
     _fx_shift(S, p, 2 + q + 1 - p);
     var b = _codebuf_base + q;
@@ -1432,7 +1381,6 @@ fn _rx_park(S, p): i64 {
     if (x == c) { x = GCP(S); } else { x = 0 - 1; }
     _rx_void(S, q, c + 8);
     _fx_cp = x;
-    _IR_REC0(S, IR_RAW_EMIT);
     _pk_st = GCP(S);
     if (_pk_k == 0) { E3(S, 0xD9894C); }                              # mov rcx, r11
     else {
@@ -1503,7 +1451,6 @@ fn _rx_store(S, w): i64 {
     }
     if (r == 11) { _ea_d = _pk_k; }
     SCP(S, st);
-    if (_ir_enabled != 0) { _ea_rec(S, st); }
     _rx_void(S, st, c);
     if (r == 1 && e != c) { EB(S, 0x59); }                            # pop rcx
     return _sa_put(S, w, r, 0 - 1);

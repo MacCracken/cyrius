@@ -84,7 +84,6 @@
 #   M24 `_w128_cop` refuses nothing                             -> RED U20-U28
 #   M25 x86 EW128_ACCI `adc` emitted as `add`                   -> RED U31, AU and AU2 on x86 and PE only
 #   M26 `_neg_int` without its u128 arm                         -> RED AU2 on every leg (U15)
-#   M27 `_w128_addr` without the IR_RAW_EMIT mark               -> RED AU2 under CYRIUS_IR=3 (U26)
 #   M28 `_asg_plain_chk` without the f32 rounding               -> RED W1 W2, AW on every leg (W1-W6 W9 W10)
 #   M29 `_ifs_bx` / `_spi_leaf_check` without it                -> RED W1 W2, AW on every leg (W11-W14 W16)
 #   M30 `_bx_pcmpe_arg` without the f32 arm                     -> RED W1 W2, AW on every leg (W17-W20)
@@ -109,8 +108,6 @@
 #   M42 `_w128_cmp` reads a u128 LOCAL on the left in place     -> RED AC on every leg (C41: the right
 #       side ran first)
 #   M43 `_w128_store` takes only a `+` / `-` result (D2's)      -> RED U35, S1 S2 S3, AS on every leg
-#   (M44 x86 EW128_CMP without its IR_RAW_EMIT mark stayed GREEN, the IR=3 legs included: the `lea`
-#   before it is already marked opaque. The mark is kept, as EW128_ACCM's.)
 # D4 (the truth tests, 2026-10-08; the same method, the gate as it stands here run from each scratch
 # tree with CYCC=<mutant>; the AC rows named are the first the leg prints):
 #   M45 `_w128_truth` never takes a u128                        -> RED T1 T2 T3, AC on every leg (T1 T2 T3 ..)
@@ -131,8 +128,7 @@
 #   M59 `_w128_case` reads a u128 arm's low word                -> RED AC on every leg (T25)
 #   M60 `_match_arm_test` without its integer-subject u128 arm (FE) -> RED T6, AC on every leg (T39 T42
 #       T43 T45)
-#   (M56 x86 EW128_TST without its IR_RAW_EMIT mark stayed GREEN, the IR=3 legs included — M44's
-#   reason, the `lea` before it is marked. The mark is kept. T1 / T3 / T4 alone stay green under M57 /
+#   (T1 / T3 / T4 alone stay green under M57 /
 #   M58: the integer path's stored subject word is then the copy's ADDRESS, never 0 to 3, so the
 #   default arm wins by accident — T5 is the row that pins them.)
 # 6.8.5: the `|` that ends a closure's parameters is no operator (U18, U19).
