@@ -1,0 +1,362 @@
+#!/bin/sh
+# fn_written.sh — 6.8.8: with CYRIUS_FZ=1 the x86-64 compiler writes a fn again from its nodes, and the program does what it did.
+#
+# WHY. src/common/fn_nodes.cyr and src/backend/x86/fn_write.cyr give a whole fn registers and write it again over the code
+# that the emitters left. No byte of that is the default build's, so nothing that holds those bytes says anything of it.
+# These rows hold what the programs do. ⚠ They are the shapes that somebody thought of: the generated programs
+# (generated_programs.sh, modes x86.f, x86.df, pie.f and mx.f) are the others, and wiped_keys.sh has what a wipe promises.
+#
+# ROWS
+#   C <mode>    the compiler itself, plain, with CYRIUS_DCE=1 and with CYRIUS_PIE=1: written by the pass it writes the
+#               default compiler's bytes, and with the switch itself, once more.
+#   C size      it is at most 77 of 100 bytes of the default one.
+#   B <mode>    b.cyr: each value it prints is the one worked out by hand (a model of its own, in Python); the default
+#               build, the pass in three modes, and for Intel macOS through tests/fixtures/darwin_x86_run.cyr. `(a && b) || c`
+#               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
+#               structs, divisions, shifts, globals of each width, more locals than registers, 300 slots, floats, an f64 result
+#               that the caller takes from rax, three results handed on, an address made from a slot that has another value now,
+#               two and three results handed on by a fn that wipes, or asked for where the arms of a replayed body meet.
+#   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
+#               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
+#   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0.
+#   G           a struct that is copied for a call in an `#inline` call's argument list, whose slots go back when the arguments
+#               are done and are another body's locals later: the call gets all three words. (The pass alone is asked. The
+#               default build's register picker judges a struct by the slots that the fn has at its end, `_agg_bar`.)
+#   T <test>    a test of the corpus, in the three modes.
+#   R           a fn that does not fit is left alone (reason 50) with its jumps and its fixups: a compiler with some
+#               hundreds of those writes the default one's bytes.
+#
+# mutant: ring_not_seen src/backend/x86/fn_write.cyr _fe_wanted "== r) { return 1; }" => "== 99) { return 1; }" -> "B plain"
+# mutant: meeting_flags_of_nothing src/backend/x86/fn_read.cyr _fz_land "{ _rset(1, _z(Z_A)); _fz_fl(4, 0, p); }" => "{ _rset(2, 0); _fz_fl(4, 0, p); }" -> "B plain"
+# mutant: constant_behind_rip src/backend/x86/fn_write.cyr _fe_st "    elif (_z(Z_EA_B) == 16) { _o_movi(10, bv); l = 10; }" => "    elif (_z(Z_EA_B) == 17) { _o_movi(10, bv); l = 10; }" -> "B plain"
+# mutant: shift_count_not_spent src/backend/x86/fn_write.cyr _fz_clobs "if (load64(p + N_BK) == 1) { _fz_spend(i, 2); }" => "" -> "B plain"
+# mutant: restored_in_order src/backend/x86/fn_write.cyr _fe_epi "                _o_bp(r, 0 - (n + 1) * 8);" => "                _o_bp(r, 0 - (_fz_nused() - n) * 8);" -> "B plain"
+# mutant: naked_callee_unknown src/backend/x86/fn_read.cyr _fz_note "        if (v == 0 - 3) { nk = 4096; }\n" => "" -> "A "
+# mutant: unread_load_goes src/common/fn_nodes.cyr _fz_deadld "    if (k == 4) { return 1; }" => "    if (k > 0) { return 1; }" -> "X a load"
+# mutant: unread_remainder_goes src/common/fn_nodes.cyr _fz_pure "    if (op >= FZ_MOV && op <= FZ_NEG) { return 1; }" => "    if (op >= FZ_MOV && op <= FZ_MOD) { return 1; }" -> "X a "
+# mutant: address_of_an_old_value src/common/fn_nodes.cyr _fz_addr "        if (_fz_same(load64(p + N_AK), av, d) == 0 || _fz_same(bk, bv, d) == 0) { return 0; }\n" => "" -> "B plain"
+# mutant: index_of_an_old_value src/common/fn_nodes.cyr _fz_adix "    if (_fz_same(1, load64(e + N_AV), load64(_zv(bv) + V_DEF)) == 0) { return 0; }\n" => "" -> "B plain"
+# mutant: f64_result_not_in_rax src/backend/x86/fn_read.cyr _fz_movq " && _fz_isret(_z(Z_P) + 5) == 0) {" => ") {" -> "B plain"
+# mutant: older_value_not_asked_for src/common/fn_nodes.cyr _fz_live "{ _fz_bail(88); return 0; }" => "{ }" -> "B plain"
+# mutant: given_back_and_forgotten src/backend/x86/fixup.cyr _fz_past "    while (i < _flc_hwm && i < 256) {" => "    while (i < 0) {" -> "G "
+# mutant: other_results_cleared src/backend/x86/fn_write.cyr _fz_onway " || op == FZ_BLOB) { return 1; }" => ") { return 1; }" -> "B plain"
+# mutant: third_result_lost src/common/fn_nodes.cyr _fz_gloc "if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }" => "if (_fz_try(h, s, e) == 1) { r = h; }" -> "B plain"
+# mutant: written_though_too_long src/backend/x86/fn_write.cyr _fz_emit "    if (_z(Z_WHY) != 0) { return 0; }\n" => "" -> "R "
+# mutant: fixups_filled_too_soon src/backend/x86/fn_write.cyr _o_fix "{ return _o_wait(0 - 2, fx); }" => "{ store64(_fixup_base + fx * 16, 0 - 1); return _o_wait(0 - 2, fx); }" -> "R "
+# mutant: absolute_globals src/backend/x86/fn_write.cyr _fe_ea "{ b = 16; }" => "{ b = 5; }" -> "C size"
+# CHANGELOG [6.8.8]
+set -u
+ulimit -c 0
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: fn_written: no root"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC=$PWD/$CC ;; esac
+cd "$ROOT" || { echo "FAIL: fn_written: cannot cd to $ROOT"; exit 1; }
+[ -x "$CC" ] || { echo "FAIL: fn_written: no compiler at $CC"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fn_written: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$T"' EXIT
+unset CYRIUS_FZ CYRIUS_FZ_OFF CYRIUS_FZ_CAP CYRIUS_FZ_FROM CYRIUS_FZ_ROOM CYRIUS_RELEASE CYRIUS_DCE CYRIUS_PIE CYRIUS_MACHO
+unset CYRIUS_TARGET_WIN CYRIUS_TARGET_AGNOS CYRIUS_REGALLOC_AUTO_CAP CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_POISON
+# built <out> <compiler> <source> <env...>
+built() {
+  _o=$1; _c=$2; _s=$3; shift 3
+  env "$@" "$_c" < "$_s" > "$_o" 2> "$_o.e" && [ -s "$_o" ] && chmod +x "$_o"
+}
+# ran <out of it> <program...>: its exit in rc
+ran() { _w=$1; shift; rc=0; timeout 60 "$@" > "$_w" 2> "$_w.e" < /dev/null || rc=$?; }
+MODES="A=0 CYRIUS_DCE=1 CYRIUS_PIE=1"
+name() { case $1 in A=0) echo plain ;; CYRIUS_DCE=1) echo dce ;; CYRIUS_PIE=1) echo pie ;; CYRIUS_MACHO=1) echo macos ;; esac; }
+
+# ── C: the compiler ──────────────────────────────────────────────────────────────────────────
+built "$T/cc" "$CC" src/main.cyr A=0 || bad "C: the default compiler does not build: $(sed -n 1p "$T/cc.e")"
+for m in $MODES; do      # (no `=` in a program's name: env would take it for a variable)
+  (
+    x=$(name $m)
+    if ! built "$T/w_$x" "$CC" src/main.cyr "$m" CYRIUS_FZ=1; then bad "C $x: it does not build: $(grep -v '^note' "$T/w_$x.e" | sed -n 1p)"
+    elif ! built "$T/a_$x" "$T/w_$x" src/main.cyr A=0; then bad "C $x: the compiler that the pass wrote builds nothing"
+    elif ! cmp -s "$T/a_$x" "$T/cc"; then bad "C $x: the compiler that the pass wrote writes another one"
+    elif ! built "$T/b_$x" "$T/w_$x" src/main.cyr "$m" CYRIUS_FZ=1 || ! cmp -s "$T/b_$x" "$T/w_$x"; then bad "C $x: with the switch it does not write itself"
+    else ok "C $x: it writes the default compiler, and itself"; fi
+    echo "$GATE_FAILS" > "$T/f_$x"
+  ) > "$T/r_$(name $m)" 2>&1 &
+done
+wait
+for x in plain dce pie; do
+  cat "$T/r_$x"
+  if [ "$(cat "$T/f_$x" 2>/dev/null)" = 0 ]; then GATE_ROWS=$((GATE_ROWS + 1)); else GATE_FAILS=$((GATE_FAILS + 1)); fi
+done
+n=$(wc -c < "$T/w_plain"); d=$(wc -c < "$T/cc")
+if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 77)) ]; then ok "C size: $n bytes, $((n * 100 / d)) of 100"; else bad "C size: $n bytes of $d, more than 77 of 100"; fi
+
+# ── B: values ────────────────────────────────────────────────────────────────────────────────
+cat > "$T/b.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+struct Two { a: i64; b: i64; }
+struct Three { a: i64; b: i64; c: i64; }
+var g = 0;
+var g_w: i64[4] = { 11, 22, 33, 44 };
+fn num(v): i64 {
+    var b[32]; var i = 31; var m = 0;
+    store8(&b + 31, 10);
+    if (v < 0) { m = 1; }
+    if (v == 0) { i = i - 1; store8(&b + i, 48); }
+    while (v != 0) { var d = v % 10; if (d < 0) { d = 0 - d; } i = i - 1; store8(&b + i, 48 + d); v = v / 10; }
+    if (m == 1) { i = i - 1; store8(&b + i, 45); }
+    syscall(1, 1, &b + i, 32 - i);
+    return 0;
+}
+fn say(s: cstring, n, v): i64 { syscall(1, 1, s, n); return num(v); }
+fn o(x): i64 { g = g + 1; return x; }
+# flags where two ways meet
+fn b_or(a, b, c): i64 { var n = 0; var i = 0; while (i < 9) { if ((a > i && b > i) || c == i) { n = n + 1; } i = i + 1; } return n; }
+fn b_value(a, b, c): i64 { var n = 0; while ((a && b) || c) { n = n + 1; if (a > 0) { a = a - 1; } else { c = 0; } } return n; }
+fn b_nested(a, b): i64 { var n = 0; var i = 0; while (i < 20) { if (a == i || ((a > i && (b > i || a == 7)) || b == 4)) { n = n * 3 + i; } i = i + 1; } return n; }
+# add and sub leave flags that say only whether the result is 0
+fn b_wrap(a, b): i64 { var n = 0; if (a + b < 0) { n = 1; } if (a - b < 0) { n = n + 2; } if ((a & b) > 0) { n = n + 4; } if (a + b != 0) { n = n + 8; } return n; }
+# the arguments of a call, all at once
+fn sub4(a, b, c, d): i64 { return a - b * 10 + c * 100 - d * 1000; }
+fn b_ring(a, b, c, d): i64 { var r = sub4(b, c, d, a); r = r + sub4(d, c, b, a) * 3; return r + sub4(b, a, d, c); }
+fn eight(a, b, c, d, e, f, k, l): i64 { return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + k * 7 + l * 8; }
+fn nine(a, b, c, d, e, f, k, l, m): i64 { return eight(a, b, c, d, e, f, k, l) * 10 + m; }
+fn b_wide(x): i64 { return nine(x, o(x + 1), 3, eight(1, 2, x, 4, 5, 6, o(7), 8), 5, x * x, 7, o(x) - 1, 9) + eight(x, x, x, x, x, x, x, x); }
+# a tail call in a loop: its arguments are in place before the jump that chooses
+fn b_tail(a, n): i64 { while (n > 0) { if (a > 20) { return sub4(n, a, a - 1, 2); } a = a + n; n = n - 1; } return a; }
+fn b_deep(n, s): i64 { if (n == 0) { return s; } return b_deep(n - 1, s + n); }
+# a second result, and a struct of two and of three words
+fn pair(x): (i64, i64) { return (x + 1, x * 7); }
+fn hand(x): (i64, i64) { if (x > 3) { return pair(x); } return (o(x), x - 9); }
+fn b_pair(x): i64 { var a, b = hand(x); var c, d = hand(x + 3); return a * 1000 + b * 100 + c * 10 + d; }
+fn mk2(x): Two { var t = Two { x, x + 5 }; return t; }
+fn b_two(x): i64 { var t = mk2(x); var u = mk2(t.b); u.a = u.a + t.a; return u.a * 100 + u.b; }
+fn sum3(t: Three): i64 { t.a = t.a + 1; return t.a * 100 + t.b * 10 + t.c; }
+fn b_three(x): i64 { var t = Three { x, 2, 3 }; return sum3(t) + sum3(t); }
+# divisions and shifts
+fn b_div(a, b): i64 { return a / 8 + a % 8 * 10 + a / b * 100 + a % b * 1000 + (0 - a) / 4 * 7 + (0 - a) % 4 * 11; }
+fn b_odd(a): i64 { var n = 0; while (a != 1) { if (a % 2 == 0) { a = a / 2; } else { a = 3 * a + 1; } n = n + 1; } return n; }
+fn b_shift(a, k): i64 { var c = k + 1; var d = a << c; var e = a >> k; return (d ^ e) + ((0 - a) >> 60) + (k << k) + (c << a); }
+fn b_high(a, b): i64 { return mulh64(a, b) + a * b; }
+# globals: loaded, stored, a constant stored, by their address, in each width
+var g8: u8 = 0; var g16: u16 = 0; var g32: i32 = 0; var g64 = 0;
+fn b_globals(x): i64 { g8 = x; g16 = 0 - 1; g32 = 0 - 7; g64 = x * 3; g64 = g64 + g8; var p = &g64; store64(p, load64(p) + 1); g64 = g64 + load64(&g_w + 8) + g_w[x & 3]; return g64 * 1000 + g16 + g32; }
+fn b_text(i): i64 { return load8("pass" + i) * 1000 + load8("pass"); }
+# more locals than registers, and slots past the ones that the pass follows
+fn b_many(x): i64 {
+    var a = x; var b = a + 1; var c = b * 2; var d = c - 3; var e = d ^ a; var f = e + b; var h = f * 3; var i = h - c; var j = i + 9; var k = j ^ 5; var l = k + a; var m = l - 2;
+    var n = 0;
+    while (n < 3) { a = a + o(b); b = b ^ c; c = c + d; d = d - e; e = e + f; f = f ^ h; h = h + i; i = i + o(j); j = j ^ k; k = k + l; l = l - m; m = m + n; n = n + 1; }
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + h * 7 + i * 8 + j * 9 + k * 10 + l * 11 + m * 12;
+}
+# five values over two calls that take every register themselves, and values beside a shift by a variable
+fn b_keep(x): i64 { var a = x + 1; var b = x * 2; var c = x - 3; var d = x ^ 9; var e = b_many(x); e = e + b_many(a) * 3; return a * 1000 + b * 100 + c * 10 + d + e; }
+fn b_beside(a, k): i64 { var n = 0; var i = 0; while (i < 4) { n = n + (a + 1) * ((a + 2) << k) + (a + 3) * ((a + 4) >> i) - (n ^ (k << a)); i = i + 1; } return n; }
+fn b_far(x): i64 { var w[2400]; var i = 0; while (i < 300) { store64(&w + i * 8, i * x); i = i + 1; } var s = 0; while (i > 0) { i = i - 1; s = s + load64(&w + i * 8); } return s; }
+# system calls: six arguments, and an answer below 0
+fn b_sys(n): i64 { var p = syscall(9, 0, n, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0); store64(p + n - 8, 77); var r = load64(p + n - 8); syscall(11, p, n); return r + syscall(3, 0 - 1); }
+# floats beside words
+fn b_float(x: f64, n): i64 { var s: f64 = 0.5; var i = 0; while (i < n) { s = s + x * f64_from(i); if (s > 100.0) { s = s - 100.0; } i = i + 1; } return f64_to(s * 100.0) + n; }
+# code behind an `if` with a `return` in both arms; a value pushed over a call
+fn b_arms(a): i64 { if (a > 3) { return a * 2; } else { return a - 1; } return 703; }
+fn b_over(a): i64 { return a * 3 + (o(a) - (o(2) + a * (o(4) - a))); }
+# a `: f64` fn has its value in rax too: handed on by a call that is no jump, for a frame address was taken, and read there
+struct Rec { n: i64; d: f64; }
+var g_f: f64[2] = { 6.25, 0.5 };
+fn half(p: *Rec): f64 { return p.d; }
+fn at(p): f64 { return f64_from(load64(p)); }
+fn item(i): f64 { return g_f[i]; }
+fn back(x): f64 { var r = Rec { x, 2.5 }; if (at(&r) > 5.0) { return half(&r); } return item(0); }
+fn b_back(x): i64 { var r = Rec { x, 0.75 }; var fp = &half; return f64_to((back(x) + back(9)) * 100.0) + (callptr(fp, &r) >> 52); }
+# a call's three results handed on, where rsi and rdi are taken and a value crosses a division
+fn three(a, b): (i64, i64, i64) { return (a, b, a + b); }
+fn thirds(a, b, c, d): (i64, i64, i64) {
+    if (a == 1) { return (three(b, c)); }
+    var i = 0; var t = 0;
+    while (i < d) { t = t + i * c; i = i + 1; }
+    var m = (if (c > 4) { c } else { d }) + (t / d);
+    return three(m, t);
+}
+fn b_third(x): i64 { var a, b, c = thirds(1, x, 30, 4); var d, e, f = thirds(2, x, 30, 4); return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
+# a replayed `#inline` body has its slot from the one before it, while an address or an index made from that one waits
+var g_a: i64[32]; var g_i = 0;
+#inline
+fn past(p, k): i64 { g_i = p; return p + k; }
+#inline
+fn plus3(x): i64 { g_i = x; return x + 3; }
+fn b_slots(i, j): i64 {
+    for k in 0..32 { g_a[k] = k * k + 5; }
+    store64(past(&g_a + i * 8, 8), load64(past(&g_a + j * 8, 16)) + 1);
+    g_a[plus3(i * 2)] = plus3(j * 2);
+    return g_a[i + 1] * 1000 + g_a[i * 2 + 3];
+}
+# a fn that wipes clears rdx and r8 at its end, but not the other results of a call whose first one is made an f64 on the way
+fn h_two(x): (f32, i64) { var y: f32 = 1.5; return (y, x * 7); }
+fn h_three(x): (f32, i64, i64) { var y: f32 = 2.5; return (y, x * 7, x * 9); }
+fn h_wide(x): (f64, i64) { return (3.25, x * 11); }
+fn wipe2(x): (f64, i64) { var k = x * 3; g_i = k; k = 0; return h_two(x); }
+fn wipe3(x): (f64, i64, i64) { var k = x * 3; g_i = k; k = 0; return h_three(x); }
+fn wipe1(x): f64 { var k = x * 3; g_i = k; k = 0; return (h_wide(x)); }
+fn b_wiped(x): i64 { var a, b = wipe2(x); var c, d, e = wipe3(x); var f, h = wipe1(x); return f64_to((a + c + f) * 4.0) + b * 100 + d * 10000 + e * 1000000 + load64(&h) * 100000000; }   # (h is typed as f is)
+# the results of a call that is the end of an `#inline` body's arm, asked for where its arms meet
+#inline
+fn pick2(x): Two { if (x > 3) { return mk2(x); } return mk2(x + 10); }
+#inline
+fn pick3(x): (i64, i64, i64) { if (x > 3) { return three(x, 1); } return three(x, 2); }
+fn meet2(x, y, z): i64 { var t = pick2(x); return t.a * 100 + t.b + y - z; }
+fn meet3(x, y, z, u, v): i64 { var a, b, c = pick3(x); return a * 100 + b * 10 + c + y - z + u - v; }
+fn b_meet(x): i64 { return meet2(x, 6, 6) + meet2(x - 4, 7, 7) * 10000 + (meet3(x, 6, 6, 9, 9) + meet3(x - 4, 7, 7, 8, 8) * 1000) * 100000000; }
+fn main(): i64 {
+    say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
+    say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
+    say("ring ", 5, b_ring(1, 2, 3, 4)); say("wide ", 5, b_wide(4)); say("tail ", 5, b_tail(3, 9)); say("deep ", 5, b_deep(100000, 1));
+    say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
+    say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
+    say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
+    return 0;
+}
+syscall(60, main());
+CYR
+cat > "$T/want" <<'WANT'
+or 4
+value 50
+nested 871697726
+wrap 1354
+ring -5714
+wide 10603
+tail 336
+deep 5000050001
+pair 1395
+two 1314
+three 1446
+div 6786
+odd 111
+shift 54257
+high -7460683158682411846
+globals 914528
+text 115112
+many 5662
+keep 47151
+beside 1996
+far 313950
+sys 68
+float 7590
+arms 141
+over 23
+back 1897
+third 27380320
+slots 127021
+wiped 5545353529
+meet 12351611160510
+calls 25
+WANT
+values() {      # <row> <out> <program...>
+  _r=$1; _p=$2; shift 2
+  ran "$_p" "$@"
+  if [ "$rc" -eq 0 ] && cmp -s "$_p" "$T/want"; then ok "B $_r: $(wc -l < "$_p") values"
+  else bad "B $_r: exit $rc; got and want: $(diff "$_p" "$T/want" | sed -n 's/^[<>] //p' | tr '\n' ',' | cut -c1-200)"; fi
+}
+if built "$T/b0" "$CC" "$T/b.cyr" A=0; then values "the default build" "$T/b0.o" "$T/b0"; else bad "B the default build does not compile: $(grep -m1 error "$T/b0.e")"; fi
+for m in $MODES; do
+  if built "$T/b1" "$CC" "$T/b.cyr" "$m" CYRIUS_FZ=1; then values "$(name $m)" "$T/b1.o" "$T/b1"; else bad "B $(name $m): it does not compile: $(grep -m1 error "$T/b1.e")"; fi
+done
+if ! built "$T/dxr" "$CC" tests/fixtures/darwin_x86_run.cyr A=0; then bad "B macos: tests/fixtures/darwin_x86_run.cyr does not compile"
+elif ! built "$T/bm" "$CC" "$T/b.cyr" CYRIUS_MACHO=1 CYRIUS_FZ=1; then bad "B macos: it does not compile: $(grep -m1 error "$T/bm.e")"
+else values macos "$T/bm.o" "$T/dxr" "$T/bm"; fi
+
+# ── A, X: asm, #naked, and what must still stop ──────────────────────────────────────────────
+cat > "$T/x.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+var g = 0;
+#inline fn k(): i64 { return 42; }
+fn three(x): i64 { g = g + 1; return x * 3 + 1; }
+fn a_const(): i64 { var r = 0; k(); asm { 0x48; 0x89; 0x45; 0xF8; } return r; }            # mov [rbp-8], rax
+fn a_call(x): i64 { var r = 0; three(x); asm { 0x48; 0x89; 0x45; 0xF0; } return r; }       # mov [rbp-16], rax
+fn a_load(a, b): i64 { asm { param_load(rax, 1); } }
+fn a_end(): i64 { asm { 0xB8; 0x07; 0x00; 0x00; 0x00; } }                                  # mov eax, 7
+#naked
+fn a_last(a, b, c): i64 { asm { 0xC3; } }
+#naked
+fn a_first(a, b): i64 { asm { 0x48; 0x89; 0xF8; 0xC3; } }                                  # mov rax, rdi
+fn a_naked(x, y): i64 { return a_last(x, y, x * 2) + a_first(y, x) * 100; }
+fn a_tail(x): i64 { var y = three(x); return a_last(1, 2, y); }
+fn a_uses(x): i64 { return a_const() + a_call(x) * 100 + a_load(x, x + 1) * 10000 + a_end() * 1000000; }
+fn t_load(p): i64 { var v = load64(p); return 5; }
+fn t_rem(a, b): i64 { var r = a % b; return 5; }
+fn t_div(a, b): i64 { var r = a / b; return 5; }
+fn main(): i64 {
+    if (what == 0) { if (a_uses(3) != 7041042) { return 1; } if (a_naked(4, 9) != 908) { return 2; } if (a_tail(5) != 16) { return 3; } return 0; }
+    if (what == 1) { return t_load(g); }
+    if (what == 2) { return t_rem(7, g); }
+    return t_div(7, g);
+}
+syscall(60, main());
+CYR
+stops() {      # <what> <exit> <row>
+  { echo "var what = $1;"; cat "$T/x.cyr"; } > "$T/x1.cyr"
+  _g=""
+  for m in $MODES; do
+    if built "$T/x1" "$CC" "$T/x1.cyr" "$m" CYRIUS_FZ=1; then ran "$T/x1.o" "$T/x1"; else rc="no program"; fi
+    [ "$rc" = "$2" ] || _g="$_g $(name $m) ends with $rc,"
+  done
+  if [ -z "$_g" ]; then ok "$3: exit $2"; else bad "$3:$_g not with $2"; fi
+}
+stops 0 0 "A asm and #naked beside fns that the pass wrote"
+{ stops 1 139 "X a load that nobody reads"
+  stops 2 136 "X a remainder that nobody reads"
+  stops 3 136 "X a quotient that nobody reads"; } 2> /dev/null
+
+# ── G: a temporary whose slots were given back ────────────────────────────────────────────────
+cat > "$T/g.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+struct Three { a: i64; b: i64; c: i64; }
+var g = 0;
+var g_t: Three = Three { 5, 6, 7 };
+fn show(t: Three, k): i64 { return t.a * 100 + t.b * 10 + t.c; }
+fn change(x): i64 { g_t.b = x; return x; }
+fn dirt(x): i64 { var w[1000]; var i = 0; while (i < 125) { store64(&w + i * 8, x); i = i + 1; } return 0; }
+#inline
+fn larger(a, b): i64 { if (a > b) { return a; } return b * 2; }
+#inline
+fn three_of(a, b): i64 { var p = a * 2; var q = a ^ b; var r = a - b; g = p; g = q; g = r; return a + b; }
+fn given_back(x, y): i64 { return larger(y, show(g_t, change(x))) * 3 + three_of(x, y); }
+fn main(): i64 { dirt(1000); if (given_back(1, 2) == 3405) { return 0; } return 1; }
+syscall(60, main());
+CYR
+_g=""
+for m in $MODES; do
+  if built "$T/g1" "$CC" "$T/g.cyr" "$m" CYRIUS_FZ=1; then ran "$T/g1.o" "$T/g1"; else rc="no program"; fi
+  [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
+done
+if [ -z "$_g" ]; then ok "G a struct copied for a call in an \`#inline\` call's arguments"; else bad "G a struct copied for a call in an \`#inline\` call's arguments:$_g not with 0"; fi
+
+# ── T: tests of the corpus ───────────────────────────────────────────────────────────────────
+cat > "$T/t1.sh" <<'SH'
+o=$T/t.$$
+r=0
+env "$2" CYRIUS_FZ=1 "$CC" < "tests/tcyr/$1.tcyr" > "$o" 2> "$o.e" && chmod +x "$o" || r="no program"
+[ "$r" = 0 ] && { timeout 100 "$o" > "$o.o" 2>&1 < /dev/null || r=$?; }
+echo "$1 $2 $r $(grep -a -m1 FAIL "$o.o" 2>/dev/null | cut -c1-90)"
+rm -f "$o" "$o".*
+SH
+export T CC
+for t in crossos/operand_shapes crossos/argument_shapes crossos/generated_programs crossos/inline_struct_values crossos/store_shapes \
+         crossos/constant_operands crossos/memory_operand_shapes crossos/float_locals_in_registers crossos/question_operand_precedence \
+         crossos/divide_by_constant crossos/dead_stack_holds_no_key crossos/defer_every_return_path codegen/callptr \
+         crypto/tls_native_key_update text/regex; do
+  for m in $MODES; do echo "$t $m"; done
+done > "$T/list"
+xargs -P 4 -L 1 sh "$T/t1.sh" < "$T/list" > "$T/done" 2>&1
+while read -r t m; do
+  g=$(grep "^$t $m " "$T/done" | sed "s|^[^ ]* [^ ]* ||; s/ *$//")
+  if [ "$g" = 0 ]; then ok "T $t $(name $m)"; else bad "T $t $(name $m): exit ${g:-none}"; fi
+done < "$T/list"
+
+# ── R: no room ───────────────────────────────────────────────────────────────────────────────
+rc=0; CYRIUS_FZ=2 CYRIUS_FZ_ROOM=4400 "$CC" < src/main.cyr > "$T/r" 2> "$T/r.e" || rc=$?
+chmod +x "$T/r"
+n=$(sed -n 's/^fz: \([0-9]*\) left alone, [0-9]* bytes: reason 50, .*/\1/p' "$T/r.e")
+if [ "$rc" -ne 0 ] || [ "${n:-0}" -lt 500 ]; then bad "R a compile with little room: exit $rc, ${n:-0} fns did not fit"
+elif built "$T/r1" "$T/r" src/main.cyr A=0 && cmp -s "$T/r1" "$T/cc"; then ok "R $n fns did not fit, and the compiler writes the default one"
+else bad "R $n fns did not fit, and the compiler with them does not write the default one"; fi
+
+if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: fn_written: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows red"; exit 1; fi
+echo "PASS: fn_written: $GATE_ROWS rows, a fn that is written again does what it did"

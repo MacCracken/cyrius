@@ -10,6 +10,14 @@ x86_64 lexid 146769
 x86_64 hash 87432
 x86_64 fields 76398
 x86_64 switch 121226
+x86_64.f sieve 66588
+x86_64.f collatz 144399
+x86_64.f fib 74918
+x86_64.f matmul 48571
+x86_64.f lexid 100058
+x86_64.f hash 39239
+x86_64.f fields 40570
+x86_64.f switch 118110
 aarch64 sieve 189414
 aarch64 collatz 218019
 aarch64 fib 82664

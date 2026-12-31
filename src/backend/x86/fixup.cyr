@@ -2533,15 +2533,15 @@ fn _x86_regalloc_knobs(): i64 {
 }
 
 # ⭐ 6.8.8 — A FN AS NODES, the hook: parse/fn/def.cyr calls `_fz_hook` when a fn's code is complete, before the passes
-# over its bytes. 0: the fn has the code that the emitters wrote, and those passes run; 1: the fn is written again
-# behind its old prologue, whose frame needs `_fz_more` more bytes; 2: with its own prologue too. After 1 and 2 the
-# passes over the bytes do not run. What this is, and its three files: src/common/fn_nodes.cyr.
-#   CYRIUS_FZ=1       reads every fn and leaves it as it was
-#   CYRIUS_FZ=2       ... and says which fns it could not read and why, with the counts at the end (`_fz_report`)
+# over its bytes. 0: the fn has the code that the emitters wrote, and those passes run; 1: the fn is written again, with
+# its prologue, and they do not. What this is, and its three files: src/common/fn_nodes.cyr.
+#   CYRIUS_FZ=1       writes every fn again that it can read
+#   CYRIUS_FZ=2       ... and says which fns it left alone and why, with the counts at the end (`_fz_report`)
 #   CYRIUS_FZ=3       ... and prints the nodes of the others
 #   CYRIUS_FZ_OFF=N   without a part of it (FzOff), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named),
 #                     CYRIUS_FZ_FROM=N not the first N: to find the fn, and the part, that a wrong program comes from
-enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; FZO_FRAME = 16; }
+#   CYRIUS_FZ_ROOM=N  a fn may have no more than about N bytes of new code (the table holds 4 MB)
+enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; FZO_TAIL = 16; }
 fn _fz_knobs(): i64 {
     var e = _read_env("CYRIUS_FZ");
     if (e == 0) { return 0; }
@@ -2553,17 +2553,20 @@ fn _fz_knobs(): i64 {
     store64(_fzs + Z_OFF, _env_decimal("CYRIUS_FZ_OFF", 0));
     store64(_fzs + Z_CAP, _env_decimal("CYRIUS_FZ_CAP", 0 - 1));
     store64(_fzs + Z_FROM, _env_decimal("CYRIUS_FZ_FROM", 0));
+    e = _env_decimal("CYRIUS_FZ_ROOM", 0x400000);
+    if (e > 0x400000) { e = 0x400000; }
+    store64(_fzs + Z_ROOM, e);
     return 0;
 }
-# 1 when the fns of this output are read: not for Windows, `kernel;`, `object;`, `shared;`.
+# 1 when the fns of this output are written again: not for Windows, `kernel;`, `object;`, `shared;`.
 fn _fz_here(S): i64 {
     if (_TARGET_PE == 1 || L64(S + 0x18FCA0) != 0) { return 0; }
     return 1;
 }
-# The reason why a fn like this one is not read at all, 0 for none. n: the bytes of its code.
+# The reason why a fn like this one is left alone whatever its code is, 0 for none. n: the bytes of its code.
 # ⛔ A fn with a `secret var` is left alone by its name (reason 84, whatever its code is): the wipe knows the variable's
 # slot, not the registers and the new places of the frame that the pass would keep copies in.
-fn _fz_unlike(S, n): i64 {
+fn _fz_unlike(S, n, save_cp): i64 {
     if (_cur_fn_asm != 0) { return 81; }
     if (_cur_fn_naked != 0) { return 82; }
     if (_coro_was != 0) { return 62; }
@@ -2574,6 +2577,9 @@ fn _fz_unlike(S, n): i64 {
     if (L64(S + 0x1AC800) != 0) { return 63; }
     if (n > 262000) { return 64; }
     if (_z(Z_LOST) != 0) { return 68; }
+    # push rbp; mov rbp, rsp; sub rsp, imm32: the pass writes a prologue of its own over this one
+    if (load32(_codebuf_base + save_cp - 11) != 0xE5894855) { return 86; }
+    if ((load32(_codebuf_base + save_cp - 7) & 0xFFFFFF) != 0xEC8148) { return 86; }
     var i = _z(Z_FX0) + 1;
     while (i < _z(Z_FXN)) {
         if (load64(_fixup_base + i * 16) <= load64(_fixup_base + i * 16 - 16)) { return 66; }
@@ -2582,7 +2588,8 @@ fn _fz_unlike(S, n): i64 {
     return 0;
 }
 # The pass follows 240 slots. An aggregate based past them reaches down, and those slots stay in memory. 0 with a
-# reason when what a replay registered past them is not kept.
+# reason when what a replay registered past them is not kept. ⛔ So does one based past the fn's last slot: an argument's
+# temporary, whose slot a replay of an `#inline` body gave back (`_inl_flc_release`; `_agg_span` has it).
 fn _fz_past(S): i64 {
     var ns = _z(Z_NS);
     var e = _ra_slots(S);
@@ -2599,6 +2606,15 @@ fn _fz_past(S): i64 {
         while (w > 0) {
             w = w - 1;
             if (i - w < ns) { store8(_fzs + Z_MEMNOW + i - w, 1); }
+        }
+        i = i + 1;
+    }
+    while (i < _flc_hwm && i < 256) {
+        var k = 0;
+        if (_agg_span != 0) { k = load64(_agg_span + i * 8); }
+        while (k > 1) {
+            k = k - 1;
+            if (i >= k) { store8(_fzs + Z_MEMNOW + i - k, 1); }
         }
         i = i + 1;
     }
@@ -2625,22 +2641,21 @@ fn _fz_settle(S): i64 {
     return _fz_bail(67);
 }
 # The fn: its prologue ends at save_cp, where it saves the callee-saved registers, and what is read begins at
-# fn_start, behind them. Its vregs get registers, and it is written again when the switch goes that far (Z_ON 2, which
-# no value of it gives yet). The answer is `_fz_hook`'s.
+# fn_start, behind them. Its vregs get registers, and it is written again. The answer is `_fz_hook`'s.
 fn _fz_run(S, save_cp, fn_start): i64 {
-    store64(_fzs + Z_S, S);
     store64(_fzs + Z_LO, fn_start);
     store64(_fzs + Z_P, fn_start);
     store64(_fzs + Z_HI, GCP(S));
     store64(_fzs + Z_FXN, GFCNT(S));
     store64(_fzs + Z_FX0, L64(S + 0x1A6010));
-    var why = _fz_unlike(S, GCP(S) - fn_start);
+    var why = _fz_unlike(S, GCP(S) - fn_start, save_cp);
     if (why != 0) { return _fz_bail(why); }
     var n = _ra_slots(S);
     if (n > 240) { n = 240; }
     store64(_fzs + Z_NS, n);
     store64(_fzs + Z_A, n);
     store64(_fzs + Z_NG, n + 23);
+    store64(_fzs + Z_BIG, _fz_big(S));
     if (_fz_settle(S) == 0) { return 0; }
     if (_fz_blocks() == 0) { return 0; }
     if (_fz_live() == 0) { return 0; }
@@ -2649,25 +2664,12 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     _fz_alloc();
     if (_z(Z_WHY) != 0) { return 0; }
     if (_z(Z_DUMP) == 1) { _fz_dump(); }
-    if (_z(Z_ON) < 2) { return 0; }
-    # Who writes the prologue: the pass, where the old one is the ordinary `push rbp; mov rbp, rsp; sub rsp, imm32`.
-    var at = save_cp;
-    store64(_fzs + Z_OWN, 0);
-    if ((_z(Z_OFF) & FZO_FRAME) == 0 && load32(_codebuf_base + at - 11) == 0xE5894855) {
-        if ((load32(_codebuf_base + at - 7) & 0xFFFFFF) == 0xEC8148) {
-            at = at - 11;
-            store64(_fzs + Z_OWN, 2);
-            if (_fz_memuse() == 1) { store64(_fzs + Z_OWN, 1); }
-            store64(_fzs + Z_FSZ, (_z(Z_XB) + _z(Z_XS) * 8 + 15) & (0 - 16));
-        }
-    }
-    if (_fz_emit(at) == 0) { _ew("error: a fn does not fit what CYRIUS_FZ writes\n", 47); _die(1); }
-    _fz_place(S);
-    if (_z(Z_OWN) != 0) { return 2; }
+    store64(_fzs + Z_BARE, 1 - _fz_memuse());
+    store64(_fzs + Z_FSZ, (_z(Z_XB) + _z(Z_XS) * 8 + 15) & (0 - 16));
+    if (_fz_emit() == 0) { return 0; }
+    _fz_place(S, save_cp - 11);
     return 1;
 }
-# The bytes that the frame needs beyond the old one, where the old prologue stays.
-fn _fz_more(): i64 { return _z(Z_XS) * 8; }
 fn _fz_hook(S, fi, save_cp, fn_start): i64 {
     if (_z(Z_ON) == 0) { return 0; }
     var r = 0;
@@ -2683,6 +2685,7 @@ fn _fz_hook(S, fi, save_cp, fn_start): i64 {
         var size = GCP(S) - fn_start;
         store64(_fzs + Z_WHY, 0);
         r = _fz_run(S, save_cp, fn_start);
+        if (r == 0 && (_z(Z_OFF) & FZO_TAIL) == 0) { store64(_fzs + Z_TAIL, _fz_burnt(S, fn_start)); }
         _fz_count(size);
         if (_z(Z_WHY) != 0 && _z(Z_REP) == 1) {
             _ew("fz: left alone: ", 16); PRSTR(name);

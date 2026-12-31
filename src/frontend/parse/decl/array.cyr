@@ -637,7 +637,6 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
         # The duplicate check (FINDLOCAL skips the pad's -1 name), the fillers, the named slot (SLTYPE 0); 6.6.5: the
         # slots ARE the array. 6.7.20: `_sci_slots`. CHANGELOG [6.7.20]
         var sa_named = _sci_slots(S, noff, 0, sa_nslots);
-        _fz_arr(S, sa_named - sa_nslots + 1, sa_nslots);   # 6.8.8: a large one is noted (common/fn_nodes.cyr)
         _arr_named_marks(S, sa_named, _arr_desc_k(S, ew, sgn, ann_ti, ann_ti), asz | _arr_lew(S, eb, ann_ti));   # 6.6.12: after SLAGG (see util.cyr SLAEW); 6.7.6: + the typed / bare marks; 6.7.8: + the kind, N
         _lav_set(S, sa_named, ann_ti);   # 6.7.17 (D103): an array of vectors
         _ann_refd_bind_l(S, sa_named);   # 6.8.2: a refused element type's stand-down is this slot's

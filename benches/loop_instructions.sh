@@ -1,10 +1,11 @@
 #!/bin/sh
 # benches/loop_instructions.sh — the instructions that each loop of benches/loops.cyr runs, on every architecture.
 #
-#   sh benches/loop_instructions.sh [x86_64 | aarch64 | riscv64 | cx]...
+#   sh benches/loop_instructions.sh [x86_64 | x86_64.f | aarch64 | riscv64 | cx]...
 #
 # One line for each loop and target on stdout: `<target> <loop> <count>`. The programs are built by $CYCC (default
-# build/cycc), as `cyrius build` builds them (CYRIUS_DCE=1); the cross compilers from this tree's src/. Counts are exact
+# build/cycc), as `cyrius build` builds them (CYRIUS_DCE=1), x86_64.f with CYRIUS_FZ=1 as well (whole fns written again,
+# src/common/fn_nodes.cyr); the cross compilers from this tree's src/. Counts are exact
 # and the same on every box and under any load, which a time is not: qemu-<arch> runs one instruction at a time and
 # writes a line for each (`-one-insn-per-tb -d exec,nochain`), and a copy of cxvm that counts does so for cx. The start
 # of a program walks its environment, so what a loop costs is the difference to the same program with a call that does
@@ -19,7 +20,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC=$PWD/$CC ;; esac
 cd "$ROOT" || exit 1
 [ -x "$CC" ] || { echo "loop_instructions: no compiler at $CC" >&2; exit 1; }
-unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_RELEASE CYRIUS_PIE CYRIUS_DCE CYRIUS_TARGET_WIN CYRIUS_MACHO 2>/dev/null || :
+unset CYRIUS_FZ CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_RELEASE CYRIUS_PIE CYRIUS_DCE CYRIUS_TARGET_WIN CYRIUS_MACHO 2>/dev/null || :
 T=$(mktemp -d) && [ -d "$T" ] || { echo "loop_instructions: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 LOOPS="sieve collatz fib matmul lexid hash fields switch"
@@ -40,14 +41,16 @@ ran() {
     esac
     [ "${N:-0}" -gt 0 ]
 }
-[ $# -gt 0 ] || set -- x86_64 aarch64 riscv64 cx
+[ $# -gt 0 ] || set -- x86_64 x86_64.f aarch64 riscv64 cx
 for t in "$@"; do
     C=$CC
+    F=0
     case $t in
-        x86_64|aarch64|riscv64)
-            Q=$(command -v "qemu-$t") || { echo "loop_instructions: $t not counted: qemu-$t is not installed" >&2; miss=1; continue; }
+        x86_64|x86_64.f|aarch64|riscv64)
+            [ "$t" != x86_64.f ] || F=1
+            Q=$(command -v "qemu-${t%.f}") || { echo "loop_instructions: $t not counted: qemu-${t%.f} is not installed" >&2; miss=1; continue; }
             ONE=-one-insn-per-tb; "$Q" -help 2>/dev/null | grep -q -- "$ONE" || ONE=-singlestep   # before qemu 8.1
-            if [ "$t" != x86_64 ]; then
+            if [ "${t%.f}" != x86_64 ]; then
                 C="$T/cc_$t"
                 built "$CC" "src/main_$t.cyr" "$C" || { echo "loop_instructions: src/main_$t.cyr does not build" >&2; fail=1; continue; }
             fi ;;
@@ -67,7 +70,7 @@ for t in "$@"; do
         for f in "loop_$l()" "loop_none(w)"; do
             printf 'include "benches/loops.cyr"\nvar w = loop_want(%s);\nvar r = 1;\nif (%s == w) { r = 0; }\nsyscall(60, r);\n' "$k" "$f" > "$T/p.cyr"
             N=""
-            if CYRIUS_DCE=1 built "$C" "$T/p.cyr" "$T/p"; then ran "$T/p" || N=""; fi
+            if CYRIUS_FZ=$F CYRIUS_DCE=1 built "$C" "$T/p.cyr" "$T/p"; then ran "$T/p" || N=""; fi
             case $f in loop_none*) none=$N ;; *) all=$N ;; esac
         done
         if [ -n "$all" ] && [ -n "$none" ]; then echo "$t $l $((all - none))"

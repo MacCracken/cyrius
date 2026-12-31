@@ -1091,9 +1091,12 @@ if CYRIUS_TARGET_AGNOS=1 "$CC" < src/main.cyr > "$T/mag" 2> "$T/mag.err"; then
     # C7l: the whole compiler on agnos — the agnos cycc, run with CYRIUS_TARGET_AGNOS=1, compiles
     # src/main.cyr (its ~100 includes opened through agnos's open#7, served from the tree) to its own
     # bytes, the ones the Linux cycc builds for agnos: the agnos self-host fixpoint. (~10 s: the
-    # tracer copies every source byte into the child.)
+    # tracer copies every source byte into the child.) 6.8.8: with CYRIUS_FZ=1 (agnos_written_fns.sh) $T/mag is the
+    # compiler that the pass wrote, and what it writes itself, without the switch, is the plain one.
+    self="$T/mag"
+    if [ "${CYRIUS_FZ:-0}" != 0 ]; then self="$T/magp"; CYRIUS_FZ=0 CYRIUS_TARGET_AGNOS=1 "$CC" < src/main.cyr > "$self" 2> /dev/null || true; fi
     (env -i CYRIUS_TARGET_AGNOS=1 "$T/sct" "$T/mag" cli < src/main.cyr > "$T/c7l.log" 3> "$T/c7l.out" 2>&1) || true
-    same=no; [ -s "$T/c7l.out" ] && cmp -s "$T/c7l.out" "$T/mag" && same=yes
+    same=no; [ -s "$T/c7l.out" ] && cmp -s "$T/c7l.out" "$self" && same=yes
     check "C7l the agnos cycc compiles src/main.cyr for agnos to its own bytes (the agnos self-host fixpoint)" \
         "exit 0 yes" "$(x7 "$T/c7l.log") $same"
     # C7k: with no argument nothing is copied, so the first 2 MiB mmap#27 is the heap's first chunk
