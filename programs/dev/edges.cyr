@@ -1,0 +1,940 @@
+# programs/dev/edges.cyr — generated programs about what crosses the edge of a fn, or of an `#inline` body that is
+# replayed at a call: each is built twice, as the default build and as the one that is judged, and has to print the
+# same.
+#
+# WHY. A pass that takes a fn's code for the whole truth (src/common/fn_nodes.cyr) has to know what the fn's edge
+# promises: which registers a caller reads behind a call, which ones a replayed body leaves for the code behind it,
+# where rsp has to stand. oracle.cyr's programs say what they print, and hardly one of them asks for that: 20,100 of
+# them were right on a state that got half of these wrong, in five ways.
+#
+# Usage:  cyrius run programs/dev/edges.cyr [options] <first seed> <last seed>
+#   --modes L     the builds that are judged (default x86.f,x86.df,pie.f). Each is <target>.<flags>, as oracle.cyr has
+#                 them: x86, pie or mx (x86_64 Mach-O, by --dxr); f CYRIUS_FZ=1, r CYRIUS_RELEASE=1, d CYRIUS_DCE=1,
+#                 b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
+#   --env N=V     set for every build that is judged, and repeats
+#   --cc FILE     the compiler (default $CYCC, else <checkout>/build/cycc)
+#   --tree DIR    where the programs' `include "lib/…"` resolve (default: the checkout)
+#   --dxr FILE    tests/fixtures/darwin_x86_run.cyr, built: the mx target's runner
+#   --jobs N      workers (default 2)
+#   --out DIR     scratch, and where the program of a wrong seed stays (default <scratch>/edges)
+#   --gen         write the programs there as <seed>.cyr, and run nothing
+#
+# A PROGRAM OF A SEED is one of three kinds.
+#   seed % 3 is 0 or 1: three to seven fns that give back a number, two or three, an f64, a Result, an Option, a struct of
+#     16, 24 or 32 bytes, or an f64 and a number; made there, or by a call that is handed on (`return f(x);` as a jump and
+#     `return (f(x));` as a call). They have six to thirteen parameters, words and floats mixed, structs by value and by
+#     pointer; they call themselves in loops, closures, generics, `#naked` fns, #inline fns whose arms end in calls, and
+#     fns that spoil every register that a call may spoil. `al` adds how far rsp is from a multiple of 16. With 1 the fns
+#     wipe their locals before they return, too, and some hold an array of 1 KB or more.
+#   2: tuples, u128, slices, unions with `match`, methods, `dyn`, vectors, strings, do and loop, `#inline` fns with several
+#     returns and with several results, inside one another.
+# One in six has fns with a third result, a closure of their own or a slice: the pass leaves those alone today. A
+# program has fuel, 400 calls for each one that main makes, so it ends.
+#
+# Output: a line for each wrong program (`<seed> <mode> DIFFERS`, `.. BUILD ..`), then
+#   `RAN <first> <last>: <modes> programs <n> results <n> stopped <n> WRONG <n>`; stopped: the default build ends by a
+#   signal, and the judged ones have to do the same at the same place (a division that overflows). Exit 1 when one was
+#   wrong, 2 when nothing could be judged, else 0. CHANGELOG [6.8.8]
+
+include "programs/dev/two_builds.cyr"
+
+var USAGE = "edges.cyr [--modes L] [--env N=V] [--cc FILE] [--tree DIR] [--dxr FILE] [--jobs N] [--out DIR] [--gen]" +
+    " <first seed> <last seed>";
+
+# ── the engine ───────────────────────────────────────────────────────────────────────────────────
+# A program is written from tables of templates. A line of a table is `<weight>:<flags> <template>`, or without flags;
+# a flag says where it may stand: `!` only in the programs of the sixth, `2` and `3` in a statement less than two or three deep, `r` and
+# `o` in a fn that gives a Result or an Option. In a template
+#   %i %I %J    a number, an expression one, two or three deeper      %f %F %G   the same of an f64
+#   %c %C       a condition, one or two deeper                        %v %x      a local or a global, a word or an f64
+#   %K          a constant          %4 %5 %6 %7   0 to 3, 1 to 4, 0 to 63, 1 to 6
+#   %s %R       a statement, a `return` of the fn                     %n         the statement's own number
+#   %#k         a call that gives kind k (the kinds below)            %%         a %
+#   @(a@|b@)    one of them         $k            a struct or a pointer of the fn (`e_name`)
+var e_o = 0;           # the program so far
+var e_x = 0;           # the random stream (xorshift)
+var e_third = 0;       # 1 = a program of the sixth
+var e_vals = 0;        # 1 = a program of the second kind (tuples ..)
+var e_wipes = 0;
+var e_n = 0;           # statements so far
+var e_kind = 0;        # what the fn being written gives, and 1 when it has no struct of its own
+var e_bare = 0;
+var e_fns = 0;         # the fns so far: each a vec of its kind and its parameters
+
+fn es(c: cstring): i64 { return hc_sbc(e_o, c); }
+fn en(n): i64 { return hc_sbi(e_o, n); }
+# below n
+fn e_r(n): i64 {
+    e_x = e_x ^ (e_x << 13);
+    e_x = e_x ^ (e_x >> 7);
+    e_x = e_x ^ (e_x << 17);
+    return (e_x >> 3) % n;
+}
+fn e_pct(p): i64 { return e_r(100) < p; }
+fn e_seed(s): i64 {
+    e_x = s * 0x9E3779B97F4A7C1 + 0x2545F4914F6CDD1D;
+    if (e_x == 0) { e_x = 1; }
+    for i in 0..8 { e_r(2); }
+    return 0;
+}
+
+# A table, read once: for each line its weight, its flags and its template, and all weights together.
+struct Table { w; flags; text; all; }
+fn e_table(text: cstring): i64 { return _e_fill(alloc(sizeof(Table)), text); }
+fn _e_fill(t: *Table, text: cstring): i64 {
+    t.w = vec_new();
+    t.flags = vec_new();
+    t.text = vec_new();
+    t.all = 0;
+    var ls = hc_split(hc_s(text), 10);
+    for i in 0..vec_len(ls) {
+        var l = vec_get(ls, i);
+        var n = hc_n(l);
+        if (n == 0) { continue; }
+        var k = 0;
+        var w = 0;
+        while (hc_at(l, k) >= '0' && hc_at(l, k) <= '9') { w = w * 10 + hc_at(l, k) - '0'; k += 1; }
+        var f = 0;
+        if (hc_at(l, k) == ':') { k += 1; while (hc_at(l, k) != ' ') { f = f | _e_flag(hc_at(l, k)); k += 1; } }
+        vec_push(t.w, w);
+        vec_push(t.flags, f);
+        vec_push(t.text, hc_sub(l, k + 1, n));
+        t.all = t.all + w;
+    }
+    return t;
+}
+fn _e_flag(c): i64 {
+    if (c == '!') { return 1; }
+    if (c == '2') { return 2; }
+    if (c == '3') { return 4; }
+    if (c == 'r') { return 8; }
+    if (c == 'o') { return 16; }
+    return b_die(hc_s("a table has a flag that is none"));
+}
+# A template of t for a statement `deep` deep.
+fn e_pick(t: *Table, deep): i64 {
+    while (1) {
+        var x = e_r(t.all);
+        var i = 0;
+        while (x >= vec_get(t.w, i)) { x = x - vec_get(t.w, i); i += 1; }
+        var f = vec_get(t.flags, i);
+        if ((f & 1) != 0 && e_third == 0) { continue; }
+        if ((f & 2) != 0 && deep >= 2) { continue; }
+        if ((f & 4) != 0 && deep >= 3) { continue; }
+        if ((f & 8) != 0 && e_kind != 'r') { continue; }
+        if ((f & 16) != 0 && e_kind != 'o') { continue; }
+        return vec_get(t.text, i);
+    }
+    return 0;
+}
+# Template s from a to b: expressions are d deep, statements ds, id is the statement's number.
+fn e_put(s, a, b, d, ds, id): i64 {
+    while (a < b) {
+        var c = hc_at(s, a);
+        a += 1;
+        if (c == '@') { a = e_choose(s, a + 1, d, ds, id); }
+        elif (c == '$') { e_name(hc_at(s, a)); a += 1; }
+        elif (c != '%') { hc_sbb(e_o, c); }
+        else {
+            c = hc_at(s, a);
+            a += 1;
+            if (c == '#') { e_call(hc_at(s, a), d + 1); a += 1; }
+            else { e_part(c, d, ds, id); }
+        }
+    }
+    return 0;
+}
+# The alternatives from a on, behind their `@(`: one of them is written. Where they end.
+fn e_choose(s, a, d, ds, id): i64 {
+    var from = vec_new();
+    var open = 1;
+    vec_push(from, a);
+    while (open > 0) {
+        if (hc_at(s, a) == '@') {
+            a += 1;
+            var c = hc_at(s, a);
+            if (c == '(') { open += 1; }
+            elif (c == ')') { open -= 1; }
+            elif (open == 1) { vec_push(from, a + 1); }
+        }
+        a += 1;
+    }
+    vec_push(from, a);
+    var k = e_r(vec_len(from) - 1);
+    e_put(s, vec_get(from, k), vec_get(from, k + 1) - 2, d, ds, id);
+    return a;
+}
+fn e_part(c, d, ds, id): i64 {
+    if (c == 'i') { return e_int(d + 1); }
+    if (c == 'I') { return e_int(d + 2); }
+    if (c == 'J') { return e_int(d + 3); }
+    if (c == 'f') { return e_flt(d + 1); }
+    if (c == 'F') { return e_flt(d + 2); }
+    if (c == 'G') { return e_flt(d + 3); }
+    if (c == 'c') { return e_cond(d + 1); }
+    if (c == 'C') { return e_cond(d + 2); }
+    if (c == 'v') { return e_line(t_var[e_vals], d); }
+    if (c == 'x') { return e_line(t_fvar[e_vals], d); }
+    if (c == 'K') { return e_const(); }
+    if (c == 'n') { return en(id); }
+    if (c == '4') { return en(e_r(4)); }
+    if (c == '5') { return en(1 + e_r(4)); }
+    if (c == '6') { return en(e_r(64)); }
+    if (c == '7') { return en(1 + e_r(6)); }
+    if (c == 's') { return e_stmt(ds + 1); }
+    if (c == 'R') { return e_return(1); }
+    if (c == '%') { return es("%"); }
+    return b_die(hc_s("a template has a letter that is none"));
+}
+fn e_line(t: *Table, d): i64 { var s = e_pick(t, 0); return e_put(s, 0, hc_n(s), d, 0, 0); }
+
+# the tables, of the two kinds of programs where they differ
+var t_var: i64[2]; var t_fvar: i64[2]; var t_int: i64[2]; var t_flt: i64[2]; var t_stm: i64[2];
+var t_cond = 0; var t_sig = 0; var t_zero = 0; var t_ret = 0; var t_call = 0;
+
+fn e_int(d): i64 { if (d > 4) { return e_line(t_var[e_vals], d); } return e_line(t_int[e_vals], d); }
+fn e_flt(d): i64 { if (d > 3) { return e_line(t_fvar[e_vals], d); } return e_line(t_flt[e_vals], d); }
+fn e_cond(d): i64 { if (d > 5 || (d > 3 && e_pct(30) == 1)) { return e_text("%v @(<@|>@|==@|!=@) @(%v@|%K@)"); } return e_line(t_cond, d); }
+fn e_stmt(ds): i64 {
+    e_n += 1;
+    var id = e_n;
+    var s = e_pick(t_stm[e_vals], ds);
+    return e_put(s, 0, hc_n(s), 0, ds, id);
+}
+var e_odd: i64[22] = { 0, 1, 2, 3, 5, 7, 8, 24, 63, 64, 127, 128, 255, 256, 4096, 65535, 65536, 0x7FFFFFFF, 0x80000000,
+    0xFFFFFFFF, 0x100000000, 0x7FFFFFFFFFFFFFFF };
+fn e_const(): i64 {
+    var v = e_r(12);
+    if (e_pct(40) == 1) { v = e_odd[e_r(22)]; }
+    if (e_pct(60) == 1) { return en(v); }
+    es("(0 - ");
+    en(v);
+    return es(")");
+}
+
+# ── what every program begins with ──
+var e_head1: cstring = "
+struct S1 { v: i32; }
+struct S2 { a; b; }
+struct S3 { a; b; c; }
+struct SM { a: i32; b: i64; c: i16; d: f64; }
+struct SF { x: f64; y: f64; }
+struct Box<T> { it: T; n; }
+var g0 = 3; var g1 = 0 - 7; var g2 = 1000003; var g3 = 0; var gs: S3 = S3 { 5, 6, 7 }; var gm: SM = SM { 1, 2, 3, 4.5
+    }; var gd: SF = SF { 1.5, -2.25 };
+var GI: i64[16]; var GF: f64[8] = { 0.5, 1.25, -3.0, 8.0, 100.5, -0.75, 2.0, 7.5 }; var GH: f32[8] = { 0.5, 1.5,
+    -3.0, 8.0, 100.5, -0.75, 2.0, 7.5 }; var GB: u8[64];
+var PB: u8[32]; var bad = 0;
+fn pn(v): i64 { var i = 15; while (i >= 0) { var d = v & 15; if (d < 10) { PB[i] = 48 + d; } else { PB[i] = 87 + d; }
+    v = v >> 4; i = i - 1; } PB[16] = 10; sys_write(1, &PB, 17); return 0; }
+fn bits(x: f64): i64 { var y: f64 = x; return load64(&y); }
+fn cl(x: f64): f64 { if (x != x) { return 0.25; } if (x > 1000000.0) { return 3.5; } if (x < -1000000.0) { return
+    -4.5; } return x; }
+fn o(x): i64 { g3 = g3 + 1; return x; }
+fn al(x): i64 { asm { 0x48; 0x89; 0xE8; 0x83; 0xE0; 0x0F; 0x48; 0x01; 0xF8; } }
+fn spoil(x): i64 { asm { 0x48; 0x89; 0xF8; 0x48; 0xC7; 0xC1; 0xAD; 0x5A; 0x5A; 0x5A; 0x48; 0x89; 0xCA; 0x48; 0x89;
+    0xCE; 0x48; 0x89; 0xCF; 0x49; 0x89; 0xC8; 0x49; 0x89; 0xC9; 0x49; 0x89; 0xCA; 0x49; 0x89; 0xCB; 0x66; 0x48; 0x0F;
+    0x6E; 0xC1; 0x66; 0x48; 0x0F; 0x6E; 0xC9; 0x66; 0x48; 0x0F; 0x6E; 0xD1; 0x66; 0x48; 0x0F; 0x6E; 0xD9; } }
+#naked
+fn nk1(a): i64 { asm { 0xC3; } }
+#naked
+fn nk2(a, b): i64 { asm { 0xC3; } }
+#naked
+fn nk4(a, b, c, d): i64 { asm { 0x48; 0x29; 0xF8; 0xC3; } }
+#naked
+fn nk6(a, b, c, d, e, f): i64 { asm { 0x48; 0x8D; 0x04; 0x78; 0x4C; 0x31; 0xC0; 0xC3; } }
+fn t2a(a, b): (i64, i64) { return (a + b, a ^ b); }
+fn t3a(a, b, c): (i64, i64, i64) { return (a - b, b * 3 + c, c ^ a); }
+fn tf(a: f64, b): (f64, i64) { return (a * 0.5, b + 1); }
+fn res(a, b): Result { if ((a & 3) == b) { return Err(a ^ 77); } return Ok(a + b); }
+fn opt(a, b): Option { if ((a & 7) == b) { return None(); } return Some(a * 3 - b); }
+fn m1(a): S1 { var s: S1; s.v = a; return s; }
+fn m2(a, b): S2 { var s = S2 { a + 1, b - 1 }; return s; }
+fn m3(a, b, c): S3 { var s = S3 { a, b + 1, c ^ 5 }; return s; }
+fn mm(a, d: f64): SM { var s = SM { a, a * 3, a >> 2, d }; return s; }
+fn mf(a: f64, b: f64): SF { var s: SF; s.x = b; s.y = a + b; return s; }
+fn u2(s: S2, k): i64 { s.a = s.a + k; return s.a * 3 - s.b; }
+fn u3(k, s: S3): i64 { s.b = s.b ^ k; return s.a + s.b * 5 - s.c * 7; }
+fn um(s: SM, k): i64 { return s.a + s.b - s.c * k + f64_to(cl(s.d) * 16.0); }
+fn uf(s: SF, a, t: f64): f64 { return cl(s.x * t - s.y + f64_from(a & 255)); }
+fn p3(p: *S3, k): i64 { p.a = p.a + k; return p.b - p.c; }
+fn fa(x: f64, a, y: f64, b, z: f64): f64 { return cl(x * y + z - f64_from((a - b) & 1023)); }
+fn fh(x: f32, a, y: f32): f32 { var t: f32 = x * y; if (t > 1000.0) { t = 1.5; } if (t < -1000.0) { t = -1.5; } if (a
+    & 1) { return t; } return x; }
+fn gd1(p: *SM): f64 { return p.d; }
+fn gd2(i): f64 { return GF[i & 7]; }
+fn gd3(): f64 { return gd.y; }
+fn gd4(p): f64 { return load64(p); }
+fn gd5(p: *SF): f64 { return p.x * p.y; }
+fn w8(a, b, c, d, e, f, g, h): i64 { return a - b * 3 + c * 5 - d * 7 + e * 11 - f * 13 + g * 17 - h * 19; }
+fn w9(a, b, c, d, e, f, g, h, i): i64 { if (a > b) { return w8(i, h, g, f, e, d, c, b); } return w8(b, a, d, c, f, e,
+    h, i ^ g); }
+fn w12(a, x: f64, b, c, d, e, f, g, h, y: f64, i, j): i64 { return w9(a, b, c, d, e, f, g, h, i) * 3 + j +
+    f64_to(cl(x - y) * 8.0); }
+#inline
+fn i2(a, b): (i64, i64) { if (a > b) { return t2a(a, b); } return t2a(b, a); }
+#inline
+fn i2x(a, b): (i64, i64) { if (a > b) { return (a, b * 3); } if (a & 1) { return t2a(a, 3); } return t2a(b, a); }
+#inline
+fn i3(a, b): (i64, i64, i64) { if (a > b) { return t3a(a, b, 1); } return t3a(b, a, 2); }
+#inline
+fn is2(a, b): S2 { if (a & 4) { return m2(a, b); } return m2(b, a); }
+#inline
+fn ir(a, b): Result { if (a & 4) { return res(a, 2); } return res(b, 1); }
+#inline
+fn io(a, b): Option { if (a > b) { return opt(a, 3); } return opt(b, 5); }
+#inline
+fn iff(p: *SM, i): f64 { if (i & 1) { return gd1(p); } return gd2(i); }
+#inline
+fn ii(a, b): i64 { if (a > b) { return o(a); } return spoil(b); }
+fn th(a: f32, b): (f32, i64) { return (a, b * 5); }
+fn td(a: f64, b): (f64, i64) { return th(1.25, b); }
+fn te(a: f64, b): (f64, i64) { return (th(-2.5, b)); }
+fn tg(a: f64, b): (f32, i64) { return (tf(a, b)); }
+fn tj(a: f64, b): f64 { return (tf(a, b)); }
+fn id<T>(x: T): T { return x; }
+fn add<T>(a: T, b: T): T { return a + b; }
+fn at<T>(p: *T, i): T { return p[i]; }
+fn put<T>(b: *Box<T>, v: T, k): i64 { b.it = v; b.n = b.n + k; return b.n; }
+fn big<T>(a: T, b: T, k): i64 { var t: T = a; if (k & 1) { t = b; } if (t > a) { return sizeof(T) + k; } return k -
+    sizeof(T); }
+fn ap1(f, x): i64 { return callptr(f, x); }
+fn ap2(f, x, y): i64 { return o(callptr(f, x, y)) + 1; }
+fn mkc(n, m): i64 { var f = |x| x * n - m; return f; }
+fn mkq(k, a, l1, l3): i64 { if (k == 0) { var f = |q, t| q - t * l3; return f; } if (k == 1) { var f = |q, t| q + t;
+    return f; } var f = |q, t| w8(q, t, l1, q, t, 1, 2, a); return f; }
+fn mkd(n: f64, m): i64 { var f = |x| { var q: f64 = n * 2.0; return f64_to(cl(q)) + x + m; }; return f; }
+var gz: S2 = S2 { 8, 9 }; var gy: S1 = S1 { 4 }; var gx: Box<i64> = Box<i64> { 0, 1 }; var gc1 = 0; var gc2 = 0;
+var gfp = &o; var gfg = &gd2; var fuel = 0;
+fn warm(): i64 {
+    var x: f64 = 1.0; var b: Box<i64>; b.it = 1; b.n = 2; x = id(x) + add<f64>(x, x) + at<f64>(&GF, 1);
+    var k = id(3) + id<i64>(4) + add<i64>(1, 2) + add<i32>(1, 2) + add<i16>(1, 2) + at<i64>(&GI, 1) + big<i64>(1, 2, 3);
+    return k + big<i32>(1, 2, 3) + big<i8>(1, 2, 3) + put<i64>(&b, 1, 2) + f64_to(x);
+}
+fn a0(): i64 { return al(5) + 1; }
+fn a1(x): i64 { return al(x) - x * 3; }
+fn a2(x, y): i64 { return al(y) + al(x) * y - x; }
+fn a3(x, y, z): i64 { return al(y) + al(x) * z - x + al(z) * y; }
+fn a4(x, y, z, k): i64 { return al(y) + al(x) * z - x + al(z) * y + al(k) * x * k; }
+fn kept(): i64 { var q = &gd1; var v = fncall1(q, &gm); return v; }
+";
+var e_head2: cstring = "
+struct V3 { x: f64; y: f64; z: f64; }
+struct P2 { x; y; }
+struct Seg { id: i32; span: (i64, i64); k: u16; }
+struct Big { h: i64; a: i32[5]; p: P2; f: f32; b: bool; }
+enum U: union { Num(i64); Pt(P2); Fl(f64); Vc(V3); Nil(); }
+enum Tr3 { Triple(a, b, c); Pair(x, y); Bare(); }
+trait Shape { fn area(self): i64; fn grow(self, k): i64; fn twice(self): i64 { return self.area() * 2 + 1; } }
+struct Sq { s; }
+struct Rc { w; h: i32; }
+impl Shape for Sq { fn area(self): i64 { return self.s * self.s; } fn grow(self, k): i64 { self.s = self.s + k;
+    return self.s; } }
+impl Shape for Rc { fn area(self): i64 { return self.w * self.h; } fn grow(self, k): i64 { self.w = self.w ^ k;
+    self.h = self.h + 1; return self.w - self.h; } }
+impl P2 { fn sum(self): i64 { return self.x + self.y * 3; } fn add(self: *P2, k): i64 { self.x = self.x + k; return
+    self.x; } fn mk(x, y): P2 { var p: P2; p.x = x; p.y = y; return p; } fn two(self): (i64, i64) { return (self.y,
+    self.x); } }
+fn P2_sub(a: P2, b: P2): P2 { var p: P2; p.x = a.x - b.x; p.y = a.y - b.y; return p; }
+var g0 = 3; var g1 = 0 - 7; var g2 = 1000003; var gc = 0; var gp: P2 = P2 { 4, 5 }; var gt = (3, 4); var gu: U =
+    Num(5);
+var PB: u8[32]; var A: i32[16]; var BY: u8[40];
+fn pn(v): i64 { var i = 15; while (i >= 0) { var d = v & 15; if (d < 10) { PB[i] = 48 + d; } else { PB[i] = 87 + d; }
+    v = v >> 4; i = i - 1; } PB[16] = 10; sys_write(1, &PB, 17); return 0; }
+fn bits(x: f64): i64 { var y: f64 = x; return load64(&y); }
+fn cl(x: f64): f64 { if (x != x) { return 0.25; } if (x > 1000000.0) { return 3.5; } if (x < -1000000.0) { return
+    -4.5; } return x; }
+fn o(x): i64 { gc = gc + 1; return x; }
+fn spoil(x): i64 { asm { 0x48; 0x89; 0xF8; 0x48; 0xC7; 0xC1; 0xAD; 0x5A; 0x5A; 0x5A; 0x48; 0x89; 0xCA; 0x48; 0x89;
+    0xCE; 0x48; 0x89; 0xCF; 0x49; 0x89; 0xC8; 0x49; 0x89; 0xC9; 0x49; 0x89; 0xCA; 0x49; 0x89; 0xCB; } }
+#inline
+fn sel(a, b, c): i64 { if (a > b) { return c; } if (a == b) { return a + c; } return b - c; }
+#inline
+fn clampi(x, lo, hi): i64 { if (x < lo) { return lo; } elif (x > hi) { return hi; } return x; }
+#inline
+fn hmax(x: f64, y: f64): f64 { if (x != x) { return y; } if (y != y) { return x; } if (x > y) { return x; } return y;
+    }
+#inline
+fn nx(p: *P2): i64 { p.x = p.x + 1; if (p.x > 100) { p.x = 0; return p.y; } return p.x; }
+#inline
+fn swp(p: P2): P2 { var q: P2; q.x = p.y; q.y = p.x; return q; }
+#inline
+fn sw3(k): i64 { switch (k & 3) { case 0: return 5; case 1: return k; default: return k * 2; } }
+fn wid(s: (i64, i64)): i64 { s.1 = s.1 - s.0; return s.1; }
+fn bnd(n, k): (i64, i64) { var t = (n - k, n + k); return t; }
+fn b3(n, k): (i64, i64, i64) { return (n * k, n - k, n ^ k); }
+fn mku(k, v): U { if ((k & 7) == 0) { return Nil(); } if (k & 1) { return Num(v); } if (k & 2) { var p = P2 { v, k };
+    return Pt(p); } if (k & 4) { return Fl(f64_from(v & 1023)); } var q = V3 { 1.0, 2.0, f64_from(k & 63) }; return
+    Vc(q); }
+#inline
+fn jt(a, b): (i64, i64) { if (a > b) { return bnd(a, b); } return bnd(b, 3); }
+#inline
+fn jn(a, b): (i64, i64) { if (a & 1) { return jt(a, b); } return jt(b, a); }
+#inline
+fn jp(p: *P2, k): P2 { if (k & 1) { return swp(*p); } return P2_mk(k, p.x); }
+#inline
+fn jq(p: P2, k): P2 { if (k & 1) { return P2_mk(p.y, k); } if (k & 2) { return p; } return P2_sub(p, gp); }
+#inline
+fn ju(k, v): U { if (k & 1) { return mku(k, v); } return mku(v, k); }
+#inline
+fn jsw(k): (i64, i64) { switch (k & 3) { case 0: return bnd(k, 1); case 1: return (k, 2); default: return bnd(1, k);
+    } }
+#inline
+fn jb3(k, v): (i64, i64, i64) { if (k & 1) { return b3(k, v); } return b3(v, k); }
+fn pick<T>(x: T, y: T, k): T { if (k & 1) { return x; } return y; }
+#inline
+fn picki<T>(x: T, y: T, k): T { if (k & 1) { return x; } return y; }
+#inline
+fn jo(k, v): Option { if (k & 1) { return Some(v); } if (k & 2) { return None(); } return Some(k); }
+#inline
+fn joo(k, v): Option { if (v > 3) { return jo(k, v); } return jo(v, k); }
+#inline
+fn jm(p: *P2, k): (i64, i64) { if (k & 1) { return p.two(); } return bnd(p.y, k); }
+#inline
+fn jv(a: f64v2, k): f64v2 { if (k & 1) { return vm(a, k); } return vm(a, 3); }
+fn eatu(u: U): i64 { match u { Num(x) => { x = x + 1; return x; } Pt(p) => { p.x = p.x + 7; return p.sum(); } Fl(f)
+    => { return f64_to(cl(f) * 2.0); } Vc(v) => { return f64_to(v.z) + 100; } Nil() => { return 0 - 1; } } return 0 -
+    2; }
+fn poke(u: *U, k): i64 { match u { Pt(p) => { p.y = p.y + k; return p.y; } _ => { return k; } } return 0; }
+fn dy(d: dyn Shape, k): i64 { if (k > 3) { return d.area() + k; } return d.grow(k) - d.twice(); }
+fn fl(b): f64 { var x: f64 = 0.0; store64(&x, b); return cl(x); }
+fn vmk(a: f64, b: f64): f64v2 { return f64v2_make(bits(a), bits(b)); }
+fn vget(v: f64v2, i): f64 { if (i == 0) { return fl(f64v2_lo(v)); } return fl(f64v2_hi(v)); }
+fn vd(a: f64v2, b: f64v2, k): f64 { var s = f64v2_add(a, b); var t = f64v2_mul(s, b); return vget(t, 0) + vget(t, 1)
+    + f64_from(k & 15); }
+fn vm(a: f64v2, k): f64v2 { var b = vmk(0.5, f64_from(k & 7)); if (k & 1) { return f64v2_mul(a, b); } return
+    f64v2_sub(b, a); }
+fn w10(a, b, c, d, e, f, g, h, i, j): i64 { return a - b * 3 + c * 5 - d * 7 + e * 11 - f * 13 + g * 17 - h * 19 + i
+    * 23 - j; }
+fn bigs(b: Big, k): i64 { b.a[k & 3] = k; b.p.x = b.p.x + b.h; return b.a[0] + b.a[1] * 3 + b.a[3] * 5 + b.p.x -
+    b.p.y; }
+fn tail(n, a, b, c): i64 { if (n <= 0) { return a ^ b ^ c; } if (a & 1) { return tail(n - 1, b, c, a + n); } return
+    tail(n - 2, c + 1, a, b); }
+fn warm(): i64 {
+    var p = P2 { 1, 2 }; p = pick<P2>(p, gp, 1); p = picki<P2>(p, gp, 1);
+    return pick<i64>(1, 2, 3) + picki<i32>(1, 2, 3) + p.x;
+}
+fn u1_lo(p): i64 { return load64(p); }
+fn u1_hi(p): i64 { return load64(p + 8); }
+";
+
+# ── the tables ───────────────────────────────────────────────────────────────────────────────────
+var x_int1: cstring = "
+240 %v
+100 %K
+40 GI[%I & 15]
+20 load8(&GB + (%I & 63))
+30 @($2.a@|$2.b@|$3.a@|$3.b@|$3.c@|$m.b@|$m.a@|$m.c@|gs.a@|gs.c@|p.a@|p.c@|$1.v@)
+30 @(o@|o@|spoil@|al@|nk1@|id@|id<i64>@)(%i)
+20 @(nk2@|ii@)(%i, %i)
+20 @(a0()@|a1(%i)@|a2(%i, %i)@|a3(%I, %I, %I)@|a4(%I, %I, %I, %I)@)
+10 nk4(%I, %I, %I, %I)
+10 nk6(%I, %I, %I, %I, %I, %I)
+15 w8(%J, %J, %J, %J, %J, %J, %J, %J)
+15 w9(%J, %J, %J, %J, %J, %J, %J, %J, %J)
+10 w12(%J, %G, %J, %J, %J, %J, %J, %J, %J, %G, %J, %J)
+15 u2(@($2@|m2(%J, %J)@), %I)
+15 u3(%I, @($3@|gs@|m3(%J, %J, %J)@|*p@))
+10 um(@($m@|gm@|mm(%J, %G)@), %I)
+10 p3(@(p@|&$3@|&gs@), %I)
+20 add<@(i64@|i32@|i16@)>(%I, %I)
+10 at<i64>(&GI, %I & 15)
+10 big<@(i64@|i32@|i8@)>(%I, %I, %I)
+20 callptr($c, %i)
+10 @(ap1($c, %i)@|ap2($d, %i, %i)@|callptr($d, %i, %i)@|callptr(mkc(%I, %I), %I)@|callptr(mkd(%F, %I), %I)@)
+10 fncall1($p, %i)
+5 fncall1($g, %i)
+25 (%i) @(/@|%%@) ((%I) | 1)
+30 (%i) @(/@|%%@) @(2@|8@|3@|10@|1024@|(0 - 4)@)
+30 (%i) @(<<@|>>@|>>>@) @(%6@|((%I) & 63)@)
+40 (if (%c) { %i } else { %i })
+20 (%c)
+15 f64_to(cl(%f) * 4.0)
+5 bits(cl(%f))
+160 (%i) @(+@|-@|*@|&@||@|^@|+@|-@) (%i)
+";
+var x_flt1: cstring = "
+300 %x
+80 @(0.5@|-1.25@|3.0@|0.0@|10000000000.0@)
+100 @(gd1(&$m)@|gd2(%I)@|gd3()@|gd4(&gd + 8)@|gd5(&$f)@|iff(&gm, %I)@|tj(%F, %I)@|$f.x@|$f.y@|$m.d@|gd.x@|GF[%I & 7]@)
+60 uf(@($f@|gd@|mf(%F, %F)@), %I, %F)
+60 fa(%F, %I, %F, %I, %F)
+30 @(id(%x)@|add<f64>(%F, %F)@|at<f64>(&GF, %I & 7)@)
+30 f64_from((%i) & 4095)
+30 f32_to(fh(h0, %I, GH[%I & 7]))
+30 (if (%c) { %f } else { %f })
+30 @(f64_abs@|f64_neg@|cl@)(%f)
+250 cl((%f) @(+@|-@|*@) (%f))
+";
+var x_stm1: cstring = "
+260 @(l0@|l1@|l2@|l3@|a@|b@|g0@|g1@) @(=@|=@|+=@|-=@|^=@) %i;
+80 @(f0@|f1@|x@|$m.d@|$f.x@|$f.y@|gd.y@) = cl(%f);
+60 @($2.a@|$2.b@|$3.a@|$3.c@|p.b@|gs.b@|$m.b@|GI[%I & 15]@|GB[%I & 63]@) = %i;
+40 { var ua%n, v%n = %#t; l0 = l0 + ua%n; l1 = l1 ^ v%n; }
+150:! { var ua%n, v%n, z%n = %#T; l0 = l0 - ua%n; l1 = l1 ^ v%n; l3 = l3 + z%n; }
+30 { var ua%n, v%n = %#r; if (ua%n == 0) { l2 = l2 + v%n; } else { l3 = l3 ^ v%n; } }
+30 { var ua%n, v%n = %#o; if (is_some(ua%n) == 1) { l2 = l2 - v%n; } else { l3 = l3 + 1; } }
+20 { var ua%n, v%n = %#u; f0 = cl(f0 + ua%n); l3 = l3 ^ v%n; }
+30 @($2 = %#p;@|$3 = %#q;@|$m = %#m;@|$f = mf(%F, %F);@|$1 = m1(%I);@|*p = $3;@|gs = $3;@)
+20 f1 = cl(%#f);
+20 l1 = l1 + %#i;
+15 @(c1 = mkc(l0, b);@|gc1 = mkc(l1, a);@)
+20:! gc2 = |q, t| q @(+@|-@|^@|*@) t;
+10 l2 = l2 + put<i64>(&$b, %I, %I);
+40:r l1 = l1 ^ %#r?;
+40:o l1 = l1 + %#o?;
+115:3 if (%c) { %s @(%R@|%s@|%s@) } @(@|else { %s }@|elif (%C) { %s } else { %s }@|elif (%C) { %s } else { %R }@)
+60:2 for z%n in 0..%5 { %s @(l0 = l0 + z%n;@|if (%C) { break; }@|if (%C) { continue; }@|%s@) }
+60:2 { var z%n = %7; while (z%n > @(0@|1@|(l0 & 3)@)) { z%n = z%n - 1; %s @(if (%C) { %R }@|%s@) } }
+30:2 switch ((%I) & 3) { case 0: %s case 1: %s default: %s }
+50 @(l0@|l1@|l2@|l3@) = %i;
+";
+var x_int2: cstring = "
+250 %v
+110 %K
+40 @(t.0@|t.1@|t3.2@|sg.span.1@|sg.id@|sg.k@|gt.1@|p.x@|p.y@|q.x@|bg.p.y@|bg.a[%I & 3]@|gp.x@|bg.h@)
+20 @(A[%I & 15]@|BY[%I & 31]@)
+80:! @(sl[%I & 15]@|sb[%I & 31]@|(w1 > w2)@|(w1 == w2)@)
+40 @(o@|spoil@|sw3@)(%i)
+50 @(sel@|clampi@)(%i, %i, %i)
+20 @(nx(&p)@|nx(q)@|p.sum()@|q.sum()@|gp.sum()@|p.add(%I)@|swp(p).x@|P2_mk(%I, %I).y@|(p - gp).x@|swp(*q).y@)
+20 @(jp(&p, %I).y@|jq(p, %I).x@|pick<i64>(%I, %I, %I)@|picki<i32>(%I, %I, %I)@|jp(q, %I).sum()@)
+20 @(wid(t)@|wid((%I, %I))@|wid(sg.span)@)
+20 @(eatu(u)@|eatu(mku(%I, %I))@|poke(&u, %I)@|u.tag@|eatu(gu)@)
+20 dy(@(ds@|dr@|da@), %I)
+10 bigs(bg, %I)
+10 w10(%J, %J, %J, %J, %J, %J, %J, %J, %J, %J)
+10 tail(%7, %I, %I, %I)
+15 f64_to(cl(%f) * 4.0)
+15 @(u1_lo(&w1)@|u1_hi(&w1)@)
+10 @(str_len(st)@|load8(str_data(st) + (%I & 3))@|vec_get(vc, %I & 7)@|vec_len(vc)@)
+40 (%i) @(/@|%%@) ((%I) | 1)
+30 (%i) @(/@|%%@) @(2@|16@|3@|7@|100@|(0 - 8)@)
+30 (%i) @(<<@|>>@|>>>@) @(%6@|((%I) & 63)@)
+40 (if (%c) { %i } else { %i })
+20 (%c)
+10 @(-@|~@)(%i)
+150 (%i) @(+@|-@|*@|&@||@|^@|+@|-@) (%i)
+";
+var x_flt2: cstring = "
+300 %x
+100 hmax(%f, %f)
+100 @(vd(v2, vm(v2, %I), %I)@|vget(v2, @(0@|1@))@|vget(vm(v2, %I), 1)@)
+100 f64_from((%i) & 1023)
+80 (if (%c) { %f } else { %f })
+320 cl((%f) @(+@|-@|*@) (%f))
+";
+var x_stm2: cstring = "
+240 @(l0@|l1@|l2@|a@|b@|g0@|g1@) @(=@|=@|+=@|-=@|^=@) %i;
+70 @(t.0@|t.1@|sg.span.0@|sg.id@|sg.k@|p.x@|p.y@|q.y@|bg.p.x@|gp.y@|gt.0@) @(=@|=@|+=@|^=@|-=@) %i;
+20 @(bg.a[%I & 3]@|A[%I & 15]@|BY[%I & 31]@) = %i;
+80:! @(sl[%I & 15] = %i;@|sb[%I & 31] = %i;@|A[%I & 15] += %i;@|bg.a[%I & 3] ^= %i;@|t3 = b3(%I, %I);@|t3 = jb3(%I, %I);@|l0, l1, l2 = jb3(%I, %I);@)
+80:! @(w1 = w1 + @(%v@|%K@);@|w1 = w1 - w2;@|w2 = w1;@|w2 += w1;@|w1 = %K;@)
+25 @(t = (t.1, %I);@|t = bnd(%I, %I);@|sg.span = t;@|sg.span = (%I, t.0);@|l0, l1 = bnd(%I, %I);@|l2, l1 = p.two();@|l0, l1 = jt(%I, %I);@)
+25 @(l0, l2 = jn(%I, %I);@|t = jn(%I, %I);@|t = jsw(%I);@|l1, l2 = jsw(%I);@|l1, l0 = jm(&p, %I);@|p = swp(p);@|p = *q;@|p = P2_mk(%I, %I);@)
+25 @(p = jp(&p, %I);@|p = jp(q, %I);@|p = jq(p, %I);@|p = jq(jp(q, %I), %I);@|p = pick<P2>(p, gp, %I);@|p = picki<P2>(gp, p, %I);@|p = p - gp;@|gp = p;@|bg.p = swp(p);@)
+10 { var ot%n, ov%n = joo(%I, %I); if (is_some(ot%n) == 1) { l2 = l2 + ov%n; } else { l1 = l1 - 1; } }
+50 @(u = mku(%I, %I);@|u = ju(%I, %I);@|u = Num(%I);@|u = Pt(p);@|u = Fl(%F);@|u = Nil();@|gu = u;@)
+40 match u { Num(z) => { l0 = l0 + z; } Pt(z) => { l1 = l1 ^ z.y; z.x = z.x + 1; } Fl(z) => { f0 = cl(f0 + z); } _ => { l2 = l2 + u.tag; } }
+40 @(f0 = cl(%f);@|v.x = cl(%f);@|v.z = f0;@|v2 = vm(v2, %I);@|v2 = jv(v2, %I);@|v2 = vmk(cl(%F), 0.5);@)
+20 @(vec_set(vc, %I & 7, %I);@|da = ds;@|da = dr;@|store32(&A + (%I & 15) * 4, %I);@)
+130:3 if (%c) { %s %s } @(@|else { %s }@|elif (%C) { %s } else { %s }@)
+70:2 for z%n in 0..%5 { %s @(%s@|if (%C) { %s continue; } %s@|if (%C) { %s break; }@) }
+50:2 { var z%n = %7; loop { z%n = z%n - 1; if (z%n <= 0) { break; } %s if (%C) { continue; } %s } }
+40:2 { var z%n = %7; do { z%n = z%n - 1; %s } while (z%n > 0 && %C); }
+40:2 for (var z%n = %4; z%n < %7; z%n += %5) { %s %s }
+30:2 switch (@((%I) & 15@|%I@)) { case 0: %s case 100: { %s } case 7: %s case 9000: %s default: %s }
+20:2! switch ((%I) & 15) { case 0: %s case 3: %s case 7: %s case 8: %s case 5: %s default: %s }
+20 if (%C) { return %I; }
+50 @(l0@|l1@|l2@) = %i;
+";
+var x_cond: cstring = "
+600 %i @(<@|>@|==@|!=@|<=@|>=@) @(%K@|%i@)
+100 (%f) @(<@|>@|<=@|==@) (%f)
+150 %C && %C
+150 (%C || %C)
+";
+# The kinds of what a fn gives: i a number, t two, T three, f an f64, r a Result, o an Option, p, q, m structs of 16,
+# 24 and 32 bytes, u an f64 and a number. For each its type, how it is made, how a fn of the prelude is called for it,
+# and what a fn answers that has no fuel.
+var KINDS: cstring = "itTfropqmu";
+var x_sig: cstring = "
+1 i64
+1 (i64, i64)
+1 (i64, i64, i64)
+1 f64
+1 Result
+1 Option
+1 S2
+1 S3
+1 SM
+1 (f64, i64)
+";
+var x_ret: cstring = "
+1 return %i;
+1 return (%i, %i);
+1 return (%i, %i, %i);
+1 @(return %f;@|return $m.d;@|return GF[%I & 7];@|return f1;@)
+1 return @(Ok@|Err@)(%i);
+1 @(return Some(%i);@|return None();@)
+1 return $2;
+1 @(return $3;@|return gs;@|return *p;@)
+1 @(return $m;@|return gm;@)
+1 @(return (%f, %i);@|return tg(%f, %i);@|return (tg(%f, %i));@)
+";
+var x_call: cstring = "
+1 @(o(%i)@|w8(%I, %I, %I, %I, %I, %I, %I, %I)@|nk2(%i, %i)@|u3(%i, $3)@|ap2($d, %i, %i)@|spoil(%i)@|al(%i)@)
+1 @(t2a@|i2@|i2x@)(%i, %i)
+1 @(t3a(%i, %i, %i)@|i3(%i, %i)@)
+1 @(gd1(&$m)@|gd1(&gm)@|gd2(%i)@|gd3()@|gd4(&gd + 8)@|gd5(&$f)@|fa(%f, %i, %f, %i, %f)@)
+1 @(res(%i, %i & 3)@|ir(%i, %i)@)
+1 @(opt(%i, %i & 7)@|io(%i, %i)@)
+1 @(m2@|is2@)(%i, %i)
+1 m3(%i, %i, %i)
+1 mm(%i, %f)
+1 @(tf@|td@|te@)(%f, %i)
+";
+var x_zero: cstring = "
+1 0
+1 (0, 0)
+1 t3a(0, 0, 0)
+1 0.5
+1 Ok(0)
+1 None()
+1 gz
+1 gs
+1 gm
+1 (0.5, 1)
+";
+fn e_tables(): i64 {
+    t_var[0] = e_table("1 a\n1 b\n1 c\n1 l0\n1 l1\n1 l2\n1 l3\n1 g0\n1 g1\n1 g2");
+    t_var[1] = e_table("1 a\n1 b\n1 c\n1 l0\n1 l1\n1 l2\n1 g0\n1 g1\n1 g2");
+    t_fvar[0] = e_table("1 x\n1 y\n1 f0\n1 f1");
+    t_fvar[1] = e_table("1 x\n1 y\n1 f0\n1 v.x\n1 v.z\n1 1.5\n1 -0.5");
+    t_int[0] = e_table(x_int1);
+    t_int[1] = e_table(x_int2);
+    t_flt[0] = e_table(x_flt1);
+    t_flt[1] = e_table(x_flt2);
+    t_stm[0] = e_table(x_stm1);
+    t_stm[1] = e_table(x_stm2);
+    t_cond = e_table(x_cond);
+    t_sig = e_table(x_sig);
+    t_zero = e_table(x_zero);
+    t_ret = e_table(x_ret);
+    t_call = e_table(x_call);
+    return 0;
+}
+# Line i of table t.
+fn e_nth(t: *Table, i): i64 { return vec_get(t.text, i); }
+fn e_kno(k): i64 { var i = 0; while (load8(KINDS + i) != k) { i += 1; } return i; }
+
+# ── fns ──────────────────────────────────────────────────────────────────────────────────────────
+# A struct, a closure or a pointer: the fn's own, or a global where the fn has none (more of such a fn lives in
+# registers, and its tail calls stay jumps).
+fn e_name(c): i64 {
+    if (e_bare == 1) {
+        if (c == '1') { return es("gy"); }
+        if (c == '2') { return es("gz"); }
+        if (c == '3') { return es("gs"); }
+        if (c == 'm') { return es("gm"); }
+        if (c == 'f') { return es("gd"); }
+        if (c == 'b') { return es("gx"); }
+        if (c == 'c') { return es("gc1"); }
+        if (c == 'd') { return es("gc2"); }
+        if (c == 'p') { return es("gfp"); }
+        return es("gfg");
+    }
+    if (c == '1') { return es("s1"); }
+    if (c == '2') { return es("s2"); }
+    if (c == '3') { return es("s3"); }
+    if (c == 'm') { return es("sm"); }
+    if (c == 'f') { return es("sf"); }
+    if (c == 'b') { return es("bx"); }
+    if (c == 'c') { return es("c1"); }
+    if (c == 'd') { return es("c2"); }
+    if (c == 'p') { return es("fp"); }
+    return es("fg");
+}
+# The parameters are a string, a letter each: n the count that a fn calls itself with, a b c words, x y floats; j a
+# word, k an f64, s a struct of 24 bytes, z a pointer to one.
+fn e_params(): i64 {
+    var v: i64[5];
+    v[0] = 'a'; v[1] = 'b'; v[2] = 'c'; v[3] = 'x'; v[4] = 'y';
+    if (e_pct(50) == 1) { for i in 0..4 { var j = i + e_r(5 - i); var t = v[i]; v[i] = v[j]; v[j] = t; } }
+    var p = hc_sb();
+    hc_sbc(p, "n");
+    for i in 0..5 { hc_sbb(p, v[i]); }
+    if (e_pct(30) == 1) { hc_sbc(p, "jk"); }
+    if (e_pct(25) == 1) { hc_sbc(p, "s"); }
+    if (e_pct(25) == 1) { hc_sbc(p, "z"); }
+    if (e_pct(15) == 1) { hc_sbc(p, "jjj"); }
+    return hc_sbend(p);
+}
+fn e_decl(p): i64 {
+    for i in 0..hc_n(p) {
+        var c = hc_at(p, i);
+        if (i > 0) { es(", "); }
+        if (c == 'j' || c == 'k' || c == 's' || c == 'z') { es("q"); en(i); } else { hc_sbb(e_o, c); }
+        if (c == 'x' || c == 'y' || c == 'k') { es(": f64"); } elif (c == 's') { es(": S3"); } elif (c == 'z') { es(": *S3"); }
+    }
+    return 0;
+}
+# A call of fn i; self 1: with `n - 1`.
+fn e_callfn(i, d, self): i64 {
+    var p = vec_get(vec_get(e_fns, i), 1);
+    es("h");
+    en(i);
+    es("(");
+    for k in 0..hc_n(p) {
+        var c = hc_at(p, k);
+        if (k > 0) { es(", "); }
+        if (c == 'n') { if (self == 1) { es("n - 1"); } else { en(e_r(4)); } }
+        elif (c == 'x' || c == 'y' || c == 'k') { e_flt(d + 2); }
+        elif (c == 's') { if (e_r(2) == 0) { e_name('3'); } else { es("gs"); } }
+        elif (c == 'z') { if (e_r(3) == 0) { es("p"); } elif (e_r(2) == 0) { es("&"); e_name('3'); } else { es("&gs"); } }
+        else { e_int(d + 2); }
+    }
+    return es(")");
+}
+# A call that gives kind k: of a fn that is there already, or one of the prelude's.
+fn e_call(k, d): i64 {
+    if (e_pct(60) == 1) {
+        var l = vec_new();
+        for i in 0..vec_len(e_fns) { if (vec_get(vec_get(e_fns, i), 0) == k) { vec_push(l, i); } }
+        if (vec_len(l) > 0) { return e_callfn(vec_get(l, e_r(vec_len(l))), d, 0); }
+    }
+    var s = e_nth(t_call, e_kno(k));
+    return e_put(s, 0, hc_n(s), d, 0, 0);
+}
+fn e_return(d): i64 {
+    if (e_vals == 1) { es("return "); e_int(d); return es(";"); }
+    if (e_wipes == 1) {
+        while (e_pct(55) == 1) {
+            var h = e_r(9);
+            if (h < 4) { es("l"); en(h); es(" = 0; "); } elif (h == 4) { es("a = 0; "); } elif (h == 5) { es("b = 0; "); }
+            elif (h == 6) { es("l1 = 1; "); } elif (h == 7) { es("l3 = l3 - l3; "); } else { es("f0 = 0.0; "); }
+        }
+    }
+    var q = e_r(100);
+    if (e_kind == 'T' && e_third == 0) { q = e_r(55); }      # handed on alone: a fn that makes a third result is left alone
+    if (q < 30) { es("return "); e_call(e_kind, d); return es(";"); }
+    if (q < 55) { es("return ("); e_call(e_kind, d); return es(");"); }
+    var s = e_nth(t_ret, e_kno(e_kind));
+    return e_put(s, 0, hc_n(s), d, 0, 0);
+}
+fn e_text(s: cstring): i64 { return e_put(hc_s(s), 0, strlen(s), 0, 0, 0); }
+# `if (..) { return itself(n - 1, ..); }`, as a jump or a call
+fn e_again(i): i64 {
+    if (e_pct(65) == 1) { es("return "); e_callfn(i, 1, 1); return es(";"); }
+    es("return (");
+    e_callfn(i, 1, 1);
+    return es(");");
+}
+fn e_fn(i): i64 {
+    var k = load8(KINDS + e_r(10));
+    var p = e_params();
+    e_kind = k;
+    e_bare = e_pct(45);
+    es("fn h"); en(i); es("("); e_decl(p); es("): "); hc_sba(e_o, e_nth(t_sig, e_kno(k))); es(" {\n");
+    es("    fuel = fuel - 1; if (fuel < 0) { return "); hc_sba(e_o, e_nth(t_zero, e_kno(k))); es("; }\n");
+    e_text("    var l0 = @(0@|a@|c - 1@|g0@); var l1 = a; var l2 = b ^ c; var l3 = 1; var f0: f64 = x; var f1: f64 = 0.5; var h0: f32 = 1.5;\n");
+    e_text("    var p: *S3 = &gs; var c1 = gc1;\n");
+    if (e_bare == 0) {
+        es("    var s1: S1 = S1 { 3 }; var s2: S2 = S2 { a, b }; var s3: S3 = S3 { b, c, a }; var sm: SM = SM { a, b, c, x };\n");
+        e_text("    var sf: SF; sf.x = y; sf.y = 1.0; var bx: Box<i64>; bx.it = 0; bx.n = 1; @(p = &s3;@|@) var fp = &@(o@|spoil@|al@); var fg = &gd2;\n");
+        e_text("    c1 = @(mkc(l1, %K)@|mkd(x, l1)@|mkc(l2, l1)@); var c2 = mkq(@(0@|1@|2@), a, l1, l3);\n");
+    }
+    if (e_wipes == 1 && e_pct(30) == 1) { e_text("    var wk[@(1024@|1100@|2048@)]; store64(&wk + 8, a); l3 = load64(&wk + 8) + 1;\n"); }
+    var f = vec_new();
+    vec_push(f, k);
+    vec_push(f, p);
+    vec_push(e_fns, f);
+    if (e_pct(60) == 1) { es("    if (n > 0 && "); e_cond(2); es(") { "); e_stmt(1); es(" "); e_again(i); es(" }\n"); }
+    for j in 0..2 + e_r(6) { es("    "); e_stmt(0); es("\n"); }
+    if (e_pct(30) == 1) { es("    while (n > 0) { n = n - 1; "); e_stmt(1); es(" if ("); e_cond(2); es(") { "); e_again(i); es(" } }\n"); }
+    es("    ");
+    e_return(1);
+    return es("\n}\n");
+}
+# main's part for fn i: called three times, and what it gives is printed
+fn e_show(i): i64 {
+    var k = vec_get(vec_get(e_fns, i), 0);
+    for j in 0..3 {
+        es("    { fuel = 400; ");
+        if (k == 'i') { es("pn("); } elif (k == 'f') { es("pn(bits("); }
+        elif (k == 'T') { es("var u, v, z = "); } elif (k == 'p') { es("var u: S2 = "); }
+        elif (k == 'q') { es("var u: S3 = "); } elif (k == 'm') { es("var u: SM = "); } else { es("var u, v = "); }
+        e_callfn(i, 3, 0);
+        if (k == 'i') { es(");"); } elif (k == 'f') { es(")); pn(kept());"); }
+        elif (k == 'T') { es("; pn(u); pn(v); pn(z);"); } elif (k == 'p') { es("; pn(u.a); pn(u.b);"); }
+        elif (k == 'q') { es("; pn(u.a); pn(u.b); pn(u.c);"); } elif (k == 'm') { es("; pn(u.a); pn(u.b); pn(u.c); pn(bits(u.d));"); }
+        elif (k == 'u') { es("; pn(bits(u)); pn(v);"); } elif (k == 'o') { es("; pn(u); if (is_some(u) == 1) { pn(v); }"); }
+        else { es("; pn(u); pn(v);"); }
+        es(" }\n");
+    }
+    return 0;
+}
+fn e_calls(): i64 {
+    es("include \"lib/syscalls.cyr\"\ninclude \"lib/alloc.cyr\"\ninclude \"lib/fnptr.cyr\"\ninclude \"lib/tagged.cyr\"");
+    es(e_head1);
+    var n = 3 + e_r(5);
+    for i in 0..n { e_fn(i); }
+    e_bare = 0;
+    es("fn main(): i64 {\n    for i in 0..16 { GI[i] = i * 7919 - 1000; } for i in 0..64 { GB[i] = i * 37; }\n");
+    es("    var l0 = 1; var l1 = 2; var a = 3; var b = 5; var c = 7; var l2 = 9; var l3 = 11; var x: f64 = 1.5; var y: f64 = -2.5;\n");
+    es("    var f0: f64 = 0.125; var f1: f64 = 3.0; var h0: f32 = 2.5; var s1: S1 = S1 { 1 }; var s2: S2 = S2 { 1, 2 };\n");
+    es("    var s3: S3 = S3 { 1, 2, 3 }; var sm: SM = SM { 1, 2, 3, 4.0 }; var sf: SF; sf.x = 0.5; sf.y = 0.25; var p: *S3 = &gs;\n");
+    es("    gc1 = |q| q + l1; gc2 = |q, t| q * t - a; var c1 = gc1; var c2 = gc2; var fp = &o; var fg = &gd2;\n");
+    for i in 0..n { e_show(i); }
+    es("    var h = 7; for i in 0..16 { h = h * 31 + GI[i]; } for i in 0..64 { h = h * 31 + GB[i]; } pn(h);\n");
+    es("    pn(g0 ^ g1 * 3 ^ g2 * 5 ^ g3 * 7); pn(gs.a + gs.b * 3 + gs.c * 5); pn(bits(gd.x) ^ bits(gd.y) * 3 ^ bits(gm.d) * 5);\n");
+    es("    pn(gz.a ^ gz.b * 3 ^ gy.v ^ gx.n);\n    return 0;\n}\n");
+    return 0;
+}
+fn e_values(): i64 {
+    es("include \"lib/syscalls.cyr\"\ninclude \"lib/alloc.cyr\"\ninclude \"lib/string.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\n");
+    es("include \"lib/fnptr.cyr\"\ninclude \"lib/slice.cyr\"\ninclude \"lib/tagged.cyr\"\ninclude \"lib/simd.cyr\"");
+    es(e_head2);
+    e_kind = 'i';
+    var n = 1 + e_r(3);
+    for i in 0..n {
+        es("fn h"); en(i); es("(a, b, c, x: f64, y: f64): i64 {\n");
+        es("    var l0 = 0; var l1 = a; var l2 = b ^ c; var f0: f64 = x; var t = (a, b); var t3: (i64, i64, i64) = (a, b ^ c, 3); var p = P2 { b, c };\n");
+        es("    var q: *P2 = &gp; var sg: Seg; sg.id = a; sg.span = (b, 2); sg.k = c; var bg: Big = Big { a, 1, 2, 3, 4, 5, b, c, 1.5, true };\n");
+        es("    var u: U = mku(a, b); var v = V3 { x, y, 0.5 }; var v2 = vmk(cl(x), cl(y)); var st = str_from(\"abcdef\"); var vc = vec_new();\n");
+        es("    for z in 0..8 { vec_push(vc, z * a); } var s1 = Sq { a & 15 }; var r1 = Rc { b & 31, 3 };\n");
+        es("    var ds: dyn Shape = &s1; var dr: dyn Shape = &r1; var da: dyn Shape = &s1;\n");
+        if (e_third == 1) { es("    var w1: u128 = a; var w2: u128 = b; var sl: [i32] = &A; var sb: [u8] = &BY;\n"); }
+        else { es("    var w1: (i64, i64) = (a, 1); var w2: (i64, i64) = (b, 2);\n"); }
+        for j in 0..3 + e_r(9) { es("    "); e_stmt(0); es("\n"); }
+        es("    pn(t.0 ^ t.1 * 3 ^ sg.span.0 * 5 ^ sg.id * 7 ^ sg.k); pn(p.x ^ p.y * 3 ^ bg.p.x * 5 ^ bg.a[0] * 7 ^ bg.a[3]); pn(eatu(u));\n");
+        es("    pn(bits(f0) ^ bits(v.x) * 3 ^ bits(v.z) * 5); pn(bits(vget(v2, 0)) ^ bits(vget(v2, 1)) * 3);\n");
+        es("    pn(u1_lo(&w1) ^ u1_hi(&w1) * 3 ^ u1_lo(&w2) * 5 ^ u1_hi(&w2) * 7); pn(s1.s ^ r1.w * 3 ^ r1.h * 5 ^ t3.0 ^ t3.1 * 3 ^ t3.2 * 5);\n");
+        es("    return l0 + l1 * 3 + l2 * 5 + a * 7 + b * 11;\n}\n");
+    }
+    es("fn main(): i64 {\n    for i in 0..16 { A[i] = i * 7919 - 1000; } for i in 0..40 { BY[i] = i * 37; }\n");
+    for i in 0..n {
+        for j in 0..4 { es("    pn(h"); en(i); e_text("(%K, %K, %K, @(1.5@|-2.25@|100.0@), @(0.5@|3.0@)));\n"); }
+    }
+    es("    var h = 7; for i in 0..16 { h = h * 31 + A[i]; } for i in 0..40 { h = h * 31 + BY[i]; } pn(h);\n");
+    es("    pn(g0 ^ g1 * 3 ^ g2 * 5 ^ gc * 7 ^ gp.x ^ gp.y * 3 ^ gt.0 * 5 ^ gt.1); pn(eatu(gu));\n    return 0;\n}\n");
+    return 0;
+}
+fn e_program(seed): i64 {
+    e_seed(seed);
+    e_o = hc_sb();
+    e_n = 0;
+    e_fns = vec_new();
+    e_third = (e_r(6) == 0);
+    e_wipes = (seed % 3 == 1);
+    e_vals = (seed % 3 == 2);
+    if (e_vals == 1) { e_values(); } else { e_calls(); }
+    return es("alloc_init();\nvar wm = warm();\nvar rc = main();\nsyscall(60, rc);\n");
+}
+
+# ── built, run and judged ────────────────────────────────────────────────────────────────────────
+var m_name = 0;        # the modes: their names, environments and runners
+var m_env = 0;
+var m_run = 0;
+var m_plain = 0;       # the default build's environment
+fn m_mode(name): i64 {
+    var dot = hc_findb(name, '.', 0);
+    if (dot < 0) { b_die(hc_ccat("a mode is <target>.<flags>, not ", name)); }
+    var t = hc_sub(name, 0, dot);
+    var env = b_copy(m_plain);
+    var run = 0;
+    if (hc_eqc(t, "pie")) { hc_env_setc(env, "CYRIUS_PIE", "1"); }
+    elif (hc_eqc(t, "mx")) {
+        hc_env_setc(env, "CYRIUS_MACHO", "1");
+        if (hc_optv("dxr") == 0) { b_die(hc_s("mode mx needs --dxr")); }
+        run = hc_cstr(hc_abspath(hc_optv("dxr")));
+    } elif (hc_eqc(t, "x86") == 0) { b_die(hc_ccat("no such target: ", name)); }
+    for i in dot + 1..hc_n(name) {
+        var c = hc_at(name, i);
+        if (c == 'f') { hc_env_setc(env, "CYRIUS_FZ", "1"); }
+        elif (c == 'r') { hc_env_setc(env, "CYRIUS_RELEASE", "1"); }
+        elif (c == 'd') { hc_env_setc(env, "CYRIUS_DCE", "1"); }
+        elif (c == 'b') { hc_env_setc(env, "CYRIUS_BOUNDS", "1"); }
+        elif (c == 'w') { hc_env_setc(env, "CYRIUS_WX", "0"); }
+        else { b_die(hc_ccat("no such flag: ", name)); }
+    }
+    b_env_add(env, hc_optv("env"));
+    vec_push(m_name, name);
+    vec_push(m_env, env);
+    vec_push(m_run, run);
+    return 0;
+}
+# b_c: 0 programs whose default build ran, 1 of them stopped by a signal, 2 wrong results, 3 results
+fn m_one(seed, base): i64 {
+    var id = hc_itoa(seed);
+    e_program(seed);
+    var text = hc_sbend(e_o);
+    b_write(base, text);
+    if (b_build(id, base, m_plain) == 0) { b_c[2] = b_c[2] + 1; return 0; }
+    var want = b_run(base, 0);
+    var end = b_rc;
+    b_c[0] = b_c[0] + 1;
+    if (end != 0) { b_c[1] = b_c[1] + 1; }
+    var keep = 0;
+    if (end == 0 - 9 || end == 0 - 11 || end > 0) {      # 9: it ran too long
+        hc_sba(b_log, id); b_note(" the default build ends with "); hc_sbi(b_log, end); b_note("\n");
+        b_c[2] = b_c[2] + 1;
+        return 0;
+    }
+    for i in 0..vec_len(m_name) {
+        var ok = 0;
+        var why = " BUILD";
+        if (b_build(id, base, vec_get(m_env, i)) == 1) {
+            var got = b_run(base, vec_get(m_run, i));
+            why = " DIFFERS";
+            if (hc_eq(got, want)) { ok = 1; }
+            if (vec_get(m_run, i) == 0 && b_rc != end) { ok = 0; }      # (the Mach-O runner has an exit of its own)
+            if (end == 0 && b_rc != 0) { ok = 0; }
+        }
+        b_c[3] = b_c[3] + 1;
+        if (ok == 0) {
+            hc_sba(b_log, id); b_note(" "); hc_sba(b_log, vec_get(m_name, i)); b_note(why);
+            b_note(", exit "); hc_sbi(b_log, b_rc); b_note(" and "); hc_sbi(b_log, end); b_note("\n");
+            b_c[2] = b_c[2] + 1;
+            keep = 1;
+        }
+    }
+    if (keep == 1) { b_write(hc_join2(b_out, id), text); }
+    return 0;
+}
+fn main(): i64 {
+    b_prog = "edges";
+    hc_opt("cc", 1); hc_opt("env", 2); hc_opt("tree", 1); hc_opt("jobs", 1); hc_opt("out", 1); hc_opt("modes", 1);
+    hc_opt("dxr", 1); hc_opt("gen", 0);
+    hc_parse(b_prog, USAGE, 2);
+    b_seeds(USAGE);
+    b_setup();
+    e_tables();
+    if (hc_optv("gen") != 0) {
+        for s in b_first..b_last + 1 { e_program(s); b_write(hc_join2(b_out, hc_itoa(s)), hc_sbend(e_o)); }
+        return 0;
+    }
+    if (hc_is_exec(hc_cstr(b_cc)) == 0) { b_die(hc_ccat("no compiler ", b_cc)); }
+    m_plain = b_env0();
+    hc_env_setc(m_plain, "CYRIUS_DCE", "0");
+    m_name = vec_new();
+    m_env = vec_new();
+    m_run = vec_new();
+    var modes = hc_optv("modes");
+    if (modes == 0) { modes = hc_s("x86.f,x86.df,pie.f"); }
+    modes = hc_split(modes, ',');
+    for i in 0..vec_len(modes) { m_mode(vec_get(modes, i)); }
+    b_all(&m_one, b_jobs(), b_first, b_last);
+    hc_outc("RAN "); hc_out(hc_itoa(b_first)); hc_outc(" "); hc_out(hc_itoa(b_last)); hc_outc(":");
+    for i in 0..vec_len(m_name) { hc_outc(" "); hc_out(vec_get(m_name, i)); }
+    hc_outc(" programs "); hc_out(hc_itoa(b_c[0]));
+    hc_outc(" results "); hc_out(hc_itoa(b_c[3]));
+    hc_outc(" stopped "); hc_out(hc_itoa(b_c[1]));
+    hc_outc(" WRONG "); hc_out(hc_itoa(b_c[2]));
+    hc_outc("\n");
+    if (b_c[2] > 0) { return 1; }
+    if (b_c[3] == 0) { return 2; }
+    return 0;
+}
+var r = main();
+sys_exit(r);

@@ -34,13 +34,10 @@
 # Exit 1 when the judged build leaves a word or is wrong, 2 when nothing could be judged, else 0. x86_64 Linux: the
 # registers are read by x86 code. CHANGELOG [6.8.8]
 
-include "programs/dev/helper_common.cyr"
+include "programs/dev/two_builds.cyr"
 
-var PROG = "wiped_keys";
 var USAGE = "wiped_keys.cyr [--cc FILE] [--env N=V] [--tree DIR] [--jobs N] [--out DIR] [--gen]" +
     " <first seed> <last seed> | --shapes | --returns";
-
-fn w_die(why): i64 { return hc_die(PROG, why, 2); }
 
 # ── the text ─────────────────────────────────────────────────────────────────────────────────────
 var w_o = 0;           # the program so far
@@ -543,50 +540,40 @@ fn w_returns(what): i64 {
 }
 
 # ── built, run and judged ────────────────────────────────────────────────────────────────────────
-var j_cc = 0;
-var j_tree = 0;
-var j_out = 0;
+# b_c (two_builds.cyr): 0 fns, 1 with a word on the stack, 2 in a register, 3 wrong programs; 4 and 5 the default build's
+# words on the stack and in registers
 var j_env = 0;         # of the default build, and of the one that is judged
 var j_env1 = 0;
-var j_log = 0;
-var j_c: i64[8];       # fns, with a word on the stack, in a register, wrong programs; the default build's stack, registers
+var j_what = 0;        # 0 seeds, 1 the shapes, 2 the returns
 
-# The program in `f` built with `env` and run: what it printed, 0 when it did not build or run (said in the log).
+fn j_text(s): i64 {
+    if (j_what == 1) { return w_shapes(s); }
+    if (j_what == 2) { return w_returns(s); }
+    return w_program(s);
+}
+fn j_name(s): i64 {
+    if (j_what == 1) { return hc_s("shapes"); }
+    if (j_what == 2) { return hc_s("returns"); }
+    return hc_itoa(s);
+}
+# What the program prints when `env` builds it, in lines; 0 when it does not build, or does not end with 0 (in the log).
 fn j_run(id, base, env): i64 {
-    var src = hc_cstr(hc_catc(base, ".cyr"));
-    var bin = hc_cstr(hc_catc(base, ".bin"));
-    var out = hc_cstr(hc_catc(base, ".out"));
-    var err = hc_cstr(hc_catc(base, ".err"));
-    sys_unlink(bin);
-    var rc = hc_run(hc_argv(hc_cstr(j_cc), 0, 0, 0, 0, 0), env, hc_cstr(j_tree), src, bin, err, 120000);
-    var why = "BUILD rc ";
-    if (rc == 0) {
-        sys_chmod(bin, 0x1ED);
-        rc = hc_run(hc_argv(bin, 0, 0, 0, 0, 0), 0, hc_cstr(j_out), "/dev/null", out, "/dev/null", 20000);
-        why = "EXIT ";
-        if (hc_last_signal != 0) { rc = 0 - hc_last_signal; }
-    }
-    if (rc == 0) { return hc_read(out); }
-    hc_sba(j_log, id);
-    hc_sbc(j_log, " ");
-    hc_sbc(j_log, why);
-    hc_sbi(j_log, rc);
-    var b = hc_split(hc_read(err), 10);
-    for i in 0..vec_len(b) {
-        if (hc_pre(vec_get(b, i), "error")) { hc_sbc(j_log, " "); hc_sba(j_log, vec_get(b, i)); break; }
-    }
-    hc_sbc(j_log, "\n");
+    if (b_build(id, base, env) == 0) { return 0; }
+    var s = b_run(base, 0);
+    if (b_rc == 0) { return hc_split(s, 10); }
+    hc_sba(b_log, id);
+    b_note(" EXIT ");
+    hc_sbi(b_log, b_rc);
+    b_note("\n");
     return 0;
 }
-# The program in w_o, called `id`.
-fn j_one(id, base): i64 {
-    var f = hc_cstr(hc_catc(base, ".cyr"));
-    if (hc_write_new(f, hc_sbend(w_o)) != 0) { w_die(hc_ccat("cannot write ", hc_s(f))); }
+fn j_one(seed, base): i64 {
+    var id = j_name(seed);
+    j_text(seed);
+    b_write(base, hc_sbend(w_o));
     var a = j_run(id, base, j_env);
-    if (a != 0) { a = hc_split(a, 10); }
     var b = j_run(id, base, j_env1);
-    if (b != 0) { b = hc_split(b, 10); }
-    if (a == 0 || b == 0) { j_c[3] = j_c[3] + 1; return 0; }
+    if (a == 0 || b == 0) { b_c[3] = b_c[3] + 1; return 0; }
     var n = vec_len(a);
     if (vec_len(b) != n) { n = 0; }
     var bad = 0;
@@ -601,156 +588,66 @@ fn j_one(id, base): i64 {
         if (vec_len(x) != 5 || vec_len(y) != 5) { bad = 1; continue; }
         var s = hc_eqc(vec_get(y, 3), "0");
         var r = hc_eqc(vec_get(y, 4), "0");
-        j_c[0] = j_c[0] + 1;
+        b_c[0] = b_c[0] + 1;
         if (hc_eqc(vec_get(y, 2), "x")) {      # the scan has to see this one, in both
             if (s == 1 || hc_eqc(vec_get(x, 3), "0")) { bad = 1; }
             continue;
         }
         if (hc_eqc(vec_get(y, 2), "m")) { r = 1; }
-        j_c[1] = j_c[1] + 1 - s;
-        j_c[2] = j_c[2] + 1 - r;
-        j_c[4] = j_c[4] + 1 - hc_eqc(vec_get(x, 3), "0");
-        j_c[5] = j_c[5] + 1 - hc_eqc(vec_get(x, 4), "0");
+        b_c[1] = b_c[1] + 1 - s;
+        b_c[2] = b_c[2] + 1 - r;
+        b_c[4] = b_c[4] + 1 - hc_eqc(vec_get(x, 3), "0");
+        b_c[5] = b_c[5] + 1 - hc_eqc(vec_get(x, 4), "0");
         if (s == 0 || r == 0) {
-            hc_sba(j_log, id);
-            for k in 1..5 { hc_sbc(j_log, " "); hc_sba(j_log, vec_get(y, k)); }
-            hc_sbc(j_log, "\n");
+            hc_sba(b_log, id);
+            for k in 1..5 { b_note(" "); hc_sba(b_log, vec_get(y, k)); }
+            b_note("\n");
         }
     }
-    if (bad == 1) { j_c[3] = j_c[3] + 1; hc_sba(j_log, id); hc_sbc(j_log, " WRONG: the two builds do not answer the same\n"); }
+    if (bad == 1) { b_c[3] = b_c[3] + 1; hc_sba(b_log, id); b_note(" WRONG: the two builds do not answer the same\n"); }
     return 0;
 }
-fn j_done(base): i64 {
-    for i in 0..6 { hc_sbi(j_log, j_c[i]); hc_sbc(j_log, " "); }
-    hc_write_new(hc_cstr(hc_catc(base, ".log")), hc_sbend(j_log));
-    sys_unlink(hc_cstr(hc_catc(base, ".cyr")));
-    sys_unlink(hc_cstr(hc_catc(base, ".bin")));
-    sys_unlink(hc_cstr(hc_catc(base, ".out")));
-    sys_unlink(hc_cstr(hc_catc(base, ".err")));
-    return 0;
-}
-fn w_num(s): i64 {
-    var v: i64[1];
-    v[0] = 0;
-    if (hc_pyint(s, &v) == 0) { w_die(hc_ccat("not a number: ", s)); }
-    return v[0];
-}
-fn j_base(k): i64 { return hc_join2(j_out, hc_ccat("job", hc_itoa(k))); }
-# what: 0 seeds, 1 the shapes, 2 the returns
-fn j_text(what, s): i64 {
-    if (what == 1) { return w_shapes(what); }
-    if (what == 2) { return w_returns(what); }
-    return w_program(s);
-}
-fn j_name(what, s): i64 {
-    if (what == 1) { return hc_s("shapes"); }
-    if (what == 2) { return hc_s("returns"); }
-    return hc_itoa(s);
-}
-fn j_worker(what, k, jobs, first, last): i64 {
-    j_log = hc_sb();
-    for i in 0..8 { j_c[i] = 0; }
-    var s = first + k;
-    while (s <= last) { j_text(what, s); j_one(j_name(what, s), j_base(k)); s += jobs; }
-    return j_done(j_base(k));
-}
-fn j_all(what, jobs, first, last): i64 {
-    var pids = vec_new();
-    for k in 0..jobs {
-        sys_unlink(hc_cstr(hc_catc(j_base(k), ".log")));
-        var pid = sys_fork();
-        if (pid == 0) { sys_exit(j_worker(what, k, jobs, first, last)); }
-        if (pid < 0) { w_die(hc_s("fork failed")); }
-        vec_push(pids, pid);
-    }
-    for k in 0..jobs {
-        var st[16];
-        store64(&st, 0);
-        var q = sys_waitpid(vec_get(pids, k), &st, 0);
-        while (q == 0 - 4) { q = sys_waitpid(vec_get(pids, k), &st, 0); }
-    }
-    for i in 0..8 { j_c[i] = 0; }
-    for k in 0..jobs {
-        var s = hc_read(hc_cstr(hc_catc(j_base(k), ".log")));
-        if (s == 0) { w_die(hc_s("a worker did not finish")); }
-        var ls = hc_split(s, 10);
-        var n = vec_len(ls) - 1;
-        for i in 0..n { hc_outln(vec_get(ls, i)); }
-        var c = hc_split(vec_get(ls, n), 32);
-        if (vec_len(c) != 7) { w_die(hc_s("a worker's count is not readable")); }
-        for i in 0..6 { j_c[i] = j_c[i] + w_num(vec_get(c, i)); }
-    }
+fn j_sum(): i64 {
     hc_outc("RAN ");
-    hc_out(j_name(what, first));
-    if (what == 0) { hc_outc(" "); hc_out(hc_itoa(last)); }
-    hc_outc(": fns "); hc_out(hc_itoa(j_c[0]));
-    hc_outc(" stack "); hc_out(hc_itoa(j_c[1]));
-    hc_outc(" registers "); hc_out(hc_itoa(j_c[2]));
-    hc_outc(" wrong "); hc_out(hc_itoa(j_c[3]));
-    hc_outc("; default: stack "); hc_out(hc_itoa(j_c[4]));
-    hc_outc(" registers "); hc_out(hc_itoa(j_c[5]));
+    hc_out(j_name(b_first));
+    if (j_what == 0) { hc_outc(" "); hc_out(hc_itoa(b_last)); }
+    hc_outc(": fns "); hc_out(hc_itoa(b_c[0]));
+    hc_outc(" stack "); hc_out(hc_itoa(b_c[1]));
+    hc_outc(" registers "); hc_out(hc_itoa(b_c[2]));
+    hc_outc(" wrong "); hc_out(hc_itoa(b_c[3]));
+    hc_outc("; default: stack "); hc_out(hc_itoa(b_c[4]));
+    hc_outc(" registers "); hc_out(hc_itoa(b_c[5]));
     hc_outc("\n");
-    if (j_c[1] + j_c[2] + j_c[3] > 0) { return 1; }
+    if (b_c[1] + b_c[2] + b_c[3] > 0) { return 1; }
     return 0;
 }
 
 fn main(): i64 {
+    b_prog = "wiped_keys";
     hc_opt("cc", 1); hc_opt("env", 2); hc_opt("tree", 1); hc_opt("jobs", 1); hc_opt("out", 1);
     hc_opt("gen", 0); hc_opt("shapes", 0); hc_opt("returns", 0);
-    hc_parse(PROG, USAGE, 2);
-    var what = 0;
-    if (hc_optv("shapes") != 0) { what = 1; } elif (hc_optv("returns") != 0) { what = 2; }
-    var first = 1;
-    var last = 1;
-    if (what == 0) {
-        if (hc_npos() < 1) { _hc_usage_err(PROG, USAGE, hc_s("the first and the last seed are required")); }
-        first = w_num(hc_pos(0));
-        last = first;
-        if (hc_npos() > 1) { last = w_num(hc_pos(1)); }
-        if (last < first) { w_die(hc_s("the last seed is before the first")); }
-    }
-    var root = hc_repo_root(0);
-    j_out = hc_optv("out");
-    if (j_out == 0) { j_out = hc_joinc(hc_scratch(), PROG); }
-    j_out = hc_abspath(j_out);
-    hc_mkdirs(hc_cstr(j_out));
+    hc_parse(b_prog, USAGE, 2);
+    if (hc_optv("shapes") != 0) { j_what = 1; } elif (hc_optv("returns") != 0) { j_what = 2; }
+    if (j_what == 0) { b_seeds(USAGE); }
+    b_setup();
     if (hc_optv("gen") != 0) {
-        for s in first..last + 1 {
-            j_text(what, s);
-            hc_write_new(hc_cstr(hc_join2(j_out, hc_catc(j_name(what, s), ".cyr"))), hc_sbend(w_o));
+        for s in b_first..b_last + 1 {
+            j_text(s);
+            b_write(hc_join2(b_out, j_name(s)), hc_sbend(w_o));
         }
         return 0;
     }
     #ifndef CYRIUS_ARCH_X86
-    w_die(hc_s("the programs read the registers by x86_64 code; --gen writes them anywhere"));
+    b_die(hc_s("the programs read the registers by x86_64 code; --gen writes them anywhere"));
     #endif
-    j_cc = hc_optv("cc");
-    if (j_cc == 0) { var e = hc_getenv_ne("CYCC"); if (e != 0) { j_cc = e; } }
-    if (j_cc == 0) { j_cc = hc_joinc(root, "build/cycc"); }
-    j_cc = hc_abspath(j_cc);
-    if (hc_is_exec(hc_cstr(j_cc)) == 0) { w_die(hc_ccat("no compiler ", j_cc)); }
-    j_tree = hc_optv("tree");
-    if (j_tree == 0) { j_tree = root; }
-    j_tree = hc_abspath(j_tree);
-    j_env = hc_env_list();
-    var keep = vec_new();
-    for i in 0..vec_len(j_env) { if (hc_pre(hc_s(vec_get(j_env, i)), "CYRIUS") == 0) { vec_push(keep, vec_get(j_env, i)); } }
-    j_env = keep;
-    j_env1 = vec_new();
-    for i in 0..vec_len(keep) { vec_push(j_env1, vec_get(keep, i)); }
+    if (hc_is_exec(hc_cstr(b_cc)) == 0) { b_die(hc_ccat("no compiler ", b_cc)); }
+    j_env = b_env0();
+    j_env1 = b_copy(j_env);
     var more = hc_optv("env");
     if (vec_len(more) == 0) { hc_env_setc(j_env1, "CYRIUS_FZ", "1"); }
-    for i in 0..vec_len(more) {
-        var x = vec_get(more, i);
-        var eq = hc_findb(x, '=', 0);
-        if (eq < 1) { w_die(hc_ccat("--env takes NAME=VALUE, not ", x)); }
-        hc_env_set(j_env1, hc_cstr(hc_sub(x, 0, eq)), hc_sub(x, eq + 1, hc_n(x)));
-    }
-    var jobs = 2;
-    if (hc_optv("jobs") != 0) { jobs = w_num(hc_optv("jobs")); }
-    if (jobs < 1) { jobs = 1; }
-    if (jobs > last - first + 1) { jobs = last - first + 1; }
-    return j_all(what, jobs, first, last);
+    b_env_add(j_env1, more);
+    b_all(&j_one, b_jobs(), b_first, b_last);
+    return j_sum();
 }
 var r = main();
 sys_exit(r);
