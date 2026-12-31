@@ -120,9 +120,10 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments](2026-12-30-small-finds-of-the-documentation-sweep.md)
 - [`**(&pa)` with `pa: *S[2]` crashes: the address of an array of pointers has no type](2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md)
 
-**6.8.9** (1)
+**6.8.9** (2)
 
 - [A program built from many libraries reaches the 24 MiB source limit, and nothing warns before it](2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
+- [`net_resolve_ipv4` asks no nameserver on AGNOS: no name but `localhost` and those in /etc/hosts resolves there](2026-12-31-net-resolve-ipv4-asks-no-nameserver-on-agnos.md)
 
 **7.0.0** (2)
 

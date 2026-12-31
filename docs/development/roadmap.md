@@ -93,12 +93,14 @@ settled in its question round, at its open.
 
 **6.8.9** — the source limits and repairs (the user, 2026-12-31: "makes sense to get it in before closeout"): [64 MiB of source, the tables
 that would be the next limit with it, and a warning before a limit is reached](issues/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
-("lets get it to 64MB for time being"); **all twelve folds on pin 6.8.8**, released and vendored again; and what 6.8.8 leaves open.
+("lets get it to 64MB for time being"); **all twelve folds on pin 6.8.8**, released and vendored again; [names looked up on agnos](issues/2026-12-31-net-resolve-ipv4-asks-no-nameserver-on-agnos.md);
+and what 6.8.8 leaves open.
 The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of
 the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and with `cyrius build --release`, so the pass is proven on every
 library, and drops what it worked around in older compilers. On 6.8.8's tree the pass makes each library 10 to 32 % smaller than 6.8.7 did, and writes 91 % or more of eleven of
 them; ganita's float code is the exception, at 67 %. sandhi's release is a minor, 1.15.0 (the user, 2026-12-31: "flip to 1.15 line
-and take care of the cookie jar task"): a cookie jar with rules by setting and by domain, as browsers have, and voyager's filing of that day, a followed redirect that says where it ended. Three questions wait for the open: whose
+and take care of the cookie jar task"): a cookie jar with rules by setting and by domain, as browsers have, and voyager's three filings of that day: a followed redirect that says where it ended, names on agnos, and
+TLS 1.2 where the caller allows it, with the reason when a TLS connection fails. Three questions wait for the open: whose
 cookies the jar takes for a whole domain, who undoes a `Content-Encoding`, and what a POST becomes after a 301 or 302 (sandhi's roadmap).
 
 **6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
