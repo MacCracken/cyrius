@@ -241,7 +241,8 @@ EOR
 done
 
 z=$(u "$T/edges.CYRIUS_DCE=0" 40); z=$(u "$T/edges.CYRIUS_DCE=0" $((z + 96)))
-for w in CYRIUS_DCE=0 CYRIUS_PIE=1; do tail -c +177 "$T/edges.$w" | head -c "${z:-0}" > "$T/text.$w"; done
+# head reads first: a tail that head leaves early dies of SIGPIPE, and pipefail ends the gate there
+for w in CYRIUS_DCE=0 CYRIUS_PIE=1; do head -c $((176 + ${z:-0})) "$T/edges.$w" | tail -c +177 > "$T/text.$w"; done
 if [ "${z:-0}" -gt 0 ] && cmp -s "$T/text.CYRIUS_DCE=0" "$T/text.CYRIUS_PIE=1"; then ok "same: $z bytes of code, with --pie and without"
 else bad "same: the code with --pie is another than without"; fi
 
