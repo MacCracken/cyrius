@@ -5249,8 +5249,10 @@ named with the path it was looked for at, rc 127.
 a file with no `include` of its own is checked through the project's entry when that entry (`[build] entry`, then `src/main.cyr`)
 includes it, so that the names of its other modules are known: *check via src/main.cyr (src/x.cyr is a module)*. A file that no entry
 includes is compiled by itself, and it says so; one that is included only in an arm that is off for this target, `#ifdef
-CYRIUS_TARGET_WIN` on Linux, *was not checked*, exit 1 (6.8.8; until then each was `ok` whatever stood in it). `--no-redirect` always
-takes the file itself.
+CYRIUS_TARGET_WIN` on Linux, *was not checked*, exit 1 (6.8.8; until then each was `ok` whatever stood in it). An arm that hangs on a
+name of the program's own, `#ifdef MINE`, or on an `#if` value is not judged: the file goes through the entry and is parsed by itself
+too, as `cyrius lint` parses it. A file of `[build] modules` stands in front of the entry and goes through it. `--no-redirect`
+always takes the file itself.
 
 **In a cyrius checkout `self` and `soak` compile the fork that belongs to the host they run on**, not
 `src/main.cyr`: that file is the x86-64 **Linux** fork. The forks are `main.cyr` / `main_aarch64_native.cyr` /

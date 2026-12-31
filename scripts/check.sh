@@ -3221,7 +3221,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/cyrius_soak_describes_failures.sh"
 # them. It took src/main.cyr for a compiler and failed. Exit 77 with no compiler.
 _chk_gate "$ROOT/tests/gates/toolchain/soak_in_a_project.sh"
 # 6.8.8 — `cyrius check --with-deps <file>` said ok for a file that it did not compile: a module is checked through the entry that
-# includes it, by itself when none does, and named as not checked where that include is off for this target. 9 rows, 9 mutants.
+# includes it, by itself when none does, and named as not checked where that include is off for this target. 11 rows, 13 mutants.
 _chk_gate "$ROOT/tests/gates/toolchain/check_module_through_its_entry.sh"
 # 6.6.11 (B10: S2) — a named dep's THIN PROFILE of a package the consumer declares as a stdlib
 # leaf (bote → libro → sigil-mldsa) is neither vendored nor auto-included; the fold is the

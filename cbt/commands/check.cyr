@@ -5,7 +5,8 @@
 # ⛔ 6.8.8 — A FILE THAT WAS NOT COMPILED IS NOT "ok". `cyrius check --with-deps src/x.cyr` compiled src/main.cyr in place of
 # every file with no `include`, and said `ok: src/x.cyr` for one that src/main.cyr never takes in: a syntax error in it was
 # not seen. The entry's includes are read now. The file is checked through the entry that includes it; by itself when none
-# does; and it is named as not checked when that include is in an arm which is off for this target. CHANGELOG [6.8.8]
+# does; and it is named as not checked when that include is in an arm which is off for this target. Where the arm is not judged,
+# the file is parsed by itself beside the entry. CHANGELOG [6.8.8]
 enum CkReach {
     CK_NO = 0;
     CK_SURE = 1;        # the entry includes it
@@ -22,13 +23,34 @@ fn _ck_path(p): i64 {
     return p;
 }
 
+# Is `name` of an `#ifplat` (`pre` is "") or an `#ifdef` (it begins with `pre`) at buf[p, lim) this run's architecture?
+fn _ck_arch(buf, p, lim, pre): i64 {
+    var arch = _cat2(pre, "x86");
+    if (load8(pre) != 0) { arch = _cat2(pre, "X86"); }
+    #ifdef CYRIUS_ARCH_AARCH64
+    arch = _cat2(pre, "aarch64");
+    if (load8(pre) != 0) { arch = _cat2(pre, "AARCH64"); }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    arch = _cat2(pre, "riscv64");
+    if (load8(pre) != 0) { arch = _cat2(pre, "RISCV64"); }
+    #endif
+    if (_src_word_at(buf, p, lim, arch, strlen(arch)) == 1) { return CK_SURE; }
+    return CK_OFF;
+}
+
+# 1 when the run builds for another system than this one: no name of a target is judged.
+fn _ck_other(): i64 {
+    if (_win_target + _agnos_target + _cx_target + _baremetal_target != 0) { return 1; }
+    return _build_is_cross() != 0;
+}
+
 # The name at buf[p, lim) of an `#ifdef`: is it defined in what this run compiles? CK_SURE, CK_OFF, or CK_PERHAPS for a
 # name of the program's own, and for every name when the run builds for another system than this one.
 fn _ck_defined(buf, p, lim): i64 {
     p = _src_skip_ws(buf, p, lim);
     var n = _src_ident_end(buf, p, lim) - p;
-    if (_win_target + _agnos_target + _cx_target + _baremetal_target != 0) { return CK_PERHAPS; }
-    if (_build_is_cross() != 0) { return CK_PERHAPS; }
+    if (_ck_other() == 1) { return CK_PERHAPS; }
     var sys = "CYRIUS_TARGET_LINUX";
     #ifdef CYRIUS_TARGET_WIN
     sys = "CYRIUS_TARGET_WIN";
@@ -36,17 +58,9 @@ fn _ck_defined(buf, p, lim): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     sys = "CYRIUS_TARGET_MACOS";
     #endif
-    var arch = "CYRIUS_ARCH_X86";
-    #ifdef CYRIUS_ARCH_AARCH64
-    arch = "CYRIUS_ARCH_AARCH64";
-    #endif
-    #ifdef CYRIUS_ARCH_RISCV64
-    arch = "CYRIUS_ARCH_RISCV64";
-    #endif
     if (n == strlen(sys)) { if (memeq(buf + p, sys, n) == 1) { return CK_SURE; } }
-    if (n == strlen(arch)) { if (memeq(buf + p, arch, n) == 1) { return CK_SURE; } }
     if (n > 14 && memeq(buf + p, "CYRIUS_TARGET_", 14) == 1) { return CK_OFF; }
-    if (n > 12 && memeq(buf + p, "CYRIUS_ARCH_", 12) == 1) { return CK_OFF; }
+    if (n > 12 && memeq(buf + p, "CYRIUS_ARCH_", 12) == 1) { return _ck_arch(buf, p, lim, "CYRIUS_ARCH_"); }
     return CK_PERHAPS;
 }
 
@@ -54,11 +68,18 @@ fn _ck_defined(buf, p, lim): i64 {
 fn _ck_arm(buf, p, lim): i64 {
     if (_src_word_at(buf, p + 1, lim, "ifdef", 5) == 1) { return _ck_defined(buf, p + 6, lim); }
     if (_src_word_at(buf, p + 1, lim, "ifndef", 6) == 1) { return _ck_else(_ck_defined(buf, p + 7, lim)); }
+    if (_src_word_at(buf, p + 1, lim, "ifplat", 6) == 1) {
+        if (_ck_other() == 0) { return _ck_arch(buf, _src_skip_ws(buf, p + 7, lim), lim, ""); }
+    }
     return CK_PERHAPS;
 }
 fn _ck_else(a): i64 {
     if (a == CK_PERHAPS) { return a; }
     return CK_SURE + CK_OFF - a;
+}
+fn _ck_elif(t): i64 {
+    if (t == CK_SURE) { return CK_OFF; }
+    return CK_PERHAPS;
 }
 
 # Each file that `path` (reached as `st`) includes goes onto `q` and its CK_* onto `sts`, unless it is there as well as
@@ -68,6 +89,7 @@ fn _ck_incs(path, st, dir, q, sts): i64 {
     var b = file_read_whole(path, &n);
     if (b == 0) { return 0; }
     var arms = vec_new();
+    var past = vec_new();   # of each open block: was one of its arms up to here taken?
     var p = 0;
     while (p < n) {
         var e = _src_line_end(b, p, n);
@@ -80,10 +102,19 @@ fn _ck_incs(path, st, dir, q, sts): i64 {
         var h = _src_skip_ws(b, p, e);
         if (h < e && load8(b + h) == 35) {
             var c = _src_cond_kind(b, h, e);
-            if (c == SRC_COND_IF) { vec_push(arms, _ck_arm(b, h, e)); }
-            elif (vec_len(arms) > 0) {
-                if (c == SRC_COND_END) { vec_pop(arms); }
-                if (c == SRC_COND_ELSE) { vec_push(arms, _ck_else(vec_pop(arms))); }
+            if (c == SRC_COND_IF) {
+                vec_push(arms, _ck_arm(b, h, e));
+                vec_push(past, _ck_arm(b, h, e));
+            } elif (vec_len(arms) > 0 && c != SRC_COND_NONE) {
+                vec_pop(arms);
+                var t = vec_pop(past);
+                if (c == SRC_COND_ELSE) {
+                    if (_src_word_at(b, h + 1, e, "elif", 4) == 1) {   # its condition is a value, and not judged
+                        if (t != CK_SURE) { t = CK_PERHAPS; }
+                        vec_push(arms, _ck_elif(t));
+                    } else { vec_push(arms, _ck_else(t)); }
+                    vec_push(past, t);
+                }
             }
         }
         p = e + 1;
@@ -117,8 +148,15 @@ fn _ck_reach(entry, want): i64 {
     var dir = _parent_dir(entry);
     vec_push(q, _ck_path(entry));
     vec_push(sts, CK_SURE);
-    var best = CK_NO;
     var i = 0;
+    var m = _mf_strs("build", "modules");   # they stand in front of the entry in every compile
+    while (m != 0 && i < vec_len(m)) {
+        vec_push(q, _ck_path(vec_get(m, i)));
+        vec_push(sts, CK_SURE);
+        i = i + 1;
+    }
+    var best = CK_NO;
+    i = 0;
     while (i < vec_len(q)) {
         var st = vec_get(sts, i);
         if (streq(vec_get(q, i), want) == 1) { if (best == CK_NO || st < best) { best = st; } }
@@ -181,8 +219,26 @@ fn _ck_unit(source): i64 {
     _ow(by);
     _ow(" (");
     _ow(source);
-    if (best == CK_PERHAPS) { _ow(" is a module, included under an `#if`)\n"); } else { _ow(" is a module)\n"); }
+    if (best == CK_PERHAPS) { _ck_parse = 1; _ow(" is a module, included under an `#if`; parsed by itself too)\n"); }
+    else { _ow(" is a module)\n"); }
     return by;
+}
+
+# 1 when the entry may not have taken in the file it was compiled for: it is parsed by itself then (as `cyrius lint` does:
+# a name that it does not define is no error), so that `ok` stands for no file that nobody read.
+var _ck_parse = 0;
+fn _ck_alone(source, out): i64 {
+    var skip = _skip_deps;
+    var und = _cc_allow_undef;
+    var syn = _cc_syntax_only;
+    _skip_deps = 1;
+    _cc_allow_undef = 1;
+    _cc_syntax_only = 1;
+    var r = compile(source, out);
+    _skip_deps = skip;
+    _cc_allow_undef = und;
+    _cc_syntax_only = syn;
+    return r;
 }
 
 fn cmd_check(source, with_deps, no_redirect): i64 {
@@ -193,6 +249,7 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
     # modules pulled in by the manifest.
     var actual = source;
     var was_skip = _skip_deps;
+    _ck_parse = 0;
     if (_js_target == 1) {
         # TypeScript: no include, no module redirect, no manifest prepend
     } elif (with_deps == 1 && no_redirect == 1) {
@@ -226,6 +283,7 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
     # --target=js: cycc's own TypeScript front end judges it. CHANGELOG [6.8.2]
     if (_js_target == 1) { r = _emit_js(actual, ck_out); }
     else { r = compile(actual, ck_out); }
+    if (r == 0 && _ck_parse == 1) { r = _ck_alone(source, ck_out); }
     _cbt_scratch_drop(ck_out);
     _skip_deps = was_skip;   # the next file of one command line is checked as this one was
     _check_alone = 0;
