@@ -3702,9 +3702,7 @@ fn EFLSTORE_W(S, idx, width): i64 {
     return 0;
 }
 
-
-# Width-aware global load: ldr from [x1] with width
-# A negative width is a signed type's: the load extends the sign (6.4.23).
+# A global loaded by its width. A negative one is a signed type's: the load extends the sign (6.4.23).
 fn EVLOAD_W(S, idx, width): i64 {
     var op = 1;
     if (width < 0) { op = 2; width = 0 - width; }
@@ -3713,7 +3711,7 @@ fn EVLOAD_W(S, idx, width): i64 {
     return _a64_gmem(S, idx, sz, op);
 }
 
-# Width-aware global store: str to [x1] with width
+# A global stored by its width.
 fn EVSTORE_W(S, idx, width): i64 {
     if (width > 0 && width < 8 && width != 1 && width != 2 && width != 4) {
         EVADDR_X1(S, idx);

@@ -463,8 +463,7 @@ fn FIXUP_ADRP_ADD(coff, entry, addr): i64 {
 # imm12 field coincides with 0 in the LDR's imm12 field. 6.8.8: and a global that is read or
 # written whole (emit.cyr _a64_gmem). What no field holds is a fault of the compiler, said here.
 fn FIXUP_ADRP_LDR(coff, entry, addr): i64 {
-    # v6.1.8: pc base via _entry_base (see FIXUP_ADRP_ADD). Mach-O-only path
-    # today (__got, ftype 5) so byte-identical there.
+    # v6.1.8: pc base via _entry_base (see FIXUP_ADRP_ADD).
     var pc = entry + coff;
     var pc_page = pc >> 12;
     var target_page = addr >> 12;
