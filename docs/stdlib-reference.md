@@ -402,6 +402,9 @@ allocates nothing. Bind both halves: `var t, v = Some(42);`. The predicates take
 register, which is the tag), so `is_some(t)` and `is_some(f())` are both right; the readers take both halves. A value that
 has to live in a field or a vec is a box: [boxed.cyr](#boxedcyr-662).
 
+`f()?` on an `Option` is the value of a `Some`, and leaves the function with the `None` (6.8.8). On an `Either` it is refused.
+See the guide, [`?` Propagation Operator](guides/cyrius-guide.md#-propagation-operator).
+
 ⛔ **There is no `payload()` and no `tag()`**: a payload never reaches a function of one argument. For a box use
 `boxed_payload` / `boxed_tag`.
 
