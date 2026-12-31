@@ -6411,8 +6411,9 @@ t, v = quarter(6);               # None(), from the second ?
   `Some(v)`; the variant that goes on is `Some`.
 - **Refused where it cannot know**, in a program that has an `Option` or an `Either`: a call through a variable
   (`callptr(p, x)?`, a closure held in one), a fn that only hands such a call on, a fn that gives an `Option` on one path and
-  another enum on another, and one declared `: Option` that gives none. Bind both, or call the fn as `&f`. A box that comes
-  through a variable takes a name first: `var r = callptr(p, x); var v = r?;`.
+  another enum on another, one declared `: Option` that gives none, and one, a `dyn`'s method too, whose return type names
+  another enum than its `return`s. Bind both, or call the fn as `&f`. A box that comes through a variable takes a name first:
+  `var r = callptr(p, x); var v = r?;`.
 - **Not on an `Either`**, by name: neither `Left` nor `Right` is the case to go on with. Bind both.
 - ⚠ **Hand an enum on only to a fn that returns the same one.** A `None` that `?` hands on from a fn that returns a `Result` is
   read as an `Ok`, for its tag is 0, and nothing is said. Turn it into an `Err`: `if (is_none(t)) { return Err(e); }`.
