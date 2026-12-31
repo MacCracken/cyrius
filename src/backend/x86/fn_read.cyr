@@ -510,9 +510,34 @@ fn _fz_movq(o, x): i64 {
     store64(_zn(_fz_nd(FZ_XG, 0 - 1, k, v, 0, 0)) + N_X, x);
     return 5;
 }
+# movsd (F2) or movss (F3) between an xmm register and memory, by its fields, so that its address is a node's as every
+# other load's and store's is: an element, a field, what waits in r11, a global. Its length, else 0; one of the frame is
+# not taken here (`_fz_blob`).
+fn _fz_xmov(p): i64 {
+    var q = p + 1;
+    var rex = 0;
+    if ((load8(_codebuf_base + q) & 0xF0) == 0x40) { rex = load8(_codebuf_base + q); q = q + 1; }
+    var b = _codebuf_base + q;
+    if (load8(b) != 0x0F || (load8(b + 1) & 0xFE) != 0x10 || load8(b + 2) > 0xBF) { return 0; }
+    var op = FZ_XLD + (load8(b + 1) & 1);
+    q = q + 2;
+    var n = _fz_modrm(q, rex);
+    if (n == 0 || _z(Z_G_K) == 3) { return 0; }
+    _fz_gaddr();
+    if (_z(Z_WHY) != 0) { return 0; }
+    _fz_addr(_rk(), _rv());
+    if (_z(Z_WHY) != 0) { return 0; }
+    var i = _fz_mnd(op, 0 - 1, 0, 0, _z(Z_G_RG));
+    if (load8(_codebuf_base + p) == 0xF3) { store64(_zn(i) + N_Y, 4); }
+    return q + n - p;
+}
 # Float code at p: one instruction, or one of those runs, is a node. Its length, else 0.
 fn _fz_blobrun(p): i64 {
     var b = _codebuf_base + p;
+    if ((load8(b) & 0xFE) == 0xF2) {
+        var m = _fz_xmov(p);
+        if (m > 0 || _z(Z_WHY) != 0) { return m; }
+    }
     if (load16(b) == 0x4866 && load8(b + 2) == 0x0F && (load8(b + 4) & 0xC7) == 0xC0) {
         if (load8(b + 3) == 0x6E || load8(b + 3) == 0x7E) { return _fz_movq(load8(b + 3), (load8(b + 4) >> 3) & 7); }
     }

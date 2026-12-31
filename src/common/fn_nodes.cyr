@@ -27,7 +27,7 @@
 #   FZ_LD, FZ_ST   the width in bytes, negative for a load that extends the sign
 #   FZ_SETC, FZ_CBR, FZ_TBR   the condition, as the second byte of `0F 8x`
 #   the calls      how many arguments; N_Y is their first group in Z_ARGS (`FZ_SYSC`: the number is one of them)
-#   FZ_XG, FZ_GX, FZ_XLD, FZ_XST   the xmm register
+#   FZ_XG, FZ_GX, FZ_XLD, FZ_XST   the xmm register; N_Y 4 = the last two move an f32, else 8 bytes
 #   FZ_SUB         (`_fz_div`) the power of two that this is the remainder by; N_Y is the dividend
 #   FZ_MOV         1 = this may be a wipe (`_fz_wipes`)
 #   FZ_MULH        1 = signed

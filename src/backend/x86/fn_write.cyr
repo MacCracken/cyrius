@@ -684,14 +684,15 @@ fn _fe_blob(p): i64 {
     store64(_fzs + Z_O, _z(Z_O) + load64(p + N_Y));
     return 0;
 }
-# movq between memory and an xmm register: `pre` 0F `op`, with node p's address.
-fn _fe_xmem(p, op, pre): i64 {
+# movsd (movss for an f32) between memory at node p's address and its xmm register: `op` 0x10 from it, 0x11 to it.
+fn _fe_xmem(p, op): i64 {
+    var x = load64(p + N_X);
     _fe_ea(p, 11);
-    _o1(pre);
-    var x = _o_rex(0, 0, _z(Z_EA_B), _z(Z_EA_I));
-    if (x != 0x40) { _o1(x); }
+    if (load64(p + N_Y) == 4) { _o1(0xF3); } else { _o1(0xF2); }
+    var rex = _o_rex(0, x, _z(Z_EA_B), _z(Z_EA_I));
+    if (rex != 0x40) { _o1(rex); }
     _o1(0x0F); _o1(op);
-    return _o_ea(load64(p + N_X), _z(Z_EA_B), _z(Z_EA_I), _z(Z_EA_S), _z(Z_EA_D));
+    return _o_ea(x, _z(Z_EA_B), _z(Z_EA_I), _z(Z_EA_S), _z(Z_EA_D));
 }
 # movq between xmm register x and a general one, r: 0x6E to it, 0x7E from it.
 fn _fe_xmmr(op, x, r): i64 {
@@ -707,8 +708,8 @@ fn _fe_node(i): i64 {
     if (op == FZ_LD) { return _fe_ld(p); }
     if (op == FZ_ST) { return _fe_st(p); }
     if (op == FZ_RET) { return _fe_ret(p); }
-    if (op == FZ_XLD) { return _fe_xmem(p, 0x7E, 0xF3); }
-    if (op == FZ_XST) { return _fe_xmem(p, 0xD6, 0x66); }
+    if (op == FZ_XLD) { return _fe_xmem(p, 0x10); }
+    if (op == FZ_XST) { return _fe_xmem(p, 0x11); }
     if (op == FZ_TJMP) {
         _fe_args(p);
         if (_z(Z_WK) != 0) { _fe_homes(); }
