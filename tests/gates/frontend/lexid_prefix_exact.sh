@@ -35,8 +35,8 @@
 #
 # The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): the stored entry's end never checked, caught by
 # the named pair and by the ladder.
-# mutant: prefix_compare src/frontend/lex/lex.cyr LEXID "if (c == 1) { if (load8(S + 0xEC00000 + eoff + klen) != 0) { c = 0; } }" => "" -> "axis1: 'ah' read as 99"
-# mutant: prefix_compare_ladder src/frontend/lex/lex.cyr LEXID "if (c == 1) { if (load8(S + 0xEC00000 + eoff + klen) != 0) { c = 0; } }" => "" -> "axis6 (shorter first)"
+# mutant: prefix_compare src/frontend/lex/lex.cyr LEXID "if (eq == 1) { if (load8(S + 0xEC00000 + eoff + klen) != 0) { eq = 0; } }" => "" -> "axis1: 'ah' read as 99"
+# mutant: prefix_compare_ladder src/frontend/lex/lex.cyr LEXID "if (eq == 1) { if (load8(S + 0xEC00000 + eoff + klen) != 0) { eq = 0; } }" => "" -> "axis6 (shorter first)"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: lexid_prefix_exact: cannot cd to $R"; exit 1; }

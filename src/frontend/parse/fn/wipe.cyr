@@ -17,9 +17,10 @@
 # but constants (a flag) has nothing to wipe. What is not seen: a constant that is read on every way AND followed by another value, for it
 # is what `i = 0;` is.
 #
-# WHAT IT COSTS. 339 of the 16,416 locals of the compiler's own source are barred. Its self compile takes 0.3 % more instructions, all of
+# WHAT IT COSTS. 338 of the 16,416 locals of the compiler's own source are barred. Its self compile takes 0.3 % more instructions, all of
 # them this reading, and 0.4 % more loads. The rule without the ways, every local that is ever assigned a constant, bars 962: 8 % more
-# loads, for each counter that is set back between two loops leaves its register.
+# loads, for each counter that is set back between two loops leaves its register. A local that held data and serves as a flag afterwards
+# is a wiped one to it: in the lexer's compare of two names that cost 3 % of the time until the flag was a local of its own.
 #
 # WHO KNOWS WHAT. The parser notes each store of a constant into a slot (`_wz_note`), and the picker asks the fn's finished code
 # (`_wz_bar`; the readers are in backend/x86/decode.cyr), so a replayed `#inline` body, a `defer`, a method and a generic's instance

@@ -429,9 +429,9 @@ fn LEXID(S, p, npos): i64 {
         var ent = load64(S + 0xF400000 + idx * 8);
         var eoff = ent & 0xFFFFFFFF;
         var dc = 0;
-        c = 1;
+        var eq = 1;   # 6.8.8: a flag of its own: as `c`, a character set to 0 and read, it stays in memory (parse/fn/wipe.cyr)
         while (dc < klen) {
-            if (load8(S + 0xEC00000 + eoff + dc) != load8(S + 0xEC00000 + bl + dc)) { c = 0; break; }
+            if (load8(S + 0xEC00000 + eoff + dc) != load8(S + 0xEC00000 + bl + dc)) { eq = 0; break; }
             dc = dc + 1;
         }
         # v6.5.56 — P0: THE COMPARE ABOVE IS A PREFIX COMPARE, NOT AN EXACT ONE. It walks
@@ -453,8 +453,8 @@ fn LEXID(S, p, npos): i64 {
         # `_cli_body` / `_cli_bodyerr` is the exact shape). Gated by
         # tests/gates/frontend/lexid_prefix_exact.sh, which pins the PROPERTY on a known
         # colliding pair rather than the fixpoint.
-        if (c == 1) { if (load8(S + 0xEC00000 + eoff + klen) != 0) { c = 0; } }
-        if (c == 1) { ws = eoff; break; }
+        if (eq == 1) { if (load8(S + 0xEC00000 + eoff + klen) != 0) { eq = 0; } }
+        if (eq == 1) { ws = eoff; break; }
         hi = ent >> 32;
     }
     if (ws == bl) {

@@ -3759,7 +3759,7 @@ What counts as such a wipe is a constant (`0`, `1`, `-1`, `0.0`, a `const`'s nam
 and any other assignment, `k = z;` or `k = if (c) { 0 } else { 1 };`, that is the last mention of k when no way on reads it.
 An ordinary `i = 0;`, a counter that is set back and counts again, is no wipe and costs nothing. So give a key a local of its
 own: one that is set to 0, read on every way on, and then assigned another value counts as a counter, in the next round of a
-loop too.
+loop too. And give a flag in a hot loop one of its own: a local that held data before counts as wiped, and stays in memory.
 
 What no assignment reaches:
 
