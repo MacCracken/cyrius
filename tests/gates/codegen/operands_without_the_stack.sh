@@ -71,6 +71,7 @@
 # mutant: offset_waits_with_the_address src/backend/x86/opnd.cyr _rx_park "if (load64(_ps_r + 16) == 1 && load64(_ps_r + 40) != 0) {" => "if (load64(_ps_r + 16) == 9) {" -> "W fadd1"
 # mutant: syscall_arguments_on_the_stack src/backend/x86/opnd.cyr _ag_syscall "    if (n < 1 || _ps_tb == 0) { return n + 1; }" => "    return n + 1;" -> "N scall"
 # mutant: number_taken_from_under_a_call src/backend/x86/opnd.cyr _ag_syscall "    if (_ag_all == 0 || p < 1" => "    if (left > 0 || p < 1" -> "X a system call"
+# mutant: fourth_argument_left_there src/backend/x86/emit.cyr ESCPOPS "    if (left >= 5) { EPOPR10(S); }" => "    if (left >= 6) { EPOPR10(S); }" -> "X a call among a system call's arguments"
 # mutant: callee_before_its_arguments src/backend/x86/emit.cyr ECALL_LATE "if (_TARGET_PE == 0 && n <= _ARG_REG_COUNT()) {" => "if (n < 0) {" -> "N viaptr"
 # mutant: environment_on_the_stack src/backend/x86/opnd.cyr _rx_ins "        if (o != 0xBA || i == 0) { return 0; }" => "        return 0;" -> "N viaptr"
 # mutant: value_in_front_of_its_address src/backend/x86/opnd.cyr _sa_val "    if (load64(r + 8) == e - 7) {" => "    if (load64(r + 8) == 0) {" -> "L fput"
@@ -421,6 +422,12 @@ done
 printf 'fn f(a): i64 { return a + 2; }\nvar x = 1;\nsyscall(60, f(39) + x);\n' > "$T/x.cyr"
 "$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
 if [ "$rc" = 42 ]; then ok "X a system call with a call in it"; else bad "X a system call with a call in it: exit $rc, want 42: $(grep -m1 '^error' "$T/err")"; fi
+# ... among six and among four: those before the call come from the stack, the fourth one too, and the rest are made in place
+printf '%s\n' 'fn o(v): i64 { return v; }' 'fn f(): i64 {' '    var p = syscall(9, 0, 4096, 3, 0x22, o(0 - 1), 0); store64(p + 8, 5); var q = syscall(9, o(0), 4096, o(3), 0x22, 0 - 1, o(0)); store64(q, 6);' \
+    '    var b: i64[2]; var fd = syscall(2, "/proc/self/exe", 0, 0); var n = syscall(17, fd, &b, 3, o(1)); n = n * 8 + syscall(17, fd, o(&b) + 8, o(4), 0);' \
+    '    if (load8(&b) != 69 || load8(&b + 8) != 127) { return 1; }' '    return load64(p + 8) * load64(q) + n;' '}' 'syscall(60, f());' > "$T/x.cyr"
+"$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
+if [ "$rc" = 58 ]; then ok "X a call among a system call's arguments"; else bad "X a call among a system call's arguments: exit $rc, want 58: $(grep -m1 '^error' "$T/err")"; fi
 # a store that is a statement is worth 0 to a program without a global, and to a fn with an `asm` block that ends with it
 printf 'fn f(a): i64 { asm { nop; } store64(a, 9); }\nfn g(): i64 { var t: i64[2]; return f(&t); }\nsyscall(60, g());\n' > "$T/x.cyr"
 "$CC" < "$T/x.cyr" > "$T/x" 2> "$T/err" && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?

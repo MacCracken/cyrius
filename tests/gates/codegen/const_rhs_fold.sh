@@ -34,7 +34,8 @@
 #       byte 128 is stored through `[rcx + 0x80]` with four bytes (`48 89 81 80 00 00 00`; a byte 0x80 would be -128).
 #   (7) 6.8.8: two constants of 32 bits are one (x86/opnd.cyr `_kk`): `0 - 5`, `70000 * 3`, `-10 / 3`, `-10 % 3`, `~7`, a shift,
 #       names; the fns hold one move to rax each and no operator. A constant right side below 0 is the operator's own, as
-#       a byte: `x == -1`, `x & ~7`, `x + -5`. `x * C` by a name of a power of two is a shift, `x / 1`, `x * 1` nothing.
+#       a byte: `x == -1`, `x & ~7`, `x + -5`. `x * C` by a name of a power of two is a shift, `x / 1`, `x * 1` nothing. A division of constants
+#       by 0 is no constant: it stops the program.
 #   (6) a struct literal's slots are zeroed from one base stepped 8 a word (`mov [rcx], rax; add rcx, 8; mov
 #       [rcx], rax`), not a `lea` and an offset per word: the row holds that chain.
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
@@ -222,6 +223,11 @@ if build two "$T/two.cyr" CYRIUS_SYMS="$T/two.syms"; then
         esac
     done
 fi
+# a division by 0 stops the program, a constant one too: it is never worked out
+for x in '5 / 0' '5 % 0' '(0 - 70000) / (3 - 3)' 'Z % Z'; do
+    printf 'const Z = 0;\nfn f(): i64 { return %s; }\nsyscall(60, f() & 1);\n' "$x" > "$T/dz.cyr"
+    if build dz "$T/dz.cyr"; then rc=$(runrc dz 2> /dev/null); if [ "$rc" = 136 ]; then ok "(7) $x stops"; else bad "(7) $x: exit $rc, want 136 (SIGFPE)"; fi; fi
+done
 
 if [ "$fails" = 0 ]; then echo "PASS: const_rhs_fold — a constant right operand reaches rcx without a push / pop, and is the op's immediate"; exit 0; fi
 echo "FAIL: const_rhs_fold — $fails check(s) failed"

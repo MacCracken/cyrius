@@ -15,12 +15,15 @@ struct P { a: i64; b: i32; c: u16; d: i8; e: f64; f: f32; s: i64; n: *P; far: i6
 struct Q { x: i64; y: i64; z: i64; }
 struct G { a: i64; b: i32; c: u16; last: i64; }
 const N = 1200;
+const C8 = 8;
 var A: u8[1200];
 var B: u8[1200];
 var ga: i64[16];
 var gp = G { 1, 2, 3, 4 };
 var gq = Q { 1, 2, 3 };
 var gz = 0;
+var ta: i64[8];   # addresses in A, and the same ones in B
+var tb: i64[8];
 fn o(v): i64 { return v; }
 fn od(v: f64): f64 { return v; }
 fn w8(p, v): i64 { store64(p, v); return 0; }
@@ -174,6 +177,41 @@ fn plain_o(p, i, j, v): i64 {
     return 0;
 }
 
+# A base that is itself read from memory through a sum, behind a shifted index; a value that needs a second register too; and
+# constants whose sum does not fit in 32 bits, though the address is near: each stays where it was.
+fn wide(p, q, i, j, v): i64 {
+    store64(i * 8 + load64(q + j * 8), v);
+    store32((i + 1) * 4 + load64(q + j * 8) + 60, v - i);
+    store64(p + (i - 3) * 8 + 740, load64(q + (j + 1) * 8) - load64(q + j * 8));
+    store8(p + (i + 780), load8(p + j + i));
+    store16(p + (i - 1) * 8 + 1000, load16(p + j * 8 + 8));
+    var lo = o(p) - 0x7FFFFFFF - 0x7FFFFFFF;
+    var hi = o(p) + 0x7FFFFFFF + 0x7FFFFFFF;
+    store32(lo + 0x7FFFFFFF + i * 4 + 0x7FFFFFFF + 800, v);
+    store16(hi - 0x7FFFFFFF + (i + 415) * 2 - 0x7FFFFFFF, v);
+    store8(lo + (i + 0x7FFFFFFF) * 2 + 850, load8(hi - 0x7FFFFFFF - 0x7FFFFFFF + i));
+    store64(o(p) + 0x80000000 + 870 - 0x80000000, load64(lo + 0x7FFFFFFF + i + 0x7FFFFFFF));
+    store64(p + (j + 2) * 8 + 880, v);
+    store64(p + i * C8 + 940, v + 1);
+    store64(p + 990, v - ~(((i & 5000) | 3000) ^ 70000));
+    return 0;
+}
+fn wide_o(p, q, i, j, v): i64 {
+    w8(r8(o(q) + o(j) * o(8)) + o(i) * o(8), o(v));
+    w4(r8(o(q) + o(j) * o(8)) + o(i) * o(4) + o(64), o(v) - o(i));
+    w8(o(p) + o(716) + o(i) * o(8), r8(o(q) + o(o(j) + o(1)) * o(8)) - r8(o(q) + o(j) * o(8)));
+    w1(o(p) + o(780) + o(i), r1(o(p) + o(o(j) + o(i))));
+    w2(o(p) + o(992) + o(i) * o(8), r1(o(p) + o(j) * o(8) + o(8)) + r1(o(p) + o(j) * o(8) + o(9)) * o(256));
+    w4(o(p) + o(800) + o(i) * o(4), o(v));
+    w2(o(p) + o(830) + o(i) * o(2), o(v));
+    w1(o(p) + o(850) + o(i) * o(2), r1(o(p) + o(i)));
+    w8(o(p) + o(870), r8(o(p) + o(i)));
+    w8(o(p) + o(896) + o(j) * o(8), o(v));
+    w8(o(p) + o(940) + o(i) * o(8), o(v) + o(1));
+    w8(o(p) + o(990), o(v) + o(1) + o(o(o(o(i) & o(5000)) | o(3000)) ^ o(70000)));
+    return 0;
+}
+
 # In the frame and in globals, and a struct in an array, whose element is no power of two.
 fn homes(i, j, v): i64 {
     var t: i64[16];
@@ -250,10 +288,11 @@ fn beside(p: *i64, z, i, v): i64 {
 }
 
 var vs: i64[7] = { 0, 1, 0 - 1, 77, 0x7FFFFFFFFFFFFFFF, 0x8000000000000001, 0x123456789ABC };
-var E: i64[8];
+var E: i64[9];
 fn hit(k): i64 { return w8(&E + o(k) * o(8), r8(&E + o(k) * o(8)) + o(1)); }   # no store of a kind that is tested
 fn all(v): i64 {
-    for k in 0..8 { w8(&E + o(k) * o(8), 0); }
+    for k in 0..9 { w8(&E + o(k) * o(8), 0); }
+    for k in 0..7 { w8(&ta + o(k) * o(8), &A + k * 100 + 100); w8(&tb + o(k) * o(8), &B + k * 100 + 100); }
     var pa: *P = &A; var ia: *i64 = &A; var ba: *u8 = &A; var ca: *i32 = &A; var fa: *f64 = &A; var sa: *f32 = &A;
     var x: f64 = f64_from(v) * 0.5; var y: f32 = f64_from(v & 1023) * 0.25;
     for i in 1..5 { for j in 0..5 {
@@ -263,6 +302,7 @@ fn all(v): i64 {
             fill(); plain(&A, i, j, v); plain_o(&B, i, j, v); if (same() >= 0) { hit(3); }
             if (homes(i, j, v) != homes_o(i, j, v)) { hit(4); }
             fill(); floats(pa, fa, sa, i, x, y); floats_o(&B, i, x, y); if (same() >= 0) { hit(5); }
+            fill(); wide(&A, &ta, i, j, v); wide_o(&B, &tb, i, j, v); if (same() >= 0) { hit(8); }
             fill(); var w = v & 7;
             if (beside(ia, &A, i, v) != ((i + w * 100 + w * 1000) * 3 + (v - i)) * 9 + (v + 1) * 5 + 5) { hit(6); }
             if (load64(&A + 16) != 0 || load8(&A + 200 + i) != (v & 255) || load64(&A + 40 + i * 8) != (v + 1) * 2) { hit(7); }
@@ -275,6 +315,7 @@ fn all(v): i64 {
     assert_eq(r8(&E + 5 * 8), 0, "a float is stored");
     assert_eq(r8(&E + 6 * 8), 0, "what stands beside a store");
     assert_eq(r8(&E + 7 * 8), 0, "what it stored");
+    assert_eq(r8(&E + 8 * 8), 0, "a base in memory, a far constant");
     return 0;
 }
 for vi in 0..7 { all(vs[vi]); }
