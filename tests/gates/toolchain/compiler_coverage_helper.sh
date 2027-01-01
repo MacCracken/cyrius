@@ -18,7 +18,8 @@
 #   V5  a compiler that is not what the tree builds (one byte longer): exit 1, no figure
 #   V6  an empty corpus, a missing one, a --jobs that is no number: exit 2
 #   V7  --jobs 2 prints what --jobs 1 prints: the workers' hits are joined
-#   V8  the caller's CYRIUS_DCE, CYRIUS_RELEASE and CYRIUS_BOUNDS do not reach the compiles
+#   V8  the caller's CYRIUS_DCE, CYRIUS_RELEASE, CYRIUS_BOUNDS and CYRIUS_WX do not reach the compiles. The helper drops
+#       the first three by name, so the fourth is the one that asks for the rule on every CYRIUS_ name
 #   V9  a fn only another mode reaches (src/backend/pe/, js/, macho/, src/frontend/ts/) is counted
 #       apart, not listed
 #   V10 nothing is left in $TMPDIR
@@ -99,9 +100,9 @@ if [ -z "$V6" ]; then ok "V6 an empty corpus, a missing one and --jobs two are s
 cc two --jobs 2
 if [ "$RC" = 0 ] && cmp -s "$W/out" "$W/two.out"; then ok "V7 --jobs 2 prints what --jobs 1 prints"
 else bad "V7 --jobs 2 $(said) $(figure "$W/out") against $(figure "$W/two.out")"; fi
-export CYRIUS_DCE=1 CYRIUS_RELEASE=1 CYRIUS_BOUNDS=1
+export CYRIUS_DCE=1 CYRIUS_RELEASE=1 CYRIUS_BOUNDS=1 CYRIUS_WX=0
 cc one
-unset CYRIUS_DCE CYRIUS_RELEASE CYRIUS_BOUNDS
+unset CYRIUS_DCE CYRIUS_RELEASE CYRIUS_BOUNDS CYRIUS_WX
 if [ "$RC" = 0 ] && cmp -s "$W/out" "$W/one.out"; then ok "V8 the caller's switches do not reach the compiles"
 else bad "V8 the caller's switches $(said)"; fi
 if ! grep -q '^  src/\(backend/pe\|backend/js\|backend/macho\|frontend/ts\)/' "$W/one.out" \
