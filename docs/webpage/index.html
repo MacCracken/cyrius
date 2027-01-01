@@ -200,11 +200,11 @@ fn main() {
       <p class="lead">Most compilers are built with another compiler, which was built with another. Cyrius starts from one 29 KB program. Its source is 1,110 lines, short enough for one person to read in full. The squares show the three files at the same scale.</p>
       <ol class="steps">
         <li><i class="seed"></i><div><p class="big">29,024 bytes</p><h3>The seed</h3><p>An assembler, kept in the repository as a binary. It assembles the next step.</p></div></li>
-        <li><i class="cybs"></i><div><p class="big">23,551 bytes</p><h3>cybs, the bootstrap compiler</h3><p>It rebuilds the seed exactly, as a check, and then compiles the full compiler's source.</p></div></li>
+        <li><i class="cybs"></i><div><p class="big">23,662 bytes</p><h3>cybs, the bootstrap compiler</h3><p>It rebuilds the seed exactly, as a check, and then compiles the full compiler's source.</p></div></li>
         <li><i></i><div><h3>Then the compiler compiles itself</h3><p>It repeats until its output stops changing. One pass takes about a third of a second.</p></div></li>
       </ol>
       </div>
-      <div class="scale"><div class="cycc"><p class="big">2,705,496 bytes</p><h3>cycc, the full compiler</h3><p>The language, the optimizer and the x86-64 backend, as one program.</p></div></div>
+      <div class="scale"><div class="cycc"><p class="big">1,975,256 bytes</p><h3>cycc, the full compiler</h3><p>The language, the optimizer and the x86-64 backend, as one program.</p></div></div>
     </div>
     <div class="proof">
       <div class="stack-text">
@@ -247,7 +247,7 @@ fn main() {
   <div class="in two">
     <div class="stack-text">
       <h2>Checked on real machines</h2>
-      <p>Before each release the compiler rebuilds itself on every one of these and has to come out identical. The whole test corpus, 1,053 programs, runs on them too. A test that a machine cannot support is skipped by name.</p>
+      <p>Before each release the compiler rebuilds itself on every one of these and has to come out identical. The whole test corpus, 1,060 programs, runs on them too. A test that a machine cannot support is skipped by name.</p>
       <p>On x86-64 Linux, one flag builds for another target: <code>--aarch64</code>, <code>--riscv64</code> or <code>--win</code>.</p>
     </div>
     <div>

@@ -208,8 +208,8 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
   registers over calls and loops, a float and a vector of 16 bytes in xmm registers, a loop tests once a round, and a
   function has the stack frame that it needs, or none. What a program prints, its exit code and its traps are the plain
   build's. Every other output takes the switch and is the plain build, without a message: aarch64, riscv64, Windows,
-  UEFI, cx, and what has `kernel;`, `object;` or `shared;`. <<FIG: 994 of 1,000 functions of the library are written
-  again, and 98 % of all functions of the tests and programs.>> The others keep their plain code: a function with an
+  UEFI, cx, and what has `kernel;`, `object;` or `shared;`. 994 of 1,000 functions of the library are written
+  again, and 98 % of all functions of the tests and programs. The others keep their plain code: a function with an
   `asm` block, a `defer`, a `secret var`, a closure or an `await` in it, one that computes with a `u128`, a `#naked`
   one, and a few very large ones. So do the statements at top level, which are in no function: a hot loop there gains
   when it moves into one. `k = 0;` takes a key out of memory there too. An `asm` block that does not give rbx or r12 to
@@ -334,8 +334,6 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
 ### Changed: speed
 
 The plain build and the optimized build (`--release`), in instructions; the eight loops of `benches/loops.cyr`.
-<<FIG: measured on the last tree again. These are the lines of `tests/data/loop_instructions.txt`, which the merged tree
-has.>>
 
 | | x86_64, 6.8.7 → 6.8.8 | x86_64, `--release` | aarch64 | riscv64 |
 |---|--:|--:|--:|--:|
@@ -358,9 +356,9 @@ has.>>
   local that is one constant all the time is that constant in a loop, and a parameter stays in the register that it came
   in.
 - **The compiler is an optimized build of itself** on x86_64 Linux, Intel macOS and AGNOS: `src/main.cyr` has the line
-  `#release`. For 6.8.7's source it runs <<FIG: 2,631 M>> instructions where 6.8.7's ran 4,475 M, 41 % fewer, and takes
-  <<FIG: 24 %>> less time; for a program with sigil or sandhi it runs <<FIG: 46 %>> fewer. It nests deeper on the same
-  stack: <<FIG: 4,054>> generic instances in a chain, each called by the one before, where 6.8.7's took 2,247. The seed
+  `#release`. For 6.8.7's source it runs 2,631 M instructions where 6.8.7's ran 4,475 M, 41 % fewer, and takes
+  <<FIG: 24 %>> less time; for a program with sigil or sandhi it runs 46 % fewer. It nests deeper on the same
+  stack: 4,054 generic instances in a chain, each called by the one before, where 6.8.7's took 2,247. The seed
   derives it, and `CYRIUS_RELEASE=0` builds it plain.
 - **aarch64 and riscv64: a call's arguments are made in the registers they are passed in, and a right side of any number
   of steps stays off the stack.** Every argument but the last went over it, and `a - (b - i)` too. A call `f(a, b)` is 3
@@ -429,8 +427,8 @@ has.>>
 - **Of 3,225 sources,** 6.8.7's tree, vidya's examples and the folds at their tags, **only five are newly refused on
   x86_64**, all tests of cyrius's own: four held the rule that E2 ends, and one returned the `Str` behind a pointer as
   another struct's pointer. No message differs in the 1,378 files of the folds.
-- <<FIG: 816 gates (810), 1,060 tests (1,053), 699 of them in `crossos/` (693), api-surface 7,051 (7,034), 951 library
-  mutants (893).>>
+- 816 gates (810), 1,060 tests (1,053), 699 of them in `crossos/` (693), api-surface 7,051 (7,034), 951 library mutants
+  (893).
 
 ### Changed: folds
 
@@ -486,9 +484,9 @@ is left of it is loop work, which the roadmap has behind v6.9.x's compiler work.
 
 ### Metrics
 
-- **cycc** is <<FIG: 1,975,256 B, an optimized build of itself; built plain 2,790,360>> (6.8.7: 2,705,496).
-  <<FIG: `cycc-native-aarch64` 2,431,728 (2,954,632), `cycc_riscv64` 2,494,992 on x86_64 (2,534,632) and 2,884,112 as
-  riscv64 builds itself (3,611,880), `cycc_win` 3,447,808 (3,335,168): these are plain builds.>> One heap region was
+- **cycc** is 1,975,256 B, an optimized build of itself; built plain 2,790,360 (6.8.7: 2,705,496).
+  `cycc-native-aarch64` 2,431,728 (2,954,632), `cycc_riscv64` 2,494,992 on x86_64 (2,534,632) and 2,884,112 as
+  riscv64 builds itself (3,611,880), `cycc_win` 3,448,320 (3,335,168): these are plain builds. One heap region was
   added, `fn_nodes`, and none moved (115).
 - **Speed:** <<FIG: the self-compile in the recorded run, the five machines, the benchmarks, the four programs beside
   gcc, vidya's 80 examples.>>

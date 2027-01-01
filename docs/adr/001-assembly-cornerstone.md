@@ -13,7 +13,7 @@ Build Cyrius from assembly up — no C compiler, no Rust, no LLVM, no libc in th
 - **Auditability**: A 29KB binary can be reviewed by a single person
 - **Sovereignty**: No external toolchain governance can block the project
 - **Reproducibility**: Byte-exact self-hosting from a committed binary
-- **Size**: The compiler and its 29 KB seed fit into a few megabytes (`cycc` for x86_64 is 2,705,496 bytes at 6.8.7)
+- **Size**: The compiler and its 29 KB seed fit into a few megabytes (`cycc` for x86_64 is 1,975,256 bytes at 6.8.8)
 
 ## Consequences
 

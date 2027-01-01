@@ -109,8 +109,8 @@ const steps = document.querySelector(".steps");
 if (scale && steps) {
   const fit = new ResizeObserver(() => {
     const side = scale.clientWidth;
-    steps.style.setProperty("--seed", side * Math.sqrt(29024 / 2705496) + "px");
-    steps.style.setProperty("--cybs", side * Math.sqrt(23551 / 2705496) + "px");
+    steps.style.setProperty("--seed", side * Math.sqrt(29024 / 1975256) + "px");
+    steps.style.setProperty("--cybs", side * Math.sqrt(23662 / 1975256) + "px");
   });
   fit.observe(scale);
 }

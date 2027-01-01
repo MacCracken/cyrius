@@ -111,7 +111,7 @@ in each position.
 
 What the test-suite pass of 6.7.21 and 6.7.22 ([its archived plan](archive/2026-12-23-roadmap-v6.7.x.md)) left by design:
 
-- **Proofs that run again.** 386 of the 810 gates keep the proof that they can fail in prose, in their header (6.8.7); the others
+- **Proofs that run again.** 369 of the 816 gates keep the proof that they can fail in prose, in their header (6.8.8); the others
   declare a mutant that the release gate plants again, or plant their own. `tests/gates/toolchain/check_gate_census.sh` prints the
   count and holds a ceiling on it. A gate is converted when it is next touched.
 - **Line and branch coverage** beside the executed-function coverage of `cyrius coverage --exec`.
@@ -144,8 +144,8 @@ writes it again. The nodes (`src/common/fn_nodes.cyr`) name no x86 register; wha
 there for every target already: aarch64 and riscv64 take it and build as without it, until the stand-in in
 `src/backend/common/foreign_shims.cyr` goes. The integer register picker of a plain build is a pass over x86 encodings
 (`src/backend/aarch64/emit.cyr`: "aarch64 has no regalloc slots"), and a `switch` is a jump table on x86_64 alone. Float locals
-live in registers on aarch64 (v16 – v31), not on riscv64. The same compiler is 2,705,496 B for x86_64, 2,954,632 B for aarch64 and
-3,611,880 B for riscv64 at 6.8.7. What the pass would give there is NOT measured: it needs bench rows on pi and rv first. On
+live in registers on aarch64 (v16 – v31), not on riscv64. Built plain, the same compiler is 2,790,360 B for x86_64, 2,431,728 B for
+aarch64 and 2,884,112 B for riscv64 at 6.8.8. What the pass would give there is NOT measured: it needs bench rows on pi and rv first. On
 x86_64 it took a fifth of the cycles off eleven small programs, and 29 % off cycc's size.
 
 The question at the arc's open is what a third and a fourth architecture need of their own beside a reader and a writer. Two
