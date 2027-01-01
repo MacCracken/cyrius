@@ -14,6 +14,8 @@
 #   E   80 MiB that are 40 once an `#ifdef` arm is out: taken in by the entry, and by a file that the entry takes in
 #   F   a macro's expansions: 60 MiB of them are the program that they spell, 140 MiB are refused with their size
 #   G   the last byte: 67,108,864 bytes compile, with what the bounds and the coverage mode append too; one more is refused
+#   K  60 MiB of plain code, functions of 35 lines without a comment: 23 million tokens (the issue's `code 60`, whose functions
+#      had one line: 660,000 of them, and 131,072 is the limit for those)
 #   H   an error in a file that is taken in names that file, when its block has the place that the entry's had
 #
 # The text is code with blanks behind it: what a comment line weighs is included_comments_left_out.sh's.
@@ -103,6 +105,12 @@ cut $((67108860 - size + 67108865)) > g1.cyr
 runs "G 67,108,864 bytes" g0.cyr
 runs "G 67,108,864 bytes and both modes" g0.cyr CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$T/cov"
 refused "G one byte more" g1.cyr 67108865 67108865
+
+awk 'BEGIN { for (k = 0; k < 16; k++) b = b "    var c" k " = aa * " k + 3 " + bb;\n    if (c" k " > 100) { bb = c" k " - 1; }\n"
+    for (i = 0; t < 60 * 1048576 - 60; i++) { s = sprintf("fn f%06d(aa, bb): i64 {\n%s    return bb + %d;\n}\n", i, b, i % 97); printf "%s", s; t += length(s) }
+    # f(1, 0): bb stays 0 until aa * 18 is over 100, which it is not
+    printf "if (f%06d(1, 0) == %d) { syscall(60, 42); }\nsyscall(60, 1);\n", i - 1, (i - 1) % 97 }' > k.cyr
+runs "K 60 MiB of plain code" k.cyr
 
 # the walk over this stream maps as many pages as the entry's block had (262,144 bytes and two pages)
 { echo "var y = 1;"; echo "#else"; awk 'BEGIN { s = sprintf("%1013s", ""); for (i = 0; i < 225; i++) print "x = x + 1;" s }'; } > h1.cyr
