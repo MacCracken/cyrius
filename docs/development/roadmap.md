@@ -93,6 +93,9 @@ meant](issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md)
 are the user's, in one round at the open, and [a TLS 1.2 server's warning that ends our handshake](issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md);
 with two filings of joshua's from 2027-01-01: [a hash table that can be given back](issues/2027-01-01-a-hash-table-cant-be-given-back.md) (the user: "let that be that last of issue adding before taking on
 work"), and [a strict form of the generated JSON readers](issues/2027-01-01-generated-json-readers-have-no-strict-form.md).
+And nidhi's of the same day, the last that came in: [the license notices of the math that the stdlib is ported from](issues/2027-01-01-the-notices-of-the-ported-math.md), in `lib/math.cyr` and in ganita.
+⛔ **The list is closed** (the user, 2027-01-01: "thats it no more issues added via outside repos to 6.8.9", "don't want too much scope creep"): what another repo files from then on, in cyrius or in a
+fold, goes to a later release.
 The round was answered on 2027-01-01 ("Yes, all"): an operator whose function has an untyped parameter is refused for a struct over 8 bytes, arithmetic with a `Str` is refused everywhere, the last
 two places that stored an address copy the struct, every whole number prints and a float is refused, and two lines that compiled and crashed are refused.
 The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of

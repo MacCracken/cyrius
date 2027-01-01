@@ -1,7 +1,7 @@
 # The notices of the math that the stdlib is ported from are missing
 
 **Status:** 🟡 **OPEN** — a condition of two licenses, no wrong value. Read in 6.8.8's tree, 2027-01-01.
-**Placement:** unplaced. No code changes: comments in one file, one new file, two sentences in the docs.
+**Placement:** 6.8.9 (the user, 2027-01-01: "Yes, in 6.8.9"). No code changes: comments in one file, one new file, two sentences in the docs.
 **Discovered:** 2027-01-01 while nidhi took shravan 2.12.11, which got the notices of libopus, FFmpeg and others that day.
 **Severity:** Low. It concerns every program that holds `f64_sin`, `f64_cos`, `f64_ln`, `f64_exp` or what stands on them.
 **Affects:** `lib/math.cyr` since 6.6.8 (ln, log2), 6.6.9 (sin, cos, atan) and 6.7.21 (Arm's exp and exp2), up to 6.8.8
