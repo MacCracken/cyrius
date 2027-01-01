@@ -5386,6 +5386,10 @@ compiles. `-v` prints each leaf a round adds and why.
   capturing closure, `await`) brings its leaf too.
 - **A leaf a NAMED DEP brings is that dep's**, not the bundle's: one its sidecar lists, one that such a leaf includes, and
   the fold that stands in for the dep's thin profile. The bundle's OWN call into such a leaf is recorded.
+- **The package's own fold is no leaf of its bundles** (6.8.9). A package that is a folded stdlib has its last release in the
+  snapshot, as `lib/<pkg>.cyr` and `lib/<pkg>-<P>.cyr`. A profile that leaves one of the package's names open is told that name;
+  it took that fold for the name's leaf before, and ended in *duplicate fn* and *no symbol is missing*. List the module that
+  defines the name in the profile's `modules`, or let a consumer include `dist/<pkg>.cyr` first.
 - **A name that no leaf, named dep or bundled module defines** is a warning with the targets it fails on (a deliberate
   consumer hook shows up there). agnos and riscv64 are checked, not required:
   a bundle that does not compile there for another reason is one warning; on any other target it is a refusal. So is a
