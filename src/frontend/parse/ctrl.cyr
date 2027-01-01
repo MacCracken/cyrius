@@ -383,10 +383,12 @@ fn PARSE_IF(S): i64 {
 # [48] the widest SEXW, [56] the expression's first token, [64] every branch a pointer (6.7.11), [72] a branch refused
 # as a value over 8 bytes (6.7.16, `_ie_big`), [80] the branches at the three other kinds of T in a generic's base (6.8.5,
 # `_ie_merge_t`), [152] 1 = they differ at an i64, or one is an if value whose branches do, [160] 1 = class and sid are those
-# of a branch with an error held in it: the next one's take their place.
+# of a branch with an error held in it: the next one's take their place, [168] 1 = each branch gives its `Str`'s header
+# (6.8.9, `_ie_hwant`).
 fn PARSE_IF_EXPR(S): i64 {
-    var st = alloc(168);
-    _wzero(st + 80, 88);
+    var st = alloc(176);
+    _wzero(st + 80, 96);
+    S64(st + 168, GTI(S) == _ie_hif);
     S64(st, 0);
     S64(st + 8, 0);
     S64(st + 16, 1);
@@ -529,7 +531,7 @@ fn _ie_branch(S, st): i64 {
     _sc_beg = 0 - 1;   # only this branch's own struct-call record may match
     var ln = vec_len(_iel_v);
     var en = _err_n + _tsc_n;
-    PCMPE(S);
+    if (L64(st + 168) == 0) { PCMPE(S); } else { _ie_hval(S, bti); }
     _iel_branch(S, ln);
     _fpk_want = fk;
     _hl_bare_val(S, bti, GTI(S));   # 6.7.10 (B7-1): a handle of 8 B or less is its struct
@@ -548,6 +550,27 @@ fn _ie_branch(S, st): i64 {
     if (PEEKT(S) != 14) { ERR_EXPECT(S, 14); return 0; }
     STI(S, GTI(S) + 1);
     return 0;
+}
+# ⛔ 6.8.9 (the user's Q7) — THE `if` WHOSE BRANCHES GIVE A `Str`'S HEADER, its token (-1: none): an inline `u` in a branch is its data pointer and
+# `*p` the word that p points at, where `t = if (c) { u } else { *p };` copies what `t = u;` and `t = *p;` copy. The source [ti, e) of a copy into
+# an inline `Str` is about to be parsed: an if-expression of `Str`s (`_hl_ie_str`) is marked, each branch then gives the address that is copied
+# from, and a branch that is another `if` marks that one. CHANGELOG [6.8.9]
+var _ie_hif = 0 - 1;
+fn _ie_hwant(S, ti, e): i64 {
+    if (e < 0) { return 0; }
+    ti = _ie_unparen(S, ti, e);
+    if (TOKTYP(S, ti) != 15) { return 0; }
+    if (_hl_ie_str(S, ti, _ie_pe) > 0) { _ie_hif = ti; }
+    return 0;
+}
+# ... one branch of it, from token `ti`.
+fn _ie_hval(S, ti): i64 {
+    var e = _pa_brace(S, ti - 1);
+    var a = _ie_unparen(S, ti, e);
+    if (TOKTYP(S, a) == 15) { _ie_hif = a; return PCMPE(S); }
+    if (_istr_at(S, ti, e) == 0) { if (_istr_vdx(S, ti, e) == 1) { return 0; } }
+    PCMPE(S);
+    return _istr_ra(S, _istr_at(S, ti, e));
 }
 # [a, b) with balanced outer parentheses peeled: `(p)` is `p`. Returns a; `_ie_pe` gets b.
 var _ie_pe = 0;

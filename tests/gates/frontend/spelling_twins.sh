@@ -29,6 +29,10 @@
 #   IE  `o = if (c) { &o2 } else { &o3 };` copies too (6.8.8, the user's E1): 2 before, the address in o's first field
 #   IE+ ... a field, `*q`, a global, a for step, with captured names, at top level, in a generic; a `*S` in any spelling as a branch, an if
 #       inside an if; a handle rebinds, and `var x: S = if ..` declares the handle it did. Every size: the same crossos test
+#   SH  `t = if (c) { a } else { b };` of two `Str`s copies the chosen header into an inline t, as `t = a;` does (6.8.9, the user's Q7): a's
+#       address went into t.data with a warning, into a global and beside `&u` or a `*Str` with none
+#   SH+ ... into a global, through `*(&t)` and a `*Str`, in a for step, captured, in a generic, at top level; each branch a call, a method, a
+#       field, a `*Str`, `&u`, an inline `u`, `*p`, another if. `a` and `u` in one if, and two inline ones: u's data pointer went into t.data
 #   IR  `return if (c) { &a } else { p };` from a fn of a struct of 8 bytes or less is the struct (6.8.8), as `return &a;`: its address before
 #   OS  `o - *u` with an operator fn that takes a `Str` is `S_sub(o, *u)` (6.8.8): it passed the data word as the header
 #   OA  an operator's right operand is made into its fn's argument (6.8.8, the agent default b18): `o + "abcd"` with a `Str` parameter and
@@ -104,6 +108,12 @@
 # mutant: str_pointer_through_a_pointer_copies src/frontend/parse/deref_store.cyr _dst_stra "    if (_dst_amp_br(S, a, e) == 0) { return 0; }" => "" -> "ADr (x86"
 # mutant: if_of_addresses_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }\n" => "" -> "IE (x86"
 # mutant: branches_step_alike src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    _hl_psamp = 1;" => "    _hl_psamp = 0;" -> "IE+b (x86"
+# mutant: if_of_strs_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s <= 0) { s = _hl_ie_str(S, a, e); }\n" => "" -> "SH (x86"
+# mutant: str_handle_beside_an_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_ie_str "if (_pa_sid(S, a, e) != ss || _pa_d != 1) {" => "if (ss > 0) {" -> "SH+a (x86"
+# mutant: inline_str_in_a_branch_is_its_bytes src/frontend/parse/ctrl.cyr _ie_hval "    return _istr_ra(S, _istr_at(S, ti, e));" => "    return 0;" -> "SH+b (x86"
+# mutant: dereferenced_str_in_a_branch_is_its_bytes src/frontend/parse/ctrl.cyr _ie_hval "    if (_istr_at(S, ti, e) == 0) { if (_istr_vdx(S, ti, e) == 1) { return 0; } }\n" => "" -> "SH+b (x86"
+# mutant: str_in_an_inner_if_is_its_bytes src/frontend/parse/ctrl.cyr _ie_hval "{ _ie_hif = a; return PCMPE(S); }" => "{ return PCMPE(S); }" -> "SH+b (x86"
+# mutant: if_through_a_str_pointer_is_its_bytes src/frontend/parse/deref_store.cyr _dst_stra "    _ie_hwant(S, a, e);" => "" -> "SH+c (x86"
 # mutant: returned_if_is_an_address src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "{ return _hl_pval_ra(S, _cur_fn_ret_sid); }" => "{ return 0; }" -> "IR (x86"
 # mutant: str_operand_is_its_first_word src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (str == 1) { _dro_want = 0 - 2 - (rb + _op_wrap(S, rb)); }" => "" -> "OS (x86"
 # mutant: inline_str_operand_is_its_first_word src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_istr_am == 1) { _istr_ra(S, ik); return 0 - 1; }" => "" -> "OS+a (x86"
@@ -660,6 +670,73 @@ fn m(): i64 { var q = Q { 6 }; var x = f(1, &q); var y = f(0, &q); var z = k(2, 
 syscall(60, m());
 P
 
+# ── SH ── an if-expression of `Str`s, into an inline one (6.8.9, the user's Q7: it ends 6.7.15's D15)
+she() {   # <id> <exit status> <what> <the program below the includes>
+    { printf 'include "lib/%s.cyr"\n' syscalls alloc str fnptr; printf '%s\n' "$4"; } > "$T/she"
+    row "$1" "$2" "$3" < "$T/she"
+}
+she SH 3 "t = if (c) { a } else { b }; of two handles: the filed program, 0 before with a warning" 'fn f(a: Str, b: Str, c): i64 { var t = Str { "", 0 }; t = if (c) { a } else { b }; return t.len; }
+alloc_init(); syscall(60, f(str_from("abc"), str_from("de"), 1));'
+she SH+a 42 "... into a global, through *(&t), in a for step; a call, a field, a method, &u, a *Str, an if inside an if, captured; a handle rebinds" 'struct W { s: Str; n: i64; }
+impl W { fn nm(self): Str { return self.s; } }
+var G: Str = Str { "", 0 };
+fn mk(n): Str { if (n > 0) { return str_from("abcd"); } return str_from("x"); }
+fn k<T>(x: T, y: T, c): i64 { var t = Str { "", 0 }; t = if (c) { x } else { y }; return t.len; }
+fn f(c): i64 {
+    var a = mk(1); var b: Str = mk(0); var u = Str { "abcd", 4 }; var p: *Str = a; var w = W { a, 1 }; var t = Str { "", 0 }; var r = 0;
+    G = if (c) { a } else { b }; r += G.len;
+    *(&t) = if (c) { mk(1) } else { b }; r += t.len; t.len = 0;
+    t = if (c) { w.s } else { b }; r += t.len; t.len = 0;
+    t = (if (c) { (w.nm()) } else { b }); r += t.len; t.len = 0;
+    t = if (c) { &u } else { b }; r += t.len; t.len = 0;
+    t = if (c) { p } else { b }; r += t.len; t.len = 0;
+    t = if (c == 0) { b } else { if (c) { a } else { &u } }; r += t.len; t.len = 0;
+    for (var i = 0; i < 1; t = if (c) { a } else { b }) { i += 1; }
+    r += t.len;
+    var g = |z| { var v = Str { "", 0 }; v = if (z) { a } else { b }; return v.len; };
+    var h: Str = b; h = if (c) { a } else { b };
+    a.len = 2;
+    return r + fncall1(g, 1) + k(mk(1), b, c) + h.len + 2 * (t.len == 4);
+}
+alloc_init();
+var z: Str = Str { "", 0 };
+z = if (1) { mk(1) } else { mk(0) };
+syscall(60, f(1) + z.len - 4);'
+she SH+b 15 "... an inline u and *p in a branch, beside each other and beside a handle, in an inner if, a for step, a closure, at top level" 'var U: Str = Str { "abcde", 5 };
+var G: Str = Str { "", 0 };
+fn is(t: *Str, s: *Str): i64 { return t.data == s.data && t.len == s.len; }
+fn f(c, a: Str): i64 {
+    var u = Str { "abc", 3 }; var v = Str { "xy", 2 }; var p: *Str = a; var t = Str { "", 0 }; var r = 0;
+    t = if (c) { u } else { v }; r += is(&t, &u);
+    t = if (c == 0) { u } else { v }; r += is(&t, &v);
+    t = if (c) { *p } else { v }; r += is(&t, a);
+    t = if (c == 0) { a } elif (c) { (u) } else { &v }; r += is(&t, &u);
+    t = (if (c) { (if (c == 2) { a } else { (u) }) } else { a }); r += is(&t, &u);
+    t = if (c) { if (c == 2) { U } else { *(&v) } } else { *a }; r += is(&t, &v);
+    G = if (c) { U } else { u }; r += is(&G, &U);
+    *(&t) = if (c) { *a } else { u }; r += is(&t, a);
+    for (var i = 0; i < 1; t = if (c) { u } else { v }) { i += 1; } r += is(&t, &u);
+    t = if (str_len(if (c) { a } else { a }) == 4) { v } else { u }; r += is(&t, &v);
+    var g = |z| { var w = Str { "", 0 }; w = if (z) { u } else { *(&v) }; return is(&w, if (z) { &u } else { &v }); };
+    return r + fncall1(g, 1) + fncall1(g, 0);
+}
+alloc_init();
+var z: Str = Str { "", 0 };
+z = if (G.len == 0) { U } else { str_from("x") };
+var r = is(&z, &U);
+z = if (G.len) { U } else { *(&G) };
+r += is(&z, &G);
+U.len = 5;
+syscall(60, r + f(1, str_from("abcd")) + (z.len == 0));'
+she SH+c 33 "... through a *Str, when a branch is an address; the others are a handle, an inline v" 'fn f(c, a: Str, h: Str): i64 {
+    var u = Str { "abc", 3 }; var v = Str { "xy", 2 }; var q: *Str = h; var r = 0;
+    *q = if (c) { &u } else { v }; r += h.len + (h.data == u.data);
+    *q = if (c == 0) { &u } else { v }; r += h.len * 10 + (h.data == v.data);
+    *q = if (c) { a } else { &v };
+    return r + h.len + (h.data == a.data) * 4;
+}
+alloc_init(); syscall(60, f(1, str_from("abcd"), str_from("")));'
+
 # ── OS ── a `Str` operand by its dereference
 opstr() {   # <id> <what> <the body of m>: 56
     { cat <<'P'; printf 'fn m(): i64 { var o = S { 5, 1 }; var t = T { 5 }; var u = str_new("abcdefgh", 6); var ps: *Str = u; var i = Str { "abcdef", 6 }; %s }\nalloc_init();\nsyscall(60, m());\n' "$3"; } > "$T/ops"
@@ -1096,7 +1173,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=997   # 141 programs on 7 targets, 5 compiles in seconds
+floor=1025   # 145 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

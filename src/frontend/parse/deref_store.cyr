@@ -51,6 +51,7 @@ fn _dst_stra(S, term, sid): i64 {
     STI(S, GTI(S) + 1);   # `=`
     var h = _HTEMP(S);
     _HTSTORE(S, h);
+    _ie_hwant(S, a, e);   # 6.8.9
     PCMPE(S);
     var v = _HTEMP(S);
     _HTSTORE(S, v);

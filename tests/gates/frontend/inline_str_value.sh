@@ -845,17 +845,17 @@ for leg in $(legs); do
     else ok "D14b \`t = *p;\` ($leg): no warning"; fi
 done
 runs D14b 55 "the filed table's \`t = *p;\` copies the header (was 22)" "$XLEGS $OLEGS"
-# D15: the filed table's if-expression of Str handles keeps the one-word store — t.data = the chosen handle, t.len stale
-# (22) — with today's warning (the user's decision D15, 2026-10-18: documented, unchanged).
+# D15: the filed table's if-expression of Str handles copies the chosen header too, with no warning (6.8.9, the user's answer: it
+# ends 6.7.15's D15, which kept the one-word store, 22).
 sed 's/^    t = p;$/    var c = 1;\n    t = if (c == 1) { a } else { a };/' "$T/D14a.cyr" > "$T/D15.cyr"
 rows=$((rows + 1))
 for leg in $(legs); do
     compile "$leg" D15
     if [ "$crc" -ne 0 ] || [ ! -s "$T/D15.$leg" ]; then bad "D15 ($leg): did not build (rc $crc)"
-    elif ! grep -q '^warning.*assigning non-pointer to typed pointer' "$T/D15.$leg.err"; then bad "D15 ($leg): today's warning is gone: $(grep -E '^(warning|error)' "$T/D15.$leg.err" | head -1 || true)"
-    else ok "D15 \`t = if (c == 1) { a } else { a };\` ($leg): compiles with today's warning"; fi
+    elif grep -q '^warning' "$T/D15.$leg.err"; then bad "D15 ($leg): warned: $(grep '^warning' "$T/D15.$leg.err" | head -1)"
+    else ok "D15 \`t = if (c == 1) { a } else { a };\` ($leg): no warning"; fi
 done
-runs D15 22 "an if-expression of Str handles keeps the one-word store (D15: documented, 22 as before)" "$XLEGS $OLEGS"
+runs D15 55 "an if-expression of Str handles copies the header (22 through 6.8.8)" "$XLEGS $OLEGS"
 
 # --- PP1: the filed repro (issues/archived/2026-10-18-inline-str-from-double-str-pointer-single-deref-stores-one-word.md), verbatim:
 # `t = *pp` (pp a `**Str`) copies the header the `*Str` *pp reads points at (6.7.16; 22 through 6.7.15), no warning ---

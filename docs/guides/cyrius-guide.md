@@ -2789,18 +2789,19 @@ header; a **handle** (a `Str` variable that is not inline, a `Str` field, a fn's
 | an inline `u` | a copy; ⚠ `var h: Str = u;` declares a handle | u's address (a frame's `u` only into a local) |
 | a handle `a`, a call or method declared `: Str` | a copy; `var h: Str = a;` declares a handle | `a` |
 | `p` or `*p`, of any `*Str`-typed expression (`**pp`, `*w.p`, `*gp()`) | a copy, in the declaration too | `p` |
-| `&u` of an inline `u`, the address of an array of `Str`, an if-expression of these or of `*Str`s (6.8.8) | a copy; `var h: Str = &u;` declares a handle | the address |
+| `&u` of an inline `u`, the address of an array of `Str` | a copy; `var h: Str = &u;` declares a handle | the address |
 | `*pp` | a copy, in the declaration too | the `*Str` that `*pp` reads |
 | `*a` of a handle | a copy, in the declaration too | `a` |
+| an if-expression whose every branch is a source of the rows above (6.8.9) | a copy of the one it chooses | the address, when every branch is a handle, a `*Str` or `&u` |
 | an untyped word | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
-| an if-expression of handles | the same, with a warning | the handle it gives |
 
 So after `t = a` a later `a.len = 2` leaves `t.len`, while after `h = *p` a later `h.len = 2` is seen
 through `p`. The same holds at top level, in the declaration zone and after the first statement. Notes:
 
-- **An if-expression of `Str` handles is untyped**: `t = if (c) { a } else { b };`
-  stores the chosen handle's address in `t.data` (*assigning non-pointer to typed pointer*). Assign in each
-  branch: `if (c) { t = a; } else { t = b; }`.
+- **An if-expression of `Str`s copies the one it chooses**: `t = if (c) { a } else { b };` is `t = a;` or `t = b;` (6.8.9;
+  it stored the handle's address, or u's data pointer, in `t.data` and kept `t.len`). With one branch that has no type,
+  `if (c) { a } else { 0 }`, the whole is an untyped word. Into a handle give each branch a handle or an address, `&u`: an
+  inline `u` in a branch is its data pointer there (see *Only where a type says `Str`*).
 - **Through a pointer** the slot is a `*Str` place: `*q = *p` and `*q = p` with both `*Str` write `p` over q's
   first word, the header's data word. To copy a header into another, copy its fields:
   `q.data = p.data; q.len = p.len;`. The address of an inline `Str` copies, `*q = &u;`, as `t = &u;` does, and

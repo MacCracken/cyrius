@@ -62,7 +62,7 @@
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
 #
-# mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s <= 0 || _pa_d != 1) { return 0; }" => "    if (s <= 0) { return 0; }" -> "OBd (x86"
+# mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s > 0 && _pa_d != 1) { return 0; }\n" => "" -> "OBd (x86"
 # mutant: returned_pointer_is_a_header src/frontend/parse/types/ptr_ann.cyr _ppd_mret "    if (_ppd_h == 1 && GIDEP(S) == 0)" => "    if (GIDEP(S) == 0)" -> "K21 (x86"
 # mutant: value_at_t_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_eann "    s = _tp_resolve(S, TOKVAL(S, ann));" => "    s = 0;" -> "DMu (x86"
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
