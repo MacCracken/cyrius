@@ -275,6 +275,7 @@ var SRC_DERIVE_DEBUG = 8;       # `#derive(Debug)`: `T_debug` (6.7.23)
 var SRC_DERIVE_WRITER = 256;    # `#derive(Serialize, writer)`: the writers alone (D28)
 var SRC_DERIVE_ARRAY = 512;     # `#derive(Serialize, array)`: no pairs form (D23)
 var SRC_DERIVE_VALIDATE = 2048; # `#derive(.., validate = T_check)`: also `T_try_from_json_str` (D25)
+var SRC_DERIVE_STRICT = 32768;  # `#derive(.., strict)`: also `T_from_json_why`, and no pairs form (6.8.9)
 
 # Note the line whose first non-blank byte is at `p` if it is a `#derive(..)`, read by the preprocessor's own
 # reader (DERIVE_LINE; hand-copied until 6.7.23). One it refuses is not noted: the build stops at it.

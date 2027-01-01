@@ -80,6 +80,10 @@
 # `validate` and `serde_floats`; `array` and `matrix` refuse it (axis 9).
 # 6.7.23 (D29): `#derive(Debug)` lists `_debug`, arity 3, alone (dv_dg, dv_dt), stacked in both orders (dv_ds, dv_dz), on both
 # enums (dv_dk, dv_du), and public in the private file (dv_dp, dv_dh not).
+# 6.8.9: `strict` adds `_from_json_why`, arity 2, and has no pairs form: a struct's (dv_st), an array-form one's (dv_sa), an
+# inline enum's (dv_su); public in the private file (dv_sp, dv_sh not); on a plain enum and beside `writer` refused (axis 9).
+# mutant: strict_lists_pairs programs/cyrius_api_surface.cyr _scan_derive_decl "if (is_enum == 0 && (opts & 130) == 0) {" => "if (is_enum == 0 && (opts & 2) == 0) {" -> "listed but not emitted"
+# mutant: why_unlisted programs/cyrius_api_surface.cyr _scan_derive_decl "        if ((opts & 128) != 0) {" => "        if (opts < 0) {" -> "NOT private"
 # mutant: pointer_stops programs/cyrius_api_surface.cyr _asf_type "while (p < end && load8(b + p) == 42) {" => "while (p < end && load8(b + p) == 7) {" -> "NOT private"
 # mutant: fnptr_stops programs/cyrius_api_surface.cyr _asf_type "if (stars > 0 && _drv_is(b, p, e - p, \"fn\") == 1) {" => "if (stars > 9) {" -> "NOT private"
 # mutant: debug_unlisted programs/cyrius_api_surface.cyr _scan_derive_decl "if (((first | stacked) & 8) != 0) {" => "if (first == 8) {" -> "NOT private"
@@ -89,10 +93,10 @@
 # mutant: names_on_struct programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }" => "" -> "names on a struct: the tool"
 # mutant: option_twice programs/cyrius_api_surface.cyr _scan_file "if ((d_opts & load64(&dl + 8) & 76) != 0) { d_bad = 1; }" => "" -> "on two lines: the tool"
 # mutant: option_on_enum programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 1 && (opts & 34) != 0) { return 0 - 1; }" => "" -> "on an enum: the tool"
-# mutant: option_on_plain programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum > is_union && (opts & 24) != 0) { return 0 - 1; }" => "" -> "validate on an enum: the tool"
+# mutant: option_on_plain programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum > is_union && (opts & 152) != 0) { return 0 - 1; }" => "" -> "validate on an enum: the tool"
 # mutant: union_is_plain programs/cyrius_api_surface.cyr _scan_derive_decl "is_union = _drv_is(b, p, m - p, \"union\");" => "" -> "NOT private"
 # mutant: try_unlisted programs/cyrius_api_surface.cyr _scan_derive_decl "        if ((opts & 8) != 0) {" => "        if ((opts & 8) == 1) {" -> "NOT private"
-# mutant: array_lists_pairs programs/cyrius_api_surface.cyr _scan_derive_decl "if (is_enum == 0 && (opts & 2) == 0) {" => "if (is_enum == 0) {" -> "listed but not emitted"
+# mutant: array_lists_pairs programs/cyrius_api_surface.cyr _scan_derive_decl "if (is_enum == 0 && (opts & 130) == 0) {" => "if (is_enum == 0) {" -> "listed but not emitted"
 # mutant: writer_lists_readers programs/cyrius_api_surface.cyr _scan_derive_decl "if (codecs == 1 && wo == 0) {" => "if (codecs == 1) {" -> "listed but not emitted"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -206,6 +210,16 @@ struct dv_rw { a; b: i8; }
 struct dv_ck { a; }
 fn dv_chk(p) { return 0; }
 
+#derive(Serialize, strict)
+struct dv_st { a; }
+
+#derive(Serialize, array)
+#derive(Deserialize, strict, validate = dv_chk)
+struct dv_sa { a; b: i8; }
+
+#derive(Deserialize, strict)
+enum dv_su: union { UE(dv_st); UF(); }
+
 #derive(Serialize, serde_floats, validate = dv_chk)
 enum dv_un: union { UA(f64); UB(dv_ck) = 4; UC(); }
 
@@ -260,6 +274,10 @@ enum dv_hen { HA; HB; }
 public struct dv_wp { y; }
 #derive(Serialize, writer)
 struct dv_wh { y; }
+#derive(Serialize, strict)
+public struct dv_sp { y; }
+#derive(Serialize, strict)
+struct dv_sh { y; }
 #derive(Debug)
 public struct dv_dp { y; }
 #derive(Debug)
@@ -310,8 +328,8 @@ for f in $(comm -13 "$T/A.txt" "$T/E.txt"); do
 done
 check "omitted fns that are NOT private (a miss)" "" "$notpriv"
 # 6.7.21's a8: the private file's non-public derived struct emits `_to_json_a` too (5 -> 6). 6.7.23: dv_wh's two (8), dv_dh's
-# `_debug` (9).
-check "  (the private file's 9 non-public fns are the ones omitted)" 9 "$nomit"
+# `_debug` (9). 6.8.9: dv_sh's two writers and two readers (13).
+check "  (the private file's 13 non-public fns are the ones omitted)" 13 "$nomit"
 
 echo "axis 3 — one caller naming every listed fn with its listed arity compiles clean"
 {
@@ -458,6 +476,19 @@ dv_plain::dv_rw_set_a/2
 dv_plain::dv_rw_set_b/2
 dv_plain::dv_rw_to_json/2
 dv_plain::dv_rw_to_json_a/3
+dv_plain::dv_sa_from_json_str/1
+dv_plain::dv_sa_from_json_why/2
+dv_plain::dv_sa_to_json/2
+dv_plain::dv_sa_to_json_a/3
+dv_plain::dv_sa_try_from_json_str/1
+dv_plain::dv_st_from_json_str/1
+dv_plain::dv_st_from_json_why/2
+dv_plain::dv_st_to_json/2
+dv_plain::dv_st_to_json_a/3
+dv_plain::dv_su_from_json_str/1
+dv_plain::dv_su_from_json_why/2
+dv_plain::dv_su_to_json/2
+dv_plain::dv_su_to_json_a/3
 dv_plain::dv_tab_set_t1/2
 dv_plain::dv_tab_set_t2/2
 dv_plain::dv_tab_t1/1
@@ -505,6 +536,10 @@ dv_priv::dv_shown_from_json/1
 dv_priv::dv_shown_from_json_str/1
 dv_priv::dv_shown_to_json/2
 dv_priv::dv_shown_to_json_a/3
+dv_priv::dv_sp_from_json_str/1
+dv_priv::dv_sp_from_json_why/2
+dv_priv::dv_sp_to_json/2
+dv_priv::dv_sp_to_json_a/3
 dv_priv::dv_wp_to_json/2
 dv_priv::dv_wp_to_json_a/3
 EOF
@@ -564,6 +599,8 @@ validate on two lines|#derive(Deserialize, validate = f)\n#derive(Serialize, val
 array on an enum|#derive(Serialize, array)|e|array) applies to a struct; dv_ro is an enum
 validate on an enum|#derive(Serialize, validate = f)|e|validate) applies to a struct or an .enum E: union.; dv_ro is a plain enum
 serde_floats on an enum|#derive(Serialize, serde_floats)|e|serde_floats) applies to a struct or an .enum E: union.; dv_ro is a plain enum
+strict on an enum|#derive(Serialize, strict)|e|strict) applies to a struct or an .enum E: union.; dv_ro is a plain enum
+writer with strict|#derive(Serialize, writer)\n#derive(Serialize, strict)|s|writer and strict contradict each other on dv_ro
 matrix on an enum|#derive(Serialize, matrix = a(b, c))|e|matrix) applies to a struct; dv_ro is an enum
 array on an inline enum|#derive(Serialize, array)|u|array) applies to a struct; dv_ro is an enum
 matrix on an inline enum|#derive(Serialize, matrix = a(b, c))|u|matrix) applies to a struct; dv_ro is an enum
