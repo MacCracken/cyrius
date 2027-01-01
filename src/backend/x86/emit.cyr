@@ -5651,19 +5651,21 @@ fn EFNREDIRECT(S, old_off, old_end, new_off): i64 {
     # naked body's own record was missed and the rel32 repaired twice. CHANGELOG [6.7.14]
     # 6.8.8: the first bytes of a fn that the pass on whole fns wrote may be a load of a global, or a call, for it has no
     # prologue to stand behind. What waited to be filled in under the jump is taken out of both lists: a position of -1
-    # is stepped over.
+    # is stepped over. So is a distance right behind the jump, whose opcode is the byte that the jump ends with
+    # (`sub rsp, 8; call f`): nobody runs it, and with CYRIUS_DCE=1 a call of a fn that goes was no call any more, which
+    # the compaction refuses; a call that waited would have had a trap written over that byte.
     var i = 0;
     var have = 0;
     while (i < _wpjs_n) {
         var p = L64(_wpjs_base + i * 8);
         if (p == old_off + 1) { have = 1; }
-        elif (p > old_off && p < old_off + 5) { S64(_wpjs_base + i * 8, 0 - 1); }
+        elif (p > old_off && p < old_off + 6) { S64(_wpjs_base + i * 8, 0 - 1); }
         i = i + 1;
     }
     i = 0;
     while (i < GFCNT(S)) {
         var f = _fixup_base + i * 16;
-        if (L64(f) >= old_off && L64(f) < old_off + 5) { S64(f, 0 - 1); }
+        if (L64(f) >= old_off && L64(f) < old_off + 6) { S64(f, 0 - 1); }
         i = i + 1;
     }
     if (have == 0) { _wpjs_add(S, old_off + 1); }

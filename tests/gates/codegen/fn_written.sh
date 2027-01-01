@@ -33,7 +33,8 @@
 #               words in the frame and with arguments on the stack; a fn that reads nothing by rbp has none, and one
 #               that needs a frame has no room in it for slots that are gone.
 #   K           a local that is one constant all the time has no register in a loop.
-#   E           a fn that is declared again: the jump over its first five bytes stands, whatever waited there.
+#   E           a fn that is declared again: the jump over its first five bytes stands, whatever waited there, or right behind
+#               them: a call of a fn that goes with CYRIUS_DCE=1, one that is known and one that waits for its distance.
 #   D <source>  with CYRIUS_DCE=1 the same fns go as in the default build: a fn that ends without `leave; ret` too.
 #   V <fn>      a local that float code reads, an f32, a whole vector have an xmm register in a loop, and nothing is loaded.
 #   T <test>    a test of the corpus, in the three modes.
@@ -80,6 +81,8 @@
 # mutant: shorter_than_a_jump src/backend/x86/fn_write.cyr _fz_emit "    while (_z(Z_O) < 5) { _o1(0x90); }\n" => "" -> "E "
 # mutant: a_fixup_over_the_jump src/backend/x86/emit.cyr EFNREDIRECT "{ S64(f, 0 - 1); }" => "{ }" -> "E "
 # mutant: a_call_over_the_jump src/backend/x86/emit.cyr EFNREDIRECT "{ S64(_wpjs_base + i * 8, 0 - 1); }" => "{ }" -> "E "
+# mutant: a_known_call_behind_the_jump src/backend/x86/emit.cyr EFNREDIRECT "p > old_off && p < old_off + 6" => "p > old_off && p < old_off + 5" -> "E "
+# mutant: a_waiting_call_behind_the_jump src/backend/x86/emit.cyr EFNREDIRECT "L64(f) < old_off + 6" => "L64(f) < old_off + 5" -> "E "
 # mutant: dead_calls_of_nothing_stay src/backend/x86/fixup.cyr _fx_leaves "    if (o == 0x0B0F) { return 1; }\n" => "" -> "D tests/tcyr/crossos/cli_host_pie_refusal"
 # mutant: dead_fns_stay src/backend/x86/fixup.cyr _fx_dead_safe "    if (safe == 0 && _z(Z_RN) > 0) { safe = _fx_leaves(dfoff, dfend); }\n" => "" -> "D "
 # mutant: a_store_in_between src/common/fn_nodes.cyr _fz_late "((0x2019010FFF >> k) & 1)" => "((0x201901CFFF >> k) & 1)" -> "B plain"
@@ -713,11 +716,25 @@ fn e_short(): i64 { return w(3); }
 fn main(): i64 { if (u() == 4867) { return 0; } return 1; }
 syscall(60, main());
 CYR
+# `sub rsp, 8; call f`: the jump ends where the call's opcode stood, and f is called from nowhere else.
+cat > "$T/e2.cyr" <<'CYR'
+fn back(x): i64 { return x * 7 + 1; }
+fn e_known(x): i64 { return back(x) * 2; }
+fn e_waits(x): i64 { return ahead(x) * 2; }
+fn e_kept(x): i64 { var r = ahead(x); if (r == 5) { return 1; } return r; }
+fn u(x): i64 { return e_known(x) * 10000 + e_waits(x) * 100 + e_kept(x); }
+fn e_known(x): i64 { return x + 1; }
+fn e_waits(x): i64 { return x + 2; }
+fn e_kept(x): i64 { return x + 3; }
+fn ahead(x): i64 { return x * 9 + back(x); }
+fn main(): i64 { if (u(4) == 50607) { return 0; } return 1; }
+syscall(60, main());
+CYR
 _g=""
-for m in $MODES; do
-  if built "$T/e1" "$CC" "$T/e.cyr" "$m" CYRIUS_RELEASE=1; then ran "$T/e1.o" "$T/e1"; else rc="no program"; fi
-  [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
-done
+for m in $MODES; do for e in e e2; do
+  if built "$T/e1" "$CC" "$T/$e.cyr" "$m" CYRIUS_RELEASE=1; then ran "$T/e1.o" "$T/e1"; else rc="no program"; fi
+  [ "$rc" = 0 ] || _g="$_g $(name $m) $e ends with $rc,"
+done; done
 if [ -z "$_g" ]; then ok "E a fn that is declared again: every call reaches the last one"; else bad "E a fn that is declared again:$_g not with 0"; fi
 
 # ── D: dead fns ───────────────────────────────────────────────────────────────────────────────
