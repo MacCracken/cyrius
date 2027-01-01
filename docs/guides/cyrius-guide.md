@@ -3749,6 +3749,10 @@ fn tag(key, msg, n): i64 {
   that this function, or one it called, left behind. The compiler keeps the store, and it keeps such a local out of the
   registers that the functions it calls would save (6.8.8, x86_64: before, a called function's frame could hold the word).
 
+An [optimized build](#an-optimized-build) keeps both promises. There a function that wipes, or that has a `secret var`
+or a local of 1 KB or more, also clears the registers that its caller does not read, when it returns; but a local that
+is read behind its wipe is gone from memory alone.
+
 An assignment counts as such a wipe when it stores a constant (`0`, `1`, `-1`, `0.0`, a `const`'s name, `k ^= k`,
 `k = k - k`, `k &= 0`, `k *= 0`) and
 
@@ -6025,6 +6029,10 @@ what may only be done after it, each some of the letters `iorw` in that order: `
 `t6`, `s0` to `s11`, `ra`, `sp`, `gp`, `tp`, `fp`), and writes no other register. A block's raw bytes may be a
 compressed instruction's two, and may end on one: the program runs on past it.
 
+**A block gives back the registers that a called function keeps.** On x86_64 these are `rbx`, `rbp`, `rsp` and `r12` to
+`r15`: the compiler holds locals of the callers there, in an [optimized build](#an-optimized-build) most of all. `cpuid`
+writes `rbx`: put `0x53;` (push) before it and `0x5B;` (pop) behind it.
+
 ⚠ **The raw bytes of an `asm` block are never changed**, on any target. A jump written as raw bytes keeps its distance,
 so it may go to a place in its own block, and not over code that [dead-code elimination](#dead-code) can take out.
 
@@ -7863,8 +7871,9 @@ begins with the dependency's name keeps it.
 
 ## Where an `asm` Block Finds the Variables
 
-The mnemonics are under [Inline Assembly](#inline-assembly). On x86_64 a fn's parameters and locals stand below `rbp`, eight
-bytes each, in the order of their declaration:
+The mnemonics are under [Inline Assembly](#inline-assembly). On x86_64 a fn's parameters and locals stand below `rbp`,
+eight bytes each, in the order of their declaration. In an [optimized build](#an-optimized-build) too, for a fn with an
+`asm` block keeps its plain code:
 
 ```
 fn foo(a, b) {         # a at [rbp-0x08], b at [rbp-0x10]
@@ -7928,9 +7937,9 @@ is fine. The installed compiler builds the checkout's own compiler for that mach
 
 `cyrius build --release` (6.8.8) lets the compiler read each function back from the code that it wrote and write it
 again as a whole: values stay in registers over calls and loops, a loop tests once a round, and a function has the stack
-frame that it needs, or none. On eleven small programs that took 0.79 of 6.8.7's cycles (geometric mean; the best 0.57,
-none more than 1.00). The compiler, built so, is 29 % smaller and does the same work in 24 % less time. Compiling takes
-about 9 % longer.
+frame that it needs, or none. Eleven small programs take 0.79 of the cycles so that they took with 6.8.7 (geometric
+mean; the best 0.57, none more than 1.00). The compiler, built so, is 27 % smaller than 6.8.7's and does the same work
+in 24 % less time. Compiling takes about a tenth longer.
 
 What a program prints, its exit code and its traps are those of the plain build. Four spellings, one precedence, highest
 first:
@@ -7939,7 +7948,7 @@ first:
 |---|---|---|
 | argument | `--release` on `cyrius build` | `--no-release` |
 | environment | `CYRIUS_RELEASE=1`, read by every compile, `cycc` included | `CYRIUS_RELEASE=0` |
-| manifest | `release = true` under `[build]`; `run`, `test`, `bench`, `fuzz` and `check` build so too | `release = false` |
+| manifest | `release = true` under `[build]`; `run`, `test`, `bench`, `fuzz` and `check` build so too, and so what is tested is what `build` writes | `release = false` |
 | source | a line `#release` in the entry file's leading block, where `#bounds` may stand | |
 
 Unset or empty is no rung, and any other value is refused by name: *CYRIUS_RELEASE must be 0 or 1 (or unset): yes*.
@@ -7948,7 +7957,8 @@ Unset or empty is no rung, and any other value is refused by name: *CYRIUS_RELEA
 **Where it acts.** A program for x86_64 Linux, Intel macOS or AGNOS, with `--pie` too. Every other output takes the
 switch and is the plain build, without a message: aarch64, riscv64, Windows, UEFI, cx, and what has `kernel;`, `object;`
 or `shared;`. So one manifest serves all targets of a project. A function keeps its plain code, in an optimized build
-too, when it has an `asm` block, a `defer`, a `secret var`, a closure or an `await` in it, or is `#naked`.
+too, when it has an `asm` block, a `defer`, a `secret var`, a closure or an `await` in it, or is `#naked`; so do a few
+very large ones.
 
 **What changes for who looks at the machine code:**
 
@@ -7956,8 +7966,8 @@ too, when it has an `asm` block, a `defer`, a `secret var`, a closure or an `awa
   values in them more often now, so a block that forgets shows.
 - *A walk of the stack by `rbp`* (gdb without symbols, a crash handler) does not see a function without a frame. On
   AGNOS every function has one, for its crash reports walk so.
-- *What the language does not define* may come out otherwise: a local that is read before it is set, the address that a
-  local has, and the order of the locals in the frame.
+- *What the language does not define* may come out otherwise: the bytes of a local array that nobody has written, the
+  address that a local has, and the order of the locals in the frame.
 
 [A wiped key](#wiping-a-key) is gone by the same rules in both builds.
 

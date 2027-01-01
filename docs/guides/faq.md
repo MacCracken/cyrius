@@ -119,8 +119,12 @@ Text in quotes is the address of its bytes, and a `Str` is a header with an addr
 declared `: cstring`: write `str_from(p)`.
 
 ### "CYRIUS_IR=3: these passes are gone"
-The variable is set where the build runs: in a shell profile, a script or a CI job. Take it out (6.8.8). The message names
-what asks for an optimized build.
+The variable is set where the build runs: in a shell profile, a script or a CI job. Take it out (6.8.8). An optimized
+build is asked for with `cyrius build --release`: [the guide](cyrius-guide.md#an-optimized-build).
+
+### "CYRIUS_RELEASE must be 0 or 1 (or unset)", "#release must sit in the entry file's leading block"
+Both names ask for an [optimized build](cyrius-guide.md#an-optimized-build) since 6.8.8. Give a variable of your own
+another name, and write a comment that is the one word as `# release`.
 
 ### The compiler's tables
 `cyrius capacity --check src/main.cyr` says how full each table is. These grow as they need to, up to:
