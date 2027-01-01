@@ -2469,7 +2469,7 @@ _chk_gate "$ROOT/tests/gates/memory/compiler_arena_refused.sh"
 _chk_gate "$ROOT/tests/gates/memory/blocks_of_their_own.sh"
 
 # 6.8.9 — 64 MiB of source (24 MiB before): of the entry's own text, of many files, of a macro's expansions; a program over
-# that is refused with the size that it has, and not with a size just over the limit. 13 of the 14 rows are red on 6.8.8.
+# that is refused with the size that it has, and not with a size just over the limit. Every row but H is red on 6.8.8.
 _chk_gate "$ROOT/tests/gates/memory/source_limits.sh"
 
 # 6.8.9 — 2,047 structs, 32,768 fields, 4,095 enums, 65,536 consts, 8 MiB of strings, floats and files without a limit: a

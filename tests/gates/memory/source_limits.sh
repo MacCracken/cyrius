@@ -103,12 +103,12 @@ macro 9400 > f.cyr
 refused "F 140 MiB of expansions" f.cyr 141000000 143000000
 
 { echo "var x = 0;"; text 64; end $((64 * 1024)); } > g.cyr
-# cut <bytes>: the same program with its second line shorter, so that the entry has that many bytes
-cut() { awk -v o=$(($(wc -c < g.cyr) - $1)) 'NR == 2 { print substr($0, 1, length($0) - o); next } { print }' g.cyr; }
-cut 67108860 > g0.cyr
+# sized <bytes>: the same program with its second line shorter, so that the entry has that many bytes
+sized() { awk -v o=$(($(wc -c < g.cyr) - $1)) 'NR == 2 { print substr($0, 1, length($0) - o); next } { print }' g.cyr; }
+sized 67108860 > g0.cyr
 refused "G the entry's place in the text is a line of it" g0.cyr 67108865 67108900
-cut $((67108860 - size + 67108864)) > g0.cyr
-cut $((67108860 - size + 67108865)) > g1.cyr
+sized $((67108860 - size + 67108864)) > g0.cyr
+sized $((67108860 - size + 67108865)) > g1.cyr
 runs "G 67,108,864 bytes" g0.cyr
 runs "G 67,108,864 bytes and both modes" g0.cyr CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$T/cov"
 refused "G one byte more" g1.cyr 67108865 67108865
