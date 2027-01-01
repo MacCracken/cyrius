@@ -196,7 +196,8 @@ cp "$W/src/bootstrap/asm" "$W/seed.runs"; cp "$W/src/bootstrap/asm" "$W/seed.for
 printf '\376\377' | dd of="$W/seed.foreign" bs=1 seek=18 conv=notrunc 2> /dev/null
 [ "$("$W/seed.runs" < /dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ] || { echo "SKIP: $NAME: this machine cannot start bootstrap/asm"; exit 77; }
 rc=0; "$W/seed.foreign" < /dev/null > "$W/out" 2>&1 || rc=$?
-[ $rc = 126 ] && ! grep -q ELF "$W/out" || { echo "FAIL: $NAME: the seed that is for no machine started (exit $rc)"; exit 1; }
+# (a program is asked for by its first bytes: the shell's refusal names $W, and a random name can hold the letters ELF)
+[ $rc = 126 ] && [ "$(od -An -tx1 -N4 "$W/out" | tr -d ' \n')" != 7f454c46 ] || { echo "FAIL: $NAME: the seed that is for no machine started (exit $rc)"; exit 1; }
 # inst <dir> <machine> [NAME=value...] <install.sh and its arguments>: a home that is not there yet, unless KEEP=1
 KEEP=0
 inst() {

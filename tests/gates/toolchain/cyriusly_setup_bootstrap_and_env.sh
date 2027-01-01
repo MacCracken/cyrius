@@ -150,7 +150,8 @@ chmod +x "$T/stub/uname"
 cp bootstrap/asm "$T/seed.runs"; cp bootstrap/asm "$T/seed.foreign"; chmod +x "$T/seed.runs" "$T/seed.foreign"
 printf '\376\377' | dd of="$T/seed.foreign" bs=1 seek=18 conv=notrunc 2> /dev/null
 [ "$("$T/seed.runs" < /dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ] || { echo "SKIP: $G — this machine cannot start bootstrap/asm"; exit 77; }
-if "$T/seed.foreign" < /dev/null > "$T/seed.out" 2>&1 || grep -q ELF "$T/seed.out"; then echo "FAIL: $G — the seed that is for no machine started"; exit 1; fi
+# (a program is asked for by its first bytes: the shell's refusal names $T, and a random name can hold the letters ELF)
+if "$T/seed.foreign" < /dev/null > "$T/seed.out" 2>&1 || [ "$(od -An -tx1 -N4 "$T/seed.out" | tr -d ' \n')" = 7f454c46 ]; then echo "FAIL: $G — the seed that is for no machine started"; exit 1; fi
 # mini <dir> <seed>: a checkout with one tool, one lib file and the compiler under test
 mini() {
     mkdir -p "$1/bootstrap" "$1/build" "$1/lib" "$1/programs" "$1/scripts"

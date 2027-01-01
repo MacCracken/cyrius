@@ -90,7 +90,7 @@ pair() {
     row=$1; want=$2; shift 2
     rm -f "$W/p/o"
     cy build "$@" hello.cyr o
-    if [ "$RC" = 1 ] && grep -qxF "error: $want select two emit targets; pass one" "$W/out" && [ ! -e "$W/p/o" ] && ! grep -q 'OK' "$W/out"; then np=$((np + 1))
+    if [ "$RC" = 1 ] && grep -qxF "error: $want select two emit targets; pass one" "$W/out" && [ ! -e "$W/p/o" ] && ! grep -q 'OK (' "$W/out"; then np=$((np + 1))
     else fail "$row: build $* — rc $RC (want 1), output $( [ -e "$W/p/o" ] && echo written || echo absent), not the named refusal"; show; fi
 }
 pair P1 '--win and --aarch64' --win --aarch64
