@@ -117,8 +117,8 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
 - **An operator's operand that the call of its function refuses (b33):** `o + two()`, `o + callptr(&two)` and
   `o + x.two()`, where two gives several values, `o * 5` and `o * f`, f an `f64`, where the operand is a tuple, and
   `o - a`, a an `i64[2]`, for a `y: *S`; each crashed. `o + *pz` with another struct, where S is 8 bytes or less or the
-  operand is a `Str`; `o - s` and `o - *p` of any struct for a `y: *i64`, and `o - *p` of a `Str` for a `y: *S`; `o * 7`
-  for a `y: cstring`.
+  operand is a `Str`; `o - s` and `o - *p` with a struct's value for a `y: *i64` (a handle and a `Str` go on passing
+  their address or word), and `o - *p` of a `Str` for a `y: *S`; `o * 7` for a `y: cstring`.
 - **`?` that would hand a `None` out of a function that gives another enum (b14):**
   `fn g(n) { var v = half(n)?; return Ok(v); }` with half an `Option`, and the other way round,
   `var v = f(n)?; return Some(v);` with f a `Result`. Tag 0 is the `None` of the one and the `Ok` of the other, so the
