@@ -7938,9 +7938,9 @@ is fine. The installed compiler builds the checkout's own compiler for that mach
 
 `cyrius build --release` (6.8.8) lets the compiler read each function back from the code that it wrote and write it
 again as a whole: values stay in registers over calls and loops, a loop tests once a round, and a function has the stack
-frame that it needs, or none. Eleven small programs take 0.79 of the cycles so that they took with 6.8.7 (geometric
-mean; the best 0.57, none more than 1.00). The compiler, built so, is 27 % smaller than 6.8.7's and does the same work
-in 24 % less time. Compiling takes about a tenth longer.
+frame that it needs, or none. Built so, eleven small programs take 0.79 of the cycles that they took with 6.8.7
+(geometric mean; the best 0.57, none more than 1.00). The compiler is such a build: it is 27 % smaller than 6.8.7's and
+does the same work in 24 % less time. Compiling takes about a tenth longer.
 
 What a program prints, its exit code and its traps are those of the plain build. Four spellings, one precedence, highest
 first:
