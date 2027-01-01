@@ -30,7 +30,7 @@ Memory and string operations on null-terminated C strings. Includes: alloc.
 | `memchr` | `memchr(s, c, n) → idx/-1` | Find a byte in a buffer. It reads no page past the range, but it does read bytes beside the range in the words that hold its ends. c outside 0..255 is -1 |
 | `strchr` | `strchr(s, c) → idx/-1` | Find a byte in a string; -1 for c 0 (the NUL is never a match) and c outside 0..255 |
 | `print_num` | `print_num(n) → 0/-errno` | Print decimal integer to stdout |
-| `println` | `println(s) → 0/-errno` | Print string + newline to stdout |
+| `println` | `println(s) → 0/-errno` | Print string + newline to stdout. A `Str` goes to `println_str`, and a value that the compiler knows is an integer to `println_int` ([guide](guides/cyrius-guide.md), *`println(x)` goes by its argument*) |
 
 **A print helper says when its text did not go out (6.8.3).** `print_num`, `println`, `str_print`, `str_println` and
 every `fmt_*` below that prints write all of their text, however many calls that takes, and answer 0; `fmt_printf` answers

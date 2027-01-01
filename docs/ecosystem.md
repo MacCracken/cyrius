@@ -38,7 +38,7 @@ twelve from this table: every row begins with the file's name, and the third col
 **Good to know**
 
 - Every one of them compiles for Linux (x86_64, aarch64, riscv64), macOS, Windows and AGNOS. As bytecode (`--target=cx`) sandhi,
-  sigil, yantra and ganita are refused.
+  sigil and yantra are refused.
 - ⚠ sandhi: a connection owns its memory. Do not use it, or what it gave you, after `sandhi_conn_close`.
 - ⚠ sandhi: a client that reads its answer slowly holds a server's thread for as long as it likes, until you set
   `sandhi_server_options_answer_ms`.

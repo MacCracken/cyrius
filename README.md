@@ -124,8 +124,8 @@ It prints `20`, `5` and `done`.
   time, and the compiler builds and checks the table.
 - **Control flow.** `match`, `if` as a value, `for … in`, `loop`, closures, several return values, default and named
   arguments, and `defer` on every way out. `async` and `await` are there when you build with `CYRIUS_ASYNC=1`.
-- **Errors.** `Result` and `Option` come back in two registers, and `?` hands an error to the caller. There is no `try`
-  or `catch`, by design.
+- **Errors.** `Result` and `Option` come back in two registers, and `?` hands an `Err` or a `None` to the
+  caller. There is no `try` or `catch`, by design.
 - **Before the program runs.** `const fn`, `#assert`, `sizeof`, `offsetof`, conditional compilation, and
   `#derive(Serialize)`, `#derive(Debug)` and `#derive(accessors)`.
 - **The machine.** Inline assembly, typed pointers, raw system calls, and operators that say what an overflow does:

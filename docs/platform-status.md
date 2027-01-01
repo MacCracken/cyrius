@@ -91,6 +91,8 @@ The operating system that is written in Cyrius.
   answers -38.
 - Threads run at the same time on AGNOS 1.58.0 and later. On an older one a thread's body runs inside `thread_create`;
   `THREADS_CONCURRENT` says which.
+- Names are looked up since 6.8.8, over the kernel's datagram calls. So far that has run against a fake kernel, not on
+  AGNOS.
 
 ### UEFI applications
 

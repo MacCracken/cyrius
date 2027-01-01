@@ -227,7 +227,8 @@ if (is_ok(tag)) {
 }
 ```
 
-A `?` after a call hands an `Err` on to the caller of the function it stands in, and otherwise gives the value:
+A `?` after a call hands an `Err`, or an `Option`'s `None`, on to the caller of the function it stands in, and otherwise
+gives the value:
 
 ```
 include "lib/result.cyr"

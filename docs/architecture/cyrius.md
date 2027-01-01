@@ -131,8 +131,8 @@ The CLI (`cbt/cyrius.cyr` and its modules in `cbt/`), the library (`lib/`) and t
 `cycc` like any other project. `bootstrap/` has the seed and the two sources that it builds from.
 
 **What the compiler does to the code.** It writes machine code while it parses, and shortens common sequences as it
-writes them. On x86_64, aarch64 and riscv64 an operator's operands stay in registers where they can. On x86_64 the busy
-locals of a function do as well, and a call's last arguments are made in the registers they are passed in.
+writes them. On x86_64, aarch64 and riscv64 an operator's operands stay in registers where they can, and a call's
+arguments are made in the registers they are passed in. On x86_64 the busy locals of a function stay in registers as well.
 `CYRIUS_DCE=1` takes out the functions, globals and literals that nothing uses. The CLI sets it for every build that is
 not told otherwise (`dce = false`, `--no-dce`).
 

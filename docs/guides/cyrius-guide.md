@@ -3749,15 +3749,16 @@ fn tag(key, msg, n): i64 {
   that this function, or one it called, left behind. The compiler keeps the store, and it keeps such a local out of the
   registers that the functions it calls would save (6.8.8, x86_64: before, a called function's frame could hold the word).
 
-What counts as such a wipe is a constant (`0`, `1`, `-1`, `0.0`, a `const`'s name, `k ^= k`, `k = k - k`, `k &= 0`, `k *= 0`)
+An assignment counts as such a wipe when it stores a constant (`0`, `1`, `-1`, `0.0`, a `const`'s name, `k ^= k`,
+`k = k - k`, `k &= 0`, `k *= 0`) and
 
-- that is, on some way out of the function, the last thing done with k: before an early `return`, before a `break`, at the
+- it is, on some way out of the function, the last thing done with k: before an early `return`, before a `break`, at the
   end of a loop's round; or
-- behind which k is assigned no other value, even when k is read there: `k = 0; if (k != 0) { .. }`,
-  `while (k != 0) { ..; k = 0; }`. A `var k` or a `var s: S` in a loop is a new one in each round;
+- k is assigned no other value behind it, even when k is read there: `k = 0; if (k != 0) { .. }`,
+  `while (k != 0) { ..; k = 0; }`. A `var k` or a `var s: S` in a loop is a new one in each round.
 
-and any other assignment, `k = z;` or `k = if (c) { 0 } else { 1 };`, that is the last mention of k when no way on reads it.
-An ordinary `i = 0;`, a counter that is set back and counts again, is no wipe and costs nothing. So give a key a local of its
+Any other assignment, `k = z;` or `k = if (c) { 0 } else { 1 };`, counts when it is the last mention of k and no way on
+reads it. An ordinary `i = 0;`, a counter that is set back and counts again, is no wipe and costs nothing. So give a key a local of its
 own: one that is set to 0, read on every way on, and then assigned another value counts as a counter, in the next round of a
 loop too. And give a flag in a hot loop one of its own: a local that held data before counts as wiped, and stays in memory.
 
@@ -4940,10 +4941,10 @@ a `---` line is prose, never configuration. A mistyped value (`dce = "yes"`) is 
 
 ### The toolchain pin
 
-`[package] cyrius = "X.Y.Z"` picks the toolchain: the CLI re-runs itself from `versions/<v>` before any verb. Without a pin it is
-the version of the `cyrius` that runs: its compiler is the `cycc` in the folder of that program, called by a path or by its bare
-name (6.8.8; until then a bare `cyrius` from `versions/<v>/bin` in PATH compiled with `~/.cyrius/bin/cycc`). cycc
-also compares the pin in the working directory's
+`[package] cyrius = "X.Y.Z"` picks the toolchain: the CLI re-runs itself from `versions/<v>` before any verb. Without a
+pin the compiler is the `cycc` in the folder of the `cyrius` that runs, called by a path or by its bare name (6.8.8; until
+then a bare `cyrius` from `versions/<v>/bin` in PATH compiled with `~/.cyrius/bin/cycc`), and `[deps] stdlib` is copied from
+`~/.cyrius/lib`, the active version's. cycc also compares the pin in the working directory's
 `cyrius.cyml` with its own version on every compile: a drifted pin warns (`warning: cyrius.cyml
 pins 0.0.1 but cycc is 6.8.7 — toolchain drift …`; `CYRIUS_NO_WARN_PIN_DRIFT=1` silences it), and
 `cyrius build --strict-pin` (`CYRIUS_STRICT_PIN=1`) makes it an error — rc 1, nothing written — so
@@ -8096,7 +8097,7 @@ error: cyrius build: unknown --target 'aarch64'
 
 **`--target=cx`** needs `cycc_cx` and `cxvm`. A release has both beside the CLI, and a cyrius checkout builds them on first
 use. The bytecode is compiled from what `cyrius build` compiles for this host: the manifest's defines, modules, `[embed]` and
-dependencies. cx cannot compile some modules of the library (`tls`, `sigil`, `sandhi`, `ws_server`, `yantra`, `ganita`): a
+dependencies. cx cannot compile some modules of the library (`tls`, `sigil`, `sandhi`, `ws_server`, `yantra`): a
 project whose `[deps] stdlib` names one builds for cx with `--no-deps`, and its source includes what it uses.
 
 ### Which compiler writes which format

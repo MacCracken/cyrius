@@ -99,12 +99,28 @@ and `_b` for two that you do not use.
 
 ### "a `: stack` enum returns two values — bind both"
 `Result`, `Option`, `Either` and every `enum Name: stack` come back as a tag and a value. `var r = f();` would lose the
-value, so it is refused. Write `var tag, val = f();`, test the tag (`is_ok(tag)`) and use `val`. `f()?` hands both on.
+value, so it is refused. Write `var tag, val = f();`, test the tag (`is_ok(tag)`) and use `val`.
+`f()?` goes on with the value, and returns an `Err`, or an `Option`'s `None` (6.8.8), to the caller.
 
 ### "`?` cannot tell whether a call through a variable gives an Option or a Result"
 The two have their good case on different tags, and what `callptr(p, x)` gives is not known while the program is compiled
 (6.8.8). Call the function by its name or as `callptr(&f, x)?`, or bind both. For a box, name it first:
 `var r = callptr(p, x); var v = r?;`.
+
+### "`?` would hand a `None` out of 'g', which gives another enum"
+An `Option`'s `None` and a `Result`'s `Ok` have the same tag, so the caller would read the one as the other (6.8.8). Bind
+both, and return a case of the enum that the function gives:
+`var t, v = half(n); if (is_none(t)) { return Err(7); } return Ok(v);`.
+
+### "a string literal is the address of its bytes, no 'Str'"
+Text in quotes is the address of its bytes, and a `Str` is a header with an address and a length. As an argument for a
+`: Str` parameter a literal is wrapped for you. Anywhere else write `str_from("..")` (6.8.8), or declare the variable
+`: cstring` when you want the bytes. *'p' is a cstring, the address of its bytes, no 'Str'* says the same of a value that is
+declared `: cstring`: write `str_from(p)`.
+
+### "CYRIUS_IR=3: these passes are gone"
+The variable is set where the build runs: in a shell profile, a script or a CI job. Take it out (6.8.8). The message names
+what asks for an optimized build.
 
 ### The compiler's tables
 `cyrius capacity --check src/main.cyr` says how full each table is. These grow as they need to, up to:
@@ -173,6 +189,8 @@ A string that you build yourself needs a 0 after its last byte: `store8(buf + le
    `Option`, `Either` and every `enum Name: stack` come back in two registers, and an `enum Name: union` is stored in
    place.
 5. **`>>` fills with zeros.** The shift that keeps the sign is `>>>`.
-6. **`println` prints a number for a value whose type is `i64`.** A function that is declared `: i64` can still return a
-   pointer to text, and `println(getenv("HOME"))` prints its address. Say what it is:
-   `var home: cstring = getenv("HOME");`, then `println(home)`.
+6. **`println` prints a number for a value that the compiler knows is an integer**: a name, a field or a call that is
+   declared one, a loop's variable, a `const`, `x + 1`. A function that is declared `: i64` can still return a pointer to
+   text, and `println(getenv("HOME"))` prints its address. Say what it is: `var home: cstring = getenv("HOME");`, then
+   `println(home)`. An element of an `i64[N]` is taken for a text, for that is how a list of strings is kept: write
+   `println_int(a[i])` for a number. `println(0)` and `println(1.5)` crash: write `println_int(0)` and `fmt_float(1.5, 2)`.
