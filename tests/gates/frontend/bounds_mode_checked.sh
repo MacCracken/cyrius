@@ -85,6 +85,8 @@
 #       E4g: each alone changes cycc(src) (anti-vacuous) and leaves scripts/build-cycc-verify.sh green.
 #       (6.8.8) E4, E4e and E4f hold CYRIUS_RELEASE too: src/main.cyr asks for an optimized build itself, and an
 #       inherited `0` beats it. (Not E4h: a kernel image is the same with it and without.)
+#       E4i: a knob that cycc refuses (CYRIUS_IR=3) stops seed-derive-cycc.sh with the compiler's own line; it ended
+#       without a word, for what gen1 says goes into a file
 #       (6.8.4) E4h: DERIVED, every gate that boots a kernel image it builds (tests/gates, and the *-gate.sh of scripts/)
 #       unsets the five modes and the five target selectors before its first build. A kernel image refuses the bounds
 #       and the coverage mode, so three of the eight were red under one for the shell's sake; check.sh drops the modes,
@@ -222,6 +224,8 @@
 #   MB2  dce_kernel_compaction_boots.sh's CYRIUS_BOUNDS dropped                   -> RED E4h (that var)
 #   MB3  riscv64_kernel_boots.sh's selectors unset below its drv_cc               -> RED E4h ("after")
 #   MB4  (the gate) the `-kernel` pattern blinded                                 -> RED E4h floor
+# mutant: gen1_says_nothing scripts/seed-derive-cycc.sh compile "        head -10 \"$3\" >&2\n" => "" -> "E4i "
+# mutant: an_inherited_zero scripts/build-cycc-verify.sh - "CYRIUS_PIE CYRIUS_RELEASE" => "CYRIUS_PIE" -> "E4 scripts/build-cycc-verify.sh"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -555,6 +559,11 @@ else
     done
 fi
 rm -f "$T/e4d.cc" "$T/e4d.cov"
+# E4i (6.8.8) — a compile that fails in scripts/seed-derive-cycc.sh is named, with what the compiler said.
+e4rc=0; CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh > "$T/e4i" 2>&1 || e4rc=$?
+if [ "$e4rc" = 1 ] && grep -q 'FAIL: gen1 does not compile src/main.cyr (exit 1)' "$T/e4i" && grep -q '^error: CYRIUS_IR=3: ' "$T/e4i"; then
+    ok "E4i CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh fails, and says what gen1 said"
+else bad "E4i CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh: rc $e4rc, and not the compiler's line: $(tail -1 "$T/e4i")"; fi
 # E4g (6.7.20) — CYRIUS_DCE and CYRIUS_PIE at run time, each alone: an inherited one changes cycc(src)
 # (the premise, per variable), and the cheapest self-build script stays green under it. A red run
 # is judged against a clean one (red alone too: this row cannot judge).

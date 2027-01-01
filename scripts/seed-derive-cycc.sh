@@ -26,7 +26,7 @@
 # CI job, alongside build-cycc-verify.sh's build/cycc self-host fixpoint) is the
 # closure leg only — CI does not run verify.sh (no Rust on the build path).
 #
-# Exit: 0 = all pass; 1 = a build step failed or a comparison diverged.
+# Exit: 0 = all pass; 1 = a build step failed or a comparison diverged. A compile that fails is named, with what it said.
 
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -73,9 +73,20 @@ echo "  [3/6] cybs compiles src/main.cyr -> gen1"
 cat src/main.cyr | "$TMP/cybs" > "$TMP/gen1"
 chmod +x "$TMP/gen1"
 
+# 6.8.8 — what gen1 and gen2 say goes into files, for step 6: a compile that failed (a knob that cycc refuses, CYRIUS_IR=3
+# in the shell) ended the script at step 4 without a word. compile <out> <compiler> <its stderr, a file>
+compile() {
+    _rc=0; "$2" < src/main.cyr > "$1" 2> "$3" || _rc=$?
+    if [ "$_rc" -ne 0 ]; then
+        echo "  FAIL: $(basename "$2") does not compile src/main.cyr (exit $_rc):" >&2
+        head -10 "$3" >&2
+        exit 1
+    fi
+    chmod +x "$1"
+}
+
 echo "  [4/6] gen1 compiles src/main.cyr -> gen2 ; gen2 == build/cycc"
-cat src/main.cyr | "$TMP/gen1" > "$TMP/gen2" 2> "$TMP/gen1.err"
-chmod +x "$TMP/gen2"
+compile "$TMP/gen2" "$TMP/gen1" "$TMP/gen1.err"
 if ! cmp -s "$TMP/gen2" build/cycc; then
     echo "  FAIL: seed-derived cycc != committed build/cycc" >&2
     echo "        gen2:       $(sha256sum "$TMP/gen2" | cut -d' ' -f1)" >&2
@@ -84,8 +95,7 @@ if ! cmp -s "$TMP/gen2" build/cycc; then
 fi
 
 echo "  [5/6] fixpoint: gen2 compiles src/main.cyr -> gen3 ; gen2 == gen3"
-cat src/main.cyr | "$TMP/gen2" > "$TMP/gen3" 2> "$TMP/gen2.err"
-chmod +x "$TMP/gen3"
+compile "$TMP/gen3" "$TMP/gen2" "$TMP/gen2.err"
 if ! cmp -s "$TMP/gen2" "$TMP/gen3"; then
     echo "  FAIL: self-host fixpoint diverged" >&2
     exit 1
