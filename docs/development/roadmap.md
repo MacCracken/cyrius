@@ -90,7 +90,9 @@ settled in its question round, at its open.
 that would be the next limit with it, and a warning before a limit is reached](issues/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
 ("lets get it to 64MB for time being"); **all twelve folds on pin 6.8.8**, released and vendored again; and what 6.8.8 leaves open: [four forms that read a word where a struct is
 meant](issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md), [questions on what a few spellings mean](issues/2026-12-31-questions-on-what-a-few-spellings-mean.md), which
-are the user's, in one round at the open, and [a TLS 1.2 server's warning that ends our handshake](issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md).
+are the user's, in one round at the open, and [a TLS 1.2 server's warning that ends our handshake](issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md);
+with two filings of joshua's from 2027-01-01: [a hash table that can be given back](issues/2027-01-01-a-hash-table-cant-be-given-back.md) (the user: "let that be that last of issue adding before taking on
+work"), and, if the user says so at the open, [a strict form of the generated JSON readers](issues/2027-01-01-generated-json-readers-have-no-strict-form.md).
 The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of
 the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and as an optimized build (`CYRIUS_RELEASE=1`, for `test` and `bench`
 take no `--release`), so the pass is proven on every library, and drops what it worked around in older compilers. sigil's constant-time census counts conditional branches, and an
@@ -104,6 +106,7 @@ mabda's release is a minor too, 4.6.0 (the user, 2027-01-01: "4.6.0 is fine to m
 repaired"), nine so far: BC7 compression with less than the whole search and in several threads, the block compressors as a bundle of their own, 3D textures, a stencil, arrays with
 smaller copies, files and blocks into one layer, writing a part of a texture, what the native compilers for AMD and NVIDIA refuse today, and DirectXTex's license notice at its tables. What only
 a card can prove runs on the two machines with one before its tag (mabda's roadmap, v4.6.0).
+bayan and ganita take what joshua filed there on 2027-01-01: the place of every JSON value, TOML and CYML written and not only read, and public names for ganita's steps with two and three f64s.
 
 **6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
