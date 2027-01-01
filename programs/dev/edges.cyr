@@ -31,6 +31,8 @@
 #   3: one to three fns that give back a number, an f64, a struct of 24 or 80 bytes, a vector or three numbers: loops over
 #     float locals, arrays and slices, vectors of every shape as values, the vector kernels with a count that is known when
 #     they run, masks of 32 bits, switches with a table; with calls that spoil every register among them.
+#     One in two of these fns calls nothing: a float or a vector has an xmm register only while no call is made, and there
+#     they have one from the fn's start to its end.
 # Both the first and the last one have words of every width that are loaded beside an #inline fn that stores there, sums
 # with shifts in them, and loops over locals that are one constant, or two.
 # One in three, of every kind, has fns that are declared twice: what was compiled before the second time calls the first
@@ -61,7 +63,9 @@ var USAGE = "edges.cyr [--modes L] [--env N=V] [--cc FILE] [--tree DIR] [--dxr F
 var e_o = 0;           # the program so far
 var e_x = 0;           # the random stream (xorshift)
 var e_third = 0;       # 1 = a program that may have what a `!` stands for
-var e_vals = 0;        # 1 = a program of the second kind (tuples ..), 2 = of the last one (floats, vectors ..)
+# 1 = a program of the second kind (tuples ..), 2 = of the last one (floats, vectors ..), 3 = a fn of that one which calls
+# nothing
+var e_vals = 0;
 var e_wipes = 0;
 var e_n = 0;           # statements so far
 var e_kind = 0;        # what the fn being written gives, and 1 when it has no struct of its own
@@ -196,9 +200,9 @@ fn e_part(c, d, ds, id): i64 {
 }
 fn e_line(t: *Table, d): i64 { var s = e_pick(t, 0); return e_put(s, 0, hc_n(s), d, 0, 0); }
 
-# the tables, of the three kinds of programs where they differ
-var t_var: i64[3]; var t_fvar: i64[3]; var t_int: i64[3]; var t_flt: i64[3]; var t_stm: i64[3];
-var t_cond = 0; var t_sig = 0; var t_zero = 0; var t_ret = 0; var t_call = 0; var t_sig3 = 0; var t_ret3 = 0;
+# the tables, of the kinds of programs (`e_vals`) where they differ
+var t_var: i64[4]; var t_fvar: i64[4]; var t_int: i64[4]; var t_flt: i64[4]; var t_stm: i64[4];
+var t_cond = 0; var t_sig = 0; var t_zero = 0; var t_ret = 0; var t_call = 0; var t_sig3 = 0; var t_ret3 = 0; var t_ret4 = 0;
 
 fn e_int(d): i64 { if (d > 4) { return e_line(t_var[e_vals], d); } return e_line(t_int[e_vals], d); }
 fn e_flt(d): i64 { if (d > 3) { return e_line(t_fvar[e_vals], d); } return e_line(t_flt[e_vals], d); }
@@ -437,7 +441,7 @@ var e_head3: cstring = "
 struct R3 { a; b; c; }
 struct R4 { a; x: f64; b; y: f64; }
 struct R10 { a; b; c; d; e; f: f64; g; h; i; j; }
-var g0 = 3; var g1 = 0 - 7; var g2 = 1000003; var gc = 0; var gr: R3 = R3 { 4, 5, 6 }; var gf: R4 = R4 { 1, 2.5, 3, -0.5 };
+var g0 = 3; var g1 = 0 - 7; var g2 = 1000003; var gc = 0; var gr: R3 = R3 { 4, 5, 6 }; var gf: R4 = R4 { 1, 2.5, 3, -0.5 }; var grx: R10 = R10 { 1, 2, 3, 4, 5, 0.5, 6, 7, 8, 9 };
 var VA: f64[16]; var VB: f64[16]; var VC: f64[16]; var FA: f32[16]; var FB: f32[16]; var IA: i64[16]; var IB: i64[16]; var IC: i64[16]; var BY: u8[64];
 var PB: u8[32];
 fn pn(v): i64 { var i = 15; while (i >= 0) { var d = v & 15; if (d < 10) { PB[i] = 48 + d; } else { PB[i] = 87 + d; }
@@ -481,6 +485,14 @@ fn t3(a, b): (i64, i64, i64) { return (a - b, b * 3, a ^ b); }
 fn vg(v: f64v2, i): f64 { if (i == 0) { return fl(f64v2_lo(v)); } return fl(f64v2_hi(v)); }
 fn tame(): i64 { for i in 0..16 { VA[i] = cl(VA[i]); VB[i] = cl(VB[i]); VC[i] = cl(VC[i]); var h: f64 = f32_to(FA[i]); FA[i] = f32_from(cl(h)); h = f32_to(FB[i]); FB[i] = f32_from(cl(h)); } return 0; }
 fn warm(): i64 { return 0; }
+var ZV: f64[8]; var ZH: f32[4]; var ZI: i64[8];
+#inline
+fn nn(x: f64): f64 { if (x != x) { return 0.25; } if (x > 1000000.0) { return 3.5; } return x; }
+#inline
+fn mn(x: f32, y: f32): f32 { var t: f32 = x + y; if (t < x) { return t; } return x; }
+#inline
+fn il(a: f64v2, b: f64v2, k): f64v2 { var t: f64v2 = a; if (k & 1) { t = b; } f64v_add(&t, &t, &b, 2); return t; }
+fn zs(): i64 { var h = gc; for i in 0..8 { h = h * 31 + bits(ZV[i]) + ZI[i] * 3; } for i in 0..4 { h = h * 31 + bits(f32_to(ZH[i])); } pn(h); return pn(s3(gr) ^ s4(gf) * 3); }
 ";
 
 # ── the tables ───────────────────────────────────────────────────────────────────────────────────
@@ -694,6 +706,55 @@ var x_ret3: cstring = "
 1 @(return (%i, %i, %i);@|return t3(%i, %i);@|return (i3(%i, %i));@)
 1 @(return v0;@|return vp(v1, v0, %i);@|return iv(v0, %i);@|return f64v2_add(v0, v1);@)
 ";
+# The same for a fn that calls nothing.
+var x_int4: cstring = "
+260 %v
+90 %K
+40 @(r3.a@|r3.c@|r4.a@|gr.b@|p.a@|p.c@)
+70 @(sl[(%I) & 15]@|sb[(%I) & 63]@|IA[(%I) & 15]@|load32(&IA + ((%I) & 63))@|load16(&IB + ((%I) & 63))@|BY[%4]@)
+25 (@(IA[%4]@|gc@|BY[%4]@|p.a@) @(+@|-@|^@|<@|==@) @(wi(%4, %I)@|rb(&IA + %4 * 8)@|%K@))
+25 @((%v * @(3@|5@|9@) + %K)@|(%v + (%i << @(1@|2@|3@)) - %K)@)
+20 f64_to(nn(%f) * 4.0)
+25 (%i) @(/@|%%@) @(2@|8@|10@|((%I) | 1)@)
+25 (%i) @(<<@|>>@) @(%6@|((%I) & 63)@)
+40 (if (%c) { %i } else { %i })
+20 (%c)
+150 (%i) @(+@|-@|*@|&@||@|^@|+@|-@) (%i)
+";
+var x_flt4: cstring = "
+300 %x
+120 @(VA[(%I) & 15]@|VB[(%I) & 15]@|r4.x@|r4.y@|gf.x@|f32_to(FA[(%I) & 15])@|f32_to(h1)@)
+30 @(f64_sqrt(f64_abs(%f))@|f64_abs(%f)@|f64_neg(%f)@|f64_floor(nn(%f))@)
+30 f64_from((%i) & 1023)
+30 (if (%c) { %f } else { %f })
+320 @(nn(@|(@)(%f) @(+@|-@|*@) (%f))
+";
+var x_stm4: cstring = "
+160 @(l0@|l1@|l2@|a@|b@|g0@) @(=@|=@|+=@|-=@|^=@) %i;
+160 @(f0@|f1@|x@|y@) = @(%f@|%x@|nn(%f)@);
+60 @(VA[(%I) & 15] = nn(%f);@|VB[(%I) & 15] = f0;@|VC[(%I) & 15] += 0.5;@|FA[(%I) & 15] = h1;@|r4.x = %f;@|r4.y = f1;@|r4 = gf;@|gf = r4;@)
+50 @(sl[(%I) & 15] = %i;@|sb[(%I) & 63] = %i;@|IA[(%I) & 15] ^= %i;@|p.b = %i;@|r3.a = %i;@|r3 = gr;@|gr = r3;@|p = &r3;@)
+90 @(h0 = h1;@|h1 = h0;@|h0 = f32_from(%f);@|h1 = h0 * h1;@|h1 = mn(h0, h1);@|h0 = FA[(%I) & 15];@|{ var ht%n: f32 = h0; h0 = h1; h1 = ht%n; }@)
+50 store@(64@|32@|64@)(&IB + 8 * %4, @(h0@|h1@|f0@|f1@|x@));
+40 @(f0 = x; x = f1;@|store64(&f1, IA[%4] & 0x3FFFFFFFFFFFFFFF);@|f0 = f32_to(h0);@)
+90 @(v0 = v1;@|v1 = v0;@|f64v_add(&v0, &v1, &v0, 2);@|f64v_mul(&v1, &v1, &v0, 2);@|f64v_sub(&v0, &v0, &v1, 2);@|v0 = il(v1, v0, %I);@|v1 = f64v2_mul(v1, v0);@)
+120 f64v_@(add@|sub@|mul@)(&v2, &v2, &@(v0@|v1@|v3@|v3@), 2); @(v2 = @(v0@|v1@);@|%s@|@) f64v_@(add@|mul@)(&@(v2@|v3@), &v2, &@(v3@|v1@), 2);
+40 { var vt%n: f64v2 = v0; @(f64v_add(&vt%n, &vt%n, &v1, 2);@|v0 = v1;@) @(vt%n = v0;@|v0 = vt%n;@|v1 = vt%n;@) f64v_@(add@|mul@)(&vt%n, &vt%n, &v1, 2); @(v0@|v1@) = vt%n; }
+30 @(k0 = k1;@|k0 = i32v4_add(k0, k1);@|k1 = i32v4_xor(k1, k0);@|iv_add(&k0, &k0, &k1, 4, 4);@|w0 = f64v4_add(w0, w0);@|w1 = w0;@|w0 = f64v4_mul(w0, w1);@)
+60:2 for z%n in 0..%8 { @(f0 = f0 + VA[z%n & 15] * VB[z%n & 15];@|f1 = f1 * 0.5 + f0;@|x = x + y; y = y * 0.5;@|v0 = f64v2_mul(f64v2_add(v0, v1), v1);@|h0 = h0 * h1 + FA[z%n & 15];@|k0 = i32v4_mul(k0, k1);@|sl[z%n & 15] = sl[z%n & 15] + l1;@) @(@|@|if (%C) { break; }@|%s@) }
+30:2 { var q%n = %7; while (q%n > 0) { q%n = q%n - 1; %s } }
+40:2 switch ((%I) & @(7@|15@)) { case 0: %s case 1: %s case 2: %s case 3: %s case 4: { %s } @(default: %s@|@) }
+100:3 if (%c) { %s @(%s@|@) } @(@|else { %s }@|elif (%C) { %s } else { %s }@)
+10 if (%C) { %R }
+";
+var x_ret4: cstring = "
+1 return %i;
+1 return @(%f@|%x@);
+1 @(return r3;@|return gr;@)
+1 return grx;
+1 return (%i, %i, %i);
+1 @(return v0;@|return v1;@|return f64v2_add(v0, v1);@)
+";
 # The kinds of what a fn gives: i a number, t two, T three, f an f64, r a Result, o an Option, p, q, m structs of 16,
 # 24 and 32 bytes, u an f64 and a number. For each its type, how it is made, how a fn of the prelude is called for it,
 # and what a fn answers that has no fuel.
@@ -762,6 +823,12 @@ fn e_tables(): i64 {
     t_int[2] = e_table(x_int3);
     t_flt[2] = e_table(x_flt3);
     t_stm[2] = e_table(x_stm3);
+    t_var[3] = t_var[2];
+    t_fvar[3] = e_table("1 x\n1 y\n1 f0\n1 f1\n1 f32_to(h0)\n1 r4.x");
+    t_int[3] = e_table(x_int4);
+    t_flt[3] = e_table(x_flt4);
+    t_stm[3] = e_table(x_stm4);
+    t_ret4 = e_table(x_ret4);
     t_sig3 = e_table(x_sig3);
     t_ret3 = e_table(x_ret3);
     t_cond = e_table(x_cond);
@@ -854,7 +921,11 @@ fn e_call(k, d): i64 {
     return e_put(s, 0, hc_n(s), d, 0, 0);
 }
 fn e_return(d): i64 {
-    if (e_vals == 2) { var s = e_nth(t_ret3, e_kind); return e_put(s, 0, hc_n(s), d, 0, 0); }
+    if (e_vals > 1) {
+        var s3 = e_nth(t_ret3, e_kind);
+        if (e_vals == 3) { s3 = e_nth(t_ret4, e_kind); }
+        return e_put(s3, 0, hc_n(s3), d, 0, 0);
+    }
     if (e_vals == 1) { es("return "); e_int(d); return es(";"); }
     if (e_wipes == 1) {
         while (e_pct(55) == 1) {
@@ -980,12 +1051,8 @@ fn e_floats(): i64 {
         if (e_order(i) == 0) { es("a, b, c, x: f64, y: f64"); } else { es("x: f64, a, y: f64, b, c"); }
         es("): "); hc_sba(e_o, e_nth(t_sig3, e_kind)); es(" {\n");
         es("    var l0 = a; var l1 = b ^ 5; var l2 = c; var f0: f64 = x; var f1: f64 = 0.5; var h0: f32 = f32_from(1.25); var p: *R3 = &gr;\n");
-        es("    var r3 = R3 { a, b, c }; var r4 = R4 { a, x, b, y }; var rx = mk10(a); var sl: [i64] = &IA; var sb: [u8] = &BY;\n");
-        es("    var v0 = f64v2_make(x, y); var v1 = f64v2_splat(0.75); var w0 = f64v4_make(x, 0.5, y, 1.0); var k0 = i32v4_make(a, b, c, 9); var e0 = f32v4_splat(h0);\n");
-        for j in 0..3 + e_r(8) { es("    "); e_stmt(0); es("\n"); }
-        es("    pn(l0 ^ l1 * 3 ^ l2 * 5 ^ a * 7 ^ b * 9); pn(bits(f0) ^ bits(f1) * 3 ^ bits(x) * 5 ^ bits(y) * 7 ^ bits(f32_to(h0)) * 9);\n");
-        es("    pn(s3(r3) ^ s4(r4) * 3 ^ s10(rx) * 5); pn(bits(vg(v0, 0)) ^ bits(vg(v0, 1)) * 3 ^ bits(vg(v1, 0)) * 5 ^ bits(vg(v1, 1)) * 7);\n");
-        es("    pn(bits(fl(f64v4_lane0(w0))) ^ bits(fl(f64v4_lane3(w0))) * 3 ^ i32v4_lane1(k0) * 5 ^ i32v4_lane3(k0) * 7 ^ (f32v4_lane0(e0) ^ f32v4_lane3(e0) * 3) * 9);\n    ");
+        e_vals = 2 + e_r(2);
+        if (e_vals == 3) { e_alone(); } else { e_among(); }
         e_return(1);
         es("\n}\n");
     }
@@ -998,10 +1065,30 @@ fn e_floats(): i64 {
             e_text2(i);
             if (k == 0) { es("; pn(u); }\n"); } elif (k == 1) { es("; pn(bits(u)); }\n"); } elif (k == 2) { es("; pn(u.a); pn(u.b); pn(u.c); }\n"); }
             elif (k == 3) { es("; pn(s10(u)); pn(u.d); pn(bits(u.f)); }\n"); } elif (k == 4) { es("; pn(u); pn(v); pn(w); }\n"); } else { es("; pn(bits(vg(u, 0))); pn(bits(vg(u, 1))); }\n"); }
+            es("    zs();\n");
         }
     }
     es("    var h = 7; for i in 0..16 { h = h * 31 + IA[i] + IB[i] * 3 + BY[i * 4 + 1] + IC[i] * 5 + bits(VA[i]) + bits(VB[i]) * 3 + bits(VC[i]) * 5 + bits(f32_to(FA[i])) + bits(f32_to(FB[i])); } pn(h);\n");
     es("    pn(g0 ^ g1 * 3 ^ g2 * 5 ^ gc * 7 ^ gr.a ^ gr.b * 3 ^ gr.c * 5);\n    return 0;\n}\n");
+    return 0;
+}
+# The body of a fn of the last kind up to its return: one that makes calls, and one that makes none.
+fn e_among(): i64 {
+    es("    var r3 = R3 { a, b, c }; var r4 = R4 { a, x, b, y }; var rx = mk10(a); var sl: [i64] = &IA; var sb: [u8] = &BY;\n");
+    es("    var v0 = f64v2_make(x, y); var v1 = f64v2_splat(0.75); var w0 = f64v4_make(x, 0.5, y, 1.0); var k0 = i32v4_make(a, b, c, 9); var e0 = f32v4_splat(h0);\n");
+    for j in 0..3 + e_r(8) { es("    "); e_stmt(0); es("\n"); }
+    es("    pn(l0 ^ l1 * 3 ^ l2 * 5 ^ a * 7 ^ b * 9); pn(bits(f0) ^ bits(f1) * 3 ^ bits(x) * 5 ^ bits(y) * 7 ^ bits(f32_to(h0)) * 9);\n");
+    es("    pn(s3(r3) ^ s4(r4) * 3 ^ s10(rx) * 5); pn(bits(vg(v0, 0)) ^ bits(vg(v0, 1)) * 3 ^ bits(vg(v1, 0)) * 5 ^ bits(vg(v1, 1)) * 7);\n");
+    es("    pn(bits(fl(f64v4_lane0(w0))) ^ bits(fl(f64v4_lane3(w0))) * 3 ^ i32v4_lane1(k0) * 5 ^ i32v4_lane3(k0) * 7 ^ (f32v4_lane0(e0) ^ f32v4_lane3(e0) * 3) * 9);\n    ");
+    return 0;
+}
+fn e_alone(): i64 {
+    es("    var r3: R3 = gr; var r4: R4 = gf; var sl: [i64] = &IA; var sb: [u8] = &BY; var h1: f32 = f32_from(x); var v0 = f64v2_make(x, y); var v1 = f64v2_splat(0.75);\n");
+    es("    var v2: f64v2; f64v_add(&v2, &v0, &v1, 2); var v3: f64v2; f64v_sub(&v3, &v2, &v1, 2); var k0 = i32v4_make(a, b, c, 9); var k1 = k0; var w0 = f64v4_make(x, 0.5, y, 1.0); var w1 = w0;\n");
+    for j in 0..3 + e_r(8) { es("    "); e_stmt(0); es("\n"); }
+    es("    gc = gc * 31 + l0 + l1 * 3 + l2 * 5 + a * 7 + b * 9; ZV[0] = f0; ZV[1] = f1; ZV[2] = x; ZV[3] = y; ZH[0] = h0; ZH[1] = h1;\n");
+    es("    { var ve: f64v2; f64v_add(&ve, &v2, &v3, 2); ZI[3] = f64v2_lo(ve); ZI[4] = f64v2_hi(ve); }");
+    e_text(" @(gr = r3;@|@) @(gf = r4;@|@) @(ZI[0] = f64v2_hi(v1);@|@) @(ZI[1] = i32v4_lane2(k0);@|@) @(ZI[2] = f64v4_lane3(w0);@|@)\n    ");
     return 0;
 }
 fn e_order(i): i64 { return vec_get(e_fns, i); }
