@@ -420,7 +420,7 @@ fn PREPROCESS(S): i64 {
     PP_REF_PASS(S);
     # v6.6.6 (the file-marker forge (private visibility) bug) — after PP_REF_PASS (whose TOML expansion lands in the raw
     # source
-    # buffer too) and before anything reads it. See PP_NEUT_FMARK.
+    # buffer too) and before anything reads it. See PP_TAKE_IN.
     PP_NEUT_PASS(S);
     # 6.7.8 (C2-7): the bounds-checked mode, before the first `#ifdef` is evaluated; 6.8.8: and the optimized build.
     _bnd_setup(S);

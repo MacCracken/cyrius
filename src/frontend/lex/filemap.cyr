@@ -35,7 +35,7 @@ var _tok_start = 0;
 
 # 1 iff `buf[pos]` sits at the START OF A LINE. the file-marker forge (private visibility) bug's consumer half: FM_BUILD
 # scanned for `#@file` at ANY offset, so a span could be minted by bytes that merely
-# CONTAINED the marker. Bite 5b closed the producer routes (PP_NEUT_FMARK neutralises
+# CONTAINED the marker. Bite 5b closed the producer routes (PP_TAKE_IN neutralises
 # user bytes at both entry points) but deliberately skips STRING LITERALS, so a
 # program's own DATA could still mint one: `var q = "#@file ";` ends its literal with
 # the very quote the scan wants, and the "filename" then ran from there to the next

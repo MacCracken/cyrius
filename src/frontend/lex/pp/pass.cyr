@@ -586,9 +586,9 @@ fn _pp_include_line(S, base, ip, bl, out, op, top): i64 {
         # reporting site at the end of PARSE_PROG in parse/prog.cyr for why). The entry's own includes only.
         if (top == 1) { if (PP_IS_HOST_ONLY(out + op, nr) == 1) { PP_NOTE_HOST_ONLY(fname); } }
         # v6.6.6 (the file-marker forge (private visibility) bug) — an include is READFILE'd STRAIGHT into `out`, so
-        # these bytes never pass a pass's copy loop and could forge a `#@file` marker. See PP_NEUT_FMARK.
-        PP_NEUT_FMARK(out + op, nr);
-        op = op + nr;
+        # these bytes never pass a pass's copy loop and could forge a `#@file` marker. See PP_TAKE_IN.
+        # 6.8.9: and its comment lines go.
+        op = op + PP_TAKE_IN(out + op, nr);
         _pp_inc_read = 1;
         _pp_dread = 1;   # 6.7.21 (a41): this walk left raw text behind; the derives wait (`_pp_derive_line`)
     }
@@ -844,7 +844,7 @@ fn PP_PASS(S): i64 {
                 # runs: this loop is not the only route from source to `out` — a stored
                 # macro body and the `#derive` tail copies bypass it entirely, and so
                 # does an included file — so a guard shaped like the loop could only ever
-                # cover one of four routes. See PP_NEUT_FMARK for the measured escape.
+                # cover one of four routes. See PP_TAKE_IN for the measured escape.
                 # CHANGELOG [6.6.6]
                 store8(out + op, c); op = op + 1;
             }

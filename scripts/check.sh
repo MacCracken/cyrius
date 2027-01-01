@@ -2477,6 +2477,10 @@ _chk_gate "$ROOT/tests/gates/memory/source_limits.sh"
 # place alone lets the compiler write past a table in another. Six mutants.
 _chk_gate "$ROOT/tests/gates/memory/tables_behind_the_first_thousand.sh"
 
+# 6.8.9 — a file's comment lines are left out as it is taken in, and nothing tells: the line numbers, columns and lines that a
+# message shows, every `#` word, a `#` at a line's start in a string, a comment behind code, a file's last line. Seven mutants.
+_chk_gate "$ROOT/tests/gates/frontend/included_comments_left_out.sh"
+
 # 6.6.7 (bite 9) — the lint and doc walkers FAIL CLOSED. A cyrlint/cyrdoc that crashed, hung,
 # refused the file or did not exist scored "0 findings" in `cyrius audit`, the driver's lint
 # suite and CI (live in rekha: a 1.65 MB file cyrlint refuses read "ok: lint clean"). Drives

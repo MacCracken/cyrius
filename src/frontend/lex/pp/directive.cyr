@@ -269,7 +269,7 @@ fn PP_LEXST(st, c): i64 {
 # ⚡ A WALK MAY SKIP THE MACHINE for a byte that cannot move it: in code (state 0) every byte but `"`, `#` and
 # `'` leaves the state 0 (and PP_LEXST_AT differs from PP_LEXST only on a `#`); in a line comment (3) every
 # byte but the newline leaves it 3. Neither state is inside a string, so `in_string` stays 0 too. The walks over
-# whole included files (PP_IFDEF_PASS, PP_NEUT_FMARK) test that first — `if (st == 0) { if (c != 34) { if
+# whole included files (PP_IFDEF_PASS, PP_TAKE_IN) test that first — `if (st == 0) { if (c != 34) { if
 # (c != 35) { if (c != 39) { adv = 0; } } } } elif (st == 3) { if (c != 10) { adv = 0; } }` — and advance the
 # machine (the guarded line, unchanged) only for the rest: a self-compile called PP_LEXST 13.6 M times for its
 # 7.5 M bytes (tests/gates/frontend/hot_path_call_counts.sh row P). CHANGELOG [6.7.18]
@@ -310,11 +310,11 @@ fn PP_LEXST_AT(base, i, n, st): i64 {
 # ⚡ 6.7.20 — A WALK COPIES OR SKIPS A WHOLE RUN of the bytes that cannot move the machine (the rule above
 # PP_LEXST_INSTR), not one byte per trip round its loop: after a byte that leaves the walk inside a line, in code
 # (state 0) the run ends at the next LF, `"`, `#` or `'` (`_pp_code_end`); in a line comment (3) at the LF
-# (`_lex_eol`, a word at a time) — and PP_NEUT_FMARK's at a `#` too (`_pp_eol_hash`), so a `#@file` in the
+# (`_lex_eol`, a word at a time) — and PP_TAKE_IN's at a `#` too (`_pp_eol_hash`), so a `#@file` in the
 # middle of a comment still reaches its neutraliser. No byte inside a run moves the machine, ends a line or is a
 # directive's first byte, so the walk's state after the run is the state the byte loop reached; the run stops
 # before the next expansion-map record too (`_xm_next`, PP_IFDEF_PASS), which only the byte path translates.
-# PP_IFDEF_PASS and PP_PASS copy the run (_pp_copy); PP_NEUT_FMARK steps over it. CHANGELOG [6.7.20]
+# PP_IFDEF_PASS and PP_PASS copy the run (_pp_copy); PP_TAKE_IN steps over it. CHANGELOG [6.7.20]
 fn _pp_code_end(b, p, lim): i64 {
     while (p < lim) {
         var c = load8(b + p);
@@ -372,36 +372,75 @@ fn _pp_eol_hash(b, p, n): i64 {
 # Not a sandbox escape — a forger already controls the source being compiled — but
 # `private` is meant to be a checkable guarantee rather than a convention.
 # CHANGELOG [6.6.6]
-fn PP_NEUT_FMARK(base, n): i64 {
-    var i = 0;
+#
+# ⚡ 6.8.9 — AND THE SAME WALK LEAVES OUT ITS COMMENT LINES, so the walks behind it, the lexer and the limit of 64 MiB do not
+# meet them: 44 % of the folds' text is such lines. A line goes when its first byte that is no blank is a `#` with a blank,
+# another `#`, the line's end or a byte over 127 behind it: each `#` word of the language, and each to come, has a letter or
+# an `@` there. Its line break stays, so every line has its number. What stays too:
+#   - a `#` in a string that goes over several lines, for the walk knows it is in one;
+#   - a comment behind code: a message shows the line;
+#   - the last line that is not blank, whatever it is: "got end of file" is placed on it.
+# So where a file ends inside an `#ifdef` arm that is out and a `}` is missing too, the message names the line of code above
+# the comments and not the last of them.
+# `n` bytes at `b`; the bytes that are left. CHANGELOG [6.8.9]
+fn PP_TAKE_IN(b, n): i64 {
+    var lim = n;       # where the last line that is not blank begins
+    while (lim > 0 && load8(b + lim - 1) <= 32) { lim = lim - 1; }
+    while (lim > 0 && load8(b + lim - 1) != 10) { lim = lim - 1; }
+    var i = 0;         # read
+    var o = 0;         # written
     var st = 0;
+    var bol = 1;
     while (i < n) {
-        var c = load8(base + i);
+        if (bol == 1) { if (st == 0) { if (i < lim) { i = _pp_cmt_line(b, i, n); } } }
+        var c = load8(b + i);
         if (c == 35) {
             if (PP_LEXST_INSTR(st) == 0) {
                 if (i + 5 < n) {
-                    if (load8(base + i + 1) == 64 && load8(base + i + 2) == 102 && load8(base + i + 3) == 105 && load8(base + i + 4) == 108 && load8(base + i + 5) == 101) {
-                        store8(base + i + 1, 32);
+                    if (load8(b + i + 1) == 64 && load8(b + i + 2) == 102 && load8(b + i + 3) == 105 && load8(b + i + 4) == 108 && load8(b + i + 5) == 101) {
+                        store8(b + i + 1, 32);
                     }
                 }
                 # 6.6.12: and a forged native-aarch64 region marker (`#@a+` / `#@a-`, see
                 # _pp_a64_open), which would only have silenced a warning.
-                if (PP_A64_MARK(base, i, n) != 0) { store8(base + i + 1, 32); }
+                if (PP_A64_MARK(b, i, n) != 0) { store8(b + i + 1, 32); }
             } else {
                 # 6.6.20 — belt and braces for the string skip above. See PP_NEUT_BOLMARK.
-                if (PP_NEUT_BOLMARK(base, i, n) == 1) { store8(base + i + 1, 32); }
+                if (PP_NEUT_BOLMARK(b, i, n) == 1) { store8(b + i + 1, 32); }
             }
         }
         var adv = 1;   # 6.7.18: a byte that cannot move the machine skips it (see PP_LEXST_INSTR)
         if (st == 0) { if (c != 34) { if (c != 35) { if (c != 39) { adv = 0; } } } } elif (st == 3) { if (c != 10) { adv = 0; } }
         if (adv == 1) {
-            if (load8(base + i) == 35) { st = PP_LEXST_AT(base, i, n, st); } else { st = PP_LEXST(st, load8(base + i)); }
+            if (load8(b + i) == 35) { st = PP_LEXST_AT(b, i, n, st); } else { st = PP_LEXST(st, load8(b + i)); }
         }
+        store8(b + o, c);
         i = i + 1;
-        # 6.7.20: then the run that cannot move the machine nor hold a `#` (above `_pp_code_end`)
-        if (st == 3) { i = _pp_eol_hash(base, i, n); } elif (st == 0) { i = _pp_code_end(base, i, n); }
+        o = o + 1;
+        bol = 0;
+        if (c == 10) { bol = 1; }
+        else {
+            # 6.7.20: then the run that cannot move the machine nor hold a `#` (above `_pp_code_end`)
+            var e = i;
+            if (st == 3) { e = _pp_eol_hash(b, i, n); } elif (st == 0) { e = _pp_code_end(b, i, n); }
+            if (o != i) { _pp_copy(b + o, b + i, e - i); }
+            o = o + e - i;
+            i = e;
+        }
     }
-    return 0;
+    # a name that the text's end cuts short ends there (PP_HASH reads on to a byte that is none)
+    i = o;
+    while (i < n && i < o + 64) { store8(b + i, 0); i = i + 1; }
+    return o;
+}
+# The end of the line that starts at `i` when it is a comment and nothing else (above), else `i`. A line break is behind it.
+fn _pp_cmt_line(b, i, n): i64 {
+    var q = i;
+    while (load8(b + q) == 32 || load8(b + q) == 9) { q = q + 1; }
+    if (load8(b + q) != 35) { return i; }
+    var d = load8(b + q + 1);
+    if (d == 32 || d == 35 || d == 10 || d == 9 || d == 13 || d > 127) { return _lex_eol(b, q, n); }
+    return i;
 }
 
 # ⛔ 6.6.20 (the attribute-line desync bug) — 1 iff `base + i` STARTS A LINE and holds FM_BUILD's exact 8-byte
@@ -409,7 +448,7 @@ fn PP_NEUT_FMARK(base, n): i64 {
 # (FM_ATBOL) and has no idea of strings, so this is the one place a string skip can hide a
 # forgery from the neutraliser and not from the consumer.
 #
-# PP_NEUT_FMARK skips string literals so program DATA keeps its bytes, which makes it
+# PP_TAKE_IN skips string literals so program DATA keeps its bytes, which makes it
 # exactly as safe as its idea of where a string is. Twice that idea has been wrong where the
 # lexer's was right (6.6.6: the per-line reset; 6.6.20: attribute lines, PP_LEXST_AT) and both
 # times a forged marker sat in the gap. The price is one byte of DATA in one shape that was
@@ -442,7 +481,8 @@ fn PP_NEUT_BOLMARK(base, i, n): i64 {
 # after v6.5.21. The other entry point is an include's READFILE; those two call sites
 # neutralise the bytes they just read. CHANGELOG [6.6.6]
 fn PP_NEUT_PASS(S): i64 {
-    return PP_NEUT_FMARK(S + _SRCB, GBL(S));
+    SBL(S, PP_TAKE_IN(S + _SRCB, GBL(S)));
+    return 0;
 }
 
 # ⛔ 6.6.12 — NATIVE-AARCH64 REGION MARKERS. The ELF-aarch64 raw-literal warning
@@ -461,7 +501,7 @@ fn PP_NEUT_PASS(S): i64 {
 # nest inside an outer region.
 # A marker is still one line (4 bytes + LF, never longer than the directive it replaces), so
 # the stream stays line-for-line with the source; to the lexer it is a comment. Source text
-# spelling a marker is neutralised by PP_NEUT_FMARK. CHANGELOG [6.6.12]
+# spelling a marker is neutralised by PP_TAKE_IN. CHANGELOG [6.6.12]
 #
 # 1 = `#@a+`, 2 = `#@a-` at `base + i` (a whole line), else 0.
 fn PP_A64_MARK(base, i, n): i64 {

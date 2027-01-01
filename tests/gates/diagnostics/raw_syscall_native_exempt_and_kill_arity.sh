@@ -21,7 +21,7 @@
 # AXIS 2 — ANTI-VACUOUS: the same literals OUTSIDE such a region still warn, each on its own
 #   line: after the block, in a neutral `#ifdef CYRIUS_TARGET_LINUX`, after an included file's
 #   aarch64 block closes, after a FORGED `#@a+` line in the source (neutralised by
-#   PP_NEUT_FMARK), and after a string literal whose text contains one.
+#   PP_TAKE_IN), and after a string literal whose text contains one.
 #   ⚠ Rows 8 / 291 rely on programs/gen_syscall_xlat.cyr keeping the lseek(8) and
 #   epoll_create1(291) `_SYSX_MEANT` rows, i.e. on the aarch64 peer NOT declaring getxattr /
 #   statx natively (6.6.12 B09 spells them through the 1000+N alias band). If a later change
@@ -48,7 +48,7 @@
 #   `_pp_a64_open` never writing `#@a+`                                     -> RED 7 (axis 1)
 #   `_pp_a64_close` writing a bare LF for `#endif`                          -> RED 5 (axis 2: the region
 #     never closes, so every literal after the first block is silent)
-#   PP_NEUT_FMARK without the `PP_A64_MARK` neutralisation                  -> RED 1 (the forged row)
+#   PP_TAKE_IN without the `PP_A64_MARK` neutralisation                  -> RED 1 (the forged row)
 #   PP_A64_NATIVE_AT without the string-state check                         -> RED 1 (the string row)
 #   `_sc_arity_skip`'s kill skip without `_TARGET_MACHO == 1` (rebuilt $CC) -> RED 1 (x86-Linux)
 #   `_sc_arity_skip` without the kill skip at all (rebuilt $CC)             -> RED 1 (x86-macOS)

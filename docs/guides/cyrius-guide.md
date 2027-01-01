@@ -5298,8 +5298,11 @@ count what the program filled, dead code included. What a program may have of ea
 | `fixup_table` | 67,108,864 | calls and addresses in the machine code (cx: 1,048,576) |
 | `code_size` | 67,108,864 | bytes of machine code (cx: 4,194,304) |
 
-Floating-point literals and the files that a program takes in have no limit of their own. A program over one of these is refused, and
-the message names the limit. For the source it names the program's size too:
+A line that holds nothing but a comment is left out of the program as its file is taken in, and so does not count as
+source: 64 MiB hold more than 100 MiB of files that are commented as the standard library is. (Of the entry file the 64 MiB
+are counted as it is read, comments and all.) Floating-point literals and the files that a program takes in have no limit of
+their own. A program over one of these is refused, and the message names the limit. For the source it names the program's
+size too:
 *the program is 68697288 bytes of source with its includes, and the limit is 67108864*.
 
 **`pulsar` is an x86-64-Linux-HOST verb.** It rebuilds the
