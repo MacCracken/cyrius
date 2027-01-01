@@ -4,7 +4,7 @@
 **Status:** 🟡 **PARTLY SHIPPED**: the `#inline` bite in 6.8.2 (47 fns, −14.6 % instructions for one source), dead-code elimination as the default build
 in 6.8.6, and the first speed work of the library in 6.8.5. Open: one reader of an expression's type, the two single fns, and what
 aarch64 and riscv64 lack. The figures are those of 2026-12-23; at 6.8.7 a self-compile takes 294 ms and the compilers are smaller
-([roadmap_6.md](../roadmap_6.md) § *IR passes and integer register allocation for aarch64 and riscv64*).
+([roadmap_6.md](../roadmap_6.md) § *The pass over whole functions and integer register allocation for aarch64 and riscv64*).
 **Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*: the rest with the arcs named in each row. Never 7.x.
 **Decision (the user, 2026-12-23):** "yeah if we can make the language more efficient from seed to libs I'm for it, so
 long as we are taking the proper approaches". Read here as: each bite shows a measured before and after, and passes

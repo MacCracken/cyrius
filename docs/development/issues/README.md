@@ -110,20 +110,12 @@ goes stale:
 Regenerate from the files (title = first heading, group = `**Placement:**`); never hand-count. The
 order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12-23 and 2026-12-27).
 
-**6.8.8** (8)
-
-- [`h = hz;` binds a handle to a handle of another struct, where a pointer to that struct is refused](2026-12-30-a-handle-takes-a-handle-of-another-struct.md)
-- [`o = if (c) { &o2 } else { &o3 };` stores an address in the first field of `o`, where `o = &o2;` copies](2026-12-30-an-if-of-addresses-assigned-to-a-struct-stores-an-address.md)
-- [Four places that still take what their twin refuses: a `Str` field, a handle from a destructure, a `: Str` call through `&f`, an operator's operand](2026-12-30-four-places-that-take-what-their-twin-refuses.md)
-- [`none()?` crashes when every `return` of the fn is a variant without a field, and `?` on an `Option` is the wrong way round](2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md)
-- [`k = 0;` does not take a key out of memory: a callee has saved the register it was in](2026-12-30-setting-a-local-to-0-does-not-wipe-a-key-from-the-stack.md)
-- [Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments](2026-12-30-small-finds-of-the-documentation-sweep.md)
-- [`**(&pa)` with `pa: *S[2]` crashes: the address of an array of pointers has no type](2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md)
-- [`net_resolve_ipv4` asks no nameserver on AGNOS: no name but `localhost` and those in /etc/hosts resolves there](2026-12-31-net-resolve-ipv4-asks-no-nameserver-on-agnos.md)
-
-**6.8.9** (1)
+**6.8.9** (4)
 
 - [A program built from many libraries reaches the 24 MiB source limit, and nothing warns before it](2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
+- [A TLS 1.2 server that warns *unrecognized_name* (112) before its ServerHello ends our handshake](2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md)
+- [Four forms that read a word where a struct is meant](2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md)
+- [Questions on what a few spellings mean: an operator with an untyped parameter, a `cstring` for a `Str`, and seven more](2026-12-31-questions-on-what-a-few-spellings-mean.md)
 
 **7.0.0** (2)
 
