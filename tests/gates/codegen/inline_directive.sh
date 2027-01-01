@@ -221,7 +221,7 @@ fn main(): i64 { var p: P2 = P2 { 1, 9 }; var n: P2 = p.sw(); return n.a + n.b +
 var e = main();
 syscall(60, e);'
 takes "no #inline: an operator fn is a call" 33 P3_sub 1 'struct P3 { a: i64; b: i64; c: i64; }
-fn P3_sub<T>(x, y: T): i64 { return 33; }
+fn P3_sub<T>(x: P3, y: T): i64 { return 33; }
 fn main(): i64 { var p: P3 = P3 { 40, 20, 9 }; return p - 5; }
 var e = main();
 syscall(60, e);'

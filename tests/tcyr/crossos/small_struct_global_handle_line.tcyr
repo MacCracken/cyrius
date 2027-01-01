@@ -87,7 +87,7 @@ fn H_with(self: H, o: H) { return self.v * 10 + o.v; }
 fn S8_pm(self: *S8) { return self.v + 100; }
 fn H_pm(self: *H) { return self.v + 100; }
 fn R8_add(l, r) { return &BUF8; }
-fn RH_add(l, r) { return &BUFH; }
+fn RH_add(l: *RH, r: *RH) { return &BUFH; }
 fn take8(s: S8) { return s.v; }
 fn takeh(s: H) { return s.v; }
 fn rp8(p: *S8) { return p.v; }

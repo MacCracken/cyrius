@@ -46,7 +46,7 @@ struct P2 { x; y; }
 impl P2 {
     fn mk(self, n): P2 { var p: P2; p.x = n; p.y = n + 1; return p; }
 }
-fn P2_add(l, r): P2 { var p: P2; p.x = load64(l) + load64(r); p.y = load64(l + 8) + load64(r + 8); return p; }
+fn P2_add(l: *P2, r: *P2): P2 { var p: P2; p.x = l.x + r.x; p.y = l.y + r.y; return p; }
 
 fn mk2(a, b): P2 { var p: P2; p.x = a; p.y = b; return p; }
 

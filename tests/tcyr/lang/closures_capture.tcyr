@@ -149,7 +149,7 @@ fn cap_pointer_mode(): i64 {
 struct CapS { sv; }
 struct CapV { vx; vy; }
 fn CapS_add(a, b) { return 100 + a + b; }
-fn CapV_add(a, b) { return load64(a) * 10 + load64(a + 8) + load64(b) * 100 + load64(b + 8) * 1000; }
+fn CapV_add(a: *CapV, b: *CapV) { return a.vx * 10 + a.vy + b.vx * 100 + b.vy * 1000; }
 fn cap_op_small(): i64 {
     var a = CapS { 1 };
     var f = |x| a + x;

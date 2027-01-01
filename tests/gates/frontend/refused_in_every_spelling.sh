@@ -66,6 +66,8 @@
 #   LW        ... and the one shape that both readings fit, `Item { &head, 5 }` whose Link is one `next: *Link`: taken, with a warning
 #   TF        a float for a tuple, by a name, a field, a call, a sum, in every kind of call (6.8.9, the user's Q9), as `take(1.5)` and `o * f`: its
 #             bits were read as the tuple's address (SIGSEGV, compile rc 0). An integer's name still passes, for a tuple has no `*T` spelling
+#   UO        an operator whose fn has a parameter without a type, for a struct over 8 bytes (6.8.9, the user's Q1): a name passed its address, a
+#             field, a call or `*r` on the right its first word, and the call by name the first word of each
 #   K         what is taken as before, and what it gives
 #
 # mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s > 0 && _pa_d != 1) { return 0; }\n" => "" -> "OBd (x86"
@@ -154,9 +156,14 @@
 # mutant: counted_callee_in_a_pointer_is_refused src/frontend/parse/deref_store.cyr _psv_not "    if (_icall_open_at(S, a) >= 0) { fi = _hl_ic_fi(S, a); }" => "    if (_icall_open_at(S, a) >= 0) { return 0; }" -> "K13 (x86"
 # mutant: array_of_pointers_is_no_pointer_to_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_bad "            sa = _pa_ael(S);" => "            sa = 0;" -> "APp (x86"
 # mutant: array_of_pointers_is_said_twice src/frontend/parse/decl/vector.cyr _arr_parg_err "    _tn_once(S, a);" => "" -> "APv (x86"
-# mutant: float_is_a_tuples_address src/frontend/parse/fn/call_args.cyr _sfs_arg "if (st != F64_TYID && st != F32_TYID) { return 0; }" => "return 0;" -> "TF f (x86"
+# mutant: untyped_right_operand_takes_a_struct src/frontend/parse/fn/call_agg.cyr _op_rhs "{ _ssc_unty(S, fi, 1, rb); }" => "{ }" -> "UO2 (x86"
+# mutant: untyped_left_operand_takes_a_struct src/frontend/parse/expr/term.cyr _op_lhs_check "        r = _ssc_unty(S, fi, 0, beg);" => "" -> "UO (x86"
+# mutant: untyped_self_takes_no_struct src/frontend/parse/deref_store.cyr _ssc_unty "    if (_pps_uself(S, fi, ord) == 1) { return 0; }" => "" -> "UOk (x86"
+# mutant: typed_operand_has_no_type src/frontend/parse/deref_store.cyr _ssc_unty "if (k < 0 || TOKTYP(S, k + 1) == 49) { return 0; }" => "if (k < 0) { return 0; }" -> "UOk (x86"
+# mutant: top_level_result_is_said_twice src/frontend/parse/deref_store.cyr _ssc_unty "    if (ord == 0 && _dsr_isv == 0) { if (GINFN(S) != 1) { return 0; } }" => "" -> "UOt (x86"
+# mutant: float_is_a_tuples_address src/frontend/parse/fn/call_args.cyr _sfs_arg "if (st != F64_TYID && st != F32_TYID) { return 0; }" => "return 0;" -> "TF (x86"
 # mutant: f32_is_a_tuples_address src/frontend/parse/fn/call_args.cyr _sfs_arg "if (st != F64_TYID && st != F32_TYID) { return 0; }" => "if (st != F64_TYID) { return 0; }" -> "TFs (x86"
-# mutant: another_structs_address_is_a_leaf src/frontend/parse/decl/struct_lit.cyr _spi_psrc "    _fsc_perr(S, nm, fnm, ps, ft, b);\n    PCMPE(S);\n    return 4;" => "    return 0;" -> "LZ &gz (x86"
+# mutant: another_structs_address_is_a_leaf src/frontend/parse/decl/struct_lit.cyr _spi_psrc "    _fsc_perr(S, nm, fnm, ps, ft, b);\n    PCMPE(S);\n    return 4;" => "    return 0;" -> "LZ (x86"
 # mutant: element_left_over_is_any_error src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_slit_full(S) == 0) {" => "if (S != 0) {" -> "LF (x86"
 # mutant: inner_literals_pointer_is_named src/frontend/parse/decl/gvar.cyr _slit_full "    if (_spi_open_at(S, _spi_wt - 1, 1) != o) { return 0; }" => "" -> "LFk (x86"
 # mutant: whole_struct_left_over_is_a_pointer src/frontend/parse/decl/gvar.cyr _slit_full "{ if (_anm_pw(S, a, e) == 0) { return 0; } }" => "{ }" -> "LFk (x86"
@@ -229,6 +236,15 @@ with() {
     at=$(awk '{ while ((k = index($0, "@@")) > 0) { print NR ":" k; $0 = substr($0, 1, k - 1) substr($0, k + 2) } }' "$T/marked")
     [ -n "$at" ] || { bad "$1: no @@ in the program"; return 0; }
     row "$1" no "$2" "$(for w in $at; do printf '%s: %s\n' "$w" "$3"; done)" < "$T/with"
+}
+# each <id> <what> <the words wanted at each `@@`, a line for each, in their order> <the program below $PRE>: many spellings in one program
+each() {
+    { printf '%s\n' "$PRE"; printf '%s\n' "$4"; } > "$T/marked"
+    sed 's/@@//g' "$T/marked" > "$T/with"
+    printf '%s\n' "$3" > "$T/words"
+    row "$1" no "$2" "$(awk 'NR == FNR { w[NR] = $0; n = NR; next }
+        { while ((k = index($0, "@@")) > 0) { print FNR ":" k ": " w[++i]; $0 = substr($0, 1, k - 1) substr($0, k + 2) } }
+        END { if (i != n) { print "0:0: " i " places and " n " lines of words" } }' "$T/words" "$T/marked")" < "$T/with"
 }
 # said <id> <exit status> <what> <the words of a warning> <the program below $PRE>: as `with`, and it compiles and gives that status
 said() {
@@ -1601,10 +1617,16 @@ var GZ: *Z = &gz;
 fn mkz(): *Z { return &gz; }
 fn mks(): Str { return str_from("abc"); }'
 LZE() { echo "cannot copy '$1' into a struct field of a different struct type: 's'"; }
+p=""; w=""; n=0
 for x in '&gz' GZ 'mkz()' 'callptr(&mkz)' 'pz + 0' '&azz' pa '*ppz' '&p' pp 'mks()'; do
-    with "LZ $x" "W { $x, 1 } and MT { $x, 1 }" "$(LZE "$x")" "fn m(pz: *Z, p: *P): i64 { var pa: *Z[2]; store64(&pa, pz); var ppz: **Z = &pz; var pp: **P = &p; var u = mks(); var m = W { @@$x, 1 }; var k = MT { @@$x, 1 }; return m.n + k.n; }
-syscall(60, m(&gz, &g));"
+    n=$((n + 1))
+    p="${p}fn m$n(pz: *Z, p: *P): i64 { var pa: *Z[2]; store64(&pa, pz); var ppz: **Z = &pz; var pp: **P = &p; var m = W { @@$x, 1 }; var k = MT { @@$x, 1 }; return m.n + k.n; }
+"
+    w="$w$(LZE "$x")
+$(LZE "$x")
+"
 done
+each LZ "W { x, 1 } and MT { x, 1 }, x the address, a global, a call, callptr(&f), pz + 0, an array's address, an array of *Z, *ppz, &p, pp, a Str" "${w%?}" "${p}syscall(60, m1(&gz, &g));"
 with LZi "a branch of an if, in parentheses" "$(LZE '&gz')" 'fn m(c): i64 { var m = W { if (c) { &g } else { @@&gz }, 1 }; var k = W { (@@&gz), 1 }; return m.n + k.n; }
 syscall(60, m(1));'
 with LZz "in the declaration zone, at top level, in a closure and in a generic" "$(LZE '&gz')" 'var x = W { @@&gz, 1 };
@@ -1674,10 +1696,10 @@ fn gf(): f64 { return 1.5; }
 var G: f64 = 2.5;
 const C = 2.5;'
 TFE() { echo "cannot pass an $1 to tuple parameter 'y' (i64, i64) of '$2' - it takes a tuple"; }
-for x in f '(f)' o.f 'gf()' G C 'f + 1.0' '-f' 'if (n) { f } else { 2.0 }'; do
-    with "TF $x" "tt($x), a method, callptr" "$(TFE f64 tt)" "fn m(f: f64, n: i64): i64 { var o = S { 1, 2, 2.5 }; return tt($(echo "$x" | sed 's/[^(]/@@&/')) + callptr(&tt, $(echo "$x" | sed 's/[^(]/@@&/')); }
-syscall(60, m(1.5, 1));"
-done
+with TF "a name, (f), a field, a call, a global, a const, a sum, -f, an if, through callptr(&f)" "$(TFE f64 tt)" 'fn m(f: f64, n: i64): i64 { var o = S { 1, 2, 2.5 }; var r = 0;
+    r += tt(@@f); r += tt((@@f)); r += tt(@@o.f); r += tt(@@gf()); r += tt(@@G); r += tt(@@C); r += tt(@@f + 1.0); r += tt(@@-f);
+    r += tt(@@if (n) { f } else { 2.0 }); r += callptr(&tt, @@f); return r; }
+syscall(60, m(1.5, 1));'
 with TFo "S_mul(o, f), the filed call, and the operator" "$(TFE f64 S_mul)" 'fn m(f: f64): i64 { var o = S { 1, 2, 2.5 }; return S_mul(o, @@f) + o * @@f; }
 syscall(60, m(1.5));'
 with TFm "a method" "$(TFE f64 S.m)" 'fn m(f: f64): i64 { var o = S { 1, 2, 2.5 }; return o.m(@@f) + o.m(@@o.f); }
@@ -1691,8 +1713,80 @@ syscall(60, m(1.5) + r);'
 with TFk "control: a tuple, its address, an integer that holds one, an untyped name" 20 'fn m(): i64 { var t: (i64, i64) = (4, 5); var n: i64 = &t; var u = &t; return tt(t) + tt(&t) + tt(n) + tt(u); }
 syscall(60, m());'
 
+# ── UO ── an operator whose fn has a parameter without a type, for a struct over 8 bytes
+UOE() { echo "an operator passes no struct over 8 bytes to a parameter without a type - '$1' $2 the struct '$3', passed to parameter '$4' of '$5': declare it '$4: $3' or '$4: *$3', and read its fields"; }
+row UO no "p - q with fn P3_sub(x, y: P3), the filed program" "4:35: $(UOE p is P3 x P3_sub)" <<'P'
+struct P3 { a: i64; b: i64; c: i64; }
+fn P3_sub(x, y: P3): i64 { return x; }
+var g: P3 = P3 { 5, 1, 2 };
+fn f(p: P3, q: P3): i64 { return (p - q == 5) + (P3_sub(p, q) == 5) * 2; }
+syscall(60, f(g, g));
+P
+row UO2 no "p + q with fn S_add(x: S, y), the other filed program" "4:37: $(UOE q is S y S_add)" <<'P'
+struct S { a: i64; b: i64; c: i64; }
+fn S_add(x: S, y): i64 { return y == 7; }
+var g: S = S { 7, 1, 2 };
+fn f(p: S, q: S): i64 { return (p + q) + S_add(p, q) * 2; }
+syscall(60, f(g, g));
+P
+PRE='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+struct P2 { a: i64; b: i64; }
+struct P1 { a: i64; }
+struct W { n: i64; s: P2; }
+struct Bx<T> { v: T; n: i64; }
+var g: P2 = P2 { 5, 1 };
+var w: W = W { 1, 5, 1 };
+fn mk(): P2 { return g; }
+fn P2_add(x: P2, y): i64 { return x.a + y; }
+fn P2_sub(x, y: i64): i64 { return y; }
+fn P2_mul(x, y: i64): P2 { var r = P2 { y, 1 }; return r; }
+fn P1_add(x, y): i64 { return x * 10 + y; }
+impl P2 { fn div(self, y): i64 { return self.b + y; } me(self): P2 { var r = P2 { self.a, 1 }; return r; } }'
+PRE=$(printf '%s' "$PRE" | sed 's/ me(self)/ fn me(self)/')
+p=""; w=""; n=0
+for x in 'q is' 'w.s is' '*r is' 'mk() returns' 'q.me() returns' 'callptr(&mk) returns'; do
+    n=$((n + 1)); e=${x% *}; v=${x##* }; k=$e
+    case $e in 'mk()'|'callptr(&mk)') k=mk ;; 'q.me()') k=P2.me ;; esac
+    p="${p}fn m$n(q: P2, r: *P2): i64 { var s = g + @@$e; s += g / (@@$e); return s; }
+fn l$n(q: P2, r: *P2): i64 { return @@$e - 1; }
+"
+    w="$w$(UOE "$k" "$v" P2 y P2_add)
+$(UOE "$k" "$v" P2 y P2.div)
+$(UOE "$k" "$v" P2 x P2_sub)
+"
+done
+each UO+a "g + x, g / (x) of a method, x - 1, x a name, a field, *r, a call, a method, callptr(&f)" "${w%?}" "${p}syscall(60, m1(g, &g));"
+with UOm "on the left of a fn that gives a struct, in a chain" "$(UOE q is P2 x P2_mul)" 'fn m(q: P2): i64 { var r = @@q * 1 * 2; return r.a; }
+syscall(60, m(g));'
+with UOc "captured in a closure" "$(UOE q is P2 y P2_add)" 'fn m(q: P2): i64 { var f = |z| { return g + @@q; }; return fncall1(f, 1); }
+syscall(60, m(g));'
+with UOg "in a generic, used at the struct" "$(UOE x is P2 y P2_add)" 'fn k<T>(x: T): i64 { return g + @@x; }
+fn m(): i64 { return k(g); }
+syscall(60, m());'
+with UOi "a generic struct and an #inline fn" "$(UOE b is Bx y Bx_add)" '#inline
+fn Bx_add<T>(x: Bx<T>, y): i64 { return x.n; }
+fn m(): i64 { var b = Bx<i64> { 1, 2 }; return b + @@b; }
+syscall(60, m());'
+{ printf '%s\n' "$PRE"; cat <<'P'; } > "$T/with"
+g.a = 1;
+var x = g + g;
+var y = g - 1;
+var z = mk() - 1;
+syscall(60, x + y + z);
+P
+row UOt no "at top level, and a result on the left there is refused as it was, once" "17:13: $(UOE g is P2 y P2_add)
+18:9: $(UOE g is P2 x P2_sub)
+19:16: the left operand of 'P2_sub' is passed by address (a struct over 8 bytes), and a struct value that is not a variable needs a fn's frame to hold it — name it in a variable, or compute it inside a fn" < "$T/with"
+with UOk "control: a struct of 8 bytes is its word, an untyped self is a *P2, an address and a number for a parameter without a type, a P2 and a *P2" 205 'fn P2_mod(x: P2, y: *P2): i64 { return x.a * 10 + y.b; }
+fn W_add(x: W, y: P2): i64 { return x.s.a * 10 + y.b; }
+fn W_sub(x: *W, y: *P2): i64 { return x.s.a * 10 + y.b; }
+fn m(p: *P2): i64 { var a = P1 { 3 }; var b = P1 { 4 }; var h: P2 = &g; return (a + b) + g / 3 + (g + 2) + (g + p == 5 + &g) + (g + &g == 5 + &g) * 2 + (g + h == 5 + &g) * 4 + (w + g) + (w - g) + (w + *p); }
+syscall(60, m(&g));'
+
 echo
-floor=2653   # 379 programs on 7 targets
+floor=2590   # 370 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

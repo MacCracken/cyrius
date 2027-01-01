@@ -455,7 +455,7 @@ EOF
 cat > "$D/a10m.cyr" <<'EOF'
 include "lib/alloc.cyr"
 struct V2 { x; y; }
-fn V2_add(a, b) { return load64(a) * 10 + load64(a + 8) + load64(b) * 100 + load64(b + 8) * 1000; }
+fn V2_add(a: *V2, b: *V2) { return a.x * 10 + a.y + b.x * 100 + b.y * 1000; }
 fn apply0(f) { return callptr(f); }
 fn main(): i64 {
     alloc_init();

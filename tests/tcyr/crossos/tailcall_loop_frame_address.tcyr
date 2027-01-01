@@ -76,7 +76,7 @@ fn idp(p: *P3) { return p; }
 fn mk(a, b, c): P3 { var r = P3 { a, b, c }; return r; }
 # A method and an operator that hand their receiver / operand back.
 fn P3_me(self) { return self; }
-fn P3_add(a, b) { return a; }
+fn P3_add(a: *P3, b: *P3) { return a; }
 fn _same(m, base): i64 { if (m == base) { return 1; } return 0; }
 fn _deeper(m, base): i64 { if (m < base) { return 1; } return 0; }
 fn two(): i64 { var v = vec_new(); vec_push(v, 0); vec_push(v, 1); return v; }

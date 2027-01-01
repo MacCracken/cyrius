@@ -1768,7 +1768,7 @@ call, a method's `self` and arguments, a tail call and an operator's operands. A
 | `b: S`, by value | an `S`; a pointer to one (`&s`, a `*S`, a handle), whose struct is copied; an untyped address; for an S of 8 bytes or less any word | another struct, or a pointer to one; a pointer of another depth; for a larger S a number, a bool or a constant: *cannot pass an integer to struct parameter 'o' of 'take' - it takes the struct 'R'* |
 | `p: *S` | an `S`, whose address is passed; a `*S`, a handle, an untyped address, `0` | another struct, or a pointer to one; a pointer of another depth |
 | `p: *i64`, or any `*T` whose T is no struct | `&s` | a struct value: *cannot pass 's' to a parameter that is not a pointer to its struct type in a call to 'ri' - pass &s for its address* |
-| untyped | an `S`'s first word; an address | |
+| untyped | an `S`'s first word; an address | an `S` over 8 bytes as the operand of an operator (6.8.9) |
 
 ⚠ An untyped variable that holds 0, passed for a by-value struct over 8 bytes, faults in the callee, which copies the
 struct on entry.
@@ -1894,8 +1894,10 @@ fn f() { var h: H; h.v = 5; return h + 3; }
   does, and is made into one: `o + "abcd"` with a `s: Str` passes the `Str`, `o * t` and `o * (3, 4)` a tuple, `o - &s` forms
   the `dyn` (6.8.8). Two literals in a row are one, so `o + "ab" + "cd"` is `o + "abcd"`. A vector is no operand: call the fn
   by its name. A struct over 8 bytes is passed by address: a write through a `*T` first parameter reaches the field or the
-  pointee. ⚠ An UNTYPED parameter takes the address too, where the call `P3_add(a, b)` passes the first word: declare
-  it, `a: P3`.
+  pointee. Its parameter needs a type (6.8.9): *an operator passes no struct over 8 bytes to a parameter without a type - 'p' is
+  the struct 'P3', passed to parameter 'x' of 'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields*. Through 6.8.8 it took the
+  address of a name and the first word of a field or a call. ⚠ In a body written for the address, `load64(x + 8)` is another
+  place once x is a `*P3`, which steps whole structs: write `x.y`.
 - **Operators group as they do on numbers**: `*` and `/` before `+` and `-`, a chain left to right. Each result picks
   the next operator: a struct result dispatches again, and a scalar goes on as that scalar, so `q * q * 2.0` with
   `fn mul(self, o: R): f64` is the dot product times 2.0. `v * n / 4` is `(v * n) / 4`.

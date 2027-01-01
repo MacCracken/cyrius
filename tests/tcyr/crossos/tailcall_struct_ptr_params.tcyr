@@ -110,7 +110,7 @@ fn p3_set(p: *P3, v) { p.a = v; return p; }
 # A method and an operator that hand their receiver / operand back: legal, and exactly how an
 # address in the caller's frame comes back out as a value.
 fn P3_me(self) { return self; }
-fn P3_add(a, b) { return a; }
+fn P3_add(a: *P3, b: *P3) { return a; }
 fn P3_cp(self: *P3): P3 { var r = P3 { self.a, self.b, self.c }; return r; }
 fn hp3(a, b, c): *P3 { var h = alloc(24); store64(h, a); store64(h + 8, b); store64(h + 16, c); return h; }
 # By value: copied in the callee's prologue. `*T` and `#naked`: the callee gets the address itself.

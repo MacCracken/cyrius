@@ -676,6 +676,10 @@ fn _op_lhs_check(S, fi, stype, beg): i64 {
     var en = GTI(S);
     STI(S, beg);   # 6.7.23: a refusal is reported at the operand
     var r = _sarg_type_err(S, fi, 0, stype, nm);
+    if (r == 0) {
+        STI(S, en - 1);   # the operator: the operand ends there
+        r = _ssc_unty(S, fi, 0, beg);   # 6.8.9
+    }
     STI(S, en);
     return r;
 }

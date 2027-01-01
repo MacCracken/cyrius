@@ -61,7 +61,7 @@ var defer_ran = 0;
 var cfg = 5;                     # the shadowed global — see same_file_shadow below
 
 fn Num_add(a, b) { return a * 100 + b; }
-fn V2_add(a, b) { return load64(a) * 1000 + load64(b + 8); }
+fn V2_add(a: *V2, b: *V2) { return a.ax * 1000 + b.ay; }
 
 fn mk() { store64(&heap, 11); store64(&heap + 8, 22); return &heap; }
 fn mk1(a) { store64(&heap, 11); store64(&heap + 8, 22); return &heap; }
