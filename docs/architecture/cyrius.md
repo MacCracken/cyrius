@@ -136,6 +136,13 @@ locals of a function do as well, and a call's last arguments are made in the reg
 `CYRIUS_DCE=1` takes out the functions, globals and literals that nothing uses. The CLI sets it for every build that is
 not told otherwise (`dce = false`, `--no-dce`).
 
+**An optimized build** (`cyrius build --release`, `CYRIUS_RELEASE=1`, a line `#release` in the entry file) goes one step
+further on x86_64 Linux, Intel macOS and AGNOS. When a function is complete, `x86/fn_read` reads its bytes back as
+nodes: operations on values, in blocks with the jumps between them. `common/fn_nodes` finds out how long each value
+lives and gives it a register or a place in the frame, and `x86/fn_write` writes the function again over the old code. A
+function with a shape that the reader does not know keeps the code it had, so what is not understood is slower and never
+wrong. `src/main.cyr` has the line, so the compiler is an optimized build of itself from the seed on.
+
 ## Lineage
 
 ```

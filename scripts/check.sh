@@ -2385,7 +2385,7 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_syscall_a4_defined.sh"
 # 6.7.20: the agnos build of src/main.cyr — the native agnos cycc — run whole (axis 14, C7):
 # every flag the Linux cycc reads, its refusals named, the agnos self-host fixpoint.
 _chk_gate "$ROOT/tests/gates/platform/agnos_peer_fake_kernel.sh"
-# 6.8.8 — ... and the same rows with CYRIUS_FZ=1, for the pass that writes whole fns again writes the system calls too.
+# 6.8.8 — ... and the same rows with CYRIUS_RELEASE=1: the pass that writes whole fns again writes the system calls too.
 _chk_gate "$ROOT/tests/gates/platform/agnos_written_fns.sh"
 
 # 6.8.6 — an agnos program as FAE, AGNOS's own format, with DUST: the format's rules applied by a second reader, the
@@ -3565,7 +3565,7 @@ _chk_gate "$ROOT/tests/gates/memory/coverage_mode_corpus.sh"
 # target, no agnos / cx arm), every way a floor goes RED, and tests/data/coverage_floors.txt against the real lib/.
 _chk_gate "$ROOT/tests/gates/memory/coverage_floors_reader.sh"
 # 6.8.8 — a fn that sets a key to 0, or burns the stack behind one, leaves no word of it in dead stack or in a register,
-# with whole fns written again too (CYRIUS_FZ=1): 36 shapes, 240 programs of programs/dev/wiped_keys.cyr and 40 new ones.
+# with CYRIUS_RELEASE=1 too: 36 shapes, 240 programs of programs/dev/wiped_keys.cyr and 40 new ones.
 _chk_gate "$ROOT/tests/gates/memory/wiped_keys.sh"
 # 6.8.8 (6.7.15) — the corpus runs clean under CYRIUS_RELEASE=1 + CYRIUS_DCE=1 together, what a shipped program is built with:
 # every .tcyr compiles and exits 0 in the driver's .tcyr environment, a pinned expected-failure list
@@ -3575,7 +3575,7 @@ _chk_gate "$ROOT/tests/gates/codegen/release_dce_corpus.sh"
 # 6.8.7 — generated programs give what their model says, in the default build and under CYRIUS_RELEASE=1 + CYRIUS_DCE=1, and
 # on aarch64, riscv64 (qemu) and cx: 3,100 seeds of programs/dev/oracle.cyr (1,000 on those), 1,100 pinned by a digest. The
 # corpus above has the shapes somebody thought of. `# check: serial` (its own workers, alone after the pool).
-# 6.8.8: and 720 seeds that nobody has run, new each time, with whole fns written again (CYRIUS_FZ=1).
+# 6.8.8: and 720 seeds that nobody has run, new each time, with whole fns written again (CYRIUS_RELEASE=1).
 _chk_gate "$ROOT/tests/gates/codegen/generated_programs.sh"
 # 6.7.8 — an inherited CYRIUS_POISON never reaches a self-build (the compiler includes
 # lib/alloc.cyr, which reads it; seed-derive went RED under it): seed-derive, release-gate,
@@ -3841,7 +3841,7 @@ _chk_gate "$ROOT/tests/gates/codegen/aarch64_short_addresses.sh"
 # 6.8.7 — x86_64: an operator's operands are in registers or in its own address, not on the stack (src/backend/x86/opnd.cyr).
 # What is gone is counted in the bytes of small fns and of the compiler; the values are crossos/operand_shapes.tcyr's.
 _chk_gate "$ROOT/tests/gates/codegen/operands_without_the_stack.sh"
-# 6.8.8 — x86_64: with CYRIUS_FZ=1 every fn is read back from its own code as nodes. One that is left alone keeps its code:
+# 6.8.8 — x86_64: with CYRIUS_RELEASE=1 every fn is read back from its own code as nodes. One left alone keeps its code:
 # the same bytes for the compiler and seven tests when there is no room to write a fn again, and for Windows, a kernel, an
 # object; that it does read, where each node was read, and the layout of its state.
 _chk_gate "$ROOT/tests/gates/codegen/fn_nodes.sh"
