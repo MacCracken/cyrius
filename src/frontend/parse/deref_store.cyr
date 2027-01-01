@@ -868,9 +868,32 @@ fn _ssc_unty(S, fi, ord, t): i64 {
     var k = _bx_ptok(S, fi, ord);
     if (k < 0 || TOKTYP(S, k + 1) == 49) { return 0; }
     if (_pps_uself(S, fi, ord) == 1) { return 0; }
-    if (_dsr_rec(S, t) == 0) { return 0; }
+    if (_dsr_rec(S, t) == 0) {
+        if (ord == 0 && GFMETH(S, fi) != 0) { return 0; }   # `self` in an `impl Str`, which `_pps_uself` has not: its method call passes the address too
+        if (_ssc_ustr(S, t) == 0) { return 0; }
+    }
     if (ord == 0 && _dsr_isv == 0) { if (GINFN(S) != 1) { return 0; } }   # a call's result on the left at top level: refused already, for it needs a frame
     return _ssc_err(S, 6, fi, ord);
+}
+# ... and an inline `Str` is such a struct, by its name or as `*q`: `p + u` passed u's address, and `p + *q` and the call by name u's bytes, where
+# a struct's record (`_dsr_rec`) leaves a `Str` out. 1 = [t, cursor) is one, recorded as a struct's value. A handle is an address in all of them.
+fn _ssc_ustr(S, t): i64 {
+    var ss = _STR_SID(S);
+    if (ss <= 0) { return 0; }
+    var a = _ie_unparen(S, t, GTI(S));
+    var e = _ie_pe;
+    if (_istr_at(S, a, e) == 0) {
+        var c = _hl_cp;
+        t = _hl_dstar_e(S, a, e, 0);
+        _hl_cp = c;
+        if (t != ss) { return 0; }
+    }
+    _dsr_sid = ss;
+    _dsr_at = a;
+    _dsr_isv = 1;
+    _ssv_a = a;
+    _ssv_e = e;
+    return 1;
 }
 # 1 while an operator's left operand is judged as argument 0 of its fn (`_op_lhs_check`): the line ends in what to write,
 # ": declare it 'x: P3' or 'x: *P3', and read its fields" (`ord` the parameter of the operator fn `fi`). CHANGELOG [6.8.9]

@@ -981,7 +981,14 @@ fn _op_rhs(S, fi): i64 {
     var bare = _op_bare(S, rb, GTI(S));
     var ev = GESVAR(S);
     if (bare == 0) { ev = 0 - 1; }
+    elif (str == 0) { if (_op_str_word(S, fi, 1, rb) == 1) { ev = 0 - 1; } }   # 6.8.9
     return _op_operand_sv(S, fi, 1, ev, bare, sv);
+}
+# 6.8.9: 1 = the operand [b, cursor) is an inline `Str` by its name, and parameter `ord` of the operator fn is declared as no `Str`: it takes u's
+# word, its bytes' address, as `P_add(p, u)` passes it. The operator passed the address of u itself, another number. CHANGELOG [6.8.9]
+fn _op_str_word(S, fi, ord, b): i64 {
+    if (_istr_at(S, b, GTI(S)) == 0) { return 0; }
+    return 1 - (_mv_sarg(S, fi, ord) | _mv_pstr(S, fi, ord));
 }
 # ⛔ 6.8.8 (AGENT DEFAULT b18) — AN OPERATOR'S RIGHT OPERAND IS WRAPPED AND FORMED AS ITS FN'S ARGUMENT IS, where the parse of a factor gives
 # none of it: `o + "abcd"` with `s: Str` was refused as a literal where `S_add(o, "abcd")` passes the `Str`; `o * t` and `o * (3, 4)` with a tuple

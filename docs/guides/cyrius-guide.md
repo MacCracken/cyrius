@@ -1900,13 +1900,13 @@ fn f() { var h: H; h.v = 5; return h + 3; }
   the `dyn` (6.8.8). Two literals in a row are one, so `o + "ab" + "cd"` is `o + "abcd"`. A vector is no operand: call the fn
   by its name. A struct over 8 bytes is passed by address: a write through a `*T` first parameter reaches the field or the
   pointee. Its parameter needs a type (6.8.9): *an operator passes no struct over 8 bytes to a parameter without a type - 'p' is
-  the struct 'P3', passed to parameter 'x' of 'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields*. Through 6.8.8 it took the
-  address of a name and the first word of a field or a call. ⚠ In a body written for the address, `load64(x + 8)` is another
-  place once x is a `*P3`, which steps whole structs: write `x.y`.
+  the struct 'P3', passed to parameter 'x' of 'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields*. So it is
+  for an inline `Str`. Through 6.8.8 it took the address of a name and the first word of a field or a call. ⚠ In a body written for
+  the address, `load64(x + 8)` is another place once x is a `*P3`, which steps whole structs: write `x.y`.
   A parameter declared an integer, a float or a `cstring` refuses such a struct, on the left as on the right and
   in the call: *a struct value cannot be passed to an integer parameter - 'p' is the struct 'P3', passed to parameter 'x' of
-  'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields*. Through 6.8.8 the left one passed its address. A `bool`
-  parameter refuses a struct of any size.
+  'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields*. Through 6.8.8 the left one passed its address. An
+  inline `Str` gives such a parameter the address of its bytes, as in the call. A `bool` parameter refuses a struct of any size.
 - **Operators group as they do on numbers**: `*` and `/` before `+` and `-`, a chain left to right. Each result picks
   the next operator: a struct result dispatches again, and a scalar goes on as that scalar, so `q * q * 2.0` with
   `fn mul(self, o: R): f64` is the dot product times 2.0. `v * n / 4` is `(v * n) / 4`.

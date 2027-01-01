@@ -181,6 +181,10 @@
 # mutant: compound_distance_is_refused src/frontend/parse/expr/pexpr.cyr _strh_rchk "            return _strh_dist(S, t, ti0 - 2, ti0);" => "            return _strh_say(S, 0);" -> "SNc (x86"
 # mutant: a_strs_own_operator_is_refused src/frontend/parse/expr/pexpr.cyr _strh_rchk "    if (n == 2) { if (_strh_opfn(S, ti0) == 1) { return 0; } }\n" => "" -> "SNf (x86"
 # mutant: a_handle_has_an_operator src/frontend/parse/expr/pexpr.cyr _strh_opfn "    if (_strh_k != 2) { return 0; }\n    var ss = _STR_SID(S);\n    if (_op_lst(S, ti0) != ss) { return 0; }" => "    var ss = _STR_SID(S);" -> "SN (x86"
+# mutant: inline_str_operand_is_an_address src/frontend/parse/deref_store.cyr _ssc_unty "        if (_ssc_ustr(S, t) == 0) { return 0; }" => "        return 0;" -> "UOs (x86"
+# mutant: dereferenced_str_operand_is_its_bytes src/frontend/parse/deref_store.cyr _ssc_ustr "        t = _hl_dstar_e(S, a, e, 0);" => "        t = 0;" -> "UOs (x86"
+# mutant: an_impl_strs_self_is_refused src/frontend/parse/deref_store.cyr _ssc_unty "        if (ord == 0 && GFMETH(S, fi) != 0) { return 0; }" => "" -> "UOw (x86"
+# mutant: inline_str_for_a_number_is_its_address src/frontend/parse/fn/call_agg.cyr _op_rhs "{ if (_op_str_word(S, fi, 1, rb) == 1) { ev = 0 - 1; } }" => "{ }" -> "UOw (x86"
 # mutant: generic_distance_is_refused src/frontend/parse/expr/pexpr.cyr _strh_dist "_strh_say(S, _gth_dep(S, b, k))" => "_strh_say(S, 0)" -> "SNk (x86"
 # mutant: distance_of_two_strs_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "    if (_strh_at(S, b, e) != 0) { return 1; }" => "" -> "SNk (x86"
 # mutant: distance_from_a_handle_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "{ if (_hl_name_ty(S, TOKVAL(S, b)) != 0) { return 1; } }" => "{ }" -> "SNk (x86"
@@ -2089,6 +2093,34 @@ P
 row UOt no "at top level, and a result on the left there is refused as it was, once" "17:13: $(UOE g is P2 y P2_add)
 18:9: $(UOE g is P2 x P2_sub)
 19:16: the left operand of 'P2_sub' is passed by address (a struct over 8 bytes), and a struct value that is not a variable needs a fn's frame to hold it — name it in a variable, or compute it inside a fn" < "$T/with"
+PREO=$PRE
+PRE='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+struct P2 { a: i64; b: i64; }
+var g: P2 = P2 { 5, 1 };
+var U: Str = Str { "abcd", 4 };'
+each UOs "an inline Str is such a struct, by its name, in parentheses, as *q, captured, at top level, on the left of its own fn" "$(UOE u is Str y P2_add)
+$(UOE u is Str y P2_add)
+$(UOE '*q' is Str y P2_add)
+$(UOE U is Str y P2_add)
+$(UOE u is Str y P2_add)
+$(UOE u is Str x Str_mul)
+$(UOE U is Str y P2_add)" 'fn P2_add(x: P2, y): i64 { return y; }
+fn Str_mul(x, n: i64): i64 { return x; }
+fn m(): i64 { var u = Str { "ab", 2 }; var q: *Str = &U; var r = g + @@u; r = g + (@@u); r = g + @@*q; r = g + @@U; var f = |z| { return g + @@u; }; r = @@u * 2; return r; }
+var r = g + @@U;
+syscall(60, r + m());'
+with UOw "control: a handle of a Str, a self without a type, and the word of an inline one for a number, as the call passes it (its address before)" 127 'fn P2_add(x: P2, y): i64 { return y; }
+fn P2_sub(x: P2, y: i64): i64 { return y; }
+fn P2_mul(x: P2, y: *u8): i64 { return load8(y); }
+fn P2_div(x: P2, y: Str): i64 { return y.len; }
+impl Str { fn mul(self, n: i64): i64 { return load64(self + 8) * n; } }
+fn m(h: Str): i64 { var u = Str { "abc", 3 };
+    return (g + h == h) + (u * 3 == 9) * 2 + (g - u == u.data) * 4 + (g - U == P2_sub(g, U)) * 8 + (g * u == 97) * 16 + (g / u == 3) * 32 + (g / h + g / U == 8) * 64; }
+syscall(60, m(&U));'
+PRE=$PREO
 with UOk "control: a struct of 8 bytes is its word, an untyped self is a *P2, an address and a number for a parameter without a type, a P2 and a *P2" 205 'fn P2_mod(x: P2, y: *P2): i64 { return x.a * 10 + y.b; }
 fn W_add(x: W, y: P2): i64 { return x.s.a * 10 + y.b; }
 fn W_sub(x: *W, y: *P2): i64 { return x.s.a * 10 + y.b; }
@@ -2175,7 +2207,7 @@ a = U * 2;
 syscall(60, m(GS) + z + a);'
 
 echo
-floor=3171   # 453 programs on 7 targets
+floor=3185   # 455 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
