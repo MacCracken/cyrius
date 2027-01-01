@@ -68,6 +68,8 @@
 #             bits were read as the tuple's address (SIGSEGV, compile rc 0). An integer's name still passes, for a tuple has no `*T` spelling
 #   UO        an operator whose fn has a parameter without a type, for a struct over 8 bytes (6.8.9, the user's Q1): a name passed its address, a
 #             field, a call or `*r` on the right its first word, and the call by name the first word of each
+#   SN        a `Str` where a number is wanted, `x - s`, `s * 2`, `-s`, `r -= s` (6.8.9, the user's Q2): it computed with the address of the
+#             header, with no message; in a closure `x - s` of a name was refused since 6.8.8 (b51)
 #   K         what is taken as before, and what it gives
 #
 # mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s > 0 && _pa_d != 1) { return 0; }\n" => "" -> "OBd (x86"
@@ -156,6 +158,19 @@
 # mutant: counted_callee_in_a_pointer_is_refused src/frontend/parse/deref_store.cyr _psv_not "    if (_icall_open_at(S, a) >= 0) { fi = _hl_ic_fi(S, a); }" => "    if (_icall_open_at(S, a) >= 0) { return 0; }" -> "K13 (x86"
 # mutant: array_of_pointers_is_no_pointer_to_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_bad "            sa = _pa_ael(S);" => "            sa = 0;" -> "APp (x86"
 # mutant: array_of_pointers_is_said_twice src/frontend/parse/decl/vector.cyr _arr_parg_err "    _tn_once(S, a);" => "" -> "APv (x86"
+# mutant: str_behind_a_minus_is_a_number src/frontend/parse/expr/pexpr.cyr _PEXPR_IMPL "                _strh_sub(S, _xbeg, mk);" => "" -> "SN (x86"
+# mutant: str_behind_a_checked_minus_is_a_number src/frontend/parse/expr/pexpr.cyr _PEXPR_IMPL "{ _strh_sub(S, _xbeg, ok); }" => "{ }" -> "SNo (x86"
+# mutant: str_in_a_term_is_a_number src/frontend/parse/expr/stamp.cyr PARSE_FACTOR "{ _strh_rchk(S, _ti0); }" => "{ }" -> "SN (x86"
+# mutant: str_in_front_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_rchk "    if (n == 2) {\n        if (un == 1)" => "    if (n == 2) { return 0;\n        if (un == 1)" -> "SN (x86"
+# mutant: str_in_a_compound_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_rchk "        if (n != 0) { return 0; }" => "        if (n >= 0) { return 0; }" -> "SN (x86"
+# mutant: inline_str_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_at "    if (k == 1 || k == 2) { _strh_k = 2; }" => "    if (k == 1 || k == 2) { _strh_k = 0; }" -> "SN (x86"
+# mutant: dereferenced_str_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_at "        elif (_hl_dstar_e(S, a, e, 0) == _STR_SID(S)) { _strh_k = 2; }" => "" -> "SN (x86"
+# mutant: generic_distance_is_refused src/frontend/parse/expr/pexpr.cyr _strh_sub "_strh_say(S, _gth_dep(S, b, k))" => "_strh_say(S, 0)" -> "SNk (x86"
+# mutant: distance_of_two_strs_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "    if (_strh_at(S, b, e) != 0) { return 1; }" => "" -> "SNk (x86"
+# mutant: distance_from_a_handle_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "{ if (_hl_name_ty(S, TOKVAL(S, b)) != 0) { return 1; } }" => "{ }" -> "SNk (x86"
+# mutant: distance_from_a_sum_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "        if (r == 1) { return 1; }\n        return _strh_adr(S, b, p);" => "        return 0;" -> "SNk (x86"
+# mutant: pointers_step_is_a_byte src/frontend/parse/expr/pexpr.cyr _strh_adr "return _ps_step(w) <= 1;" => "return 1;" -> "SN (x86"
+# mutant: distance_from_a_cstring_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "    return _csv_at(S, b, e) >= 0;" => "    return 0;" -> "SNk (x86"
 # mutant: untyped_right_operand_takes_a_struct src/frontend/parse/fn/call_agg.cyr _op_rhs "{ _ssc_unty(S, fi, 1, rb); }" => "{ }" -> "UO2 (x86"
 # mutant: untyped_left_operand_takes_a_struct src/frontend/parse/expr/term.cyr _op_lhs_check "        r = _ssc_unty(S, fi, 0, beg);" => "" -> "UO (x86"
 # mutant: untyped_self_takes_no_struct src/frontend/parse/deref_store.cyr _ssc_unty "    if (_pps_uself(S, fi, ord) == 1) { return 0; }" => "" -> "UOk (x86"
@@ -1785,8 +1800,67 @@ fn W_sub(x: *W, y: *P2): i64 { return x.s.a * 10 + y.b; }
 fn m(p: *P2): i64 { var a = P1 { 3 }; var b = P1 { 4 }; var h: P2 = &g; return (a + b) + g / 3 + (g + 2) + (g + p == 5 + &g) + (g + &g == 5 + &g) * 2 + (g + h == 5 + &g) * 4 + (w + g) + (w - g) + (w + *p); }
 syscall(60, m(&g));'
 
+# ── SN ── a `Str` where a number is wanted
+PRE='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+struct W { n: i64; s: Str; }
+impl W { fn nm(self): Str { return self.s; } }
+struct O { a: i64; b: i64; c: i64; }
+fn O_mul(x: O, y: Str): i64 { return y.len; }
+fn O_sub(x: O, y: Str): i64 { return y.len; }
+var U: Str = Str { "abcd", 4 };
+fn mks(): Str { return &U; }
+fn num(): i64 { return 7; }
+fn dist<T>(x: T, s: Str): i64 { return x - s; }
+var GS: Str = &U;'
+SNE() { echo "'$1' is the address of its Str's $2 here - write \`$3.len\` or \`$3.data\`, or \`($1 + 0)\` for that address"; }
+p=""; w=""
+sn() { p="$p    $1
+"; w="$w$(SNE "$2" "$3" "$4")
+"; }
+for x in 'x - @@s' '100 - @@s' 'x * @@s' '@@s * 2' '@@s / 2' '@@s % 8' '@@s >> 4' '@@s << 1' '@@s >>> 1' '1 << @@s' '-@@s' '~@@s' 'x - (@@s)' '(@@s) * 2' 'x + @@s * 2' 'num() - @@s' \
+    '(x) - @@s' 'x + 8 - @@s' 'a[0] - @@s' 'w.n - @@s' 's - s - @@s' 'x -% @@s' 'p - @@s' 'p + 1 - @@s' 'x - (if (c) { @@s } else { mks() })'; do sn "r = $x;" s header s; done
+for x in '-' '*' '/' '%' '<<' '>>' '>>>'; do sn "r $x= @@s;" s header s; done
+sn 'r = x - @@w.s;' w.s header w.s; sn 'r = x - @@w.nm();' 'w.nm()' header 'w.nm()'; sn 'r = 100 - @@mks();' 'mks()' header 'mks()'; sn 'r = @@mks() * 2;' 'mks()' header 'mks()'
+sn 'r = 100 - @@callptr(&mks);' 'callptr(&mks)' header 'callptr(&mks)'; sn 'r = x - @@s.clone();' 's.clone()' header 's.clone()'; sn 'r = x - @@GS;' GS header GS
+sn 'r = x - @@u;' u bytes u; sn 'r = x - @@U;' U bytes U; sn 'r = @@U * 2;' U bytes U
+sn 'r = x - @@*p;' '*p' bytes p; sn 'r = @@*p * 2;' '*p' bytes p; sn 'r = x - @@**pp;' '**pp' bytes '(*pp)'; sn 'r = x - @@*wp.p;' '*wp.p' bytes wp.p
+each SN "every operator, every spelling of a Str" "${w%?}" "fn Str_mul(x: Str, n: i64): i64 { return n; }
+struct WP { p: *Str; }
+fn m(s: Str, x, c): i64 {
+    var r = 0; var w = W { 1, s }; var u = Str { \"abc\", 3 }; var p: *Str = s; var pp: **Str = &p; var a: i64[2]; var wp = WP { p };
+$p    return r; }
+syscall(60, m(GS, 1, 1));"
+with SNt "in the declaration zone, at top level, in a generic, in a closure" "$(SNE GS header GS)" 'var z = 100 - @@GS;
+fn k<T>(x: T): i64 { return 100 - @@GS; }
+U.len = 4;
+var a = 100 - @@GS;
+var b = @@GS * 2;
+fn m(): i64 { var f = |y| { var r = y - @@GS; return r + @@GS * 2; }; return callptr(f, 1) + k(1); }
+syscall(60, a + b + m() + z);'
+with SNd "a generic that gives the distance, used at a number" "$(SNE s header s)" 'fn d2<T>(x: T, s: Str): i64 { return x - @@s; }
+fn m(): i64 { return d2(1, GS) + d2(GS, GS); }
+syscall(60, m());'
+with SNo "the operators that check and saturate" "$(SNE s header s)" 'include "lib/overflow.cyr"
+fn m(s: Str, x): i64 { var r = x -| @@s; r = x -? @@s; return r; }
+syscall(60, m(GS, 1));'
+with SNk "control: what an address is good for, the distance of two addresses, an operator fn's Str, the fields, and the way out" 34 'fn m(s: Str, t: Str, x, c): i64 { var r = 0;
+    var w = W { 1, s }; var buf: u8[8]; var b: *u8 = &buf; var o = O { 1, 2, 3 }; var cs: cstring = "ab"; var h: O = &o;
+    r = (load64(s + 8) == 4) + (8 + s == s + 8) + ((s & 7) == 0) + (s == s) + (s != t) + (s > 0) + ((s | 0) == s) + (!s == 0);
+    r += (t - s == (t + 0) - (s + 0)) + (w.s - s == 0) + (s - w.s == 0) + (mks() - s == 0) + (mks() + 8 - mks() == 8) + (s + 8 - s == 8) + ((s + 8) - s == 8) + (w.nm() - s == 0);
+    r += (b - s != 1) + (&r - s != 0) + (cs - s != 0) + (h - s != 0) + ("ab" - s != 0) + ((if (c) { s } else { t }) - s == 0);
+    r += (x - (s + 0) != 0) + (x - s.len == 96) + (-s.len == 0 - 4) + (s.len * 2 == 8);
+    r += (o * s == 4) + (o - s == 4) + (o * s * 2 == 8) + (o - s - 1 == 3) + (O_mul(o, s) - 4 == 0);
+    var d: Str = t; d -= s; r += (d == (t + 0) - (s + 0)) + (dist(t, s) != 0) + (dist(s, s) == 0);
+    return r; }
+fn go(): i64 { return m(GS, str_from("xyz"), 100, 1); }
+alloc_init();
+syscall(60, go());'
+
 echo
-floor=2590   # 370 programs on 7 targets
+floor=2625   # 375 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

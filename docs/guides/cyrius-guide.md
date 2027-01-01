@@ -2836,6 +2836,25 @@ through `p`. The same holds at top level, in the declaration zone and after the 
 - **In the declaration zone** `var W: Str = *U;` is refused when U is an untyped global that the zone types
   `Str` only after that line, as `var U = V.clone();` of another untyped global: annotate it, `var U: Str = ..`.
 
+### A `Str` is no number (6.8.9)
+
+The value of a `Str` is the address of its header, so `x - s` and `s * 2` computed with an address, with no message, where the
+length was meant. They are refused, in a fn, at top level and in a closure, for a name, a field, a call or a method that gives
+a `Str`, `*p` of a `*Str` and an if-expression of these:
+
+```cyrius
+fn rest(s: Str, x: i64): i64 { return x - s.len; }   # `x - s` is refused
+```
+
+*'s' is the address of its Str's header here - write `s.len` or `s.data`, or `(s + 0)` for that address*.
+
+- **Refused**: behind `* / % << >> >>>` and in front of them, `r -= s;`, `r *= s;` and the other compound forms, `-s`, `~s`, and
+  behind a `-` whose left side is a number, a value without a type, or a pointer that steps more than a byte.
+- **What an address is good for stays**: `s + 8`, `s & 7`, a comparison, `!s`, an argument, and the distance `t - s` from another
+  `Str`, a `cstring`, a `*u8`, `&x`, a struct's handle, or a sum with one of these (`s + 8 - t`).
+- **The distance from an address in a name without a type** is the one shape that was right: write `x - (s + 0)`.
+- The operand of an operator fn is its argument: `o * s` with `fn O_mul(x: O, y: Str)` passes the `Str`.
+
 ### `*p` where a `*S` is expected is `p`
 
 A struct value declared into a `*S`, passed to an `s: *S`, written as a literal's `*S` element or returned
@@ -6942,8 +6961,8 @@ the address of the closure's copy here - write `&s` for the address, or a field:
 both.
 
 A `Str` that a call made, `var s = str_from("ab");`, is an address in the fn too, so its name stays its word: `s == 0`, `s + 8`, an
-argument. Behind `- * / % << >> >>>` and a unary `-` or `~` a closure refuses it (6.8.8), as `x - s` computes with an address there:
-*'s' is the address of its Str's header here - write a field: `s.data`*. The distance of two addresses, `t - s`, is read.
+argument. Where a number is wanted it is refused, in a closure as in a fn
+([A `Str` is no number](#a-str-is-no-number-689)).
 
 ```
 struct K3 { x; y; z; }

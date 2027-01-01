@@ -53,7 +53,7 @@ fn ms_str_call(): i64 { var k = mkh().clone(); return k.len(); }
 fn ms_str_args(): i64 { var h: Str = str_from("abcde"); var k = h.sub(1, 3); return k.len(); }
 fn ms_str_copy(): i64 { var h: Str = str_from("abcde"); var k = h.clone(); var r = (k != h) * 10; k.len = 2; return r + h.len(); }
 fn ms_str_ov(): i64 { var h: Str = str_from("abcde"); var k = h.clone(); var k2 = str_clone(h); return show(k) * 10 + show(k2); }
-fn ms_str_arith(): i64 { var h: Str = str_from("abcde"); var k = h.clone(); var x = 0; x = k; var r = 0; if (k + 1 == x + 1) { r = r + 1; } if (k - h == x - h) { r = r + 10; } return r; }
+fn ms_str_arith(): i64 { var h: Str = str_from("abcde"); var k = h.clone(); var x = 0; x = k; var r = 0; if (k + 1 == x + 1) { r = r + 1; } if (k - h == x - (h + 0)) { r = r + 10; } return r; }
 
 fn run(): i64 {
     var b: B;
