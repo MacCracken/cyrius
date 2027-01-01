@@ -12,7 +12,7 @@ OUT_DIR="${1:?usage: build-linux-riscv64-tarball.sh <out_dir>}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 # A mode of the caller's shell would be built into what ships (gate row E4, bounds_mode_checked.sh).
-unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
+unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE
 
 VER=$(tr -d '[:space:]' < VERSION)
 STAGE="cyrius-${VER}-riscv64-linux"
