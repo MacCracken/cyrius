@@ -1952,6 +1952,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
 | `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, and for a pointer to another struct `H { *s, 1 }`, `return *s;`; `mks` returns a `Str`, `s` is one or a `*Str`, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
 | `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |
+| `take(f)`, `take(w.f)`, `P_mul(o, f)`, `f` a float and the parameter a tuple (6.8.9) | `take(1.5)`, `o * f` |
 | `var a, b, c = callptr(&two);`, `return callptr(&one);` in a fn declared `: (i64, i64)` | `= two()`, `return one();` |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `two` returns two values | `= two()`, `take(two())` |
 
@@ -3062,7 +3063,8 @@ variable `u = &t`, a call declared `: i64` that returns an address — is that a
 untyped value is a struct parameter's (a tuple has no `*T` spelling, so this is the way to pass one
 by pointer). It is the caller's to make it one. What can never be an address is refused: an argument made only
 of literals and operators (*cannot pass an integer to tuple parameter …*, *a bool*, *an f64*, after the
-argument's value: `take(5)`, `take(1 == 1)`, `take(1.5)`), and a call returning several values, `take(g2(3))`.
+argument's value: `take(5)`, `take(1 == 1)`, `take(1.5)`), a float in every spelling, by a name, a field or a call (6.8.9), and a
+call returning several values, `take(g2(3))`.
 
 ### Capture by type: `var t: T = f();`
 
@@ -3172,7 +3174,7 @@ tuple FIELD (`h.p == 5`). Compare elements, or copy the tuple into a tuple place
 | `var t: (i64, i64) = one(1)`, `= f() + 1`, `= 5` | `cannot initialize tuple 't' with a value that is not a tuple` |
 | `var t: (i64, i64) = u;` (`u` a struct value, or a tuple of another type) | `cannot copy 'u' into a variable of a different struct/vector type: 't'` |
 | `take(f())` into a tuple parameter (`f` returns several values) | ``a multi-value call 'f' is not a tuple argument - bind it first: `var t: (i64, i64) = f(..);` …`` |
-| `take(5)`, `take(1 == 1)`, `take(1.5)` into a tuple parameter | `cannot pass an integer to tuple parameter 't' (i64, i64) of 'take' - it takes a tuple` (`a bool`, `an f64`) |
+| `take(5)`, `take(1 == 1)`, `take(1.5)` into a tuple parameter, and (6.8.9) a name, a field or a call that is a float | `cannot pass an integer to tuple parameter 't' (i64, i64) of 'take' - it takes a tuple` (`a bool`, `an f64`, `an f32`) |
 | `h.p = f();` | `a multi-value call 'f' is not stored into a tuple field - bind it first …` |
 | `f().0` | ``cannot take a field of the result of 'f': it returns 2 values - bind them first …`` |
 | `return t;` from a fn not declared `: (i64, i64)` | ``cannot return tuple 't' (i64, i64) - a tuple is returned by a fn declared with its values …`` |

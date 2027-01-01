@@ -64,6 +64,8 @@
 #             `MT { pz, 1 }` with the name of a `*Z`: with one field in T its address was stored in it, in silence
 #   LF        ... and a literal with an element left over behind a pointer that filled a whole field: "expected '}', got number 5" named neither
 #   LW        ... and the one shape that both readings fit, `Item { &head, 5 }` whose Link is one `next: *Link`: taken, with a warning
+#   TF        a float for a tuple, by a name, a field, a call, a sum, in every kind of call (6.8.9, the user's Q9), as `take(1.5)` and `o * f`: its
+#             bits were read as the tuple's address (SIGSEGV, compile rc 0). An integer's name still passes, for a tuple has no `*T` spelling
 #   K         what is taken as before, and what it gives
 #
 # mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s > 0 && _pa_d != 1) { return 0; }\n" => "" -> "OBd (x86"
@@ -152,6 +154,8 @@
 # mutant: counted_callee_in_a_pointer_is_refused src/frontend/parse/deref_store.cyr _psv_not "    if (_icall_open_at(S, a) >= 0) { fi = _hl_ic_fi(S, a); }" => "    if (_icall_open_at(S, a) >= 0) { return 0; }" -> "K13 (x86"
 # mutant: array_of_pointers_is_no_pointer_to_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_bad "            sa = _pa_ael(S);" => "            sa = 0;" -> "APp (x86"
 # mutant: array_of_pointers_is_said_twice src/frontend/parse/decl/vector.cyr _arr_parg_err "    _tn_once(S, a);" => "" -> "APv (x86"
+# mutant: float_is_a_tuples_address src/frontend/parse/fn/call_args.cyr _sfs_arg "if (st != F64_TYID && st != F32_TYID) { return 0; }" => "return 0;" -> "TF f (x86"
+# mutant: f32_is_a_tuples_address src/frontend/parse/fn/call_args.cyr _sfs_arg "if (st != F64_TYID && st != F32_TYID) { return 0; }" => "if (st != F64_TYID) { return 0; }" -> "TFs (x86"
 # mutant: another_structs_address_is_a_leaf src/frontend/parse/decl/struct_lit.cyr _spi_psrc "    _fsc_perr(S, nm, fnm, ps, ft, b);\n    PCMPE(S);\n    return 4;" => "    return 0;" -> "LZ &gz (x86"
 # mutant: element_left_over_is_any_error src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_slit_full(S) == 0) {" => "if (S != 0) {" -> "LF (x86"
 # mutant: inner_literals_pointer_is_named src/frontend/parse/decl/gvar.cyr _slit_full "    if (_spi_open_at(S, _spi_wt - 1, 1) != o) { return 0; }" => "" -> "LFk (x86"
@@ -1658,8 +1662,37 @@ with LWk "control: the ways that it names say nothing, nor does a struct of two 
 }
 syscall(60, m(&h1));'
 
+# ── TF ── a float for a tuple
+PRE='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+struct S { a: i64; b: i64; f: f64; }
+fn S_mul(x: S, y: (i64, i64)): i64 { return y.1; }
+impl S { fn m(self, y: (i64, i64)): i64 { return y.1; } }
+fn tt(y: (i64, i64)): i64 { return y.1; }
+fn gf(): f64 { return 1.5; }
+var G: f64 = 2.5;
+const C = 2.5;'
+TFE() { echo "cannot pass an $1 to tuple parameter 'y' (i64, i64) of '$2' - it takes a tuple"; }
+for x in f '(f)' o.f 'gf()' G C 'f + 1.0' '-f' 'if (n) { f } else { 2.0 }'; do
+    with "TF $x" "tt($x), a method, callptr" "$(TFE f64 tt)" "fn m(f: f64, n: i64): i64 { var o = S { 1, 2, 2.5 }; return tt($(echo "$x" | sed 's/[^(]/@@&/')) + callptr(&tt, $(echo "$x" | sed 's/[^(]/@@&/')); }
+syscall(60, m(1.5, 1));"
+done
+with TFo "S_mul(o, f), the filed call, and the operator" "$(TFE f64 S_mul)" 'fn m(f: f64): i64 { var o = S { 1, 2, 2.5 }; return S_mul(o, @@f) + o * @@f; }
+syscall(60, m(1.5));'
+with TFm "a method" "$(TFE f64 S.m)" 'fn m(f: f64): i64 { var o = S { 1, 2, 2.5 }; return o.m(@@f) + o.m(@@o.f); }
+syscall(60, m(1.5));'
+with TFs "an f32" "$(TFE f32 tt)" 'fn m(h: f32): i64 { return tt(@@h); }
+syscall(60, m(f32_from(1.5)));'
+with TFg "captured in a closure, a generic's T, at top level" "$(TFE f64 tt)" 'fn k<T>(x: T): i64 { return tt(@@x); }
+fn m(f: f64): i64 { var g = |z| { return tt(@@f); }; return fncall1(g, 1) + k(f); }
+var r = tt(@@G);
+syscall(60, m(1.5) + r);'
+with TFk "control: a tuple, its address, an integer that holds one, an untyped name" 20 'fn m(): i64 { var t: (i64, i64) = (4, 5); var n: i64 = &t; var u = &t; return tt(t) + tt(&t) + tt(n) + tt(u); }
+syscall(60, m());'
+
 echo
-floor=2555   # 365 programs on 7 targets
+floor=2653   # 379 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
