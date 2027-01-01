@@ -61,12 +61,16 @@
 # mutant: f64_words_past_the_span lib/math.cyr _f64_parse_n "while (ndig <= 11 && i + 8 <= n) {" => "while (ndig <= 11) {" -> "f64 parse fuzz: FAIL case"
 # mutant: f64_words_past_19 lib/math.cyr _f64_parse_n "while (ndig <= 11 && i + 8 <= n) {" => "while (ndig <= 12 && i + 8 <= n) {" -> "f64 parse fuzz: FAIL case"
 # mutant: f64_past_a_sign lib/math.cyr _f64_parse_n "            if (i < n) { c = load8(s + i); }\n        }\n    }\n    # NaN" => "            c = load8(s + i);\n        }\n    }\n    # NaN" -> "f64 parse fuzz: FAIL case"
+# 6.8.9: a strict #derive reader: never past the text's end, no number that JSON does not have, and no word left unwritten
+# mutant: strict_past_the_end src/frontend/lex/pp/strict.cyr PP_DST_H_TEXT "if (c < 32) { return 0 - 1; }" => "if (c < 32 && c > 0) { return 0 - 1; }" -> "derive strict fuzz: FAIL case"
+# mutant: strict_leading_zero src/frontend/lex/pp/strict.cyr PP_DST_H_INT "if (k > 1) { if (z == 48) { return 0 - 1; } }" => "" -> "derive strict fuzz: FAIL case"
+# mutant: strict_narrow_slot src/frontend/lex/pp/strict.cyr PP_DST_H_INT "if (w == 64 || u > 1) { store64(a, v); }" => "if (w == 64) { store64(a, v); }" -> "derive strict fuzz: FAIL case"
 set -u
 # 6.7.22: the plain leg is plain; the poison leg asks for --poison under `CYRIUS_POISON=1 sh scripts/check.sh` too
 unset CYRIUS_POISON
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=fuzz_corpus_plain_and_poison
-FLOOR=33   # 6.7.18: + the folds' parser harnesses (sigil_x509, bayan_json, sandhi_hpack / _headers / _dns); 6.7.19: + string_memmove; 6.7.22: the count; 6.7.23: + chrono_tz; 6.8.3: + 11, the parsers of outside text and bytes S1 names; 6.8.5: + keep_across_reset
+FLOOR=34   # 6.7.18: + the folds' parser harnesses (sigil_x509, bayan_json, sandhi_hpack / _headers / _dns); 6.7.19: + string_memmove; 6.7.22: the count; 6.7.23: + chrono_tz; 6.8.3: + 11, the parsers of outside text and bytes S1 names; 6.8.5: + keep_across_reset; 6.8.9: + derive_strict
 HSECS=${FUZZ_HARNESS_SECS:-120}
 RSECS=${FUZZ_RUN_SECS:-900}
 CC=${CYCC:-"$ROOT/build/cycc"}

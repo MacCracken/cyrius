@@ -1,0 +1,133 @@
+# Bench: the JSON readers and the writer that `#derive` writes, the plain reader beside the strict one.
+#
+# derive/*_22b reads {"tick":123456,"x":-3}; derive/*_4k a document of 4,239 bytes: 40 objects in a Vec, 200 integers
+# in another, an array, a nested struct and a text with an escape. derive/refuse_4k is the strict reader on the same
+# document with its last field cut out: a refusal, which names the field. derive/again_4k reads, writes back and
+# compares, what a program does to be sure of a document without `strict`. Every call's allocations go into one arena,
+# reset at its start. CHANGELOG [6.8.9]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+include "lib/bayan.cyr"
+include "lib/json_why.cyr"
+include "lib/bench.cyr"
+include "benches/bench_check.cyr"
+
+#derive(Serialize)
+struct Step { tick: u64; x: i64; }
+#derive(Serialize)
+struct Ent { id: u64; x: f64; y: f64; hp: i32; alive: bool; name: Str; }
+#derive(Serialize)
+struct World { tick: u64; seed: u64; ents: Vec<Ent>; path: Vec<i32>; gains: f64[4]; at: Step; note: cstring; }
+
+#derive(Serialize, strict)
+struct SStep { tick: u64; x: i64; }
+#derive(Serialize, strict)
+struct SEnt { id: u64; x: f64; y: f64; hp: i32; alive: bool; name: Str; }
+#derive(Serialize, strict)
+struct SWorld { tick: u64; seed: u64; ents: Vec<SEnt>; path: Vec<i32>; gains: f64[4]; at: SStep; note: cstring; }
+
+var _ar = 0;        # the arena of one call
+var _small = 0;     # the two documents, and the large one without its last field
+var _large = 0;
+var _cut = 0;
+var _w = 0;         # the large one, decoded
+
+fn _call(fp, d): i64 {
+    reset_via(_ar);
+    alloc_push(_ar);
+    var p = fncall1(fp, d);
+    alloc_pop();
+    return p;
+}
+# The sum of two fields, so a reader that fills nothing is a wrong row.
+fn read_small(): i64 {
+    var p = _call(&Step_from_json_str, _small);
+    if (p == 0) { return 0; }
+    return load64(p) + load64(p + 8);
+}
+fn strict_small(): i64 {
+    var p = _call(&SStep_from_json_str, _small);
+    if (p == 0) { return 0; }
+    return load64(p) + load64(p + 8);
+}
+fn _sum(p: *World): i64 {
+    if (p == 0) { return 0; }
+    return vec_len(p.ents) * 1000 + vec_get(p.path, 199) + p.at.x;
+}
+fn read_large(): i64 { return _sum(_call(&World_from_json_str, _large)); }
+fn strict_large(): i64 { return _sum(_call(&SWorld_from_json_str, _large)); }
+fn _why(d): i64 {
+    var w: JsonWhy;
+    if (SWorld_from_json_why(d, &w) != 0) { return 0; }
+    if (w.field == 0) { return w.reason * 100; }
+    return w.reason * 100 + load8(w.field);
+}
+fn refuse_large(): i64 { return _call(&_why, _cut); }
+fn _write(p): i64 {
+    var sb = str_builder_new();
+    World_to_json(p, sb);
+    return str_len(str_builder_build(sb));
+}
+fn write_large(): i64 { return _call(&_write, _w); }
+fn _again(d): i64 {
+    var sb = str_builder_new();
+    World_to_json(World_from_json_str(d), sb);
+    return streq(str_cstr(str_builder_build(sb)), d);
+}
+fn again_large(): i64 { return _call(&_again, _large); }
+
+fn add(sb, s: cstring): i64 { return str_builder_add_cstr(sb, s); }
+fn large(): i64 {
+    var sb = str_builder_new();
+    add(sb, "{\"tick\":5000,\"seed\":18446744073709551557,\"ents\":[");
+    for (var i = 0; i < 40; i += 1) {
+        if (i > 0) { add(sb, ","); }
+        add(sb, "{\"id\":");
+        str_builder_add_int(sb, i * 7919);
+        add(sb, ",\"x\":");
+        str_builder_add_int(sb, i * 3);
+        add(sb, ".25,\"y\":-0.5,\"hp\":");
+        str_builder_add_int(sb, 100 - i * 3);
+        add(sb, ",\"alive\":true,\"name\":\"entity name ");
+        str_builder_add_int(sb, i);
+        add(sb, "\"}");
+    }
+    add(sb, "],\"path\":[");
+    for (var i = 0; i < 200; i += 1) {
+        if (i > 0) { add(sb, ","); }
+        str_builder_add_int(sb, i * 37 - 3000);
+    }
+    add(sb, "],\"gains\":[0.1,0.2,0.3,0.4],\"at\":{\"tick\":9,\"x\":-9},\"note\":\"a\\\"b\"}");
+    return str_data(str_builder_build(sb));
+}
+
+fn main(): i64 {
+    alloc_init();
+    _ar = arena_allocator(1 << 20);
+    _small = "{\"tick\":123456,\"x\":-3}";
+    _large = large();
+    var n = strlen(_large) - 15;                # without `,"note":"a\"b"`, its `}` put back
+    _cut = alloc(n + 2);
+    memcpy(_cut, _large, n);
+    store8(_cut + n, 125);
+    store8(_cut + n + 1, 0);
+    _w = World_from_json_str(_large);
+    var all = vec_new();
+    var bad = 0;
+    bad |= bc_row(all, "derive/read_22b", &read_small, 20000, 123453);
+    bad |= bc_row(all, "derive/strict_22b", &strict_small, 20000, 123453);
+    bad |= bc_row(all, "derive/read_4k", &read_large, 1000, 44354);
+    bad |= bc_row(all, "derive/strict_4k", &strict_large, 1000, 44354);
+    bad |= bc_row(all, "derive/refuse_4k", &refuse_large, 1000, JSON_WHY_MISSING * 100 + 110);
+    bad |= bc_row(all, "derive/write_4k", &write_large, 1000, strlen(_large));
+    bad |= bc_row(all, "derive/again_4k", &again_large, 1000, 1);
+    bench_report_all(all);
+    return bad;
+}
+var r = main();
+sys_exit(r);

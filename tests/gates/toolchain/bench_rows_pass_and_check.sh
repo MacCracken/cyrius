@@ -65,7 +65,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: bench_rows_pass_and_check: mktemp
 trap 'rm -rf "$D"' EXIT INT TERM
 mkdir "$D/run" "$D/tmp"
 
-FLOOR=27    # benches/**/*.bcyr at 6.7.22; raise it with the corpus, lower it only for a retired bench
+FLOOR=30    # benches/**/*.bcyr at 6.8.9; raise it with the corpus, lower it only for a retired bench
 fail=0
 
 # run_one SRC LABEL -> sets RC (the bench's exit status, or 125 when it did not compile) and leaves its
@@ -187,6 +187,8 @@ mut vec vec/push_100 's/while (i < 100) { vec_push(v, i)/while (i < 99) { vec_pu
 mut f32_gemm simd/f32_gemm_48_scalar '/store32(_C.*, acc);/d'
 mut f32v8_gemm simd/f32v8_gemm_64_sse_128 '/store32(_C.*, f32v_dot(/d'
 mut i8_gemm simd/i8_gemm_64_scalar '/store32(_C.*, acc);/d'
+mut derive_json derive/strict_4k 's/return _sum(_call(&SWorld_from_json_str, _large));/return _sum(_call(\&SWorld_from_json_str, _cut));/'
+mut derive_json derive/refuse_4k 's/return _call(&_why, _cut);/return _call(\&_why, _large);/'
 [ "$fail" -ne 0 ] || echo "  ok: row 7: $nmut mutants: each bench exits non-zero, naming the row whose timed fn does the wrong work"
 
 # row 8 — the census. UNCHECKED: the benches still without a check (none is to be added).
