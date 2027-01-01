@@ -1549,7 +1549,7 @@ callee gets its own copy; pass `&p` to a `q: *Point` and the callee works on `p`
 |---|---|
 | a literal; an inline variable, a by-value parameter, a closure's captured copy; a struct-typed field `b.v`; a call, method, operator or if-expression that returns the struct, and `fncallN(&f, ..)` / `callptr(&f, ..)` | inline, a copy |
 | a `*S8` NAME, or a dereference of one in any spelling: `p`, `*p`, `*(p + 1)`, `*h.p`, `*gp()`, `*pp` | inline, a copy of what it points at |
-| `alloc(..)`, `&x`, an untyped value, a call that returns a `*S8` or an untyped value, a call through a fn pointer in a variable | a handle |
+| `alloc(..)`, `&x`, the name of an array of `*S8`, an untyped value, a call that returns a `*S8` or an untyped value, a call through a fn pointer in a variable | a handle |
 | an integer | a handle to that address: `0` is the null handle, and `var a: Num = 1;` points at address 1 (write `Num { 1 }`) |
 | another handle | a second handle to the same struct |
 | the address of ANOTHER struct, a pointer to one, a handle of one, `&p` of a pointer or a handle | refused |
@@ -1586,7 +1586,7 @@ or less that the image holds from the start (a literal of constants) may stand b
 
 | Left | Right | What happens |
 |---|---|---|
-| a struct value: an inline variable, a by-value parameter, a struct-typed field, `*p` | a struct value, a handle, a `*P3` (a name, a field, a call, `p + 1`), `*p`, `&l`, the address of an array of the struct, an if-expression of these pointers | the struct is copied |
+| a struct value: an inline variable, a by-value parameter, a struct-typed field, `*p` | a struct value, a handle, a `*P3` (a name, a field, a call, `p + 1`), `*p`, `&l`, the address of an array of the struct, the name of an array of `*P3` (its first element, 6.8.9), an if-expression of these pointers | the struct is copied |
 | a handle, a `*P3` | a struct value | copied INTO the struct that the left side points at; it still points there |
 | a handle, a `*P3` | a handle of a P3, a `*P3`, `&l`, `alloc(..)`, an untyped address, `0` | rebound: it points at the other |
 | a `*P3` slot reached through a dereference or a field, `*ppq`, `w.pq` | a struct value | copied into the struct that the slot points at |
@@ -1646,7 +1646,10 @@ With `var pa: *S[2]`, `*(&pa)` is a `*S`, as `*(&p)` is with `p: *S` (6.8.8): `(
 `load64(&pa + 8)`: `var h: S = load64(&pa + 8);` binds a handle to it.
 
 The name `pa` is that first element too, so `*pa` is the struct that it points at, as `*p` is (6.8.8): `var o: S = *pa;`,
-`(*pa).b`, `*pa = o;`, and `*pi` of a `*i32[2]` is an `i32`. `pa + n` is n bytes further, not n structs.
+`(*pa).b`, `*pa = o;`, and `*pi` of a `*i32[2]` is an `i32`. `pa + n` is n bytes further, not n structs. Where a struct is
+taken, `pa` is that pointer as well (6.8.9): `o = pa;`, `w.s = pa;`, `return pa;` and `take(pa)` copy the struct that it points
+at, as with `p`. Through 6.8.8 the two assignments stored the address in the first field. `var h: S = pa;` declares a handle, a
+second name of that struct. An array that holds nothing yet is a null pointer there.
 
 ### Returning a struct by value (v6.6.6)
 

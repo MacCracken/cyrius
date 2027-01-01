@@ -48,6 +48,10 @@
 #       *pa;` took S's first field for an address (SIGSEGV), `(*pa).b` and `*pa = s;` were refused, `*pi` of a `*i32[2]` read 8 bytes
 #   AN+ ... each beside its twin with a `p: *S`, in the places of AP+; `pa + n` steps a byte as before
 #   AF  ... and the forwarders of a pair below their callers on such receivers, the array a global: refused before
+#   PN  the NAME of an array of pointers where a struct is taken, `o = pa;`, `w.s = pa;` (6.8.9), copies what its first element points at, as
+#       a `p: *S` does: the element went into the first field, for the field with no message
+#   PN+ ... each destination, `return pa;` among them (refused before); a struct of 8 bytes by value, whose address was read as the struct; what
+#       the name meant before it still means: `var h: S = pa;` a second name of the struct, `pa + n` n bytes
 #   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
 #       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
 #   GA  ... by the address of an array of structs, `width(&az)`: an i64 before (`sizeof(T)` 8), and refused through a `p: *Bx<T>`
@@ -156,6 +160,9 @@
 # mutant: named_array_of_str_passes_its_bytes src/frontend/parse/fn/call_args.cyr _sarg_istr_dx "_hl_osid(S, a + 1, pe)" => "_hl_psid(S, a + 1, pe)" -> "AN+m (x86"
 # mutant: dereference_given_by_value_unread src/frontend/parse/pair_scan.cyr _tok_ta_deref "    return _tok_ta_arg(S, a, i, at, 1);" => "    return 0;" -> "C3+e (x86"
 # mutant: handle_given_by_value_unread src/frontend/parse/pair_scan.cyr _tok_ta_deref "{ return _tok_ta_decl(S, a, i, TOKVAL(S, at)); }" => "{ var r = _tok_ta_decl(S, a, i, TOKVAL(S, at)); if (_ttd_ptr == 0) { return 0; } return r; }" -> "C3+e4 (x86"
+# mutant: arrays_name_is_no_source src/frontend/parse/decl/handle.cyr _hl_psrc_asg "if (e == a + 1 && _anm_pw(S, a, e) != 0) {" => "if (e < a) {" -> "PN (x86"
+# mutant: arrays_name_by_value_is_an_address src/frontend/parse/decl/handle.cyr _hl_parg "return _anm_pw(S, b, e) != 0;" => "return 0;" -> "PN+b (x86"
+# mutant: returned_arrays_name_is_no_struct src/frontend/parse/fn/ret_agg.cyr _ret_ptr_src " && _anm_pw(S, a, pe) == 0" => "" -> "PN+a (x86"
 set -u
 G=spelling_twins
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -1019,6 +1026,44 @@ P
     row "${x%%|*}" 4 "return ${x#*|}.rg(3); below its caller" < "$T/af"
 done
 
+# ── PN ── the name of an array of pointers where its first element, a *S, is taken (6.8.9; the user's D109: the name IS that element)
+ap PN 3 "w.s = pa; and o = pa; copy: 0 before, the second with a warning" 'struct W { s: S; n: i64; }
+fn f(): i64 { var pa: *S[2]; store64(&pa, &g); var w = W { 1, 2, 3 }; w.s = pa; return w.s.a * 10 + w.s.b; }
+fn h(): i64 { var pa: *S[2]; store64(&pa, &g); var o = S { 1, 2 }; o = pa; return o.a * 10 + o.b; }
+syscall(60, (f() == 56) + (h() == 56) * 2);'
+ap PN+a 80 "... a global, *q, *(&o), (pa), a for step, a by-value parameter, captured, returned, at top level, of Str; h = pa rebinds" 'include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+var G: S = S { 1, 2 };
+var A: *S[2];
+fn of(s: S): i64 { return (s.a * 10 + s.b == 56) * 10; }
+fn r(): S { var pa: *S[2]; store64(&pa, &g); return pa; }
+fn bv(o: S): i64 { var pa: *S[2]; store64(&pa, &g); o = pa; return of(o); }
+fn m(): i64 { var pa: *S[2]; store64(&pa, &g); var o = S { 1, 2 }; var q: *S = &o; var n = 0;
+    G = pa; n += of(G);
+    *q = (pa); n += of(o); o.a = 0;
+    *(&o) = pa; n += of(o) - 10; o.a = 0;
+    for (var i = 0; i < 1; o = pa) { i += 1; } n += of(o);
+    var f = |z| { var l = S { 1, 2 }; l = pa; return of(l); };
+    var t = Str { "", 0 }; var u = Str { "abcdefghij", 10 }; var ps: *Str[2]; store64(&ps, &u); t = ps;
+    var h: S = &o; h = pa;
+    return n + fncall1(f, 0) + bv(o) + of(r()) + t.len + (h == &g) * 10; }
+store64(&A, &g);
+var x: S = S { 1, 2 };
+alloc_init();
+x = A;
+syscall(60, m() + of(x) - 10);'
+row PN+b 25 "... a struct of 8 bytes by value, in a call, an operator and through &f: the address before" <<'P'
+include "lib/fnptr.cyr"
+struct S { a: i64; }
+var g: S = S { 5 };
+fn S_add(x: S, y: S): i64 { return x.a * 10 + y.a; }
+fn t1(x: S): i64 { return x.a; }
+fn m(): i64 { var pa: *S[2]; store64(&pa, &g); var o = S { 1 }; return t1(pa) + (o + pa) + callptr(&t1, pa); }
+syscall(60, m());
+P
+ap PN+c 91 "control: var h: S = pa; is a second name of the struct, as = &x; is; pa + 8 is 8 bytes further" 'fn m(): i64 { var pa: *S[2]; store64(&pa, &g); var h: S = pa; h.a = 9; return g.a * 10 + (pa + 8 == &g + 8); }
+syscall(60, m());'
 # ── N ── the compiler's own work: $CC alone, for the readers are the front end's. The enum is there for the pass over the tokens, which reads
 # no call since 6.8.8 in a program without a `: stack` constructor.
 NMAX=180000000   # 300 million until 6.8.8: the compiler is an optimized build since
@@ -1096,7 +1141,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=997   # 141 programs on 7 targets, 5 compiles in seconds
+floor=1025   # 145 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
