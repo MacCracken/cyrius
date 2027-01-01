@@ -91,7 +91,7 @@ fn hook_again(hctx, handle): i64 { return tls_set_fallback(handle); }
 - **40 or 70.** A server that can read a TLS 1.3 hello and has TLS 1.2 only says 70, as OpenSSL's and cyrius's do. One
   that is older than TLS 1.3 sees a hello without a suite that it knows, and says 40. So does a server that has TLS 1.3
   and shares no suite or group with the client: a second try costs one connection there, and is refused.
-- **Why the call.** An alert before the handshake is encrypted can be forged, and a connection can be cut, by anyone on
+- **Why the call.** An alert before the handshake is over can be forged, and a connection can be cut, by anyone on
   the way. Without the call that would be enough to make two sides that both have TLS 1.3 speak TLS 1.2. With it a server
   that has TLS 1.3 refuses the second try: `TLS_ERR_ALERT` with 86 (inappropriate_fallback), because the hello says that
   it is one (RFC 7507), or `TLS_ERR_VERSION`, because the server's signed random says that it has TLS 1.3 (RFC 8446
@@ -525,8 +525,9 @@ themselves, so a program that asks uses the two halves. On a bare native ctx the
 | The clock cannot be read | `TLS_ERR_CLOCK` | not told: OpenSSL reads the clock itself, and to a wrong one a certificate is out of its dates |
 | The socket, or the time | `TLS_ERR_IO`, `TLS_ERR_TIMEOUT` | the same |
 
-⚠ An alert is the peer's word only once the handshake is encrypted. Before that, and a refusal of the version always
-comes before, anyone on the way can have written it.
+⚠ An alert is the peer's word only once the handshake is over. Until then the reads take one in the clear too, behind
+the ServerHello as well, because a peer that fails there may have no keys yet: anyone on the way can have written it, and
+a refusal of the version always comes before.
 
 ## Thread safety
 

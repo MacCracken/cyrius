@@ -2262,8 +2262,9 @@ fn tls_native_get_last_error(ctx): i64 {
 # both versions, on a client and on a server. 0: it sent none. A close_notify has the number 0 itself, so with
 # tls_native_get_last_error TLS_ERR_ALERT a 0 says that the peer closed in the middle of a handshake.
 # TLS_ERR_INVALID_PARAM for a null ctx.
-# ⚠ An alert before the handshake is encrypted proves nothing: anyone on the way can write one. A client that answers
-# protocol_version with a second connection and TLS 1.2 announces it (tls_native_set_fallback). CHANGELOG [6.8.8]
+# ⚠ Before the handshake is over an alert proves nothing: anyone on the way can write one, and its reads take one in the
+# clear where a sealed record is due too (_tn_hs_plain_alert). A client that answers protocol_version with a second
+# connection and TLS 1.2 announces it (tls_native_set_fallback). CHANGELOG [6.8.8]
 fn tls_native_get_peer_alert(ctx): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     return load64(ctx + TLS_CTX_OFF_PEER_ALERT);
