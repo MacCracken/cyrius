@@ -331,7 +331,7 @@ while read -r l ceil; do
 done <<'WANT'
 f64 58
 fields 61
-values 124
+values 120
 named 64
 opinl 67
 WANT
@@ -791,10 +791,10 @@ if [ -n "$A64" ]; then
             else bad "(2) aarch64 $f: $n instructions (want 1..$ceil)"; fi
         done <<'WANT'
 cadd 29
-iadd 24
+iadd 23
 fcpy 36
-narrow 31
-packed 32
+narrow 25
+packed 22
 WANT
     else
         bad "(2) the shapes do not compile for aarch64: $(grep -m1 '^error' "$T/shape.err")"
@@ -810,8 +810,8 @@ WANT
 ploc 27
 pfld 29
 pptr 18
-pgptr 23
-pglob1 20
+pgptr 20
+pglob1 19
 pglob 31
 pglob3 37
 pglob5 49
@@ -829,7 +829,7 @@ WANT
             else bad "(9) aarch64 $f: $n instructions (want 1..$ceil)"; fi
         done <<'WANT'
 osub 48
-optr 55
+optr 41
 odot 37
 opair 37
 mlen 28
