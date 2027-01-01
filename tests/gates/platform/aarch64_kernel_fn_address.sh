@@ -16,6 +16,8 @@
 #          from the reading instruction's own; counted 16 bytes low, an `adrp` in the first 16 bytes of a page read 4096
 #          bytes too high. 1,500 reads a program, over a dozen pages, at four places of the code: 16 bytes apart, so that
 #          at two of them each page begins with one
+#   addresses (CYRIUS_PIE=1) ... and 1,500 times `&g` in the same program is g's address. Since 6.8.8 a read of a whole global
+#          is `adrp; ldr` and its address `adrp; add`: each has a writer of its own
 #   copied (CYRIUS_PIE=0) a fn whose code is copied 64 MiB up and called there reads its global, its string and the address
 #          of another fn as it does where it was linked: the start of a second core, or what runs before the map is on.
 #          With `adrp`, as a program for Linux has it since 6.8.7, it would count from where it runs
@@ -28,13 +30,14 @@
 # mutant: map_not_written_again src/backend/common/dce_words.cyr _dce_word_compact "    _emit_sym_dump(S, _entry_base(S), sw);" => "" -> "map: (CYRIUS_PIE=0 CYRIUS_DCE=1)"
 # mutant: strings_left_behind src/backend/aarch64/fixup.cyr _a64_data "        sc = 1;\n" => "" -> "boots: (CYRIUS_PIE=0 CYRIUS_DCE=1)"
 # mutant: pie_entry_first src/backend/aarch64/fixup.cyr _entry_base "    if (L64(S + 0x18FCA0) == 1) {" => "    if (_pie_mode == 1) { return 0x78; }\n    if (L64(S + 0x18FCA0) == 1) {" -> "boots: (CYRIUS_PIE=1"
-# mutant: page_of_a_global_16_low src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc = entry + coff;" => "var pc = entry + coff - 16;" -> "globals: (CYRIUS_PIE=1"
+# mutant: page_of_a_global_16_low src/backend/aarch64/fixup.cyr FIXUP_ADRP_LDR "var pc = entry + coff;" => "var pc = entry + coff - 16;" -> "globals: (CYRIUS_PIE=1"
+# mutant: page_of_an_address_16_low src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc = entry + coff;" => "var pc = entry + coff - 16;" -> "addresses: (CYRIUS_PIE=1"
 # mutant: stack_not_a_multiple_of_16 src/backend/aarch64/fixup.cyr EMITELF_KERNEL "(base + memsz) & (0 - 16)" => "base + memsz" -> "stack: 0x40000000 0"
 # mutant: upper_half_address_cut src/backend/aarch64/fixup.cyr _a64_adr0 "(v >> 48) == 0xFFFF" => "(v >> 48) == 0xFFFE" -> "code: 0xFFFF000040080000 0"
 # mutant: low_address_set_high src/backend/aarch64/fixup.cyr _a64_adr0 "(v >> 48) == 0xFFFF" => "(v >> 32) != 0" -> "code: 0x140300000 0"
 # mutant: upper_half_stack_cut src/backend/aarch64/fixup.cyr EMITELF_KERNEL "_a64_adr0(9, stack_top)" => "0xD2800009 | ((stack_top & 0xFFFF) << 5)" -> "stack: 0xFFFF000040080000 0"
 # mutant: kernel_counts_from_where_it_runs src/backend/aarch64/emit.cyr _a64_pcrel "if (L64(S + 0x18FCA0) == 0 || _pie_mode == 1) { return 1; }\n    return 0;" => "return 1;" -> "copied: CYRIUS_DCE=0"
-# CHANGELOG [6.8.4] [6.8.7]
+# CHANGELOG [6.8.4] [6.8.7] [6.8.8]
 #
 # Exit 77 without qemu-system-aarch64, once the map rows are green; a FAIL under CYRIUS_REQUIRE_BOOT=1.
 set -u
@@ -158,19 +161,23 @@ EOK
 done
 if [ -n "$QEMU" ]; then
     reads=$(i=0; while [ "$i" -lt 1500 ]; do echo 'n = n + g;'; i=$((i + 1)); done)
+    addrs=$(echo "$reads" | sed 's/g;/\&g;/')
     for k in 0 4 8 12; do
         {   printf '%s\n' 'kernel;' 'fn putc(c): i64 { store32(0x09000000, c); return 0; }' \
                 'fn power_off(): i64 { asm { 0x00; 0x01; 0x80; 0xD2; 0x00; 0x80; 0xB0; 0xF2; 0x02; 0x00; 0x00; 0xD4; } return 0; }' 'var g = 3;'
             printf 'fn pad(): i64 { asm { '; i=0; while [ "$i" -le "$k" ]; do printf '0x1F; 0x20; 0x03; 0xD5; '; i=$((i + 1)); done; echo '} return 0; }'
-            printf '%s\n' 'fn sum(): i64 { var n = 0;' "$reads" 'return n; }' 'pad();' 'if (sum() == 4500) { putc(71); } else { putc(120); }' 'power_off();'
+            printf '%s\n' 'fn sum(): i64 { var n = 0;' "$reads" 'return n; }' 'fn adr(): i64 { var n = 0;' "$addrs" 'return n; }' 'pad();' \
+                'if (sum() == 4500) { putc(71); } else { putc(120); }' 'if (adr() == 1500 * &g) { putc(72); } else { putc(120); }' 'power_off();'
         } > "$T/g.cyr"
         rc=0; CYRIUS_PIE=1 "$T/main_aarch64" < "$T/g.cyr" > "$T/g" 2> "$T/e" || rc=$?
         if [ "$rc" != 0 ] || [ ! -s "$T/g" ]; then bad "globals: (CYRIUS_PIE=1, $k instructions in front) the image does not build, rc $rc: $(grep -m1 '^error' "$T/e" || true)"; continue; fi
         rc=0; timeout 30 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
             -serial "file:$T/serial" -kernel "$T/g" > "$T/o" 2>&1 < /dev/null || rc=$?
         out=$(cat "$T/serial" 2> /dev/null || true)
-        [ "$rc" = 0 ] && [ "$out" = G ] && ok "globals: (CYRIUS_PIE=1, $k instructions in front) 1500 reads of a global are the global's" \
-            || bad "globals: (CYRIUS_PIE=1, $k instructions in front) the image wrote '$out' (QEMU exit $rc), want 'G': a read of a global was not the global's"
+        case $rc$out in 0G?) ok "globals: (CYRIUS_PIE=1, $k instructions in front) 1500 reads of a global are the global's" ;;
+            *) bad "globals: (CYRIUS_PIE=1, $k instructions in front) the image wrote '$out' (QEMU exit $rc), want 'GH': a read of a global was not the global's" ;; esac
+        case $rc$out in 0?H) ok "addresses: (CYRIUS_PIE=1, $k instructions in front) 1500 addresses of a global are the global's" ;;
+            *) bad "addresses: (CYRIUS_PIE=1, $k instructions in front) the image wrote '$out' (QEMU exit $rc), want 'GH': an address of a global was not the global's" ;; esac
     done
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
