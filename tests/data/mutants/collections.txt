@@ -11,3 +11,7 @@ none_prints_a_payload lib/tagged.cyr option_print "is_none(t) == 1" => "is_none(
 err_prints_ok lib/result.cyr result_print "t == Ok" => "t != 0 - 1" -> crossos/print_helpers_text.tcyr "result_print of Err(-2)"
 to_string_prints lib/trait.cyr to_string "DISPLAY_TO_STRING" => "DISPLAY_PRINT" -> stdlib/trait.tcyr "to_string calls the other"
 call0_first_slot lib/trait.cyr trait_call0 "slot * 8" => "0" -> stdlib/trait.tcyr "slot 2's answer"
+map_free_keeps_the_table lib/hashmap.cyr map_free_a "    free_via(a, load64(m));\n" => "" -> stdlib/hashmap_rehash_frees.tcyr "map_free_a frees two blocks"
+map_free_keeps_the_header lib/hashmap.cyr map_free_a "    free_via(a, m);\n" => "" -> stdlib/hashmap_rehash_frees.tcyr "then the header"
+map_free_the_header_first lib/hashmap.cyr map_free_a "    free_via(a, load64(m));\n    free_via(a, m);\n" => "    var t = load64(m);\n    free_via(a, m);\n    free_via(a, t);\n" -> stdlib/hashmap_rehash_frees.tcyr "the live table first"
+map_free_of_no_map lib/hashmap.cyr map_free_a "    if (m == 0) { return 0; }" => "    if (m == 0) { free_via(a, m); return 0; }" -> stdlib/hashmap_rehash_frees.tcyr "and frees nothing"

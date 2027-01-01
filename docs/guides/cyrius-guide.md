@@ -7798,7 +7798,8 @@ end in `_a` take one.
   it moved away from; one of your own may too.
 - **A `Vec`, a map and a `str_builder` grow by the same rule** and hand the old buffer to `free_via`. So let one container
   take all its memory from one allocator: build it with `vec_new_a(a)` / `map_new_a(a)`, and grow it with the same `a`. A
-  pointer to its data dies when it grows. A `str_builder` remembers its allocator.
+  pointer to its data dies when it grows. A `str_builder` remembers its allocator. `vec_free_a(a, v)` and `map_free_a(a, m)`
+  (6.8.9) give the last two blocks back, and the container is dead after it.
 - **A constructor that is refused memory** (`vec_new_a`, `map_new_a`, `str_cat_a`, `str_builder_build_a`, ..) returns 0 and
   gives back what it had. An appender with `_a` (`str_builder_add_a`, `vec_push_a`, ..) returns -1 and changes nothing, where
   the plain one ends the program.

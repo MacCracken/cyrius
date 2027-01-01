@@ -1391,6 +1391,7 @@ hashmap::map_clear/1
 hashmap::map_count/1
 hashmap::map_delete/2
 hashmap::map_entries/1
+hashmap::map_free_a/2
 hashmap::map_get/2
 hashmap::map_get_key/2
 hashmap::map_get_or/3
