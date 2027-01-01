@@ -1944,6 +1944,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `s = ("ab");`, `w.st = "ab";`, `W { KS, 1 }`, `return if (c) { s } else { "ab" };`, `(Str, i64)`'s `return ("ab", 1);`, `KS` a string const (6.8.8) | `var s: Str = "ab";` |
 | `var s: Str = p;`, `s = w.c;`, `w.st = nmc();`, `return p;`, `s, n = f();`, the value declared `: cstring` (6.8.8) | `var s: Str = "ab";` |
 | `pst = u;`, `x.pst = u;`, `*pp = u;`, `var pst: *Str = u;`, a `*Str` and `u` a struct of 8 bytes or less (6.8.8) | `pz = u;` with `pz: *Z` |
+| `var h: *Z = *p;`, `var h: *Z = mk1();`, `var pst: *Str = o;`, with `p` a `*P`, `o` a `P` and `mk1` returning a struct of 8 bytes (6.8.9) | `h = *p;`, `h = mk1();`, `pst = o;` |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
 | `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, and for a pointer to another struct `H { *s, 1 }`, `return *s;`; `mks` returns a `Str`, `s` is one or a `*Str`, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
 | `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |
@@ -2839,9 +2840,10 @@ struct the destination points at, as `h = l` does; only a `*Str` rebinds.
 at a `return` of a typed pointer: *cannot return '\*p', which is the struct 'P3', from 'rpo', which returns
 '\*P2' - return it from a fn returning '\*P3', or bind a field*. `*p` of a `*Str` is a handle of a `Str`,
 refused wherever another struct or a pointer to one is wanted (6.8.8); into a `*u8` or an untyped place it is the
-header's first word, the data pointer. A declaration `var h: *P2 = *p;` of a `*P3` keeps the record's first word and
-warns (*assigning non-pointer to typed pointer*), and an untyped `var x = *p;` or an untyped fn's `return
-*p;` is the first word. To return the first field write `p.x`; to hand the record on as a pointer to no
+header's first word, the data pointer. A declaration refuses it at every size, as the assignment `h = *p;` does (6.8.9):
+`var h: *P2 = *p;` with `p: *P3` is *cannot initialise 'h: \*P2' from '\*p', which is the struct 'P3' - declare 'h: \*P3' or
+bind a field*. It kept the record's first word as the address, and warned. So is a call that returns a struct of 8 bytes or
+less, `var h: *P2 = mk1();`. An untyped `var x = *p;` or an untyped fn's `return *p;` is the first word. To return the first field write `p.x`; to hand the record on as a pointer to no
 struct return `p`.
 
 ## Syscalls

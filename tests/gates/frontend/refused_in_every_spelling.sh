@@ -60,6 +60,9 @@
 #             constant for a tuple (a name exempts it, as in the call: it may be an address). `S_add(o, two())` is refused
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
+#   DP        a pointer declared from a struct value (6.8.9): `var h: *P2 = *p;` with `p: *P` kept p's first word as its address and warned (3 for
+#             the filed program), and so did a call that gives a struct of 8 bytes; `var h: *Str = o;` of a wider struct said nothing in a
+#             fn (DPn). `h = *p;`, `w.h = *p;`, `W { *p }` and `take(*p)` are refused
 #   K         what is taken as before, and what it gives
 #
 # mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s <= 0 || _pa_d != 1) { return 0; }" => "    if (s <= 0) { return 0; }" -> "OBd (x86"
@@ -101,7 +104,7 @@
 # mutant: small_struct_is_a_strs_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_say "        return _ppd_sval(S, kind, ti, e, ds, dn);" => "        return 0;" -> "PS (x86"
 # mutant: small_struct_in_a_later_branch src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }" => "            return _ppd_sval(S, kind, o + 1, c, ds, dn);" -> "PS (x86"
 # mutant: small_struct_in_a_branch src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }\n" => "" -> "PS (x86"
-# mutant: returned_word_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "        if (kind != 0 && kind != 1 && kind != 3) { return 0; }\n" => "" -> "K23 (x86"
+# mutant: returned_word_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "        if (kind != 1 && kind != 3) { return 0; }\n" => "" -> "K23 (x86"
 # mutant: cstring_is_a_str src/frontend/parse/types/ptr_ann.cyr _strw_err "    if (a < 0) { return 0; }" => "    if (a >= 0 || a < 0) { return 0; }" -> "CS (x86"
 # mutant: cstring_is_unmarked src/frontend/parse/types/dyn_call.cyr _dsc_name "    if (_dyn_nx == 0) { if (_csv_nm(S, TOKVAL(S, ann)) == 0) { return 0; } }" => "    if (_dyn_nx == 0) { return 0; }" -> "CS (x86"
 # mutant: global_cstring_is_unmarked src/frontend/parse/types/dyn_call.cyr _gv_tn_set "        if (nm == 0) { return 0; }" => "        if (_dyn_nx == 0) { return 0; }" -> "CSt (x86"
@@ -149,6 +152,10 @@
 # mutant: array_of_pointers_is_no_pointer_to_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_bad "            sa = _pa_ael(S);" => "            sa = 0;" -> "APp (x86"
 # mutant: array_of_pointers_is_said_twice src/frontend/parse/decl/vector.cyr _arr_parg_err "    _tn_once(S, a);" => "" -> "APv (x86"
 # mutant: named_double_pointers_element_takes_any src/frontend/parse/types/ptr_ann.cyr _ppd_der "        dd = _pa_d - 2;" => "        dd = 0;" -> "APo (x86"
+# mutant: declaration_keeps_the_first_word src/frontend/parse/types/ptr_ann.cyr _ppd_say "if (kind == 0) { return _ppd_sval(S, 0, ti, e, ds, dn); }" => "if (kind == 0) { return 0; }" -> "DP (x86"
+# mutant: declared_wider_struct_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            wide = 1;\n" => "" -> "DPn (x86"
+# mutant: declared_wider_dereference_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, b) == 8) { wide = 1; }" => "if (TOKTYP(S, b) == 8) { wide = 0; }" -> "DP (x86"
+# mutant: a_calls_result_as_a_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, pe - 1) != 11 || TOKTYP(S, b) == 8) { PRSTR(\"*\"); }" => "PRSTR(\"*\");" -> "DPt (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -1560,8 +1567,59 @@ fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var q = Q { 5 }; var pq: *Q = 
 alloc_init();
 syscall(60, m());'
 
+# ── DP ── a declaration of a pointer refuses the struct value that its assignment does (6.8.9): `var h: *P2 = *p;` kept p's first word and warned
+DPE() { echo "cannot initialise 'h: *$2' from '$1', which is the struct '$3' - declare 'h: ${4:-*}$3' or bind a field"; }
+PRE='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+struct P { a: i64; b: i64; c: i64; }
+struct P2 { x: i64; y: i64; }
+struct T { a: i64; }
+struct HP { p: *P; s: P; }
+var g: P = P { 5, 1, 2 };
+var gt: T = T { 1 };
+var GP: *P = &g;
+fn gpp(): *P { return &g; }
+fn mk1(): T { var t = T { 1 }; return t; }'
+with DP "var h: *P2 = *p; the filed program: exit 3 before, with a warning" "$(DPE '*p' P2 P)" 'fn f(p: *P): i64 { var h: *P2 = @@*p; return (h == 5) * 3; }
+syscall(60, f(&g));'
+for x in '*hh' '*pa' '**pp' '*gpp()' '*(p + 0)' '*w.p'; do
+    with "DP $x" "var h: *P2 = $x;" "$(DPE "$x" P2 P)" "fn m(p: *P): i64 { var hh: P = &g; var pa: *P[2]; store64(&pa, p); var pp: **P = &p; var w = HP { p, 1, 2, 3 }; var h: *P2 = @@$x; return h == 0; }
+syscall(60, m(&g));"
+    with "DPs $x" "var h: *Str = $x;" "$(DPE "$x" Str P)" "fn m(p: *P): i64 { var hh: P = &g; var pa: *P[2]; store64(&pa, p); var pp: **P = &p; var w = HP { p, 1, 2, 3 }; var h: *Str = @@$x; return h == 0; }
+syscall(60, m(&g));"
+done
+with DPn "a wider struct by its name into a *Str: with no message in a fn" "$(DPE o Str P)" 'fn m(): i64 { var o = P { 1, 2, 3 }; var h: *Str = @@o; return h == 0; }
+syscall(60, m());'
+with DPp "in parentheses" "$(DPE '*p' P2 P)" 'fn m(p: *P): i64 { var h: *P2 = (@@*p); return h == 0; }
+syscall(60, m(&g));'
+with DPt "a struct of 8 bytes: a call that gives one" "$(DPE 'mk1()' P2 T ' ' | sed 's/h:  /h: /')" 'fn m(): i64 { var h: *P2 = @@mk1(); return h == 0; }
+syscall(60, m());'
+with DPu "... *p of one" "$(DPE '*p' P T)" 'fn m(p: *T): i64 { var h: *P = @@*p; return h == 0; }
+syscall(60, m(&gt));'
+with DPb "... each branch of an if" "$(DPE '*p' P T)" 'fn m(p: *T, c): i64 { var h: *P = if (c) { @@*p } else { *p }; return h == 0; }
+syscall(60, m(&gt, 1));'
+with DPz "in the declaration zone" "$(DPE '*GP' P2 P)" 'var h: *P2 = @@*GP;
+syscall(60, h == 0);'
+with DPq "at top level" "$(DPE '*GP' P2 P)" 'g.a = 1;
+var h: *P2 = @@*GP;
+syscall(60, h == 0);'
+with DPl "in a closure" "$(DPE '*p' P2 P)" 'fn m(p: *P): i64 { var f = |n| { var h: *P2 = @@*p; return (h == 0) + n; }; return fncall1(f, 1); }
+syscall(60, m(&g));'
+with DPg "in a generic, where it is called at another struct" "$(DPE '*q' P2 P)" 'fn k<T>(q: *T): i64 { var h: *P2 = @@*q; return h == 0; }
+var g2: P2 = P2 { 1, 2 };
+fn m(p: *P): i64 { return k(&g2) + k(p); }
+syscall(60, m(&g));'
+with K27 "control: ... at its own struct; and what the messages say to write" 24 'fn k<T>(q: *T): i64 { var h: *P2 = *q; return h.y; }
+var g2: P2 = P2 { 1, 2 };
+fn m(p: *P): i64 { var h: *P = *p; var t: T = mk1(); var o = P { 1, 2, 3 }; var i: *P = o; return k(&g2) * 10 + t.a + h.a - i.b; }
+syscall(60, m(&g));'
+with K26 "control: a pointer to its own struct from *p and from a struct, an untyped name for its first word" 6 'fn m(p: *P): i64 { var o = P { 9, 9, 9 }; var h: *P = *p; var k: *P = *(&p); var i: *P = o; var w = p; var q = *p; return (h == p) + (k == p) + (i == &o) * 2 + (q == 5) * 2; }
+syscall(60, m(&g));'
+
 echo
-floor=2401   # 343 programs on 7 targets
+floor=2569   # 367 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
