@@ -1307,6 +1307,25 @@ fn _dl_dname_mat(p, fam): i64 {
     if ((fam & 128) != 0) { if (_dl_dname_pair(p, "_cy_mat_est", "_cy_mat_est_a") == 1) { return 1; } }
     if ((fam & 16384) != 0) { if (_dl_dname_pair(p, "_cy_mat_eu64", "_cy_mat_eu64_a") == 1) { return 1; } }
     if ((fam & 65536) != 0) { if (_dl_dname_pair(p, "_cy_mat_esflt", "_cy_mat_esflt_a") == 1) { return 1; } }
+    return _dl_dname_strict(p, fam >> 18);
+}
+# 1 = `p` names a strict reader's helper (lex/pp/strict.cyr PP_DST_ONE): `fam` bit n its family n, 2^50 up in PP_DERIVE_FAM. Each
+# family's names, a blank behind each, and one behind the family. CHANGELOG [6.8.9]
+fn _dl_dname_strict(p, fam): i64 {
+    if (load32(p) != 0x5F79635F || (load32(p + 4) & 0xFFFFFF) != 0x5F7473) { return 0; }   # `_cy_st_`
+    var w = "ws str num mkey val no ck mem new top why first next key done int bool  flt  tstr  tcstr  at close row arr  " +
+        "vec  nest ref own  vecs  arrs  len cnt mat  mats  tag tend  enum  ";
+    p = p + 7;
+    while (load8(w) != 0) {
+        if ((fam & 1) != 0) {
+            var i = 0;
+            while (load8(w + i) != 32 && load8(w + i) == load8(p + i)) { i = i + 1; }
+            if (load8(w + i) == 32 && load8(p + i) == 0) { return 1; }
+        }
+        while (load8(w) != 32) { w = w + 1; }
+        w = w + 1;
+        if (load8(w) == 32) { w = w + 1; fam = fam >> 1; }
+    }
     return 0;
 }
 # 1 = `p` names one of the scanner's key-set helpers (lex/pp/serialize.cyr PP_DJK_HELPERS, 6.7.21's a21) or of its
@@ -1381,7 +1400,8 @@ fn _dl_dname_pair(p, a, b): i64 {
 # `_cy_json_key` and the `Vec` and field kinds' families: once per compilation, so not every derive's line holds one);
 # when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str`, with `validate` (6.7.23)
 # `<T>_try_from_json_str`, a struct's `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body; an
-# `enum E: union`'s too, 6.7.23), a plain enum's `_<E>_from_json_val` (6.7.21's a29: a field's reader); when it emitted accessors, `<T>_<field>` /
+# `enum E: union`'s too, 6.7.23), a strict type's `<T>_from_json_why` and `_<T>_from_json_in` and no `<T>_from_json` (6.8.9), a
+# plain enum's `_<E>_from_json_val` (6.7.21's a29: a field's reader); when it emitted accessors, `<T>_<field>` /
 # `<T>_set_<field>` for a field between the declaration's braces. Any `<T>_..` / `_cy_..` was taken, so a user's
 # `fn Q_h` on a derived refused struct's line was stepped as the derive's and its body never parsed (its errors lost).
 # CHANGELOG [6.7.16] [6.7.19] [6.7.21]
@@ -1396,6 +1416,7 @@ fn _dl_dname(S, noff, tnoff): i64 {
         var ks = "_from_json_ks";   # a struct's, and an `enum E: union`'s (6.7.23)
         if (_dl_dv_en == 1) { if (PP_DERIVE_UNION(_dl_dv_r) == 0) { ks = "_from_json_val"; } }   # 6.7.21's a29
         if (_dl_dname_ks(p, q, ks) == 1) { return 1; }
+        if (PP_DERIVE_STRICT_AT(_dl_dv_r) == 1) { if (_dl_dname_ks(p, q, "_from_json_in") == 1) { return 1; } }   # 6.8.9
     }
     var j = 0;
     while (load8(q + j) != 0) {
@@ -1412,6 +1433,7 @@ fn _dl_dname(S, noff, tnoff): i64 {
         if (PP_CSEQ(p + j, "from_json_str") == 1) { return 1; }
         if (PP_DERIVE_CHECKED(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "try_from_json_str") == 1) { return 1; } }   # 6.7.23 (D25)
         if (_dl_dv_en == 0) { if (PP_DERIVE_PAIRS(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } } }
+        if (PP_DERIVE_STRICT_AT(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "from_json_why") == 1) { return 1; } }   # 6.8.9
     }
     if ((fam & 1) == 0) { return 0; }
     if (_dl_dfield(S, noff + j) == 1) { return 1; }

@@ -70,7 +70,10 @@ fn PP_DTAG_STUB(S, out, op, wo): i64 {
     op = PP_DTAG_STUB1(out, op, "public fn ", "_to_json_a(a, p, sb) { return 0; }\n");
     if (wo == 1) { return op; }
     op = PP_DTAG_STUB1(out, op, "public fn ", "_from_json_str(json) { return 0; }\n");
-    if (_pp_decl_un + _pp_darray() == 0) { op = PP_DTAG_STUB1(out, op, "public fn ", "_from_json(pairs) { return 0; }\n"); }
+    if (_pp_dstrict() == 1) {   # 6.8.9
+        op = PP_DTAG_STUB1(out, op, "public fn ", "_from_json_why(json, w) { return 0; }\n");
+        op = PP_DTAG_STUB1(out, op, "public fn _", "_from_json_in(json) { return 0; }\n");
+    } elif (_pp_decl_un + _pp_darray() == 0) { op = PP_DTAG_STUB1(out, op, "public fn ", "_from_json(pairs) { return 0; }\n"); }
     if ((_pp_dopt & 8) != 0) { op = PP_DTAG_STUB1(out, op, "public fn ", "_try_from_json_str(json) { return Err(0 - 1); }\n"); }
     return PP_DTAG_STUB1(out, op, "public fn _", "_from_json_ks(json, ks, d) { return 0; }\n");
 }
@@ -85,6 +88,7 @@ fn PP_DTAG_BODY(S, out, op, fc, size, vis, wo): i64 {
     op = PP_DTAG_WRITER(S, out, op, fc, vis, 0);
     op = PP_DTAG_WRITER(S, out, op, fc, vis, 1);
     if (wo == 1) { return op; }
+    if (_pp_dstrict() == 1) { return PP_DST_TAG(S, out, op, fc, size, vis); }
     op = PP_DTAG_SHARED(out, op);
     op = PP_DSCAN_ENTRY(out, op, vis);
     op = PP_DTAG_OPEN(S, out, op, fc, size);

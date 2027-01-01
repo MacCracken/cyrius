@@ -1,0 +1,66 @@
+# lib/json_why.cyr — why a strict `#derive` reader refused a document.
+#
+# `#derive(Deserialize, strict)` writes `T_from_json_why(text, w)` beside `T_from_json_str(text)`: the same answer,
+# and for a document that it refuses the first reason at `w`. Here are the record and a line of text of it. The reader
+# itself needs none of it: include this module where a program tells somebody what is wrong with a file.
+#
+#     var w: JsonWhy;
+#     if (Step_from_json_why(text, &w) == 0) { json_why_text(&w, sb); }
+#     # Step.tick: a value that its type cannot hold, at byte 8
+#
+# CHANGELOG [6.8.9]
+include "lib/str.cyr"
+
+# The first refusal: why, the byte of the text that it was found at, the field's name and its type's, and for
+# JSON_WHY_CHECK the answer of the type's own check. In nested types it is the innermost field. `field` is 0 where the
+# value as a whole is meant (or the name's copy was refused its memory), `of` is 0 for a text of 0. A document that is
+# read leaves it all 0.
+struct JsonWhy { reason; at; field: cstring; of: cstring; answer; }
+
+enum JsonReason {
+    JSON_WHY_SYNTAX = 1;    # no JSON at this place
+    JSON_WHY_KIND = 2;      # another kind of value than the field's
+    JSON_WHY_RANGE = 3;     # a number or a text that the field's type cannot hold
+    JSON_WHY_VARIANT = 4;   # a name that no variant has
+    JSON_WHY_LENGTH = 5;    # an array of another length
+    JSON_WHY_MEMORY = 6;    # a refused allocation
+    JSON_WHY_TWICE = 7;     # a name that the object has already
+    JSON_WHY_MISSING = 8;   # the document has no such field
+    JSON_WHY_BEHIND = 9;    # something behind the document
+    JSON_WHY_CHECK = 10;    # the type's own check (`validate`) refused it
+    JSON_WHY_DEPTH = 11;    # more than 128 levels
+}
+
+# What reason `r` says; "read" for 0.
+fn _json_why_says(r): cstring {
+    if (r == 0) { return "read"; }
+    if (r == JSON_WHY_KIND) { return "another kind of value"; }
+    if (r == JSON_WHY_RANGE) { return "a value that its type cannot hold"; }
+    if (r == JSON_WHY_VARIANT) { return "a name that no variant has"; }
+    if (r == JSON_WHY_LENGTH) { return "an array of another length"; }
+    if (r == JSON_WHY_MEMORY) { return "out of memory"; }
+    if (r == JSON_WHY_TWICE) { return "a name that stands there twice"; }
+    if (r == JSON_WHY_MISSING) { return "missing"; }
+    if (r == JSON_WHY_BEHIND) { return "something behind the document"; }
+    if (r == JSON_WHY_CHECK) { return "refused by its check, answer "; }
+    if (r == JSON_WHY_DEPTH) { return "more than 128 levels"; }
+    return "no JSON";
+}
+
+# Appends `w` to the builder as one line with no line end, `Step.tick: a value that its type cannot hold, at byte 8`. 0.
+fn json_why_text(w: *JsonWhy, sb): i64 {
+    if (w.of != 0) {
+        str_builder_add_cstr(sb, w.of);
+        if (w.field != 0) {
+            str_builder_add_cstr(sb, ".");
+            str_builder_add_cstr(sb, w.field);
+        }
+        str_builder_add_cstr(sb, ": ");
+    }
+    str_builder_add_cstr(sb, _json_why_says(w.reason));
+    if (w.reason == 0) { return 0; }
+    if (w.reason == JSON_WHY_CHECK) { str_builder_add_int(sb, w.answer); }
+    str_builder_add_cstr(sb, ", at byte ");
+    str_builder_add_int(sb, w.at);
+    return 0;
+}

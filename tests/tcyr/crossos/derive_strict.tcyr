@@ -1,0 +1,649 @@
+# derive_strict.tcyr — 6.8.9: `#derive(Deserialize, strict)`, a reader that refuses a document that does not fit its type
+# (issues/archived/2027-01-01-generated-json-readers-have-no-strict-form.md).
+#
+#   F  the filed documents: five refused, the right one read
+#   D  the document as a whole: blanks, text around it, names twice, unknown names and what they hold, commas, other values
+#   I  integers of every width, a float and a text in their place    N  f64, f32, bool
+#   S  Str and cstring: `null` is 0, escapes, half a surrogate pair, a NUL
+#   V  Vec and T[N]: length, commas, one element of another kind, which element it was
+#   H  a struct held: a field, a Vec, a T[N], itself                 E  plain enums, inline enums
+#   A  the array form    M  matrices, counts that are shared or too narrow
+#   L  128 levels are read and one more is not, the plain readers' verdict; a matrix counts its holder's
+#   P  a plain type that holds strict ones: both of its readers
+#   O  beside `validate`, `names`, `array`, `serde_floats`, `matrix`, accessors; the option on either derive line
+#   W  lib/json_why.cyr: every reason, a check's answer, no memory even for the field's name
+#   R  every allocation a decode makes refused alone is 0, told as such
+# A row's `want` is the text written back (after a `=`: the value of `{"a":..}`), or the refusal as json_why_text tells it. Every
+# document was given to serde 1.0.230 with serde_json 1.0.158 too: the verdict is the same but where a row says "serde reads".
+# In crossos/: the generated readers run on every target's loads, stores and struct copies.
+# What does not build: tests/gates/frontend/derive_strict_refused.sh. The mutants: tests/data/mutants/derive_json.txt.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/json_why.cyr"
+include "lib/assert.cyr"
+
+#derive(Serialize)
+#derive(Deserialize, strict)
+struct Step { tick: u64; x: i64; }
+#derive(Serialize, strict)
+struct Un { a; }
+#derive(Serialize, strict)
+struct Pi { a: *i64; }
+#derive(Serialize, strict)
+struct I8 { a: i8; }
+#derive(Serialize, strict)
+struct U8 { a: u8; }
+#derive(Serialize, strict)
+struct I16 { a: i16; }
+#derive(Serialize, strict)
+struct U16 { a: u16; }
+#derive(Serialize, strict)
+struct I32 { a: i32; }
+#derive(Serialize, strict)
+struct U32 { a: u32; }
+#derive(Serialize, strict)
+struct I64 { a: i64; }
+#derive(Serialize, strict)
+struct U64 { a: u64; }
+#derive(Serialize, strict)
+struct F64 { a: f64; }
+#derive(Serialize, strict)
+struct F32 { a: f32; }
+#derive(Serialize, strict)
+struct Bo { a: bool; }
+#derive(Serialize, strict)
+struct St { a: Str; }
+#derive(Serialize, strict)
+struct Cs { a: cstring; }
+#derive(Serialize, strict)
+struct Vu { a: Vec<u8>; }
+#derive(Serialize, strict)
+struct Vi { a: Vec<i16>; }
+#derive(Serialize, strict)
+struct Vq { a: Vec<u64>; }
+#derive(Serialize, strict)
+struct Vf { a: Vec<f64>; }
+#derive(Serialize, strict)
+struct Ar { a: i16[2]; }
+#derive(Serialize, strict)
+struct Af { a: f32[2]; }
+#derive(Serialize, strict)
+struct Ab { a: bool[2]; }
+#derive(Serialize, strict)
+struct Ne { a: Step; b: i32; }
+#derive(Serialize, strict)
+struct Vn { a: Vec<Step>; }
+#derive(Serialize, strict)
+struct An { a: Step[2]; }
+#derive(Serialize, strict)
+struct Node { v: i8; kids: Vec<Node>; }
+#derive(Serialize, names = "Red, Blüe")
+enum Co { C_RED; C_BLUE; }
+#derive(Serialize, strict)
+struct En { a: Co; }
+#derive(Serialize, strict)
+struct Ve { a: Vec<Co>; }
+#derive(Serialize, names = "Fluid, Neo, N, Vec", strict)
+enum Mo: union { MFluid(); MNeo(Step); MN(u8); MVec(Vec<i8>); }
+#derive(Serialize, strict)
+struct Hm { a: Mo; }
+#derive(Serialize, strict)
+struct Vm { a: Vec<Mo>; }
+#derive(Serialize, array, strict)
+struct V3 { x: f64; y: f64; z: f64; }
+#derive(Serialize, strict)
+struct Ht { a: V3; }
+#derive(Serialize, strict, matrix = cov(r, c))
+struct Mx { cov: *f64; r: u8; c; }
+#derive(Serialize, strict, matrix = p(n, k), matrix = q(k, n))
+struct M2 { p: *i8; q: *Step; n; k: i16; }
+# a matrix at each level, and its plain twin
+#derive(Serialize, strict, matrix = m(r, c))
+struct Mn { kids: Vec<Mn>; m: *i64; r; c; }
+#derive(Serialize, matrix = m(r, c))
+struct Pn { kids: Vec<Pn>; m: *i64; r; c; }
+# a struct with an array and an inline enum with one, each an object in the level below its holder's
+#derive(Serialize, strict)
+struct Na { kids: Vec<Na>; u: Vu; }
+#derive(Serialize, strict)
+struct Nm { kids: Vec<Nm>; e: Mo; }
+
+#derive(Serialize)
+struct Plain { a: Step; b: Vec<Step>; c: Step[1]; d: V3; e: Mo; f: Vec<V3>; g: Vec<Mo>; h: V3[1]; z; }
+#derive(Serialize, matrix = m(r, c))
+struct Pm { m: *Step; r; c; z; }
+
+fn check_iso(p: *Iso): i64 { if (p.nu < 0.5) { return 0; } return 11; }
+#derive(Serialize)
+#derive(Deserialize, validate = check_iso, strict)
+#derive(accessors)
+struct Iso { nu: f64; }
+#derive(Serialize, strict, validate = check_law)
+enum Law: union { Nul(); Iso_(Iso); Num(f64); _nm(i64); _pl(i64); _fi(i64); }
+fn check_law(p: *Law): i64 {
+    match p { Num(x) => { if (x < 0.0) { return 33; } return 0; } _ => { return 0; } }
+    return 0;
+}
+#derive(Serialize, strict)
+struct Box { l: Law; }
+#derive(Serialize, serde_floats, strict)
+struct Sf { a: f64; }
+# every kind of field
+#derive(Serialize, strict, matrix = mt(r, c))
+struct All {
+    i; u: u32; f: f64; g: f32; b: bool; s: Str; k: cstring; n: Step; v: Vec<i32>; vs: Vec<Step>; w: u16[3]; ws: Step[2]; c1: Co;
+    ce: Vec<Co>; m: Mo; p: V3; mt: *f64; r; c; mm: Mo[2]; vf: Vec<f64>;
+}
+
+fn text(wr, p): i64 {
+    var sb = str_builder_new();
+    fncall2(wr, p, sb);
+    return str_cstr(str_builder_build(sb));
+}
+fn cat3(x, y, z): i64 { return str_cstr(str_cat(str_cat(str_from(x), str_from(y)), str_from(z))); }
+fn say(s: cstring): i64 { println(s); return 0; }
+# 1 when the texts are equal; else both are printed.
+fn same(x, y): i64 {
+    if (streq(x, y) == 1) { return 1; }
+    say(x);
+    say(y);
+    return 0;
+}
+fn why(w: *JsonWhy): i64 {
+    var sb = str_builder_new();
+    json_why_text(w, sb);
+    return str_cstr(str_builder_build(sb));
+}
+# 1 when the type's readers, `y` with the reason and `r` without, agree, and what was read or why not is `want`.
+fn row(y, r, wr, doc, want): i64 {
+    var w: JsonWhy;
+    memset(&w, 255, sizeof(JsonWhy));   # a reader that leaves a word is seen
+    var p = fncall2(y, doc, &w);
+    if ((p == 0) != (fncall1(r, doc) == 0)) { return same("the two readers", "disagree"); }
+    if (p == 0) { return same(why(&w), want); }
+    if (w.reason != 0 || w.at != 0 || w.field != 0 || w.of != 0 || w.answer != 0) { return same("read", "and a reason"); }
+    return same(text(wr, p), want);
+}
+fn step(d, want): i64 { return row(&Step_from_json_why, &Step_from_json_str, &Step_to_json, d, want); }
+# the document `{"a":<v>}`, and `=<x>` the one of <x>
+fn a(v): i64 { return cat3("{\"a\":", v, "}"); }
+fn field(y, r, wr, v, want: cstring): i64 {
+    if (load8(want) == 61) { want = a(want + 1); }
+    return row(y, r, wr, a(v), want);
+}
+fn un(v, want): i64 { return field(&Un_from_json_why, &Un_from_json_str, &Un_to_json, v, want); }
+fn pi(v, want): i64 { return field(&Pi_from_json_why, &Pi_from_json_str, &Pi_to_json, v, want); }
+fn i8_(v, want): i64 { return field(&I8_from_json_why, &I8_from_json_str, &I8_to_json, v, want); }
+fn u8_(v, want): i64 { return field(&U8_from_json_why, &U8_from_json_str, &U8_to_json, v, want); }
+fn i16_(v, want): i64 { return field(&I16_from_json_why, &I16_from_json_str, &I16_to_json, v, want); }
+fn u16_(v, want): i64 { return field(&U16_from_json_why, &U16_from_json_str, &U16_to_json, v, want); }
+fn i32_(v, want): i64 { return field(&I32_from_json_why, &I32_from_json_str, &I32_to_json, v, want); }
+fn u32_(v, want): i64 { return field(&U32_from_json_why, &U32_from_json_str, &U32_to_json, v, want); }
+fn i64_(v, want): i64 { return field(&I64_from_json_why, &I64_from_json_str, &I64_to_json, v, want); }
+fn u64_(v, want): i64 { return field(&U64_from_json_why, &U64_from_json_str, &U64_to_json, v, want); }
+fn f64_(v, want): i64 { return field(&F64_from_json_why, &F64_from_json_str, &F64_to_json, v, want); }
+fn f32_(v, want): i64 { return field(&F32_from_json_why, &F32_from_json_str, &F32_to_json, v, want); }
+fn bo(v, want): i64 { return field(&Bo_from_json_why, &Bo_from_json_str, &Bo_to_json, v, want); }
+fn st(v, want): i64 { return field(&St_from_json_why, &St_from_json_str, &St_to_json, v, want); }
+fn cs(v, want): i64 { return field(&Cs_from_json_why, &Cs_from_json_str, &Cs_to_json, v, want); }
+fn vu(v, want): i64 { return field(&Vu_from_json_why, &Vu_from_json_str, &Vu_to_json, v, want); }
+fn vi(v, want): i64 { return field(&Vi_from_json_why, &Vi_from_json_str, &Vi_to_json, v, want); }
+fn vq(v, want): i64 { return field(&Vq_from_json_why, &Vq_from_json_str, &Vq_to_json, v, want); }
+fn vf(v, want): i64 { return field(&Vf_from_json_why, &Vf_from_json_str, &Vf_to_json, v, want); }
+fn ar(v, want): i64 { return field(&Ar_from_json_why, &Ar_from_json_str, &Ar_to_json, v, want); }
+fn af(v, want): i64 { return field(&Af_from_json_why, &Af_from_json_str, &Af_to_json, v, want); }
+fn ab(v, want): i64 { return field(&Ab_from_json_why, &Ab_from_json_str, &Ab_to_json, v, want); }
+fn vn(v, want): i64 { return field(&Vn_from_json_why, &Vn_from_json_str, &Vn_to_json, v, want); }
+fn an(v, want): i64 { return field(&An_from_json_why, &An_from_json_str, &An_to_json, v, want); }
+fn ne(d, want): i64 { return row(&Ne_from_json_why, &Ne_from_json_str, &Ne_to_json, d, want); }
+fn node(d, want): i64 { return row(&Node_from_json_why, &Node_from_json_str, &Node_to_json, d, want); }
+fn en(v, want): i64 { return field(&En_from_json_why, &En_from_json_str, &En_to_json, v, want); }
+fn ve(v, want): i64 { return field(&Ve_from_json_why, &Ve_from_json_str, &Ve_to_json, v, want); }
+fn mo(d, want): i64 { return row(&Mo_from_json_why, &Mo_from_json_str, &Mo_to_json, d, want); }
+fn hm(v, want): i64 { return field(&Hm_from_json_why, &Hm_from_json_str, &Hm_to_json, v, want); }
+fn vm(v, want): i64 { return field(&Vm_from_json_why, &Vm_from_json_str, &Vm_to_json, v, want); }
+fn v3(d, want): i64 { return row(&V3_from_json_why, &V3_from_json_str, &V3_to_json, d, want); }
+fn ht(v, want): i64 { return field(&Ht_from_json_why, &Ht_from_json_str, &Ht_to_json, v, want); }
+fn mx(d, want): i64 { return row(&Mx_from_json_why, &Mx_from_json_str, &Mx_to_json, d, want); }
+fn m2(d, want): i64 { return row(&M2_from_json_why, &M2_from_json_str, &M2_to_json, d, want); }
+fn mn(d, want): i64 { return row(&Mn_from_json_why, &Mn_from_json_str, &Mn_to_json, d, want); }
+fn box(d, want): i64 { return row(&Box_from_json_why, &Box_from_json_str, &Box_to_json, d, want); }
+fn all(d, want): i64 { return row(&All_from_json_why, &All_from_json_str, &All_to_json, d, want); }
+
+fn documents(): i64 {
+    test_group("F: the filed documents");
+    assert_eq(step("{\"tick\":7,\"x\":3}", "{\"tick\":7,\"x\":3}"), 1, "F: right");
+    assert_eq(step("{\"x\":3}", "Step.tick: missing, at byte 0"), 1, "F: no tick");
+    assert_eq(step("{\"tick\":\"seven\",\"x\":3}", "Step.tick: another kind of value, at byte 8"), 1, "F: tick is a text");
+    assert_eq(step("{\"tick\":null,\"x\":3}", "Step.tick: another kind of value, at byte 8"), 1, "F: tick is null");
+    assert_eq(step("{\"tick\":-7,\"x\":3}", "Step.tick: a value that its type cannot hold, at byte 8"), 1, "F: tick, a u64, is -7");
+    assert_eq(step("{\"tick\":7,\"x\":3} and more", "Step: something behind the document, at byte 17"), 1, "F: something behind it");
+
+    test_group("D: the document");
+    var right = "{\"tick\":7,\"x\":3}";
+    assert_eq(step(" \t\r\n{ \"x\" : 3 ,\n\"tick\"\t:\r7 } \n", right), 1, "D: blanks anywhere, and any order");
+    assert_eq(step("junk {\"tick\":7,\"x\":3}", "Step: no JSON, at byte 0"), 1, "D: text before it");
+    assert_eq(step("  junk", "Step: no JSON, at byte 2"), 1, "D: ... behind blanks");
+    assert_eq(step("{\"tick\":7,\"x\":3}}", "Step: something behind the document, at byte 16"), 1, "D: a brace too many");
+    assert_eq(step("{\"tick\":7,\"tick\":8,\"x\":3}", "Step.tick: a name that stands there twice, at byte 10"), 1, "D: a name twice");
+    assert_eq(step("{\"tick\":7,\"x\":3,\"y\":1,\"y\":2}", "Step: a name that stands there twice, at byte 22"), 1, "D: an unknown one (serde reads)");
+    assert_eq(step("{\"tick\":7,\"y\":{\"q\":[1,{},[ ],{\"s\":\"]}\"},true,false,null,-1.5e+3]},\"x\":3}", right), 1, "D: an unknown name is passed over");
+    assert_eq(step("{\"tick\":7,\"x\":3,\"y\":[1,,2]}", "Step: no JSON, at byte 20"), 1, "D: ... but what it holds is JSON");
+    assert_eq(step("{\"tick\":7,\"x\":3,\"y\":abc}", "Step: no JSON, at byte 20") & step("{\"tick\":7,\"x\":3,\"y\":[1}}", "Step: no JSON, at byte 20") &
+      step("{\"tick\":7,\"x\":3,\"y\":{\"a\" 1}}", "Step: no JSON, at byte 20") & step("{\"tick\":7,\"x\":3,\"y\":01}", "Step: no JSON, at byte 20"),
+      1, "D: ... a word, a closer of the other kind, no colon, a leading 0");
+    assert_eq(step("{\"tick\":7,\"x\":3,\"y\":\"\\ud800\"}", "Step: no JSON, at byte 20"), 1, "D: ... half a surrogate pair (serde reads)");
+    assert_eq(step("{\"tick\":7 \"x\":3}", "Step: no JSON, at byte 10") & step("{\"tick\":7,,\"x\":3}", "Step: no JSON, at byte 9") &
+      step("{\"tick\":7,\"x\":3,}", "Step: no JSON, at byte 15") & step("{,\"tick\":7,\"x\":3}", "Step: no JSON, at byte 0"),
+      1, "D: a comma missing, doubled, last, first");
+    assert_eq(step("{\"tick\" 7,\"x\":3}", "Step.tick: no JSON, at byte 1") & step("{\"tick\"::7,\"x\":3}", "Step.tick: no JSON, at byte 8") &
+      step("{tick:7,\"x\":3}", "Step: no JSON, at byte 0"), 1, "D: a colon missing, doubled; a name without quotes");
+    assert_eq(step("{\"tick\":7,\"x\":3", "Step: no JSON, at byte 15") & step("{\"tick\":7,\"x\":", "Step.x: no JSON, at byte 10") &
+      step("{\"tick\":7,\"x", "Step: no JSON, at byte 10"), 1, "D: cut short");
+    assert_eq(step("{\"\\u0074ick\":7,\"x\":3}", "Step.tick: missing, at byte 0"), 1, "D: a name with an escape is another (serde reads)");
+    assert_eq(step("[7,3]", "Step: another kind of value, at byte 0"), 1, "D: an array (serde reads)");
+    assert_eq(step("null", "Step: another kind of value, at byte 0") & step("\"x\"", "Step: another kind of value, at byte 0") &
+      step(" 7", "Step: another kind of value, at byte 1"), 1, "D: another value");
+    assert_eq(step("", "Step: no JSON, at byte 0") & step("  ", "Step: no JSON, at byte 2"), 1, "D: no text");
+    assert_eq(step(0, "no JSON, at byte 0"), 1, "D: a 0");
+    assert_eq(step("{}", "Step.tick: missing, at byte 0") & step("{\"x\":1,\"X\":2,\"tic\":3}", "Step.tick: missing, at byte 0"), 1, "D: none, and others");
+    return 0;
+}
+
+fn numbers(): i64 {
+    test_group("I: integers");
+    assert_eq(i64_("0", "=0") & i64_("-1", "=-1") & i64_("9223372036854775807", "=9223372036854775807") &
+      i64_("-9223372036854775808", "=-9223372036854775808"), 1, "I: an i64");
+    var r = "I64.a: a value that its type cannot hold, at byte 5";
+    assert_eq(i64_("9223372036854775808", r) & i64_("-9223372036854775809", r) & i64_("18446744073709551616", r) &
+      i64_("99999999999999999999999", r) & i64_("-18446744073709551616", r) & i64_("10000000000000000000", r), 1, "I: ... and past it");
+    var k = "I64.a: another kind of value, at byte 5";
+    assert_eq(i64_("-0", k) & i64_("1.0", k) & i64_("1e0", k) & i64_("1E3", k) & i64_("1.5", k), 1, "I: a float, -0 too");
+    assert_eq(i64_("true", k) & i64_("\"1\"", k) & i64_("null", k) & i64_("[1]", k) & i64_("{}", k), 1, "I: another value");
+    var n = "I64.a: no JSON, at byte 5";
+    assert_eq(i64_("01", n) & i64_("-01", n) & i64_("+1", n) & i64_("-", n) & i64_("1.", n) & i64_("", n) & i64_("x", n), 1, "I: no number");
+    assert_eq(i64_("1x", "I64: no JSON, at byte 6") & i64_("0x10", "I64: no JSON, at byte 6") & i64_("1_0", "I64: no JSON, at byte 6"), 1, "I: text glued to one");
+    assert_eq(un("-5", "=-5") & un("9223372036854775808", "Un.a: a value that its type cannot hold, at byte 5") &
+      pi("4096", "=4096") & pi("null", "Pi.a: another kind of value, at byte 5"), 1, "I: an untyped field and a pointer, as an i64");
+    assert_eq(u64_("18446744073709551615", "=18446744073709551615") & u64_("9223372036854775808", "=9223372036854775808") & u64_("0", "=0"), 1, "I: a u64");
+    r = "U64.a: a value that its type cannot hold, at byte 5";
+    assert_eq(u64_("18446744073709551616", r) & u64_("18446744073709551620", r) & u64_("27670116110564327424", r) & u64_("-1", r), 1, "I: ... and past 2^64");
+    assert_eq(u64_("-0", "U64.a: another kind of value, at byte 5"), 1, "I: ... a -0");
+    assert_eq(i8_("-128", "=-128") & i8_("127", "=127") & u8_("255", "=255") & i16_("-32768", "=-32768") & i16_("32767", "=32767") &
+      u16_("65535", "=65535") & i32_("-2147483648", "=-2147483648") & i32_("2147483647", "=2147483647") & u32_("4294967295", "=4294967295"),
+      1, "I: the narrow ones, at their ends");
+    r = ".a: a value that its type cannot hold, at byte 5";
+    assert_eq(i8_("-129", cat3("I8", r, "")) & i8_("128", cat3("I8", r, "")) & u8_("256", cat3("U8", r, "")) & u8_("-1", cat3("U8", r, "")), 1, "I: 8 bits");
+    assert_eq(i16_("-32769", cat3("I16", r, "")) & i16_("32768", cat3("I16", r, "")) & u16_("65536", cat3("U16", r, "")) &
+      u16_("-65535", cat3("U16", r, "")), 1, "I: 16 bits");
+    assert_eq(i32_("-2147483649", cat3("I32", r, "")) & i32_("2147483648", cat3("I32", r, "")) & u32_("4294967296", cat3("U32", r, "")) &
+      u32_("18446744073709551615", cat3("U32", r, "")), 1, "I: 32 bits");
+
+    test_group("N: floats and bools");
+    assert_eq(f64_("1", "=1.0") & f64_("-1.5", "=-1.5") & f64_("-0", "=-0.0") & f64_("1e3", "=1000.0") & f64_("1E+3", "=1000.0") &
+      f64_("25e-1", "=2.5") & f64_("9007199254740993", "=9007199254740992.0"), 1, "N: an f64");
+    assert_eq(f64_("1e-999", "=0.0") & f64_("0e999999999999999999999", "=0.0") & f64_("1.7976931348623158e308", "=1.7976931348623157e+308"),
+      1, "N: ... at its ends");
+    r = "F64.a: a value that its type cannot hold, at byte 5";
+    assert_eq(f64_("1e999", r) & f64_("-1e400", r) & f64_("1e18446744073709551617", r), 1, "N: ... past them");
+    n = "F64.a: no JSON, at byte 5";
+    assert_eq(f64_("1.", n) & f64_(".5", n) & f64_("01", n) & f64_("1e", n) & f64_("1e+", n) & f64_("-", n) & f64_("NaN", n) & f64_("Infinity", n),
+      1, "N: no number");
+    assert_eq(f64_("1.5.5", "F64: no JSON, at byte 8"), 1, "N: ... 1.5 and more");
+    k = "F64.a: another kind of value, at byte 5";
+    assert_eq(f64_("null", k) & f64_("\"1.5\"", k) & f64_("true", k) & f64_("[]", k), 1, "N: another value, null too");
+    assert_eq(f32_("0.1", "=0.10000000149011612") & f32_("3.4028235e38", "=3.4028234663852886e+38") & f32_("1e-60", "=0.0"), 1, "N: an f32");
+    assert_eq(f32_("1e39", "F32.a: a value that its type cannot hold, at byte 5"), 1, "N: ... that would be infinite (serde reads)");
+    assert_eq(f32_("null", "F32.a: another kind of value, at byte 5"), 1, "N: ... null");
+    assert_eq(bo("true", "=true") & bo("false", "=false"), 1, "N: a bool");
+    k = "Bo.a: another kind of value, at byte 5";
+    assert_eq(bo("1", k) & bo("0", k) & bo("null", k) & bo("\"true\"", k), 1, "N: ... and what is none");
+    assert_eq(bo("truex", "Bo: no JSON, at byte 9") & bo("tru", "Bo.a: no JSON, at byte 5") & bo("True", "Bo.a: no JSON, at byte 5"), 1, "N: ... nearly one");
+    return 0;
+}
+
+fn texts(): i64 {
+    test_group("S: text");
+    assert_eq(st("\"a\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041é\"", "=\"a\\\"\\\\/\\b\\f\\n\\r\\tAé\"") & cs("\"x\\ny\"", "=\"x\\ny\"") & st("\"\"", "=\"\""),
+      1, "S: escapes");
+    assert_eq(st("\"\\ud83d\\ude00\"", "=\"😀\"") & cs("\"\\ud83d\\ude00\"", "=\"😀\""), 1, "S: a surrogate pair");
+    assert_eq(st("null", "=null") & cs("null", "=null"), 1, "S: null is 0 (serde reads it into an Option)");
+    assert_eq(load64(St_from_json_str("{\"a\":null}")) + load64(Cs_from_json_str("{\"a\":null}")), 0, "S: ... a 0 handle");
+    assert_eq(st("7", "St.a: another kind of value, at byte 5") & cs("7", "Cs.a: another kind of value, at byte 5") &
+      st("[\"x\"]", "St.a: another kind of value, at byte 5") & cs("true", "Cs.a: another kind of value, at byte 5"), 1, "S: another value");
+    var n = "St.a: no JSON, at byte 5";
+    assert_eq(st("\"\\q\"", n) & st("\"\\ud800\"", n) & st("\"\\udc00\"", n) & st("\"\\ud800\\u0041\"", n) & st("\"\\ud800x\"", n) &
+      st("\"\\u12g4\"", n) & st("\"\\\"", n), 1, "S: an escape JSON does not have");
+    assert_eq(st("\"a\tb\"", n) & st("\"\xff\"", n) & st("\"\xc0\xaf\"", n) & st("nul", n) & st("'x'", n), 1, "S: a control byte, no UTF-8, no string");
+    assert_eq(st("nullx", "St: no JSON, at byte 9"), 1, "S: ... null and more");
+    assert_eq(st("\"a\\u0000b\"", "=\"a\\u0000b\"") & cs("\"a\\u0000b\"", "Cs.a: a value that its type cannot hold, at byte 5"),
+      1, "S: a NUL, which a C string cannot hold (serde's CString neither)");
+    assert_eq(cs("\"a\\\\u0000b\"", "=\"a\\\\u0000b\""), 1, "S: ... but the six characters it can");
+
+    test_group("V: arrays");
+    assert_eq(vu("[]", "=[]") & vu("[1,255]", "=[1,255]") & vu(" [ 1 , 2 ] ", "=[1,2]") & vi("[-32768,32767]", "=[-32768,32767]") &
+      vq("[18446744073709551615]", "=[18446744073709551615]") & vf("[1,-0.5,1e2]", "=[1.0,-0.5,100.0]"), 1, "V: a Vec");
+    assert_eq(vu("null", "Vu.a: another kind of value, at byte 5") & vu("{}", "Vu.a: another kind of value, at byte 5") &
+      vu("7", "Vu.a: another kind of value, at byte 5"), 1, "V: no array");
+    assert_eq(row(&Vu_from_json_why, &Vu_from_json_str, &Vu_to_json, "{}", "Vu.a: missing, at byte 0"), 1, "V: none at all");
+    assert_eq(vu("[1,256,3]", "Vu.a: a value that its type cannot hold, at byte 8") & vu("[-1]", "Vu.a: a value that its type cannot hold, at byte 6") &
+      vi("[1,2,32768]", "Vi.a: a value that its type cannot hold, at byte 10") & vf("[1e999]", "Vf.a: a value that its type cannot hold, at byte 6"),
+      1, "V: an element that its type cannot hold, and which");
+    assert_eq(vu("[1,\"x\",3]", "Vu.a: another kind of value, at byte 8") & vu("[1.5]", "Vu.a: another kind of value, at byte 6") &
+      vf("[1,null]", "Vf.a: another kind of value, at byte 8"), 1, "V: ... of another kind");
+    assert_eq(vu("[1,2,]", "Vu.a: no JSON, at byte 10") & vu("[,1]", "Vu.a: no JSON, at byte 6") & vu("[1 2]", "Vu.a: no JSON, at byte 5") &
+      vu("[1", "Vu.a: no JSON, at byte 5") & vu("[", "Vu.a: no JSON, at byte 6"), 1, "V: commas and the end");
+    assert_eq(ar("[1,-2]", "=[1,-2]") & af("[0.5,1]", "=[0.5,1.0]") & ab("[true,false]", "=[true,false]"), 1, "V: a T[N]");
+    var l = "Ar.a: an array of another length, at byte 5";
+    assert_eq(ar("[1]", l) & ar("[1,2,3]", l) & ar("[]", l), 1, "V: ... of another length");
+    assert_eq(ar("[1,\"x\"]", "Ar.a: another kind of value, at byte 8") & ar("[40000,1]", "Ar.a: a value that its type cannot hold, at byte 6") &
+      ar("null", "Ar.a: another kind of value, at byte 5") & af("[1,1e39]", "Af.a: a value that its type cannot hold, at byte 8") &
+      ab("[true,1]", "Ab.a: another kind of value, at byte 11"), 1, "V: ... with another element");
+    assert_eq(ar("[1,]", "Ar.a: no JSON, at byte 8") & ar("[1 2]", "Ar.a: no JSON, at byte 5") & ar("[1,2", "Ar.a: no JSON, at byte 5"), 1, "V: ... its commas");
+    return 0;
+}
+
+fn held(): i64 {
+    test_group("H: a struct held");
+    assert_eq(ne("{\"b\":5,\"a\":{\"x\":2,\"tick\":1}}", "{\"a\":{\"tick\":1,\"x\":2},\"b\":5}"), 1, "H: a field");
+    assert_eq(ne("{\"b\":5,\"a\":{\"tick\":1}}", "Step.x: missing, at byte 11"), 1, "H: ... without one of its own: the innermost is told");
+    assert_eq(ne("{\"b\":5,\"a\":{\"tick\":1,\"x\":{}}}", "Step.x: another kind of value, at byte 25"), 1, "H: ... with another value in it");
+    assert_eq(ne("{\"b\":5,\"a\":null}", "Ne.a: another kind of value, at byte 11") & ne("{\"b\":5,\"a\":7}", "Ne.a: another kind of value, at byte 11"),
+      1, "H: ... no object");
+    assert_eq(ne("{\"b\":5,\"a\":[1,2]}", "Ne.a: another kind of value, at byte 11"), 1, "H: ... an array (serde reads)");
+    assert_eq(ne("{\"b\":5,\"a\":{\"tick\":1,\"x\":2} x}", "Ne: no JSON, at byte 28"), 1, "H: ... text behind it");
+    assert_eq(ne("{\"b\":5,\"a\":{\"tick\":1,\"x\":2,\"x\":2}}", "Step.x: a name that stands there twice, at byte 27"), 1, "H: ... a name twice");
+    var two = "[{\"tick\":1,\"x\":2}, {\"x\":3,\"tick\":4}]";
+    var back = "=[{\"tick\":1,\"x\":2},{\"tick\":4,\"x\":3}]";
+    assert_eq(vn(two, back) & an(two, back) & vn("[]", "=[]"), 1, "H: a Vec and a T[N] of it");
+    assert_eq(vn("[{\"tick\":1}]", "Step.x: missing, at byte 6") & an("[{\"tick\":1,\"x\":2},{\"tick\":1}]", "Step.x: missing, at byte 23"),
+      1, "H: ... an element without one of its own");
+    assert_eq(vn("[{\"tick\":1,\"x\":2},null]", "Vn.a: another kind of value, at byte 23") & an("[7,7]", "An.a: another kind of value, at byte 6"),
+      1, "H: ... an element of another kind");
+    assert_eq(an("[{\"tick\":1,\"x\":2}]", "An.a: an array of another length, at byte 5"), 1, "H: ... a T[N] of one");
+    var tree = "{\"v\":1,\"kids\":[{\"v\":2,\"kids\":[]},{\"v\":3,\"kids\":[{\"v\":4,\"kids\":[]}]}]}";
+    assert_eq(node(tree, tree), 1, "H: a Vec of itself");
+    assert_eq(node("{\"v\":1,\"kids\":[{\"v\":2,\"kids\":[]},{\"v\":3,\"kids\":[{\"v\":4}]}]}", "Node.kids: missing, at byte 48"), 1, "H: ... refused in its depths");
+
+    test_group("E: enums");
+    assert_eq(en("\"Red\"", "=\"Red\"") & en("\"Blüe\"", "=\"Blüe\"") & ve("[\"Red\",\"Blüe\"]", "=[\"Red\",\"Blüe\"]"), 1, "E: a variant's name");
+    assert_eq(en("\"Green\"", "En.a: a name that no variant has, at byte 5") & en("\"red\"", "En.a: a name that no variant has, at byte 5") &
+      ve("[\"Red\",\"x\"]", "Ve.a: a name that no variant has, at byte 12"), 1, "E: no variant's");
+    assert_eq(en("\"\\u0052ed\"", "En.a: a name that no variant has, at byte 5"), 1, "E: a name with an escape (serde reads)");
+    assert_eq(en("null", "En.a: another kind of value, at byte 5") & en("0", "En.a: another kind of value, at byte 5"), 1, "E: another value");
+    assert_eq(en("{\"Red\":null}", "En.a: another kind of value, at byte 5"), 1, "E: ... an object (serde reads)");
+    assert_eq(mo("\"Fluid\"", "\"Fluid\"") & mo(" { \"Fluid\" : null } ", "\"Fluid\"") & hm("\"Fluid\"", "=\"Fluid\""), 1, "E: an inline enum with no payload");
+    var neo = "{\"Neo\":{\"tick\":1,\"x\":2}}";
+    assert_eq(mo(neo, neo) & hm(neo, cat3("=", neo, "")) & mo("{ \"N\" : 255 } ", "{\"N\":255}") & mo("{\"Vec\":[1,-2]}", "{\"Vec\":[1,-2]}") &
+      vm(cat3("[\"Fluid\",", neo, ",{\"N\":3}]"), cat3("=[\"Fluid\",", neo, ",{\"N\":3}]")), 1, "E: ... with one");
+    assert_eq(mo("{\"Neo\":{\"tick\":1}}", "Step.x: missing, at byte 7") & hm("{\"Neo\":5}", "Mo.Neo: another kind of value, at byte 12") &
+      mo("{\"N\":256}", "Mo.N: a value that its type cannot hold, at byte 5") & mo("{\"Vec\":[1,200]}", "Mo.Vec: a value that its type cannot hold, at byte 10"),
+      1, "E: ... a payload that does not fit");
+    assert_eq(mo("\"Gas\"", "Mo: a name that no variant has, at byte 0") & hm("{\"Gas\":null}", "Mo: a name that no variant has, at byte 6") &
+      mo("\"MFluid\"", "Mo: a name that no variant has, at byte 0"), 1, "E: ... no variant's name");
+    assert_eq(mo("\"N\"", "Mo: another kind of value, at byte 0") & mo("{\"Fluid\":1}", "Mo.Fluid: another kind of value, at byte 9"),
+      1, "E: ... a payload missing, one too many");
+    assert_eq(mo("{}", "Mo: another kind of value, at byte 0") & mo("{\"N\":1,\"Fluid\":null}", "Mo: another kind of value, at byte 0") &
+      mo("{\"Fluid\":null,\"N\":1}", "Mo: another kind of value, at byte 0"), 1, "E: ... no name, two");
+    assert_eq(mo("null", "Mo: another kind of value, at byte 0") & hm("7", "Hm.a: another kind of value, at byte 5") &
+      hm("[]", "Hm.a: another kind of value, at byte 5"), 1, "E: ... another value");
+    assert_eq(mo("{\"N\" 1}", "Mo: no JSON, at byte 0") & mo("{\"N\":1", "Mo: no JSON, at byte 0") & mo("{\"N\":1,}", "Mo: no JSON, at byte 0") &
+      mo("\"Flu", "Mo: no JSON, at byte 0") & mo("Fluid", "Mo: no JSON, at byte 0") & mo("{\"Fluid\":nul}", "Mo.Fluid: no JSON, at byte 9") &
+      mo("{1}", "Mo: no JSON, at byte 0") & mo("\"Fluid\" x", "Mo: something behind the document, at byte 8"), 1, "E: ... no JSON");
+    return 0;
+}
+
+fn rows(): i64 {
+    test_group("A: the array form");
+    assert_eq(v3("[1,2.5,-3]", "[1.0,2.5,-3.0]") & v3(" [ 1 , 2 , 3 ] ", "[1.0,2.0,3.0]") & ht("[1,2,3]", "=[1.0,2.0,3.0]"), 1, "A: read");
+    var l = "V3: an array of another length, at byte 0";
+    assert_eq(v3("[1,2]", l) & v3("[1,2,3,4]", l) & v3("[]", l) & ht("[1,2]", "V3: an array of another length, at byte 5"), 1, "A: of another length");
+    assert_eq(v3("[1,\"x\",3]", "V3.y: another kind of value, at byte 3") & v3("[1,2,1e999]", "V3.z: a value that its type cannot hold, at byte 5"),
+      1, "A: another element, and which");
+    assert_eq(v3("{\"x\":1,\"y\":2,\"z\":3}", "V3: another kind of value, at byte 0") & ht("null", "Ht.a: another kind of value, at byte 5"), 1, "A: no array");
+    assert_eq(v3("[1 2,3]", "V3: no JSON, at byte 3") & v3("[1,,3]", "V3.y: no JSON, at byte 3") & v3("[1,2,3", "V3: no JSON, at byte 6") &
+      v3("[1,2,3] x", "V3: something behind the document, at byte 8"), 1, "A: no JSON");
+
+    test_group("M: matrices");
+    assert_eq(mx("{\"cov\":[[1,2],[3,4],[5,6]]}", "{\"cov\":[[1.0,2.0],[3.0,4.0],[5.0,6.0]]}") & mx("{\"cov\":[]}", "{\"cov\":[]}") &
+      mx("{ \"cov\" : [ [ ] , [ ] ] }", "{\"cov\":[[],[]]}"), 1, "M: read");
+    var p = Mx_from_json_str("{\"cov\":[[1,2],[3,4],[5,6]]}");
+    assert_eq(load8(p + 8) * 10 + load64(p + 9), 32, "M: ... its counts");
+    assert_eq(mx("{\"cov\":[[1]],\"r\":9}", "{\"cov\":[[1.0]]}"), 1, "M: ... a count is no field of the document");
+    assert_eq(mx("{\"cov\":[[1,2],[3]]}", "Mx.cov: an array of another length, at byte 14"), 1, "M: a row of another length");
+    var t = test_allocator();
+    alloc_push(t);
+    p = Mx_from_json_str("{\"cov\":[[1,2,3,4,5,6,7,8],[],[],[],[],[],[],[]]}");
+    alloc_pop();
+    assert_eq((p != 0) * 100 + test_allocator_alloc_count(t), 1, "M: ... found before the block is asked for");
+    assert_eq(mx("{\"cov\":[[1,\"x\"]]}", "Mx.cov: another kind of value, at byte 11") & mx("{\"cov\":[[1,2],[3,null]]}", "Mx.cov: another kind of value, at byte 17") &
+      mx("{\"cov\":[[1],2]}", "Mx.cov: another kind of value, at byte 12"), 1, "M: another element, another row");
+    assert_eq(mx("{\"cov\":[[1,]]}", "Mx.cov: no JSON, at byte 8") & mx("{\"cov\":[[1] [2]]}", "Mx.cov: no JSON, at byte 7") & mx("{\"cov\":[[1],]}", "Mx.cov: no JSON, at byte 12"),
+      1, "M: commas");
+    assert_eq(mx("{}", "Mx.cov: missing, at byte 0") & mx("{\"cov\":null}", "Mx.cov: another kind of value, at byte 7"), 1, "M: none");
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"cov\":[[1]");
+    for (var i = 1; i < 256; i += 1) { str_builder_add_cstr(sb, ",[1]"); }
+    str_builder_add_cstr(sb, "]}");
+    assert_eq(mx(str_cstr(str_builder_build(sb)), "Mx.cov: an array of another length, at byte 7"), 1, "M: more rows than the count holds");
+    var s1 = "{\"tick\":1,\"x\":2}";
+    var two = cat3("{\"p\":[[1,2]],\"q\":[[", s1, cat3("],[", s1, "]]}"));
+    assert_eq(m2(two, two), 1, "M: two that share both counts, one of structs");
+    assert_eq(m2(cat3("{\"p\":[[1,2]],\"q\":[[", s1, "]]}"), "M2.q: an array of another length, at byte 17") &
+      m2("{\"p\":[[1]],\"q\":[[{\"tick\":1}]]}", "Step.x: missing, at byte 17"), 1, "M: ... that disagree; an element refused");
+    return 0;
+}
+
+# `n` Nodes, each in the one around it: 2 * n levels. `m` the innermost one's matrix, 0 for a Node
+fn nest(n, pre: cstring, leaf: cstring, post: cstring): i64 {
+    var sb = str_builder_new();
+    for (var i = 1; i < n; i += 1) { str_builder_add_cstr(sb, pre); }
+    str_builder_add_cstr(sb, leaf);
+    for (var i = 1; i < n; i += 1) { str_builder_add_cstr(sb, post); }
+    return str_cstr(str_builder_build(sb));
+}
+fn node_at(n): i64 { return nest(n, "{\"v\":1,\"kids\":[", "{\"v\":1,\"kids\":[]}", "]}"); }
+fn mat_at(n, m): i64 { return nest(n, "{\"m\":[],\"kids\":[", cat3("{\"kids\":[],\"m\":", m, "}"), "]}"); }
+# what the strict and the plain reader of a matrix say of it: 11 both read, 0 neither
+fn mat(n, m): i64 {
+    var d = mat_at(n, m);
+    return (Mn_from_json_str(d) != 0) * 10 + (Pn_from_json_str(d) != 0);
+}
+fn levels(): i64 {
+    test_group("L: levels");
+    var w: JsonWhy;
+    assert_eq(Node_from_json_str(node_at(64)) != 0, 1, "L: 128");
+    assert_eq(Node_from_json_why(node_at(65), &w), 0, "L: 130");
+    assert_eq(w.reason * 10000 + w.at, JSON_WHY_DEPTH * 10000 + 64 * 15, "L: ... told as that, at the value that is too deep");
+    assert_eq(Node_from_json_str(node_at(30000)), 0, "L: far past them");
+    assert_eq(mat(64, "[]"), 11, "L: a matrix of no rows in level 128");
+    assert_eq(mat(64, "[[1]]"), 0, "L: ... a row in level 129, its holder's counted");
+    assert_eq(Mn_from_json_why(mat_at(64, "[[1]]"), &w), 0, "L: ... refused");
+    assert_eq(w.reason, JSON_WHY_DEPTH, "L: ... as too deep");
+    assert_eq(mat(63, "[[1]]"), 11, "L: ... a row in level 127");
+    var deep = nest(127, "[", "[]", "]");
+    assert_eq(step(cat3("{\"tick\":7,\"x\":3,\"y\":", deep, "}"), "{\"tick\":7,\"x\":3}"), 1, "L: an unknown name's value down to 128");
+    assert_eq(step(cat3("{\"tick\":7,\"x\":3,\"y\":[", deep, "]}"), "Step: more than 128 levels, at byte 20"), 1, "L: ... and to 129");
+    var u = nest(63, "{\"u\":{\"a\":[]},\"kids\":[", "{\"u\":{\"a\":[]},\"kids\":[]}", "]}");
+    assert_eq(Na_from_json_str(u) != 0, 1, "L: a struct in level 126, its array in 127");
+    u = nest(64, "{\"u\":{\"a\":[]},\"kids\":[", "{\"u\":{\"a\":[]},\"kids\":[]}", "]}");
+    assert_eq(Na_from_json_str(u), 0, "L: ... and with a struct whose array would stand in 129");
+    u = nest(64, "{\"e\":\"Fluid\",\"kids\":[", "{\"e\":{\"N\":1},\"kids\":[]}", "]}");
+    assert_eq(Nm_from_json_str(u) != 0, 1, "L: an inline enum in level 128");
+    u = nest(64, "{\"e\":\"Fluid\",\"kids\":[", "{\"e\":{\"Vec\":[]},\"kids\":[]}", "]}");
+    assert_eq(Nm_from_json_why(u, &w), 0, "L: ... an inline enum's payload in 129");
+    assert_eq(w.reason, JSON_WHY_DEPTH, "L: ... told as that");
+    return 0;
+}
+
+fn plain(d, want): i64 {
+    var p = Plain_from_json_str(d);
+    var q = Plain_from_json(bayan_json_parse(str_from(d)));
+    if ((p == 0) != (q == 0)) { return same("the plain holder's readers", "disagree"); }
+    if (p == 0) { return same("refused", want); }
+    return same(text(&Plain_to_json, p), want) & same(text(&Plain_to_json, q), want);
+}
+fn holder(): i64 {
+    test_group("P: a plain type that holds strict ones");
+    var s = "{\"tick\":1,\"x\":2}";
+    var full = cat3(cat3("{\"a\":", s, ",\"b\":["), s, cat3(cat3("],\"c\":[", s, "],\"d\":[1.0,2.0,3.0],\"e\":{\"N\":9},\"f\":[[1.0,2.0,3.0]],"),
+        "\"g\":[\"Fluid\",{\"N\":9}],\"h\":[[1.0,2.0,3.0]],", "\"z\":5}"));
+    assert_eq(plain(full, full), 1, "P: all of them");
+    var none = "{\"a\":{\"tick\":0,\"x\":0},\"b\":[],\"c\":[{\"tick\":0,\"x\":0}],\"d\":[0.0,0.0,0.0],\"e\":\"Fluid\",\"f\":[],\"g\":[],\"h\":[[0.0,0.0,0.0]],\"z\":3}";
+    assert_eq(plain("{\"z\":3}", none) & plain("{\"z\":3} and more", none), 1, "P: none: the holder is not strict");
+    assert_eq(plain("{\"a\":null,\"z\":3}", none), 1, "P: ... nor is a field where no object stands");
+    assert_eq(plain("{\"a\":{\"tick\":1}}", "refused") & plain("{\"b\":[{\"tick\":1}]}", "refused") & plain("{\"c\":[{\"x\":1}]}", "refused") &
+      plain("{\"d\":[1,2,\"x\"]}", "refused") & plain("{\"e\":{\"N\":900}}", "refused") & plain("{\"f\":[[1,2]]}", "refused") &
+      plain("{\"g\":[{\"N\":-1}]}", "refused") & plain("{\"h\":[[1,2,null]]}", "refused"), 1, "P: a value that does not fit refuses the document");
+    full = cat3("{\"m\":[[", s, "]],\"z\":5}");
+    assert_eq(same(text(&Pm_to_json, Pm_from_json_str(full)), full) & same(text(&Pm_to_json, Pm_from_json(bayan_json_parse(str_from(full)))), full),
+      1, "P: a matrix of them");
+    assert_eq(Pm_from_json_str("{\"m\":[[{\"x\":1}]]}") + Pm_from_json(bayan_json_parse(str_from("{\"m\":[[{\"x\":1}]]}"))), 0, "P: ... an element refused");
+    return 0;
+}
+
+fn code(t, v): i64 { if (is_ok(t) == 1) { return 1000; } return v; }
+fn law(j): i64 { var t, v = Law_try_from_json_str(j); return code(t, v); }
+fn options(): i64 {
+    test_group("O: beside the other options");
+    assert_eq(law("\"Nul\"") * 10000 + law("{\"Num\":1.0}"), 10001000, "O: validate: taken");
+    assert_eq(law("{\"Num\":-1.0}"), 33, "O: ... refused, its answer");
+    assert_eq(law("{\"Iso_\":{\"nu\":0.75}}"), 11, "O: ... a payload's own check comes first");
+    assert_eq(law("{\"Num\":null}") & law("7"), 0 - 1, "O: ... Err(-1) for any other refusal");
+    assert_eq(box("{\"l\":{\"Num\":-1.0}}", "Law: refused by its check, answer 33, at byte 5") &
+      box("{\"l\":{\"Iso_\":{\"nu\":0.5}}}", "Iso: refused by its check, answer 11, at byte 13"), 1, "O: ... told for the type whose check it is");
+    assert_eq(box("{\"l\":{\"_nm\":7}}", "{\"l\":{\"_nm\":7}}") & box("{\"l\":{\"_pl\":8}}", "{\"l\":{\"_pl\":8}}") & box("{\"l\":{\"_fi\":9}}", "{\"l\":{\"_fi\":9}}"),
+      1, "O: variants that have the names of the reader's own variables");
+    assert_eq(Iso_nu(Iso_from_json_str("{\"nu\":0.25}")), load64(Iso_from_json_str("{\"nu\":0.25}")), "O: accessors");
+    assert_eq(row(&Sf_from_json_why, &Sf_from_json_str, &Sf_to_json, "{\"a\":1e20}", "{\"a\":1e+20}"), 1, "O: serde_floats: the writer's alone");
+    return 0;
+}
+
+fn doc(): i64 {
+    return "{\"i\":-5,\"u\":4294967295,\"f\":1.5,\"g\":0.25,\"b\":true,\"s\":\"q\\\"é\",\"k\":\"z\",\"n\":{\"tick\":1,\"x\":-2},\"v\":[1,2],\"vs\":[{\"tick\":3,\"x\":4}],\"w\":[3,4,5],\"ws\":[{\"tick\":1,\"x\":1},{\"tick\":2,\"x\":2}],\"c1\":\"Blüe\",\"ce\":[\"Red\"],\"m\":{\"Neo\":{\"tick\":9,\"x\":9}},\"p\":[1.0,2.0,3.0],\"mt\":[[1.0,2.0],[3.0,4.0]],\"mm\":[\"Fluid\",{\"N\":4}],\"vf\":[0.5]}";
+}
+fn reasons(): i64 {
+    test_group("W: the reasons");
+    assert_eq(all(doc(), doc()), 1, "W: every kind of field, read");
+    var w: JsonWhy;
+    w.reason = 0;
+    w.of = 0;
+    w.field = 0;
+    assert_eq(same(why(&w), "read"), 1, "W: a 0");
+    var seen = 0;
+    All_from_json_why("x", &w);                                seen = seen | (1 << w.reason);
+    All_from_json_why("{\"i\":\"5\"}", &w);                    seen = seen | (1 << w.reason);
+    All_from_json_why("{\"u\":-1}", &w);                       seen = seen | (1 << w.reason);
+    All_from_json_why("{\"c1\":\"Green\"}", &w);               seen = seen | (1 << w.reason);
+    All_from_json_why("{\"w\":[3]}", &w);                      seen = seen | (1 << w.reason);
+    All_from_json_why("{\"i\":1,\"i\":1}", &w);                seen = seen | (1 << w.reason);
+    All_from_json_why("{}", &w);                               seen = seen | (1 << w.reason);
+    Step_from_json_why("{\"tick\":7,\"x\":3}x", &w);           seen = seen | (1 << w.reason);
+    Iso_from_json_why("{\"nu\":0.5}", &w);                     seen = seen | (1 << w.reason);
+    assert_eq(w.answer, 11, "W: a check's answer");
+    Node_from_json_why(node_at(65), &w);                       seen = seen | (1 << w.reason);
+    assert_eq(w.answer, 0, "W: ... and none for any other reason");
+    alloc_push(once_allocator(0));
+    var p = Step_from_json_why("{\"tick\":7,\"x\":3}", &w);
+    alloc_pop();
+    seen = seen | (1 << w.reason);
+    assert_eq(p, 0, "W: no memory at all: refused");
+    assert_eq(same(why(&w), "Step: out of memory, at byte 0"), 1, "W: ... and told");
+    assert_eq(seen, 4094, "W: every reason there is");
+    alloc_push(once_allocator(2));
+    p = Hm_from_json_why("{\"a\":5}", &w);
+    alloc_pop();
+    assert_eq(same(why(&w), "Hm: another kind of value, at byte 5"), 1, "W: with no memory for the field's name it is 0");
+    assert_eq(all("{\"u\":1}", "All.i: missing, at byte 0"), 1, "W: the first missing field");
+    return 0;
+}
+# An allocator that refuses its k-th request only; with k 0 every one.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (load64(st + 8) == 0) { return 0; }
+    if (c == load64(st + 8)) { return 0; }
+    return alloc_via(heap0, size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    memcpy(np, old, osz);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+var heap0 = 0;
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+# `doc` by reader `y`, each of its allocations refused alone: how many of them did not refuse it as out of memory; -1 for a
+# document that is not read, and its allocations at `cnt`.
+fn refuse(y, d, cnt): i64 {
+    var w: JsonWhy;
+    var t = test_allocator();
+    alloc_push(t);
+    var p = fncall2(y, d, &w);
+    alloc_pop();
+    if (p == 0) { return 0 - 1; }
+    var n = test_allocator_alloc_count(t);
+    store64(cnt, n);
+    var bad = 0;
+    for (var i = 1; i <= n; i += 1) {
+        alloc_push(once_allocator(i));
+        p = fncall2(y, d, &w);
+        alloc_pop();
+        if (p != 0 || w.reason != JSON_WHY_MEMORY) { bad = bad + 1; }
+    }
+    return bad;
+}
+fn memory(): i64 {
+    test_group("R: a refused allocation");
+    var n = 0;
+    assert_eq(refuse(&All_from_json_why, doc(), &n), 0, "R: every kind of field");
+    assert(n >= 20, "R: ... each value and each vec");
+    # 100 unknown names: the table of names grows twice, and past 32 the object is sorted
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"tick\":7,\"x\":3");
+    for (var i = 0; i < 100; i += 1) { str_builder_add_cstr(sb, ",\"n"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\":0"); }
+    str_builder_add_cstr(sb, "}");
+    var many = str_cstr(str_builder_build(sb));
+    assert_eq(refuse(&Step_from_json_why, many, &n), 0, "R: the table of names and its sort");
+    assert_eq(n, 4, "R: ... the value, two growths, the sort's");
+    sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"a\":[0");
+    for (var i = 0; i < 40; i += 1) { str_builder_add_cstr(sb, ",1"); }
+    str_builder_add_cstr(sb, "]}");
+    assert_eq(refuse(&Vu_from_json_why, str_cstr(str_builder_build(sb)), &n), 0, "R: a Vec that grows");
+    # and with that many names one that stands twice is still told with its place
+    many = str_cstr(str_sub(str_from(many), 0, strlen(many) - 1));
+    assert_eq(step(cat3(many, ",\"x\":4", "}"), "Step.x: a name that stands there twice, at byte 806"), 1, "R: ... a name twice among them");
+    assert_eq(step(cat3(many, ",\"n5\":4", "}"), "Step: a name that stands there twice, at byte 806"), 1, "R: ... an unknown one");
+    return 0;
+}
+
+alloc_init();
+heap0 = default_alloc();
+documents();
+numbers();
+texts();
+held();
+rows();
+levels();
+holder();
+options();
+reasons();
+memory();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

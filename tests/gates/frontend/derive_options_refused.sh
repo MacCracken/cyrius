@@ -34,8 +34,8 @@
 # mutant: names_unfilled src/frontend/lex/pp/derive.cyr PP_DNAMES "{ _pp_dopt = _pp_dopt - 4; return 0; }" => "{ return 0; }" -> "N9"
 # mutant: validate_unnamed src/frontend/lex/derive_line.cyr _drv_fname "    if (_drv_name(b, q, t) == 0) { return _drv_vbad(b, q, e, d, 7); }" => "" -> "V2"
 # mutant: validate_on_two_lines src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 8) != 0) {" => "if (_pp_dopt < 0) {" -> "V4"
-# mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum > _pp_decl_un) {" => "if (is_enum == 2) {" -> "V5"
-# mutant: validate_no_reader src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (_pp_dwriter() == 1) { _pp_dvalid_none(S); }" => "" -> "V6"
+# mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum > _pp_decl_un) {\n            _pp_dopt_kind(" => "if (is_enum == 2) {\n            _pp_dopt_kind(" -> "V5"
+# mutant: validate_no_reader src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (_pp_dwriter() == 1) { _pp_dwriter_none(S, \"validate\", \"checks what one decoded\"); }" => "" -> "V6"
 # mutant: serde_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> "F1"
 # mutant: matrix_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if (_pp_dmats_n > 0) {" => "if (is_enum == 2) { if (_pp_dmats_n > 0) {" -> "M9"
 # mutant: matrix_shape src/frontend/lex/derive_line.cyr _drv_mark "if (load8(b + q) != c) { return _drv_vbad(b, q, e, d, 8); }" => "" -> "M2"
@@ -119,7 +119,7 @@ refused U7 "a path, named whole" \
 echo "O — an option no derive has"
 for w in Serialize Deserialize accessors Debug; do
     col=$((10 + ${#w} + 1))
-    case $w in Serialize) takes="writer, array, names, validate, serde_floats and matrix" ;; Deserialize) takes=validate ;; Debug) takes=name ;; *) takes=none ;; esac
+    case $w in Serialize) takes="writer, array, names, validate, strict, serde_floats and matrix" ;; Deserialize) takes="validate and strict" ;; Debug) takes=name ;; *) takes=none ;; esac
     refused O1 "an option of $w" \
         "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done
@@ -170,7 +170,7 @@ refused V5 "... Serialize's" "error:<source>:1:1: #derive(Serialize, validate) a
 refused V6 "beside writer" "error:<source>:1:1: #derive: writer and validate contradict each other on P -- the first asks for no reader, the second checks what one decoded" \
     "#derive(Serialize, validate = f)\n#derive(Serialize, writer)\n$S"
 refused F1 "serde_floats on an enum" "error:<source>:1:1: #derive(Serialize, serde_floats) applies to a struct or an \`enum E: union\`; E is a plain enum" "#derive(Serialize, serde_floats)\n$E3"
-refused F2 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'serde_floats' (it takes validate)" "#derive(Deserialize, serde_floats)\n$S"
+refused F2 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'serde_floats' (it takes validate and strict)" "#derive(Deserialize, serde_floats)\n$S"
 refused F3 "with a value" "error:<source>:1:33: #derive(Serialize): expected ',' or ')' before '='" "#derive(Serialize, serde_floats = 1)\n$S"
 MQ="matrix takes a block's field and its two counts': matrix = cov(rows, cols)"
 MS="struct Mx { cov; rows; cols; s: Str; n: i8; f: f64; a: i64[2]; p: *i64; d: *Str; w: **f64; g: *Vec<f64>; c: *fn(i64): *f64; b: *fn; }\nsyscall(60, 7);\n"
@@ -196,7 +196,7 @@ refused M7 "a block for a count" "error:<source>:1:33: #derive(Serialize, matrix
     "#derive(Serialize, matrix = cov(cov, cols))\n$MS"
 refused M7 "... another matrix's" "error:<source>:1:39: #derive(Serialize, matrix): 'p' of Mx is a matrix's block, and no count" \
     "#derive(Serialize, matrix = cov(rows, p), matrix = p(rows, cols))\n$MS"
-refused M8 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'matrix' (it takes validate)" "#derive(Deserialize, matrix = cov(rows, cols))\n$MS"
+refused M8 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'matrix' (it takes validate and strict)" "#derive(Deserialize, matrix = cov(rows, cols))\n$MS"
 refused M9 "on an enum" "error:<source>:1:1: #derive(Serialize, matrix) applies to a struct; E is an enum" "#derive(Serialize, matrix = a(b, c))\n$E3"
 refused O2 "two derives in one line" \
     "error:<source>:1:20: #derive(Serialize): one derive a line -- write #derive(accessors) on a line of its own" \
