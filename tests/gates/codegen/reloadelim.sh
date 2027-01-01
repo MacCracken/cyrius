@@ -26,6 +26,8 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: reloadelim: no compiler at $CC"; exit 1; }
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: reloadelim: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
+# 6.8.8: the plain build, which the pass is for. src/main.cyr asks for an optimized one (`#release`).
+CYRIUS_RELEASE=0; export CYRIUS_RELEASE
 
 # (1) default (reload-elim) cycc self-hosts byte-identical.
 "$CC" < src/main.cyr > "$TMP/on" 2>/dev/null && [ -s "$TMP/on" ] || { echo "FAIL: build reload-elim cycc"; exit 1; }

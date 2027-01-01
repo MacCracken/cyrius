@@ -147,8 +147,9 @@ done
 # ── row 4: the compiler's own build ──────────────────────────────────────────────────────────────
 if CYRIUS_DCE=1 "$T/cc" < src/main.cyr > "$T/ccd" 2> "$T/ccd.err" && [ -s "$T/ccd" ]; then ok "(4) CYRIUS_DCE=1 compiles src/"
 else bad "(4) CYRIUS_DCE=1 does not compile src/: $(grep -m1 '^error' "$T/ccd.err")"; fi
-# The census reads the compiler the src/-built one builds: its own codegen, not build/cycc's.
-if "$T/cc" < src/main.cyr > "$T/cc2" 2> "$T/cc2.err" && [ -s "$T/cc2" ]; then
+# The census reads the compiler the src/-built one builds: its own codegen, not build/cycc's. Of the plain build: the pass
+# that writes the optimized one takes such a jump out by itself (6.8.8).
+if CYRIUS_RELEASE=0 "$T/cc" < src/main.cyr > "$T/cc2" 2> "$T/cc2.err" && [ -s "$T/cc2" ]; then
     n=$(jmp0 "$T/cc2")
     if [ "$n" -le "$JMP0_CEIL" ]; then ok "(4) the compiler holds $n jmp +0 (ceiling $JMP0_CEIL)"
     else bad "(4) the compiler holds $n jmp +0, over the ceiling $JMP0_CEIL"; fi

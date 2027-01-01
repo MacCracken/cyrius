@@ -37,6 +37,11 @@
 # `[build] bounds` reaching test / fuzz; `bench --bounds` is an unknown option. Mutation ledger:
 # tests/gates/frontend/bounds_mode_checked.sh (M14, M15, M29).
 #
+# 6.8.8 — `[build] release` / CYRIUS_RELEASE / --release, --no-release, an optimized build (the user's E5), whose lowest rung
+# is the entry file's `#release` line: 9 rung combinations on `cyrius build`, each observed twice: the CYRIUS_RELEASE that
+# the stub was handed, and the image, which is the optimized one or the plain one. Every verb that reads `dce` reads it, and
+# capacity; the argument is `build`'s alone. What the switch does in the compiler: tests/gates/frontend/release_switch.sh.
+#
 # 6.7.22 — a define is checked by one rule whatever gave it (`_cfg_define_ok`): NAME=VALUE warned, a non-name refused.
 # mutant: eq_silent cbt/manifest.cyr _cfg_define_ok "if (c == 61) { return _cfg_define_eq(d, s, e, where); }" => "if (c == 61) { return 0; }" -> "build -D LEVEL=3: 0 warnings"
 # mutant: eq_every_unit cbt/manifest.cyr _cfg_define_eq "vec_push(_cfg_eq_said, d);" => "" -> "CYRIUS_DEFINES=LEVEL=3 test"
@@ -51,6 +56,12 @@
 # mutant: dce_capacity cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"capacity\") == 1) { return 2; }\n" => "" -> "dce: cyrius capacity"
 # mutant: dce_help_leaves_out cbt/manifest.cyr _mf_vocab_a "distlib, lint, lsp, package, publish, pulsar and self:" => "distlib, package and publish:" -> "dce: cyrius help manifest names"
 # mutant: dce_verb_without_row cbt/cyrius.cyr main "if (streq(cmd, \"build\") == 1 || streq(cmd, \"run\") == 1 ||" => "if (streq(cmd, \"build\") == 1 || streq(cmd, \"retry\") == 1 || streq(cmd, \"run\") == 1 ||" -> "no row here says"
+# mutant: release_false_inherits cbt/build.cyr _cc_flag_inject "if (_cfg_release_inject == 2) { vec_push(inj, \"CYRIUS_RELEASE=0\"); }" => "" -> "release 3"
+# mutant: release_manifest_unread cbt/manifest.cyr _cfg_release_rungs "    if (_cfg_mf_bool(_CK_RELEASE, \"build\", \"release\") != 0) { return 1; }\n" => "" -> "release 4"
+# mutant: release_build_alone cbt/cyrius.cyr main "if (_cfg_apply_release(cmd) != 0) { return 1; }" => "" -> "release: cyrius run"
+# mutant: release_everywhere cbt/manifest.cyr _cfg_apply_release "if (_cfg_dce_verb(v) == 0) { return 0; }" => "" -> "release: cyrius distlib"
+# mutant: release_not_in_capacity cbt/manifest.cyr _cfg_apply_release "if (_cfg_dce_verb(v) == 0) { return 0; }" => "if (_cfg_dce_verb(v) != 1) { return 0; }" -> "release: cyrius capacity"
+# mutant: release_inherited_by_soak cbt/core.cyr _env_mode_switch "if (i == 6) { return \"CYRIUS_RELEASE\"; }" => "" -> "release: cyrius soak"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -64,8 +75,8 @@ chmod +x "$W/cyrius"
 mkdir -p "$W/stub/bin"
 cat > "$W/stub/bin/cycc" <<STUB
 #!/bin/sh
-{ printf 'argv:'; for a in "\$@"; do printf ' %s' "\$a"; done; printf '\ndce:%s\nbounds:%s\n' "\${CYRIUS_DCE-unset}" "\${CYRIUS_BOUNDS-unset}"; } > "$W/stub.log"
-echo "\${CYRIUS_DCE-unset}" >> "$W/stub.all"
+{ printf 'argv:'; for a in "\$@"; do printf ' %s' "\$a"; done; printf '\ndce:%s\nbounds:%s\nrelease:%s\n' "\${CYRIUS_DCE-unset}" "\${CYRIUS_BOUNDS-unset}" "\${CYRIUS_RELEASE-unset}"; } > "$W/stub.log"
+echo "\${CYRIUS_DCE-unset}" >> "$W/stub.all"; echo "\${CYRIUS_RELEASE-unset}" >> "$W/stub.rel"
 tr '\\0' '\\n' < /proc/\$\$/environ > "$W/stub.env" 2>/dev/null || true
 exec "$CC" "\$@"
 STUB
@@ -93,12 +104,12 @@ bld() {
     envs=""; while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do envs="$envs $1"; shift; done; [ "$#" -gt 0 ] && shift
     rm -f "$W/p/build/p" "$W/stub.log"
     RC=0
-    ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_DEFINES -u CYRIUS_BOUNDS $envs CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" build "$@" ) > "$W/out" 2>&1 || RC=$?
+    ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_DEFINES -u CYRIUS_BOUNDS -u CYRIUS_RELEASE $envs CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" build "$@" ) > "$W/out" 2>&1 || RC=$?
     EXIT=none; [ -x "$W/p/build/p" ] && { EXIT=0; "$W/p/build/p" || EXIT=$?; }
-    ARGV=""; DCE=""; BND=""
-    if [ -f "$W/stub.log" ]; then ARGV=$(sed -n 's/^argv://p' "$W/stub.log"); DCE=$(sed -n 's/^dce://p' "$W/stub.log"); BND=$(sed -n 's/^bounds://p' "$W/stub.log"); fi
+    ARGV=""; DCE=""; BND=""; REL=""
+    if [ -f "$W/stub.log" ]; then ARGV=$(sed -n 's/^argv://p' "$W/stub.log"); DCE=$(sed -n 's/^dce://p' "$W/stub.log"); BND=$(sed -n 's/^bounds://p' "$W/stub.log"); REL=$(sed -n 's/^release://p' "$W/stub.log"); fi
 }
-pcfg() { ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_DEFINES -u CYRIUS_BOUNDS "$@" CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" build --print-config ) 2>&1; }
+pcfg() { ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_DEFINES -u CYRIUS_BOUNDS -u CYRIUS_RELEASE "$@" CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" build --print-config ) 2>&1; }
 want() {  # want <row> <got> <expected>
     [ "$2" = "$3" ] || { fail "$1: got '$2', expected '$3'"; sed 's/^/      /' "$W/out" | head -4; }
 }
@@ -134,15 +145,20 @@ mkdir -p "$W/p/vt" "$W/p/fuzz" "$W/p/benches" "$W/p/tests/scyr" "$W/p/tests/smcy
 printf 'fn dead_two(): i64 { return 7; }\nsyscall(60, 0);\n' > "$W/p/vt/a.tcyr"
 cp "$W/p/vt/a.tcyr" "$W/p/fuzz/a.fcyr"; cp "$W/p/vt/a.tcyr" "$W/p/benches/a.bcyr"
 cp "$W/p/vt/a.tcyr" "$W/p/tests/scyr/a.scyr"; cp "$W/p/vt/a.tcyr" "$W/p/tests/smcyr/a.smcyr"
-ASKED=" build"
+ASKED=" build"; RASKED=" build"
 # vd <want> <manifest line> <env or -> <verb> [args...]: every compile of the verb got CYRIUS_DCE=<want>
-vd() {
-    ASKED="$ASKED $4"; _w=$1; _m=$2; mk "$2"; _e=""; [ "$3" = - ] || _e=$3; shift 3
-    rm -f "$W/stub.log" "$W/stub.all"
-    ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_DEFINES -u CYRIUS_BOUNDS $_e CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" "$@" ) > "$W/vb.out" 2>&1 || true
-    _g=$(sort -u "$W/stub.all" 2> /dev/null | tr '\n' ' ')
-    [ "$_g" = "$_w " ] || fail "dce: cyrius $* (manifest '$_m', env '$_e') handed the compiler CYRIUS_DCE='$_g', want $_w: $(head -2 "$W/vb.out" | tr '\n' ' ')"
+vd() { ASKED="$ASKED $4"; _got stub.all dce CYRIUS_DCE "$@"; }
+# vr: the same for CYRIUS_RELEASE
+vr() { RASKED="$RASKED $4"; _got stub.rel release CYRIUS_RELEASE "$@"; }
+_got() {
+    _l=$1; _k=$2; _n=$3; _w=$4; _m=$5; mk "$5"; _e=""; [ "$6" = - ] || _e=$6; shift 6
+    rm -f "$W/stub.log" "$W/stub.all" "$W/stub.rel"
+    ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_RELEASE -u CYRIUS_DEFINES -u CYRIUS_BOUNDS $_e CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" "$@" ) > "$W/vb.out" 2>&1 || true
+    _g=$(sort -u "$W/$_l" 2> /dev/null | tr '\n' ' ')
+    [ "$_g" = "$_w " ] || fail "$_k: cyrius $* (manifest '$_m', env '$_e') handed the compiler $_n='$_g', want $_w: $(head -2 "$W/vb.out" | tr '\n' ' ')"
 }
+# both values and none of the key `release`, for a verb that reads it
+vr3() { vr unset '' - "$@"; vr 1 'release = true\n' - "$@"; vr 0 'release = false\n' - "$@"; }
 for v in "run src/main.cyr" "test vt/a.tcyr" "test vt" "check src/main.cyr" "bench benches/a.bcyr" "fuzz fuzz/a.fcyr" smoke; do
     # shellcheck disable=SC2086
     vd "$DEF" '' - $v
@@ -150,6 +166,8 @@ for v in "run src/main.cyr" "test vt/a.tcyr" "test vt" "check src/main.cyr" "ben
     vd 1 'dce = true\n' - $v
     # shellcheck disable=SC2086
     vd 0 'dce = false\n' - $v
+    # shellcheck disable=SC2086
+    vr3 $v
 done
 # doctest compiles the examples of a file's comments, coverage --exec and audit the tests they find
 printf '# >>> syscall(60, 0);\n# === 0\nfn doc_one(): i64 { return 7; }\n' > "$W/p/src/doc.cyr"
@@ -161,6 +179,8 @@ for v in "doctest src/doc.cyr" "coverage --exec=src/main.cyr" audit; do
     vd 1 'dce = true\n' - $v
     # shellcheck disable=SC2086
     vd 0 'dce = false\n' - $v
+    # shellcheck disable=SC2086
+    vr3 $v
 done
 rm -f "$W/p/tests/a.tcyr"
 # distlib, and publish through it, checks a bundle whose fns nothing calls: they hand over nothing of their own
@@ -171,13 +191,16 @@ done
 vd unset 'dce = true\n[lib]\nmodules = ["src/doc.cyr"]\n' - distlib
 [ -s "$W/p/dist/p.cyr" ] || fail "dce: cyrius distlib wrote no bundle, so its self-check did not run: $(head -2 "$W/vb.out" | tr '\n' ' ')"
 vd 0 '[lib]\nmodules = ["src/doc.cyr"]\n' CYRIUS_DCE=0 distlib
+vr unset 'release = true\n[lib]\nmodules = ["src/doc.cyr"]\n' - distlib
 rm -rf "$W/p/dist"
 vd unset 'dce = true\n[lib]\nmodules = ["src/doc.cyr"]\n' "GIT_DIR=$W/nogit" publish   # its `git tag` finds no repository
+vr unset 'release = true\n[lib]\nmodules = ["src/doc.cyr"]\n' "GIT_DIR=$W/nogit" publish
 [ -s "$W/p/dist/p.cyr" ] || fail "dce: cyrius publish wrote no bundle, so its self-check did not run: $(head -2 "$W/vb.out" | tr '\n' ' ')"
 rm -rf "$W/stub/lib" "$W/stub/bin/cycc_aarch64" "$W/stub/bin/cycc_riscv64" "$W/p/VERSION" "$W/p/dist" "$W/p/cyrius.lock"
 # package is left as it was (the user, 2026-10-15: 6.7.13's D44): what the shell has, whatever the manifest says
 vd unset 'dce = true\n' - package
 vd 1 'dce = false\n' CYRIUS_DCE=1 package
+vr unset 'release = true\n' - package
 # so are lint's syntax pass, whose program is thrown away, and lsp, which builds a tool of the toolchain
 mkdir -p "$W/p/programs"; cp "$W/p/src/main.cyr" "$W/p/programs/cyrius-lsp.cyr"
 for v in "lint src/main.cyr" lsp; do
@@ -185,12 +208,16 @@ for v in "lint src/main.cyr" lsp; do
     vd unset 'dce = true\n' - $v
     # shellcheck disable=SC2086
     vd 1 'dce = false\n' CYRIUS_DCE=1 $v
+    # shellcheck disable=SC2086
+    vr unset 'release = true\n' - $v
 done
 rm -rf "$W/p/programs" "$W/stub/bin/cyrius-lsp"
 # soak compiles the compiler too, with no mode switch at all (`_env_mode_switch`), and then the tests/scyr harnesses
 : > "$W/p/src/main_cx.cyr"   # a compiler's tree (`_is_compiler_tree`, 6.8.8)
 vd "1 unset" '' CYRIUS_DCE=1 soak 1
 vd "0 unset" 'dce = false\n' - soak 1
+vr "1 unset" '' CYRIUS_RELEASE=1 soak 1
+vr "1 unset" 'release = true\n' - soak 1
 rm "$W/p/src/main_cx.cyr"
 # ... and in any other project the project's tests, as test does
 vd 1 'dce = false\n' CYRIUS_DCE=1 soak 1
@@ -200,27 +227,33 @@ vd 1 'dce = false\n' CYRIUS_DCE=1 test vt
 # capacity measures the whole program: always compiled without it, whatever is set
 vd 0 '' - capacity src/main.cyr
 vd 0 'dce = true\n' CYRIUS_DCE=1 capacity src/main.cyr
+vr3 capacity src/main.cyr   # the code that `build` writes is the code that it measures
 # a value that is neither is refused by each of them, as by `build`, before anything compiles
 bad() {   # bad <manifest line> <env or -> <text>
     mk "$1"; _e=""; [ "$2" = - ] || _e=$2; _r=0
     rm -f "$W/stub.log"
-    ( cd "$W/p" && env -u CYRIUS_DCE $_e CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" test vt ) > "$W/vb.out" 2>&1 || _r=$?
-    { [ "$_r" = 1 ] && grep -qxF "$3" "$W/vb.out" && [ ! -f "$W/stub.log" ]; } || fail "dce: cyrius test (manifest '$1', env '$2') was not refused by name (rc $_r): $(head -2 "$W/vb.out" | tr '\n' ' ')"
+    ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_RELEASE $_e CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" test vt ) > "$W/vb.out" 2>&1 || _r=$?
+    { [ "$_r" = 1 ] && grep -qxF "$3" "$W/vb.out" && [ ! -f "$W/stub.log" ]; } || fail "a bad value: cyrius test (manifest '$1', env '$2') was not refused by name (rc $_r): $(head -2 "$W/vb.out" | tr '\n' ' ')"
 }
 bad '' CYRIUS_DCE=true 'error: CYRIUS_DCE must be 0 or 1 (or unset): true'
 bad 'dce = "yes"\n' - 'error: cyrius.cyml [build] dce must be true or false'
+bad '' CYRIUS_RELEASE=fast 'error: CYRIUS_RELEASE must be 0 or 1 (or unset): fast'
+bad 'release = 1\n' - 'error: cyrius.cyml [build] release must be true or false'
 rm -rf "$W/p/vt" "$W/p/fuzz" "$W/p/benches" "$W/p/tests"
 # a verb that joins main()'s list of those that compile gets a row here
 n=0
 for v in $(sed -n '/# AUTO_DEPS_VERBS BEGIN/,/# AUTO_DEPS_VERBS END/p' cbt/cyrius.cyr | grep -o 'streq(cmd, "[a-z]*")' | sed 's/.*"\([a-z]*\)".*/\1/' | sort -u); do
     n=$((n + 1))
     case "$ASKED " in *" $v "*) ;; *) fail "dce: cyrius $v compiles, and no row here says what it hands the compiler" ;; esac
+    case "$RASKED " in *" $v "*) ;; *) fail "release: cyrius $v compiles, and no row here says what it hands the compiler" ;; esac
 done
 # what `cyrius help manifest` says of the key: these, and the two that build the toolchain itself (`_envp_self_build`)
 said=$("$W/cyrius" help manifest | sed -n 's/^  \[build\]  *dce  *.*every compile but those of \([^:]*\):.*/\1/p' | tr -d ',')
 [ "$said" = "capacity distlib lint lsp package publish pulsar and self" ] || fail "dce: cyrius help manifest names '$said' as the verbs that do not read the key"
+said=$("$W/cyrius" help manifest | sed -n 's/^  \[build\]  *release  *.*every compile but those of \([^:]*\):.*/\1/p' | tr -d ',')
+[ "$said" = "distlib lint lsp package publish pulsar and self" ] || fail "release: cyrius help manifest names '$said' as the verbs that do not read the key"
 [ "$n" -ge 15 ] || fail "dce: only $n verbs read from the AUTO_DEPS_VERBS list of cbt/cyrius.cyr"
-[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib, publish, package, lint and lsp what the shell has, capacity always 0; no verb that compiles is left out"
+[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib, publish, package, lint and lsp what the shell has, capacity always 0; no verb that compiles is left out. \`release\`: the same verbs and capacity"
 
 # ── strict: READ (6.7.19's D6) ──────────────────────────────────────────────────────────
 # `[build] strict = true` hands cycc `--strict` (one public fn defined in two files is refused —
@@ -432,6 +465,49 @@ RRC=0; ( cd "$W/p" && env -u CYRIUS_BOUNDS CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED
 rm -rf "$W/p/bt" "$W/p/fuzz"
 [ "$FAIL" = "$x" ] && echo "  ok bounds (verbs): test / tests / fuzz / run take --bounds and [build] bounds (CYRIUS_BOUNDS=0 beats the manifest); bench refuses --bounds"
 
+# ── release (6.8.8, the user's E5): argument > environment > manifest > the entry's #release line ─
+# The image says which build it is: src/nr.cyr and src/hr.cyr are one program, without and with the line, and a loop's sum
+# is code that the pass writes another way. A manifest `false` is handed down as CYRIUS_RELEASE=0, so it beats the line.
+x=$FAIL
+body='fn sum(n): i64 { var s = 0; var i = 0; while (i < n) { s = s + i * 3; i = i + 1; } return s; }\nsyscall(60, sum(3));\n'
+printf "# a line\n$body" > "$W/p/src/nr.cyr"; printf "#release\n$body" > "$W/p/src/hr.cyr"
+mkr() { printf '[package]\nname = "p"\n\n[build]\nentry = "src/%s.cyr"\noutput = "build/p"\n%b' "$1" "$2" > "$W/p/cyrius.cyml"; }
+mkr nr ''; bld --; cp "$W/p/build/p" "$W/r.plain"
+bld CYRIUS_RELEASE=1 --; cp "$W/p/build/p" "$W/r.rel"
+cmp -s "$W/r.plain" "$W/r.rel" && fail "release: the switch makes no other image (the rows cannot tell the two builds apart)"
+# rrow <row> <entry nr|hr> <manifest line> <want plain|rel> <want child CYRIUS_RELEASE> <env...> -- <args...>
+rrow() {
+    r=$1; e=$2; m=$3; wi=$4; wr=$5; shift 5
+    mkr "$e" "$m"; bld "$@"; im=other
+    cmp -s "$W/p/build/p" "$W/r.plain" && im=plain; cmp -s "$W/p/build/p" "$W/r.rel" && im=rel
+    { [ "$RC" = 0 ] && [ "$EXIT" = 9 ] && [ "$im" = "$wi" ] && [ "$REL" = "$wr" ]; } \
+        || { fail "release $r: rc $RC, exit $EXIT (want 9), the $im image (want $wi), the compiler got CYRIUS_RELEASE=$REL (want $wr)"; sed 's/^/      /' "$W/out" | head -3; }
+}
+rrow "1 default: plain" nr '' plain unset --
+rrow "2 the source's #release" hr '' rel unset --
+rrow "3 manifest false beats #release (handed down as 0)" hr 'release = false\n' plain 0 --
+rrow "4 manifest true" nr 'release = true\n' rel 1 --
+rrow "5 env 0 beats manifest true (inherited)" nr 'release = true\n' plain 0 CYRIUS_RELEASE=0 --
+rrow "6 env 1 beats manifest false (inherited)" nr 'release = false\n' rel 1 CYRIUS_RELEASE=1 --
+rrow "7 --release beats env 0 and manifest false (the inherited 0 is REPLACED)" nr 'release = false\n' rel 1 CYRIUS_RELEASE=0 -- --release
+rrow "8 --no-release beats env 1, manifest true and #release" hr 'release = true\n' plain 0 CYRIUS_RELEASE=1 -- --no-release
+rrow "9 an EMPTY CYRIUS_RELEASE is no rung: manifest true wins" nr 'release = true\n' rel 1 CYRIUS_RELEASE= --
+mkr nr ''; bld -- --release --no-release
+{ [ "$RC" -ne 0 ] && grep -q -- '--release and --no-release contradict each other' "$W/out" && [ "$EXIT" = none ]; } || fail "release: --release --no-release was not refused by name (rc $RC, built: $EXIT)"
+mkr nr 'release = "yes"\n'; bld --
+{ [ "$RC" -ne 0 ] && grep -q '\[build\] release must be true or false' "$W/out" && [ "$EXIT" = none ]; } || fail "release: a mistyped [build] release was not refused by name (rc $RC, built: $EXIT)"
+mkr nr ''; bld CYRIUS_RELEASE=true --
+{ [ "$RC" -ne 0 ] && grep -q 'CYRIUS_RELEASE must be 0 or 1 (or unset): true' "$W/out" && [ "$EXIT" = none ]; } || fail "release: CYRIUS_RELEASE=true was not refused by name (rc $RC, built: $EXIT)"
+pcfg > "$W/pc"; grep -qF "  build.release = false  (default: off unless the entry file's leading block has a #release line)" "$W/pc" || fail "release: --print-config's default row: $(grep 'build.release' "$W/pc")"
+mkr nr 'release = true\n'; pcfg > "$W/pc"; grep -qF '  build.release = true  (manifest: [build] release)' "$W/pc" || fail "release: --print-config's manifest row: $(grep 'build.release' "$W/pc")"
+# a target without the pass takes the switch and builds as without it, without a word
+mkr nr ''; bld -- --win src/nr.cyr build/p; cp "$W/p/build/p" "$W/r.win"; cp "$W/out" "$W/r.out"
+bld -- --win --release src/nr.cyr build/p
+{ [ "$RC" = 0 ] && [ "$REL" = 1 ] && cmp -s "$W/p/build/p" "$W/r.win" && cmp -s "$W/out" "$W/r.out"; } || fail "release: build --win --release is not build --win (rc $RC, CYRIUS_RELEASE=$REL): $(diff "$W/r.out" "$W/out" | head -3 | tr '\n' ' ')"
+RRC=0; ( cd "$W/p" && CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" test --release ) > "$W/vb.out" 2>&1 || RRC=$?
+{ [ "$RRC" -ne 0 ] && grep -q "unknown option '--release'" "$W/vb.out"; } || fail "release: cyrius test --release was not refused as an unknown option (rc $RRC)"
+[ "$FAIL" = "$x" ] && echo "  ok release (build): 9 rung combinations by the image — default plain, #release on, manifest false beats it (=0), true on, env beats the manifest, --release / --no-release beat both; bad values refused by name; --win builds as without it"
+
 # ── refusals ────────────────────────────────────────────────────────────────────────────
 x=$FAIL
 mk 'dce = "yes"\n'; bld --
@@ -467,4 +543,4 @@ done
 [ "$FAIL" = "$x" ] && echo "  ok consumers: ark's and sigil's [build] defines (verbatim) resolve from the manifest"
 
 [ "$FAIL" = 0 ] || exit 1
-echo "PASS: build_config_precedence (dce / defines / bounds at every rung, for build, test, run and fuzz; strict read; refusals; held, dropped, unknown keys)"
+echo "PASS: build_config_precedence (dce / defines / bounds / release at every rung, for build, test, run and fuzz; strict read; refusals; held, dropped, unknown keys)"

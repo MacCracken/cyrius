@@ -82,7 +82,12 @@
 #       stages agreeing. Every derived script, bootstrap.sh, check.sh (at its top, with CYRIUS_BOUNDS:
 #       the suite's .tcyr compiles never received them), both setups and the compiled helpers unset
 #       them; cbt's `_envp_self_build` drops them (tests/gates/toolchain/cbt_self_builds_scrub_env.sh).
-#       E4g: each alone changes cycc(src) (anti-vacuous) and leaves scripts/build-cycc-verify.sh green.
+#       E4g: each alone changes cycc(src) (anti-vacuous), as CYRIUS_RELEASE=0 does, and leaves
+#       scripts/build-cycc-verify.sh green.
+#       (6.8.8) E4, E4e and E4f hold CYRIUS_RELEASE too: src/main.cyr asks for an optimized build itself, and an
+#       inherited `0` beats it. (Not E4h: a kernel image is the same with it and without.)
+#       E4i: a knob that cycc refuses (CYRIUS_IR=3) stops seed-derive-cycc.sh with the compiler's own line; it ended
+#       without a word, for what gen1 says goes into a file
 #       (6.8.4) E4h: DERIVED, every gate that boots a kernel image it builds (tests/gates, and the *-gate.sh of scripts/)
 #       unsets the five modes and the five target selectors before its first build. A kernel image refuses the bounds
 #       and the coverage mode, so three of the eight were red under one for the shell's sake; check.sh drops the modes,
@@ -220,6 +225,8 @@
 #   MB2  dce_kernel_compaction_boots.sh's CYRIUS_BOUNDS dropped                   -> RED E4h (that var)
 #   MB3  riscv64_kernel_boots.sh's selectors unset below its drv_cc               -> RED E4h ("after")
 #   MB4  (the gate) the `-kernel` pattern blinded                                 -> RED E4h floor
+# mutant: gen1_says_nothing scripts/seed-derive-cycc.sh compile "        head -10 \"$3\" >&2\n" => "" -> "E4i "
+# mutant: an_inherited_zero scripts/build-cycc-verify.sh - "CYRIUS_PIE CYRIUS_RELEASE" => "CYRIUS_PIE" -> "E4 scripts/build-cycc-verify.sh"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -394,38 +401,38 @@ for s in scripts/install.sh scripts/cyriusly; do
 done
 while read -r s b; do
     e4bad=""
-    for v in CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE; do
+    for v in CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; do
         u=$(_e4_unset "$s" "$v")
         if [ -z "$u" ]; then e4bad="$e4bad; does not unset $v"
         elif [ "$u" -gt "$b" ]; then e4bad="$e4bad; unsets $v at line $u, after"; fi
     done
     if [ -n "$e4bad" ]; then bad "E4 $s (first src/main*.cyr line $b)${e4bad} — an inherited one reaches its self-build"
-    else ok "E4 $s unsets CYRIUS_BOUNDS (line $(_e4_unset "$s" CYRIUS_BOUNDS)), CYRIUS_POISON (line $(_e4_unset "$s" CYRIUS_POISON)), CYRIUS_COVERAGE (line $(_e4_unset "$s" CYRIUS_COVERAGE)), CYRIUS_DCE and CYRIUS_PIE (line $(_e4_unset "$s" CYRIUS_PIE)) before line $b"; fi
+    else ok "E4 $s unsets CYRIUS_BOUNDS (line $(_e4_unset "$s" CYRIUS_BOUNDS)), CYRIUS_POISON (line $(_e4_unset "$s" CYRIUS_POISON)), CYRIUS_COVERAGE (line $(_e4_unset "$s" CYRIUS_COVERAGE)), CYRIUS_DCE, CYRIUS_PIE and CYRIUS_RELEASE (line $(_e4_unset "$s" CYRIUS_RELEASE)) before line $b"; fi
 done < "$T/e4set"
 # By name: the two that name no fork. bootstrap.sh's first build line is its first `cat`.
 b=$(grep -nE '^[^#]*cat[[:space:]]' bootstrap/bootstrap.sh | head -1 | cut -d: -f1 || true)
 e4bad=""
-for v in CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE; do
+for v in CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; do
     u=$(_e4_unset bootstrap/bootstrap.sh "$v")
     if [ -z "$u" ]; then e4bad="$e4bad; does not unset $v"
     elif [ -n "$b" ] && [ "$u" -gt "$b" ]; then e4bad="$e4bad; unsets $v at line $u, after its first build line $b"; fi
 done
 if [ -n "$e4bad" ]; then bad "E4 bootstrap/bootstrap.sh${e4bad}"
-else ok "E4 bootstrap/bootstrap.sh unsets CYRIUS_BOUNDS, CYRIUS_POISON, CYRIUS_COVERAGE, CYRIUS_DCE and CYRIUS_PIE before it builds (line ${b:-?})"; fi
-for v in CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE; do
+else ok "E4 bootstrap/bootstrap.sh unsets CYRIUS_BOUNDS, CYRIUS_POISON, CYRIUS_COVERAGE, CYRIUS_DCE, CYRIUS_PIE and CYRIUS_RELEASE before it builds (line ${b:-?})"; fi
+for v in CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; do
     u=$(_e4_unset scripts/check.sh "$v")
     if [ -n "$u" ]; then ok "E4 scripts/check.sh unsets $v (line $u); its CYRIUS_POISON is selfbuild_poison_scrubbed.sh P3's"
     else bad "E4 scripts/check.sh does not unset $v (an inherited one would switch its mode on in its self-builds and its suite)"; fi
 done
 # E4e (6.7.12) — the compiled setup's shell lines: every code line of `_cmd_setup` that runs
-# ./build/cycc or `sh scripts/install.sh` unsets the six before that point on the line (6.7.20: and
-# CYRIUS_DCE / CYRIUS_PIE).
+# ./build/cycc or `sh scripts/install.sh` unsets the seven before that point on the line (6.7.20: and
+# CYRIUS_DCE / CYRIUS_PIE; 6.8.8: and CYRIUS_RELEASE).
 S0=$(grep -n '^fn _cmd_setup(' programs/cyriusly.cyr | head -1 | cut -d: -f1 || true)
 if [ -z "$S0" ]; then bad "E4e programs/cyriusly.cyr has no fn _cmd_setup — the compiled setup moved; re-point this row"
 else
     E0=$(awk -v s="$S0" 'NR > s && /^fn / { print NR - 1; exit }' programs/cyriusly.cyr)
     # _e4e_read <file> <first line> <last line>: `<line> ok` or `<line> missing <variable>..` for each such line
-    _e4e_read() { awk -v s="$2" -v e="$3" -v vars="CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE" '
+    _e4e_read() { awk -v s="$2" -v e="$3" -v vars="CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE" '
         NR < s || NR > e || /^[[:space:]]*#/ { next }
         {
             i = match($0, /\.\/build\/cycc|sh scripts\/install\.sh/); if (i == 0) next
@@ -436,20 +443,20 @@ else
             print NR (miss == "" ? " ok" : " missing" miss)
         }' "$1"; }
     # A name in front that has digits: the reader took letters alone. CHANGELOG [6.8.6]
-    echo 'unset CYRIUS_ELF64_KERNEL CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE; ./build/cycc' > "$T/e4e.digits"
+    echo 'unset CYRIUS_ELF64_KERNEL CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; ./build/cycc' > "$T/e4e.digits"
     got=$(_e4e_read "$T/e4e.digits" 1 1)
     if [ "$got" = "1 ok" ]; then ok "E4e the reader takes a name with digits on an unset line"
-    else bad "E4e the reader says '$got' of a line that unsets CYRIUS_ELF64_KERNEL and the six"; fi
+    else bad "E4e the reader says '$got' of a line that unsets CYRIUS_ELF64_KERNEL and the seven"; fi
     _e4e_read programs/cyriusly.cyr "$S0" "${E0:-999999}" > "$T/e4e"
     e4en=$(grep -c . "$T/e4e" || true)
     if [ "$e4en" -lt 2 ]; then bad "E4e found $e4en build / install line(s) in _cmd_setup (floor 2: the tool loop, the install step) — the scan is blind"
     elif grep -q missing "$T/e4e"; then bad "E4e programs/cyriusly.cyr _cmd_setup: $(grep missing "$T/e4e" | sed 's/^/line /' | paste -sd';' -) — an inherited switch reaches what setup builds and installs"
-    else ok "E4e programs/cyriusly.cyr _cmd_setup: its $e4en build / install lines (lines $(cut -d' ' -f1 "$T/e4e" | paste -sd, -)) each unset the six first"; fi
+    else ok "E4e programs/cyriusly.cyr _cmd_setup: its $e4en build / install lines (lines $(cut -d' ' -f1 "$T/e4e" | paste -sd, -)) each unset the seven first"; fi
 fi
-for v in CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE; do
+for v in CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; do
     u=$(_e4_unset scripts/cyriusly "$v")
     if [ -n "$u" ]; then ok "E4e scripts/cyriusly's setup unsets $v too (line $u), as the compiled setup does"
-    else bad "E4e scripts/cyriusly's setup does not unset $v (the compiled setup unsets all six)"; fi
+    else bad "E4e scripts/cyriusly's setup does not unset $v (the compiled setup unsets all seven)"; fi
 done
 # E4f (6.7.17) — the compiled developer helpers: each programs/{dev,folds,release}/*.cyr whose code
 # (comment lines dropped) names a src/main*.cyr fork drops the three switches from its compiles'
@@ -465,13 +472,13 @@ e4fn=$(grep -c . "$T/e4f" || true)
 if [ "$e4fn" -lt 3 ]; then bad "E4f found $e4fn compiled helper(s) naming a src/main*.cyr fork (floor 3: xb, ab, fixpoint) — the scan is blind"; fi
 while read -r s b; do
     e4bad=""
-    for v in CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE; do
+    for v in CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; do
         u=$(grep -nE "hc_env_unset\([a-z_]+, \"$v\"\)" "$s" | head -1 | cut -d: -f1 || true)
         if [ -z "$u" ]; then e4bad="$e4bad; does not drop $v"
         elif [ "$u" -gt "$b" ]; then e4bad="$e4bad; drops $v at line $u, after"; fi
     done
     if [ -n "$e4bad" ]; then bad "E4f $s (first src/main*.cyr line $b)${e4bad} — an inherited one reaches its compiles"
-    else ok "E4f $s drops CYRIUS_BOUNDS, CYRIUS_POISON, CYRIUS_COVERAGE, CYRIUS_DCE and CYRIUS_PIE before line $b"; fi
+    else ok "E4f $s drops CYRIUS_BOUNDS, CYRIUS_POISON, CYRIUS_COVERAGE, CYRIUS_DCE, CYRIUS_PIE and CYRIUS_RELEASE before line $b"; fi
 done < "$T/e4f"
 # E4h (6.8.4) — the gates that boot a kernel image they build: the code runs a qemu-system-* with `-kernel "<file>"` and
 # names a kernel image (`kernel;`, CYRIUS_KERNEL=1, a bare-metal --target). A comment or a printf'd fixture is no code.
@@ -553,22 +560,28 @@ else
     done
 fi
 rm -f "$T/e4d.cc" "$T/e4d.cov"
-# E4g (6.7.20) — CYRIUS_DCE and CYRIUS_PIE at run time, each alone: an inherited one changes cycc(src)
+# E4i (6.8.8) — a compile that fails in scripts/seed-derive-cycc.sh is named, with what the compiler said.
+e4rc=0; CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh > "$T/e4i" 2>&1 || e4rc=$?
+if [ "$e4rc" = 1 ] && grep -q 'FAIL: gen1 does not compile src/main.cyr (exit 1)' "$T/e4i" && grep -q '^error: CYRIUS_IR=3: ' "$T/e4i"; then
+    ok "E4i CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh fails, and says what gen1 said"
+else bad "E4i CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh: rc $e4rc, and not the compiler's line: $(tail -1 "$T/e4i")"; fi
+# E4g (6.7.20; 6.8.8: CYRIUS_RELEASE=0) — CYRIUS_DCE and CYRIUS_PIE at run time, each alone: an inherited one changes cycc(src)
 # (the premise, per variable), and the cheapest self-build script stays green under it. A red run
 # is judged against a clean one (red alone too: this row cannot judge).
-for v in CYRIUS_DCE CYRIUS_PIE; do
-    ( unset CYRIUS_DCE CYRIUS_PIE; eval "$v=1"; export "$v"; "$CC" < src/main.cyr > "$T/e4g.cc" 2> /dev/null ) || true
+for e in CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_RELEASE=0; do
+    v=${e%=*}
+    ( unset CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; eval "$e"; export "$v"; "$CC" < src/main.cyr > "$T/e4g.cc" 2> /dev/null ) || true
     if [ ! -s "$T/e4g.cc" ] || cmp -s "$T/e4g.cc" build/cycc; then
-        bad "E4g cannot judge: under $v=1 cycc(src) is build/cycc (or did not build) — the premise is gone"
+        bad "E4g cannot judge: under $e cycc(src) is build/cycc (or did not build) — the premise is gone"
         continue
     fi
     e4rc=0
-    ( unset CYRIUS_DCE CYRIUS_PIE; eval "$v=1"; export "$v"; sh scripts/build-cycc-verify.sh ) > "$T/e4g.on" 2>&1 || e4rc=$?
-    if [ "$e4rc" = 0 ]; then ok "E4g $v=1 ($(wc -c < "$T/e4g.cc") B cycc(src) vs $(wc -c < build/cycc) B) sh scripts/build-cycc-verify.sh is green"
+    ( unset CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; eval "$e"; export "$v"; sh scripts/build-cycc-verify.sh ) > "$T/e4g.on" 2>&1 || e4rc=$?
+    if [ "$e4rc" = 0 ]; then ok "E4g $e ($(wc -c < "$T/e4g.cc") B cycc(src) vs $(wc -c < build/cycc) B) sh scripts/build-cycc-verify.sh is green"
     else
         e4rc0=0
-        ( unset CYRIUS_DCE CYRIUS_PIE; sh scripts/build-cycc-verify.sh ) > "$T/e4g.off" 2>&1 || e4rc0=$?
-        if [ "$e4rc0" = 0 ]; then bad "E4g sh scripts/build-cycc-verify.sh is green alone and RED (rc $e4rc) under $v=1: $(grep -m1 -E 'FAIL|WARN|differ' "$T/e4g.on" || tail -1 "$T/e4g.on")"
+        ( unset CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; sh scripts/build-cycc-verify.sh ) > "$T/e4g.off" 2>&1 || e4rc0=$?
+        if [ "$e4rc0" = 0 ]; then bad "E4g sh scripts/build-cycc-verify.sh is green alone and RED (rc $e4rc) under $e: $(grep -m1 -E 'FAIL|WARN|differ' "$T/e4g.on" || tail -1 "$T/e4g.on")"
         else bad "E4g cannot judge: sh scripts/build-cycc-verify.sh is RED without $v too (rc $e4rc0)"; fi
     fi
 done

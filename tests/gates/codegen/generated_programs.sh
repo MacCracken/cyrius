@@ -21,9 +21,12 @@
 #   C  aarch64 and riscv64 (qemu) and cx (cxvm, which has no coroutines), built from src/: no wrong result. A target that
 #      cannot run is named, and the gate then exits 77
 #   F  fns that reach their `}` without a `return` hand back 0
-#   N  6.8.8: programs that nobody has seen, for the first seed is the clock's, with whole fns written again (CYRIUS_FZ=1,
+#   N  6.8.8: programs that nobody has seen, for the first seed is the clock's, with whole fns written again (CYRIUS_RELEASE=1,
 #      src/common/fn_nodes.cyr): plain, CYRIUS_DCE=1, CYRIUS_PIE=1 and as an Intel macOS program. Every defect of that pass
 #      which the corpus does not see was found by such programs, one in some thousand. A red row names the seed: --reduce it
+#   N edges   300 new programs of programs/dev/edges.cyr in the same modes: what crosses the edge of a fn, or of a replayed
+#      `#inline` body. They have no model; the default build's output is what they have to print. Half of them were wrong on
+#      a state of that pass that got 20,100 of the others right
 #
 # WHICH PROFILE SEES WHAT, of the defects planted by hand on 2026-12-29 (the first seed that fails). norm, CYRIUS_IR=3 (gone
 # since 6.8.8): a jump to a seam of two removed runs 860, the store of a callee 185, a store read through a pointer 1, a fold before a
@@ -42,8 +45,10 @@
 # mutant: quotient_landing src/backend/riscv64/emit.cyr _bow_div "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "C wide"
 # mutant: byval_not_copied src/frontend/parse/fn/ret_agg.cyr _sptr_params_localize "{ if (_pending_coro == 0) {" => "{ if (_pending_coro == 5) {" -> "X wide"
 # mutant: await_order src/frontend/parse/expr/stamp.cyr _await_unspill "        EFLLOAD(S, s0 + i);" => "        EFLLOAD(S, s0 + d - 1 - i);" -> "X coro"
-# mutant: rdx_not_spent src/backend/x86/fn_write.cyr _fz_clobs "elif (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { _fz_spend(i, 5); }" => "elif (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { _fz_spend(i, 1); }" -> "N div"
-# mutant: own_slot_of_a_wide_local src/common/fn_nodes.cyr _fz_taint "if (s >= 0 && s < 256) { store8(_fzs + Z_MEMNOW + s, 1); }" => "" -> "N wide"
+# mutant: rdx_not_spent src/backend/x86/fn_write.cyr _fz_clobn "if (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { return _fz_spend(i, 5); }" => "if (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { return _fz_spend(i, 1); }" -> "N div"
+# mutant: f64_in_xmm0_alone src/backend/x86/fn_read.cyr _fz_insreg " && _fz_isret(_z(Z_P) + n) == 0) {" => ") {" -> "N edges"
+# mutant: stack_off_by_eight src/backend/x86/fn_write.cyr _fz_odd "    return (n + _z(Z_BARE) + 1) & 1;" => "    return (n + _z(Z_BARE)) & 1;" -> "N edges"
+# mutant: own_slot_of_a_wide_local src/common/fn_nodes.cyr _fz_taint "if (s >= 0 && s < 256) { store8(_fzs + Z_MEMNOW + s, load8(_fzs + Z_MEMNOW + s) | 1); }" => "" -> "N wide"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -69,6 +74,9 @@ cp "$CC" "$T/bin/cycc"
 if "$CC" < programs/dev/oracle.cyr > "$T/oracle" 2> "$T/oracle.err" && [ -s "$T/oracle" ]; then
     chmod +x "$T/oracle"; ok "T programs/dev/oracle.cyr builds"
 else bad "T programs/dev/oracle.cyr does not build: $(grep -m1 '^error' "$T/oracle.err")"; echo "FAIL: $G: $fails of $rows row(s) red"; exit 1; fi
+if "$CC" < programs/dev/edges.cyr > "$T/edges" 2> "$T/edges.err" && [ -s "$T/edges" ]; then
+    chmod +x "$T/edges"; ok "T programs/dev/edges.cyr builds"
+else bad "T programs/dev/edges.cyr does not build: $(grep -m1 '^error' "$T/edges.err")"; fi
 _or() { CYRIUS_REPO="$ROOT" "$T/oracle" --cc "$T/bin/cycc" --out "$T/w" --jobs "$J" "$@" 2>&1; }
 
 # ── D: <profile> <last seed> <digest> ────────────────────────────────────────────────────────────
@@ -160,7 +168,7 @@ if [ -n "$N" ]; then _part "C coro" 100 --prof coro --modes "$N"; fi
 P1=$(($(date +%s) * 1000))
 if "$CC" < tests/fixtures/darwin_x86_run.cyr > "$T/dxr" 2> /dev/null && [ -s "$T/dxr" ]; then chmod +x "$T/dxr"
 else bad "N tests/fixtures/darwin_x86_run.cyr does not build"; fi
-while read -r p n; do _part "N $p" "$n" --prof "$p" --modes x86.f,x86.df,pie.f,mx.f --dxr "$T/dxr"; done <<'EOF'
+while read -r p n; do _part "N $p" "$n" --prof "$p" --modes x86.r,x86.rd,pie.r,mx.r --dxr "$T/dxr"; done <<'EOF'
 norm 200
 loop 100
 trap 40
@@ -169,6 +177,13 @@ wide 200
 coro 20
 fall 60
 EOF
+prc=0; po=$(CYRIUS_REPO="$ROOT" "$T/edges" --cc "$T/bin/cycc" --out "$T/w" --jobs "$J" --modes x86.r,x86.rd,pie.r,mx.r --dxr "$T/dxr" "$P1" $((P1 + 299)) 2>&1) || prc=$?
+pl=$(echo "$po" | tail -n 1)
+case "$prc $pl" in
+    "0 "*" programs 300 results 1200 stopped "[0-9]" WRONG 0" | "0 "*" programs 300 results 1200 stopped "[0-9][0-9]" WRONG 0") ok "N edges: $pl" ;;
+    *) echo "$po" | grep -v '^RAN ' | head -n 5 | sed 's/^/         /' || true
+       bad "N edges: exit $prc, $pl (repeat one: cyrius run programs/dev/edges.cyr <seed> <seed>)" ;;
+esac
 P1=1
 
 # ── F ────────────────────────────────────────────────────────────────────────────────────────────

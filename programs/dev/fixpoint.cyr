@@ -89,6 +89,7 @@ fn main(): i64 {
     # 6.7.20: the two other compile() modes that change what cycc emits. CHANGELOG [6.7.20]
     hc_env_unset(env, "CYRIUS_DCE");
     hc_env_unset(env, "CYRIUS_PIE");
+    hc_env_unset(env, "CYRIUS_RELEASE");   # 6.8.8: a 0 builds src/main.cyr plain
     var cc = hc_joinc(root, "build/cycc");
     var src = hc_joinc(root, "src/main.cyr");
     if (hc_access_x(hc_cstr(cc)) == 0) {

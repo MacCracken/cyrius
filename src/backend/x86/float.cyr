@@ -634,6 +634,7 @@ fn _VK_HEAD(S): i64 {
     var top = GCP(S);
     EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
     EB(S, 0x0F); EB(S, 0x8D);                 # jge done — rel32 at top + 5, patched by _VK_CLOSE
+    _fz_cnote(S, 0 - 7);                      # 6.8.8: for a fn read as nodes (common/fn_nodes.cyr)
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     return top;
 }

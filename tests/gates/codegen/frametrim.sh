@@ -36,6 +36,9 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
+# 6.8.8: the plain build, whose fns the pass over the bytes trims. src/main.cyr asks for an optimized one (`#release`), which
+# writes each fn with the frame that it needs.
+CYRIUS_RELEASE=0; export CYRIUS_RELEASE
 [ -x "$CC" ] || { echo "FAIL: frametrim: no compiler at $CC"; exit 1; }
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: frametrim: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT

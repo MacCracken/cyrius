@@ -865,6 +865,7 @@ fn _sl_trap(S): i64 {
 # the heap, in the other order. The two landings do not count against a fn's 1,023 jump targets on x86 (`_jie_add`).
 fn _sl_at(S, li, w, tf): i64 {
     var cp = GCP(S);
+    _fz_cnote(S, 0 - 5);          # 6.8.8: for a fn read as nodes (common/fn_nodes.cyr)
     EMOVR3RAX(S);                 # the index, kept: a call's third result has the register, no expression does
     ETESTAZ(S);
     var j1 = EJCC(S, 0x8C);       # below 0
@@ -876,6 +877,7 @@ fn _sl_at(S, li, w, tf): i64 {
     ECMPR(S);
     var j2 = EJCC(S, 0x8C);       # below s.len
     EPATCH(S, j1);
+    _fz_cnote(S, 0 - 6);
     ECALLPOPS(S, 0);
     ECALLFIX(S, tf);
     ECALLCLEAN(S, 0);

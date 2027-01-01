@@ -68,7 +68,7 @@ fn PP_SCAN_INCDIR(S): i64 {
 }
 
 # ================================================================
-# 6.7.8 (C2-7) — THE BOUNDS-CHECKED MODE'S SWITCH: `CYRIUS_BOUNDS` and `#bounds`
+# 6.7.8 (C2-7) — THE BOUNDS-CHECKED MODE'S SWITCH: `CYRIUS_BOUNDS` and `#bounds` (and `CYRIUS_RELEASE` and `#release`)
 # ================================================================
 # The mode (off by default) is decided ONCE per compile, here, before PP_PASS evaluates the
 # first `#ifdef`, so the `CYRIUS_BOUNDS` predefine it sets is visible to every file — the entry
@@ -89,6 +89,12 @@ fn PP_SCAN_INCDIR(S): i64 {
 # whole chain is argument > environment > manifest > source. A plain `#define CYRIUS_BOUNDS` is
 # an ordinary define and switches nothing. Every `#bounds` line the scan judges is blanked
 # (its newline kept, so line numbers stay exact). CHANGELOG [6.7.8]
+#
+# 6.8.8 (b17): `CYRIUS_RELEASE` AND `#release` ask for an optimized build in the same way: the same places, the same
+# walk, the same rungs. Which fork has something to do for it is `_fz_knobs`'s answer (x86/fixup.cyr, and a stub for the
+# other backends): a target without the pass takes the switch and builds as without it. Two things differ. The line is
+# `#release` with nothing but blanks or a `#` comment behind it: `#release 1.4`, `#release notes` are the comments that
+# they were. And nothing is predefined: a program that reads the switch would be another program.
 var _bnd_mode = 0;   # 1 when the mode is on for this compile
 
 # 1 when the bytes at `base + q` are the word `#bounds` (not `#boundsx`).
@@ -106,9 +112,9 @@ fn _bnd_word(base, q, n): i64 {
 }
 
 # 1 when the `#bounds` at `q` takes no argument: only blanks, then the end of the line or a
-# `#` comment.
-fn _bnd_bare(base, q, n): i64 {
-    var p = q + 7;
+# `#` comment. `w` is the word's length, its `#` counted.
+fn _bnd_bare(base, q, n, w): i64 {
+    var p = q + w;
     while (p < n) {
         var c = load8(base + p);
         if (c == 10) { return 1; }
@@ -120,12 +126,25 @@ fn _bnd_bare(base, q, n): i64 {
     return 1;
 }
 
-# 1 when the raw input holds the bytes `#bounds` anywhere — the fast path: a program without
+# 1 when the line whose first byte is at `base + q` is `#release` alone.
+fn _rel_line(base, q, n): i64 {
+    if (q + 8 > n) { return 0; }
+    if (load64(base + q) != 0x657361656C657223) { return 0; }   # "#release"
+    return _bnd_bare(base, q, n, 8);
+}
+
+# What a line of the two switches is: 1 `#bounds`, 2 `#release`, 0 no such line.
+fn _bnd_kind(base, q, n): i64 {
+    if (_bnd_word(base, q, n) == 1) { return 1; }
+    return _rel_line(base, q, n) * 2;
+}
+
+# 1 when the raw input holds the bytes of one of the two lines anywhere — the fast path: a program without
 # them costs this one byte scan.
 fn _bnd_any(base, n): i64 {
     var i = 0;
     while (i + 7 <= n) {
-        if (load8(base + i) == 35) { if (_bnd_word(base, i, n) == 1) { return 1; } }
+        if (load8(base + i) == 35) { if (_bnd_kind(base, i, n) != 0) { return 1; } }
         i = i + 1;
     }
     return 0;
@@ -157,11 +176,14 @@ fn _bnd_lead_line(base, p, q, n): i64 {
     return 1;
 }
 
-# The refusal of a `#bounds` line outside the entry's leading block (M1), at `base + pos`.
-fn _bnd_refuse_place(S, base, pos): i64 {
+# The refusal of a `#bounds` or `#release` line (`k`: `_bnd_kind`) outside the entry's leading block, at `base + pos`.
+fn _bnd_refuse_place(S, base, pos, k): i64 {
     _pp_err_head(S, base, pos);
-    PRSTR("#bounds must sit in the entry file's leading block (before any declaration, statement, ");
-    PRSTR("#define or #if) - it switches the whole program; or use --bounds / CYRIUS_BOUNDS=1 / [build] bounds\n");
+    if (k == 1) { PRSTR("#bounds"); } else { PRSTR("#release"); }
+    PRSTR(" must sit in the entry file's leading block (before any declaration, statement, ");
+    PRSTR("#define or #if) - it switches the whole program; or use ");
+    if (k == 1) { PRSTR("--bounds / CYRIUS_BOUNDS=1 / [build] bounds\n"); }
+    else { PRSTR("--release / CYRIUS_RELEASE=1 / [build] release\n"); }
     _had_error = 1;
     return 0;
 }
@@ -177,28 +199,28 @@ fn _bnd_lead_marks(base, n): i64 {
 }
 # A refusal at raw offset `pos`, numbered as PP_PASS will number it: below the `#@srcline`
 # marker the user's own lines, above it the leading marker lines dropped. PP_PASS has not run yet, so
-# `_pp_srcline_bias` is lent for the one message.
+# `_pp_srcline_bias` is lent for the one message. `msg`: its text, or the kind (`_bnd_kind`) of a misplaced line.
 fn _bnd_err(S, pos, start, msg): i64 {
     var base = S + _SRCB;
     var sv = _pp_srcline_bias;
     _pp_srcline_bias = _bnd_lead_marks(base, GBL(S));
     if (start > 0) { if (pos >= start) { _pp_srcline_bias = _pp_lineno_at(S, base, start) - 1; } }
-    if (msg == 0) { _bnd_refuse_place(S, base, pos); }
+    if (msg < 3) { _bnd_refuse_place(S, base, pos, msg); }
     else { _pp_err_at(S, base, pos, msg); }
     _pp_srcline_bias = sv;
     return 0;
 }
 
-# Judge the `#bounds` line at `p` (the word at `q`): 1 when it is honoured; otherwise refused by
-# name. Either way its bytes are blanked, so no later pass reads it again.
-fn _bnd_line(S, p, q, start, lead): i64 {
+# Judge the `#bounds` or `#release` line at `p` (the word at `q`, `k` which): `k` when it is honoured; otherwise refused
+# by name, 0. Either way its bytes are blanked, so no later pass reads it again.
+fn _bnd_line(S, p, q, start, lead, k): i64 {
     var base = S + _SRCB;
     var n = GBL(S);
     var r = 0;
-    if (p < start) { _bnd_err(S, q, start, 0); }
-    elif (lead == 0) { _bnd_err(S, q, start, 0); }
-    elif (_bnd_bare(base, q, n) == 0) { _bnd_err(S, q, start, "#bounds takes no argument"); }
-    else { r = 1; }
+    if (p < start) { _bnd_err(S, q, start, k); }
+    elif (lead == 0) { _bnd_err(S, q, start, k); }
+    elif (k == 1 && _bnd_bare(base, q, n, 7) == 0) { _bnd_err(S, q, start, "#bounds takes no argument"); }
+    else { r = k; }
     var i = p;
     while (i < n) {
         var c = load8(base + i);
@@ -209,8 +231,8 @@ fn _bnd_line(S, p, q, start, lead): i64 {
     return r;
 }
 
-# Walk the raw entry line by line (string-aware, as PP_PASS reads it); judge each `#bounds`
-# line. 1 when one was honoured.
+# Walk the raw entry line by line (string-aware, as PP_PASS reads it); judge each `#bounds` and each `#release`
+# line. The sum of the kinds that were honoured (`_bnd_kind`).
 fn _bnd_scan(S): i64 {
     var base = S + _SRCB;
     var n = GBL(S);
@@ -223,7 +245,8 @@ fn _bnd_scan(S): i64 {
         if (st == 0) {
             var q = PP_SKIP_WS(base, p, n);
             if (p >= start) { if (lead == 1) { lead = _bnd_lead_line(base, p, q, n); } }
-            if (_bnd_word(base, q, n) == 1) { on = on | _bnd_line(S, p, q, start, lead); }
+            var k = _bnd_kind(base, q, n);
+            if (k != 0) { on = on | _bnd_line(S, p, q, start, lead, k); }
         }
         # The line's bytes, walked as `_pp_mod_scan` walks them: the machine skipped for a byte that cannot move it,
         # a run that cannot move it stepped over whole (directive.cyr, above `_pp_code_end`). CHANGELOG [6.7.20]
@@ -246,8 +269,8 @@ fn _bnd_scan(S): i64 {
 }
 
 # An environment rung: 1 / 0, or -1 when the variable `name` is unset or empty (and after
-# refusing any other value by name). Shared by CYRIUS_BOUNDS, CYRIUS_COVERAGE and CYRIUS_POISON
-# (parse/cov.cyr).
+# refusing any other value by name). Shared by CYRIUS_BOUNDS, CYRIUS_RELEASE, CYRIUS_COVERAGE and CYRIUS_POISON
+# (the last two: parse/cov.cyr).
 fn _pp_env_rung(S, name): i64 {
     var e = _read_env(name);
     if (e == 0) { return 0 - 1; }
@@ -267,12 +290,18 @@ fn _pp_env_rung(S, name): i64 {
 }
 fn _bnd_env_rung(S): i64 { return _pp_env_rung(S, "CYRIUS_BOUNDS"); }
 
-# Decide the mode (see the block comment above) and, when it is on, predefine CYRIUS_BOUNDS.
+# Decide the two switches (see the block comment above): the optimized build is handed to the backend, and the
+# bounds-checked mode, when it is on, predefines CYRIUS_BOUNDS.
 fn _bnd_setup(S): i64 {
     _bnd_mode = 0;
     var on = 0;
     if (_bnd_any(S + _SRCB, GBL(S)) == 1) { on = _bnd_scan(S); }
-    var env = _bnd_env_rung(S);
+    var rel = on >> 1;
+    on = on & 1;
+    var env = _pp_env_rung(S, "CYRIUS_RELEASE");
+    if (env >= 0) { rel = env; }
+    _fz_knobs(rel);
+    env = _bnd_env_rung(S);
     if (env >= 0) { on = env; }
     if (on == 1) {
         PP_PREDEFINE(S, "CYRIUS_BOUNDS");
@@ -281,12 +310,13 @@ fn _bnd_setup(S): i64 {
     return 0;
 }
 
-# PP_IFDEF_PASS's arm: a `#bounds` line in INCLUDED content (the entry's own were judged and
+# PP_IFDEF_PASS's arm: a `#bounds` or `#release` line in INCLUDED content (the entry's own were judged and
 # blanked by _bnd_setup) is refused (M1) at its file:line and consumed. The offset past the
 # line, or -1 when the line at `dip` is not one.
 fn _bnd_inc_line(S, tmp, ip, dip, bl): i64 {
-    if (_bnd_word(tmp, dip, bl) == 0) { return 0 - 1; }
-    _bnd_refuse_place(S, tmp, dip);
+    var k = _bnd_kind(tmp, dip, bl);
+    if (k == 0) { return 0 - 1; }
+    _bnd_refuse_place(S, tmp, dip, k);
     return PP_SKIPLINE(tmp, ip, bl);
 }
 
@@ -394,7 +424,7 @@ fn PREPROCESS(S): i64 {
     # source
     # buffer too) and before anything reads it. See PP_NEUT_FMARK.
     PP_NEUT_PASS(S);
-    # 6.7.8 (C2-7): the bounds-checked mode, before the first `#ifdef` is evaluated.
+    # 6.7.8 (C2-7): the bounds-checked mode, before the first `#ifdef` is evaluated; 6.8.8: and the optimized build.
     _bnd_setup(S);
     # 6.7.10 (P5B-1): the execution-coverage mode (src/frontend/parse/cov.cyr), likewise.
     _cov_setup(S);

@@ -352,7 +352,16 @@ else check "premise: the 65-switch fn's candidates are all barred (no frame acce
 
 # ── AXIS 4: the capstone. A compiler this pass rewrote must still reproduce itself
 # byte-identically — the strongest statement available, on the largest program in the tree.
+# 6.8.8: of its plain build, for src/main.cyr asks for an optimized one, which gives its locals registers by another pass: that
+# one is compared with the compiler under test, and the plain one writes itself.
 echo "axis 4 — cycc still self-hosts byte-identically:"
+CYRIUS_RELEASE=0 "$CC" < src/main.cyr > "$D/plain" 2>/dev/null || true
+same=no
+if [ -s "$D/plain" ]; then
+    chmod +x "$D/plain"
+    CYRIUS_RELEASE=0 "$D/plain" < src/main.cyr > "$D/plain2" 2>/dev/null && cmp -s "$D/plain" "$D/plain2" && same=yes
+fi
+check "the plain compiler, whose locals this pass put in registers, writes itself" "yes" "$same"
 "$CC" < src/main.cyr > "$D/gen" 2>/dev/null || true
 if [ ! -s "$D/gen" ]; then
     check "self-host produced a compiler" "yes" "no"

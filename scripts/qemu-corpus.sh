@@ -81,7 +81,7 @@ case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
 JOBS=${CYRIUS_QEMU_JOBS:-4}
 case $JOBS in '' | *[!0-9]* | 0) _usage "CYRIUS_QEMU_JOBS is a number of jobs, not '$JOBS'" ;; esac
 # These switch a mode of the compiler on, in the cross compiler it builds and in every test.
-unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
+unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE
 # The runner's 90 s are the hardware's. Before 11.2 qemu runs a program with threads many times slower:
 # crossos/sankoch_concurrent_codecs.tcyr takes 27 s on the board, 6 s under 11.2 and 85 s under 11.1 on a fast box, and
 # was killed at 90 s on CI's, half as fast. The next slowest file takes 41 s. A file that hangs is still named.

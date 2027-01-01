@@ -48,6 +48,12 @@ For code in an `asm { }` block or a `#naked` function
 - **A function keeps the registers that the platform's C convention tells it to keep**: on x86_64 `rbx`, `rbp` and `r12`
   to `r15`, on Windows also `rdi`, `rsi` and `xmm6` to `xmm15`, on aarch64 and riscv64 the frame pointer; it does not
   write the others. C code can therefore call a cyrius function by its address.
+- **It counts on the same from what it calls.** In an [optimized build](../guides/cyrius-guide.md#an-optimized-build)
+  (6.8.8; x86_64 Linux, Intel macOS, agnos) values stay in `rbx` and `r12` to `r15` over calls far more often. A C
+  function or an `asm` block that changes one of them and does not give it back was always wrong, and shows there.
+- **It may have no frame.** In an optimized build a function that keeps nothing in memory does not begin with
+  `push rbp; mov rbp, rsp`, so C code that walks the stack by `rbp` misses the function that called it. On agnos every
+  function has a frame.
 - **Some registers have an owner for the whole program**: `r15` on Intel macOS and agnos, `r13` to `r15` in a UEFI
   application, `x28` on an Apple-silicon Mac, `tp` on riscv64. An `asm` block leaves them alone.
 

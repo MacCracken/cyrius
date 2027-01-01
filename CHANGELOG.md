@@ -6,25 +6,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased] — 6.8.8
 
-**<<P: the first sentence: `cyrius build --release`, what it does, what it gives.>> `?` goes on with the value of an
-`Option`'s `Some` and returns its `None`, and `k = 0;` takes a key out of memory.** A handle, a `Str`, a string literal
-and an operator's operand are held to their type in every place, an if-expression of addresses copies the struct that it
-chooses, and `println` prints every value that the compiler knows is a number. ⚠ A program built for x86_64 with 6.8.0
-to 6.8.7 could pass a wrong struct by value inside an `#inline` call, with no message: the first bullet of *Fixed* says
-who is hit. With no switch, a call's arguments and an operator's right side stay in registers on aarch64 and riscv64
-too, and a store on x86_64 takes half the instructions.
-<<FIG: the compiler compiles the same source in .. % less time on ..>> A name is looked up on agnos (so far against a
-fake kernel, for no agnos was booted), and a TLS connection that fails says why. Five folds are at a new release;
-⚠ niyama's answers change on purpose.
+**`cyrius build --release` makes an optimized build: on x86_64 Linux, Intel macOS and AGNOS the compiler writes nearly
+every function a second time, as a whole, with its values in registers. Built so, eleven small programs take
+<<FIG: 21 %>> fewer processor cycles than with 6.8.7, and none takes more. The compiler itself is such a build now.**
+Without the switch you get the plain build, as before. In every build `?` goes on with the value of an `Option`'s `Some`
+and returns its `None`, and `k = 0;` takes a key out of memory. A handle, a `Str`, a string literal and an operator's
+operand are held to their type in every place, an if-expression of addresses copies the struct that it chooses, and
+`println` prints every value that the compiler knows is a number. ⚠ A program built for x86_64 with 6.8.0 to 6.8.7 could
+pass a wrong struct by value inside an `#inline` call, with no message: the first bullet of *Fixed* says who is hit. The
+plain build is faster too: a call's arguments and an operator's right side stay in registers on aarch64 and riscv64, and
+a store on x86_64 takes half the instructions. <<FIG: The compiler compiles the same source in 24 % less time on x86_64
+(294 ms, now 223), and in 12 and 13 % fewer instructions on aarch64 and riscv64; the times on the five machines at the
+close.>> A name is looked up on agnos (so far against a fake kernel, for no agnos was booted), and a TLS connection that
+fails says why. Five folds are at a new release; ⚠ niyama's answers change on purpose.
 
 Decisions, the user's of 2026-12-30 (one round, at the open; the last one of the day after):
 - **E1** `o = if (c) { &o2 } else { &o3 };` copies the struct, as `o = &o2;` does since 6.8.7. It stored an address in
   o's first field (6.7.15's D15).
 - **E2** `h = hz;` with handles of two different structs is refused. 6.6.16 let a handle rebind at any type.
-- **E3, E4** the seven issues of 2026-12-30, the pass over whole functions, and what the emitters still left are this
-  release.
+- **E3, E4** the seven issues of 2026-12-30, the optimized build, which a pass over whole functions makes, and what the
+  emitters still left are this release.
 - **E5** an optimized build is asked for, `cyrius build --release` or `release = true` under `[build]`. A plain build
-  does not run the pass, and cycc itself is shipped built with it. <<P: as it is at the end>>
+  stays as it is, and cycc itself is shipped as an optimized build.
 - **E6** `CYRIUS_IR=1`, `2` and `3` are gone, and the passes behind them.
 - **E7** `k = 0;` takes the value that k held out of memory in a plain build.
 - **E8** `?` on an `Option` goes on with the value of a `Some` and returns the `None` early. It went by tag 0 whatever
@@ -73,11 +76,16 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
   call that is a statement is not made when it is a constant, but at top level and in a function with an `asm` block it
   is (b12) · an `#inline` function reads a struct behind a pointer in place, up to four times a word, with `f(p)` and
   `f(h.v)`; `f(*p)` copies as before (b13).
-- **The release build** <<P: as it is at the end, with P6's and P7's own>>: the switch is `--release`, `release = true`,
-  `CYRIUS_RELEASE=1` for the compiler, and a line `#release` in the entry file (b17) · cycc is shipped built with it
-  (b4) · a function that keeps nothing in memory has no `push rbp`, but on agnos (b25) · a function that wipes, or that
-  has a `secret var` or a local of 1 KB or more, clears the registers that its callers do not read when it returns, and
-  xmm6 to xmm15 where its locals were there (b23, b26).
+- **The optimized build**: one switch with four spellings, `--release`, `CYRIUS_RELEASE=1`, `release = true` and a line
+  `#release` in the entry file, the first of them the strongest (b17) · `--no-release` beside it, as `--no-dce` is
+  beside `--dce` (b73) · `#release` with a text behind it stays a comment (b70) · `cyrius capacity` counts the code of
+  such a build when the project asks for one (b72) · cycc is shipped so on an Intel Mac too (b4, b74) · the goal was
+  that none of the programs measured is slower than with 6.8.7 (b2) · a function that keeps nothing in memory has no
+  `push rbp`, but on AGNOS (b25) · a function that wipes, or that has a `secret var` or a local of 1 KB or more, clears
+  the registers that its callers do not read when it returns, and xmm6 to xmm15 where its locals were there (b23, b26);
+  a local that is read behind its wipe is gone from memory alone (b22) · `CYRIUS_FZ`, a variable for tests, beats the
+  switch (b71) · and inside the compiler: what it takes for known in its own code, and when it leaves a function as it
+  is (b20, b21, b24, b27 to b29); what it keeps of each instruction's place, for the line data of v6.9.x (b3).
 - **Beyond the text of E2.** What gives a `Str` counts as a handle of a struct: `h = s;`, `var h: S = mks();`,
   `h = w.st;` and `s = h;` are refused with it. The same rule speaks where a handle's word went into a struct: `o = s;`,
   `o = callptr(&mks);`. And an if-expression of two `Str` HANDLES stays one word, as 6.7.15's D15 has it: E1 speaks of
@@ -148,6 +156,12 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
   ``error: CYRIUS_IR=3: these passes are gone; ask for an optimized build with CYRIUS_RELEASE=1 (`cyrius build --release`)``.
   On aarch64, riscv64 and cx it changed nothing before, and a value such as `on` or `4` was the plain build on every
   compiler.
+- **A line that is `#release` and nothing else,** anywhere but in the entry file's leading block: behind a declaration,
+  a statement or a `#define`, inside an `#if`, and in an included file. It was a comment. In the leading block, where
+  blanks, comments and `include` lines may stand before it, it asks for an optimized build now. `# release` and
+  `#release 1.4` stay comments (b70).
+- **`CYRIUS_RELEASE` set to anything but `0`, `1` or nothing** stops every compiler: *CYRIUS_RELEASE must be 0 or 1 (or
+  unset): yes*.
 - **`cyrius check --with-deps` of a file that the entry includes only for another system (b52):** *was not checked*,
   exit 1; it was `ok`. `--no-redirect` checks the file itself.
 
@@ -186,14 +200,24 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
 
 ### Added
 
-- **<<P: `cyrius build --release`, `release = true` under `[build]`, `CYRIUS_RELEASE=1`, and a line `#release` in the
-  entry file.>>** On x86_64 Linux, Intel macOS and agnos a whole function is read back from its own code and written
-  again: its values in registers, a float and a vector of 16 bytes in xmm registers, the test of a loop at its end, and
-  a frame only where one is needed. <<FIG: of 1,000 functions of the library 994 are written again, and 98 % of all
-  functions of the tests and programs.>> Left as the plain build has them: a function with inline `asm`, a `defer`, a
-  `secret var` or a closure in it, and a few very large ones. A Windows, UEFI or kernel image, an object file, and the
-  other architectures are not changed: <<P: what `--release` says there>>. `k = 0;` promises in such a build what it
-  promises in a plain one. It costs <<FIG: 9.4 %>> of the compile.
+- **`cyrius build --release`: an optimized build (E5).** It is asked for in four ways, and a higher one wins:
+  `--release` or `--no-release` on `cyrius build`; `CYRIUS_RELEASE=1` or `0`, which every compile reads, `cycc` too;
+  `release = true` or `false` under `[build]`, for `run`, `test`, `bench`, `fuzz` and `check` as well; a line `#release`
+  in the entry file's leading block, where `#bounds` may stand. On x86_64 Linux, Intel macOS and AGNOS, with `--pie`
+  too, the compiler reads each function back from the code that it wrote and writes it again as a whole: values stay in
+  registers over calls and loops, a float and a vector of 16 bytes in xmm registers, a loop tests once a round, and a
+  function has the stack frame that it needs, or none. What a program prints, its exit code and its traps are the plain
+  build's. Every other output takes the switch and is the plain build, without a message: aarch64, riscv64, Windows,
+  UEFI, cx, and what has `kernel;`, `object;` or `shared;`. <<FIG: 994 of 1,000 functions of the library are written
+  again, and 98 % of all functions of the tests and programs.>> The others keep their plain code: a function with an
+  `asm` block, a `defer`, a `secret var`, a closure or an `await` in it, one that computes with a `u128`, a `#naked`
+  one, and a few very large ones. So do the statements at top level, which are in no function: a hot loop there gains
+  when it moves into one. `k = 0;` takes a key out of memory there too. An `asm` block that does not give rbx or r12 to
+  r15 back, which was always wrong, does harm there more often. A walk of the stack by `rbp` misses the caller of a
+  function without a frame (on AGNOS each has one). Most calls take less stack than in the plain build, some take more.
+  `cyrdoc` takes the line `#release` for no comment of the function below it. Such a build takes <<FIG: 10 % more
+  instructions and about 9 % more time>> to compile. The guide: [*An optimized
+  build*](docs/guides/cyrius-guide.md#an-optimized-build).
 - **A name is looked up on agnos** (voyager's filing). `net_resolve_ipv4`, `net_resolve_ipv4_ms` and what calls them,
   `http_get` and its family, found only addresses, `localhost` and the names in `/etc/hosts` there. They ask the
   kernel's nameserver now, or the first IPv4 one in `/etc/resolv.conf` when the kernel has none. `net_dns_query_ipv4`,
@@ -309,8 +333,9 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
 
 ### Changed: speed
 
-The plain build and the release build, in instructions; the eight loops of `benches/loops.cyr`. <<FIG: the column x86_64
-`--release` is unit P6's; measure the whole table again on the last tree.>>
+The plain build and the optimized build (`--release`), in instructions; the eight loops of `benches/loops.cyr`.
+<<FIG: measured on the last tree again. These are the lines of `tests/data/loop_instructions.txt`, which the merged tree
+has.>>
 
 | | x86_64, 6.8.7 → 6.8.8 | x86_64, `--release` | aarch64 | riscv64 |
 |---|--:|--:|--:|--:|
@@ -323,10 +348,20 @@ The plain build and the release build, in instructions; the eight loops of `benc
 | fields | 78,446 → 76,398, −3 % | 34,332, −56 % | 100,462 → 91,711, −9 % | 104,909 → 87,421, −17 % |
 | switch | 122,250 → 121,226, −1 % | 66,792, −45 % | 165,180 → 164,107, −1 % | 163,201 → 161,073, −1 % |
 
-- **The release build** <<P: the bullets, in instructions and in cycles: lane P's count of instructions hid a loss with
-  floats once>>: 29 benchmarks, whole programs, run <<FIG: 0.55>> of 6.8.7's instructions (the geometric mean) and take
-  <<FIG: 0.73>> of its cycles, none more than <<FIG: 0.71 and 0.91>>. The compiler, built so, compiles 6.8.7's source in
-  <<FIG: 2,637 M>> instructions, where 6.8.7 took 4,475 M.
+- **An optimized build, x86_64.** Eleven small programs take <<FIG: 0.79>> of 6.8.7's cycles and <<FIG: 0.53>> of its
+  instructions (geometric means); the best takes <<FIG: 0.57>> of the cycles, and none more than <<FIG: 1.00>>. 29
+  benchmarks, whole programs, take <<FIG: 0.73 and 0.55>>, and none more than <<FIG: 0.91 and 0.71>>. Eight of the
+  programs have a twin in C: they take <<FIG: 1.76>> times the cycles of `gcc -O2`'s, where 6.8.7 took <<FIG: 2.29>>.
+  Calls of calls (`fib`), a jump by a table and a chain of loads gain little.
+- **What it does to ordinary code:** an operation takes its operand from memory itself (`x + p.n`, `if (g == 3)`), a sum
+  with a product or a shift in it is one instruction (`3 * x + 1`, `a + b * 8 - 16`), and so is `x & 0xFFFFFFFF`; a
+  local that is one constant all the time is that constant in a loop, and a parameter stays in the register that it came
+  in.
+- **The compiler is an optimized build of itself** on x86_64 Linux, Intel macOS and AGNOS: `src/main.cyr` has the line
+  `#release`. For 6.8.7's source it runs <<FIG: 2,631 M>> instructions where 6.8.7's ran 4,475 M, 41 % fewer, and takes
+  <<FIG: 24 %>> less time; for a program with sigil or sandhi it runs <<FIG: 46 %>> fewer. It nests deeper on the same
+  stack: <<FIG: 4,054>> generic instances in a chain, each called by the one before, where 6.8.7's took 2,247. The seed
+  derives it, and `CYRIUS_RELEASE=0` builds it plain.
 - **aarch64 and riscv64: a call's arguments are made in the registers they are passed in, and a right side of any number
   of steps stays off the stack.** Every argument but the last went over it, and `a - (b - i)` too. A call `f(a, b)` is 3
   instructions where it was 6 and 8, one with six locals 7 where it was 18 and 24. Programs get smaller: one with all of
@@ -344,10 +379,10 @@ The plain build and the release build, in instructions; the eight loops of `benc
   `h.v` is 20 instructions where it was 34.
 - **aarch64: a global read or written whole is two instructions**, not three. **riscv64: a comparison with a constant,
   as a value,** is one or two shorter.
-- **The compiler needs fewer instructions for 6.8.7's own source**, no switch set and on each machine its own
-  compiler's: 8 % on x86_64 (4,475 M → 4,127 M), 12 % on aarch64 (4,416 M → 3,898 M) and 13 % on riscv64 (4,875 M →
-  4,251 M); on x86_64 10 % for a program with sigil or sandhi. <<FIG: these three again, with the compiler that is
-  shipped, and the times on the five machines.>>
+- **The compiler's own work, without the switch:** for 6.8.7's source the compiler of this release, built plain, runs
+  8 % fewer instructions on x86_64 (4,475 M → 4,128 M), 12 % on aarch64 (4,416 M → 3,898 M) and 13 % on riscv64 (4,875 M
+  → 4,251 M), each on its own machine; on x86_64 10 % for a program with sigil or sandhi. <<FIG: these again on the last
+  tree, and the times on the five machines.>>
 
 ### Removed
 
@@ -361,17 +396,25 @@ The plain build and the release build, in instructions; the eight loops of `benc
 
 - **What a wrong value does in every spelling.** `propagation_by_enum.sh` (436 rows, new) asks what `?` does in every
   shape with six enums; `refused_in_every_spelling.sh` has 2,401 rows (1,113) and `spelling_twins.sh` 997 (381).
-- **The wiped key.** `codegen/wiped_local_leaves_no_word.sh` (<<FIG: 568>> rows, new) runs 53 ways to wipe a key on
+- **The wiped key.** `codegen/wiped_local_leaves_no_word.sh` (568 rows, new) runs 53 ways to wipe a key on
   every target that runs here, and holds that an ordinary `i = 0;` costs no register. `crossos/dead_stack_holds_no_key`
   has 19 checks (6).
 - **The tests of an optimized build.** The gates that built a program a second time with `CYRIUS_IR=3` build it with
   `CYRIUS_RELEASE=1`; 116 of them named the variable. `codegen/optimizer_shapes.sh` (56 rows) keeps every program that
   an optimizer got wrong once, in four builds; `release_dce_corpus.sh` and `release_build_of_the_compiler.sh` took the
   place of two others. Seven gates on the old passes alone are gone, and the folder `ir-opt`.
-- **For the pass** <<P: the rows, and what P6 and P7 add>>: `fn_nodes.sh`, `fn_nodes_share.sh`, `fn_written.sh`,
-  `agnos_written_fns.sh`, `memory/wiped_keys.sh`. `programs/dev/wiped_keys.cyr` writes programs that wipe a key and
-  looks for what is left, `edges.cyr` programs about what crosses the edge of a function, and `two_builds.cyr` compares
-  two builds of one program.
+- **For what the optimized build writes:** `frontend/release_switch.sh` (65 rows) asks for it in every way, for every
+  output; `codegen/fn_written.sh` (81) runs what it wrote; `fn_nodes.sh` (58) and `fn_nodes_share.sh` (70) hold which
+  functions it reads, and how many; `platform/agnos_written_fns.sh` (303) runs them against the fake kernel;
+  `memory/wiped_keys.sh` (13) looks for what is left of a key. `generated_programs.sh` builds its programs so too, with
+  new seeds each time. Two programs write programs, build each of them twice and compare: `programs/dev/wiped_keys.cyr`
+  (programs that wipe a key) and `edges.cyr` (what crosses the edge of a function); `two_builds.cyr` is their common
+  part. `oracle.cyr`'s mode r is the optimized build.
+- **The compiler's gates run on an optimized compiler now.** Eight that count what the emitters write in the compiler's
+  own code build it with `CYRIUS_RELEASE=0`: they would have stayed green and counted something else. The scripts that
+  build a compiler drop an inherited `CYRIUS_RELEASE`. `scripts/seed-derive-cycc.sh` names a compile that failed and
+  prints what it said; it stopped without a word. The commit hook no longer holds the size of the ARM compiler against
+  x86_64's (`cyrius hooks install` brings it into a clone).
 - **Other new gates:** `agnos_name_lookup.sh` (41 rows, against the fake kernel), `tls_fallback_openssl.sh` (15, both
   directions against OpenSSL), `check_module_through_its_entry.sh` (11), `soak_in_a_project.sh` (7) and
   `lsp_answers_every_request.sh` (5).
@@ -386,7 +429,7 @@ The plain build and the release build, in instructions; the eight loops of `benc
 - **Of 3,225 sources,** 6.8.7's tree, vidya's examples and the folds at their tags, **only five are newly refused on
   x86_64**, all tests of cyrius's own: four held the rule that E2 ends, and one returned the `Str` behind a pointer as
   another struct's pointer. No message differs in the 1,378 files of the folds.
-- <<FIG: 815 gates (810), 1,060 tests (1,053), 699 of them in `crossos/` (693), api-surface 7,051 (7,034), 951 library
+- <<FIG: 816 gates (810), 1,060 tests (1,053), 699 of them in `crossos/` (693), api-surface 7,051 (7,034), 951 library
   mutants (893).>>
 
 ### Changed: folds
@@ -407,15 +450,17 @@ Five are at a new release, each on pin 6.8.7 and vendored byte for byte from its
 
 ### Changed: the documents
 
-- **The guide** has a chapter *Wiping a key*. It says how `?` knows an `Option` and which enum may be handed on, what an
-  if-expression of addresses is in a struct's place, where a string literal becomes a `Str`, what the name of an array
-  of pointers is, what becomes of an operator's operand, what `println` takes for a number, how
-  `cyrius check --with-deps` finds what it compiles, what works by name on agnos, and that a handler of interrupts or
-  traps gives every register back. It said that a test whose body runs twice fails; such a test passes when both runs
-  hold, with twice the count, and the command is as it was. <<P: the release build>>
+- **The guide** has a chapter *Wiping a key* and a section *An optimized build*. It says how `?` knows an `Option` and
+  which enum may be handed on, what an if-expression of addresses is in a struct's place, where a string literal becomes
+  a `Str`, what the name of an array of pointers is, what becomes of an operator's operand, what `println` takes for a
+  number, how `cyrius check --with-deps` finds what it compiles, what works by name on agnos, and that a handler of
+  interrupts or traps gives every register back. It said that a test whose body runs twice fails; such a test passes
+  when both runs hold, with twice the count, and the command is as it was.
 - [lib-tls-contract.md](docs/development/lib-tls-contract.md) has *A server with TLS 1.2 only* and *Why it failed*.
   *Moving a pin* of the migration page names the command that each kind of project runs: two of the commands that it
-  gave refuse at a moved pin. ADR-003 and the architecture page speak of no intermediate representation any more.
+  gave refuse at a moved pin. ADR-003 and the architecture page speak of no intermediate representation any more; the
+  architecture page says how an optimized build is made, and the pages on calls from C, on the platforms and on crash
+  localization what it changes there.
 
 ### Filed
 
@@ -434,14 +479,17 @@ Three issues, each with programs that behave in 6.8.7 as they do here, placed at
   client goes on.
 
 Closed: the seven issues of 2026-12-30 (E1, E2, the four places, the array of pointers, `none()?` with E8, the key wipe,
-and the small finds), voyager's *`net_resolve_ipv4` asks no nameserver on AGNOS*, and <<P: the optimizer's>>.
+and the small finds), voyager's *`net_resolve_ipv4` asks no nameserver on AGNOS*, and the optimizer's of 2026-12-28,
+[*`CYRIUS_IR=3` is correct and saves under 1 % of the
+instructions*](docs/development/issues/archived/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md). What
+is left of it is loop work, which the roadmap has behind v6.9.x's compiler work.
 
 ### Metrics
 
-- **cycc** is <<FIG: its size, built with the pass; on the merged tree, built plain, 2,749,344 B (6.8.7: 2,705,496)>>.
-  <<FIG: `cycc-native-aarch64` 2,431,656 (2,954,632), `cycc_riscv64` 2,494,912 on x86_64 (2,534,632) and 2,884,032 as
-  riscv64 builds itself (3,611,880), `cycc_win` 3,403,264 (3,335,168).>> One heap region was added, `fn_nodes`, and none
-  moved (115).
+- **cycc** is <<FIG: 1,975,256 B, an optimized build of itself; built plain 2,790,360>> (6.8.7: 2,705,496).
+  <<FIG: `cycc-native-aarch64` 2,431,728 (2,954,632), `cycc_riscv64` 2,494,992 on x86_64 (2,534,632) and 2,884,112 as
+  riscv64 builds itself (3,611,880), `cycc_win` 3,447,808 (3,335,168): these are plain builds.>> One heap region was
+  added, `fn_nodes`, and none moved (115).
 - **Speed:** <<FIG: the self-compile in the recorded run, the five machines, the benchmarks, the four programs beside
   gcc, vidya's 80 examples.>>
 - **Generated programs before the tag:** <<FIG: at the close.>>
@@ -1359,7 +1407,7 @@ had both. Random programs found them.
   or a list of type arguments that one of the compiler's readers does not know. Each is in 6.8.5 too, with a program that shows it. Three crash and six
   give a wrong value with no message. Eight wait for the user's answer, and it has no place yet.
 - [`CYRIUS_IR=3` saves under 1 % of the
-  instructions](docs/development/issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) and leaves the hot loops as they are (the
+  instructions](docs/development/issues/archived/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) and leaves the hot loops as they are (the
   user, 2026-12-28). It is placed inside v6.8.x, after this release, as a release of its own.
 
 ### Metrics

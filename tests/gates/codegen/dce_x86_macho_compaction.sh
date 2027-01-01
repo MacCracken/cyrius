@@ -33,7 +33,7 @@
 # mutant: data_stays src/backend/x86/fixup.cyr _fx_relay "if (_wx_active(S) == 0) { dbase = entry + GCP(S); }" => "" -> "runs: compacted"
 # mutant: geometry_before src/backend/macho/emit_x86.cyr EMITMACHO_EXEC "    var cp = GCP(S);" => "    var cp = (_dce_code_end + 7) & (0 - 8);" -> "runs: compacted"
 # mutant: filesize_short src/backend/macho/emit_x86.cyr EMITMACHO_EXEC "_macho_w64(O, o, seg_filepg);     # filesize" => "_macho_w64(O, o, seg_filepg - 4096);     # filesize" -> "header"
-# mutant: stub_site_left src/backend/x86/compact.cyr wp_compact "        if (_wp_dead_xfer(S, src, tgt) == 0) {" => "        if ((load8(da - 1) != 0xE8 || tgt < src) && _wp_dead_xfer(S, src, tgt) == 0) {" -> "runs: compacted"
+# mutant: stub_site_left src/backend/x86/compact.cyr wp_compact "        if (src >= 0 && _wp_dead_xfer(S, src, tgt) == 0) {" => "        if (src >= 0 && (load8(da - 1) != 0xE8 || tgt < src) && _wp_dead_xfer(S, src, tgt) == 0) {" -> "runs: compacted"
 # mutant: strings_left src/backend/x86/fixup.cyr _fx_patch "_fx_patch_addr(coff, _fx_str_va(dbase, _gv_isz, idx), entry, kmode);" => "if (_dce_gone == 0) { _fx_patch_addr(coff, _fx_str_va(dbase, _gv_isz, idx), entry, kmode); }" -> "runs: compacted"
 # mutant: fn_address_left src/backend/x86/fixup.cyr _fx_patch "_fx_patch_fn(coff, idx, entry, kmode);" => "if (_dce_gone == 0) { _fx_patch_fn(coff, idx, entry, kmode); }" -> "runs: compacted"
 # mutant: arrays_on_8 src/backend/x86/fixup.cyr _fx_relay "_fx_var_layout(S, dbase, pfx)" => "_fx_var_layout(S, dbase + 8, pfx)" -> "runs: compacted"

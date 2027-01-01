@@ -88,9 +88,24 @@ fn _doc_bounds_at(line, si, len): i64 {
     return 1;
 }
 
+# 1 when the line at line[si] is `#release` alone, as the preprocessor reads it (preprocess.cyr `_rel_line`): blanks or
+# a `#` comment may follow. `#release 1.4` is a comment, and may document a fn. CHANGELOG [6.8.8]
+fn _doc_release_at(line, si, len): i64 {
+    if (si + 8 > len) { return 0; }
+    if (_lex_attr_is(line, si, si + 8, "release", 0) == 0) { return 0; }   # the seven letters
+    si = si + 8;
+    while (si < len) {
+        var c = load8(line + si);
+        if (c == 13 || c == 35) { return 1; }
+        if (c != 32 && c != 9) { return 0; }
+        si += 1;
+    }
+    return 1;
+}
+
 # 1 when the `#` at line[si] opens a preprocessor DIRECTIVE line — a conditional (`#ifdef`,
 # `#ifndef`, `#if`, `#elif`, `#else`, `#endif`, `#ifplat`, `#endplat`), `#define`, `#ref`,
-# `#bounds`, `#derive`, `#host_only` or a source marker (`#@file`, `#@srcline`, `#@incdir`,
+# `#bounds`, `#release`, `#derive`, `#host_only` or a source marker (`#@file`, `#@srcline`, `#@incdir`,
 # `#@module`, `#@pkgver`): the words the preprocessor's predicates (src/frontend/lex/pp/:
 # ISIFDEF .. ISSRCLINE, ISDEFINE, ISREF, _pp_dkind, PP_IS_HOST_ONLY) consume, each ending at a
 # blank or the line's end — the word boundary `_lex_attr_is` applies. `#bounds` ends where
@@ -115,6 +130,7 @@ fn _doc_dir_at(line, si, len): i64 {
     if (_lex_attr_is(line, si, len, "define", 0) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "ref", 0) > 0) { return 1; }
     if (_doc_bounds_at(line, si, len) > 0) { return 1; }
+    if (_doc_release_at(line, si, len) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "derive", 0) > 0) { return 1; }
     var dl[136];
     if (DERIVE_LINE(line, si, len, &dl) != 0) { return 1; }

@@ -49,6 +49,10 @@ A `–` is refused by name, or means nothing there.
 **Dead code.** `cyrius build` leaves out the functions, globals and literals that a program does not use, for every target
 but bytecode and an `object;` file. `cycc` started by hand does so with `CYRIUS_DCE=1`.
 
+**Optimized builds.** `cyrius build --release` (6.8.8) acts on programs for Linux x86_64, macOS on Intel and AGNOS.
+Every other target takes the option and gives the plain build. The guide:
+[*An optimized build*](guides/cyrius-guide.md#an-optimized-build).
+
 ## Each platform
 
 ### Linux

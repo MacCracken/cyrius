@@ -53,7 +53,7 @@
 # that reaches it, so a chain of generics forwarding their T nests one PARSE_FN_DEF per link with no source nesting at
 # all; each link spent two of the 256 levels, and 122 links were refused. An instance's body now counts its own levels
 # (`_rd_inst_enter`) and `_rd_enter` bounds the native stack itself (6 MB below its first frame), so the 256-level
-# counter still bounds every lexical shape above exactly as before (axis 3), while a chain of ~2,300 links compiles
+# counter still bounds every lexical shape above exactly as before (axis 3), while a chain of ~4,050 links (6.8.8) compiles
 # (tests/gates/frontend/trait_bounds_checked.sh F14d-F14g) and a longer one — or one whose links each nest 100 blocks
 # deep — is refused by name, never a SIGSEGV. Mutants (2026-10-20, CYCC= its cycc): no stack bound -> RED axis 4 (rc -11
 # on both chains); no `_rd_inst_enter` reset -> RED axis 4 (the 200-link chain refused "over 256 levels").
@@ -176,7 +176,8 @@ def chain(n, body_nest):
         src.append(f"fn o{k}<T>(x: T): i64 {{ " + "{ " * body_nest + f"return o{k - 1}(x); " + "}" * body_nest + " }")
     src.append(f"fn main(): i64 {{ var h: f64 = 1.5; return o{n - 1}(h); }}")
     return "\n".join(src) + "\n"
-for n, nest in ((3000, 0), (3000, 100)):
+# (6.8.8: 6000, for the compiler is an optimized build with smaller frames: 4,054 links fit in the 6 MB, 2,222 before)
+for n, nest in ((6000, 0), (3000, 100)):
     rc, err = run(chain(n, nest))
     label = f"a {n}-link chain at f64" + (f", each link nesting {nest} blocks" if nest else "")
     check(f"{label}: exits 1, not a signal", 1, rc)

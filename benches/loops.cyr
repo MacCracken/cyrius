@@ -2,7 +2,7 @@
 #
 # benches/bench_loops.bcyr times them (rows `loop/<name>`); benches/loop_instructions.sh counts the instructions each
 # one runs on x86_64, aarch64, riscv64 and cx, and tests/gates/codegen/loop_instruction_counts.sh holds those counts.
-# Four are the issue's (docs/development/issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md), four
+# Four are the issue's (docs/development/issues/archived/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md), four
 # are from real code: the lexer's walk of an identifier, lib/hashmap.cyr's hash and its table walk, a byte-code switch.
 #
 # Each fn takes nothing and hands back its answer (`loop_want`'s). They need no include, so a count holds the loop and
