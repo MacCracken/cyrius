@@ -1073,9 +1073,9 @@ moves it by bytes.
 An array's name read as a word is its first bytes, not its address, so passing it to a parameter declared a POINTER is
 refused (6.7.17): *cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name is its first element; pass
 &a for its address*. It is so for a fn's, a method's and a generic's `*T` and a known `&f` through `callptr` /
-`fncallN`, and for a bare `var b[N]`. An array whose ELEMENT is that pointer type passes its element 0:
-`var ap: *i64[4]; tp(ap)`. An untyped parameter takes the word. `&pa` of an array of `*Pt` is a `**Pt`. A generic's `*T` takes
-`T` from that element (6.8.9).
+`fncallN`, for a bare `var b[N]`, and for a `*Str` (6.8.9; the first number was taken for the address of the header). An
+array whose ELEMENT is that pointer type passes its element 0: `var ap: *i64[4]; tp(ap)`. An untyped parameter takes the
+word. `&pa` of an array of `*Pt` is a `**Pt`. A generic's `*T` takes `T` from that element (6.8.9).
 
 ## Memory
 
@@ -1945,6 +1945,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `var s: Str = p;`, `s = w.c;`, `w.st = nmc();`, `return p;`, `s, n = f();`, the value declared `: cstring` (6.8.8); `tl(p)`, `o.m(p)`, `o + p` for a `Str` parameter, and `p + 1` in each of these places (6.8.9) | `var s: Str = "ab";` |
 | `pst = u;`, `x.pst = u;`, `*pp = u;`, `var pst: *Str = u;`, a `*Str` and `u` a struct of 8 bytes or less (6.8.8) | `pz = u;` with `pz: *Z` |
 | `var h: *Z = *p;`, `var h: *Z = mk1();`, `var pst: *Str = o;`, with `p` a `*P`, `o` a `P` and `mk1` returning a struct of 8 bytes (6.8.9) | `h = *p;`, `h = mk1();`, `pst = o;` |
+| `tp(a)`, `tp(b)` with `p: *Str`, `a: i64[2]`, `var b[16]` (6.8.9) | `tq(a)` with `q: *P` |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
 | `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, and for a pointer to another struct `H { *s, 1 }`, `return *s;`; `mks` returns a `Str`, `s` is one or a `*Str`, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
 | `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |

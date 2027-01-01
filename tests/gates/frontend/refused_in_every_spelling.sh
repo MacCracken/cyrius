@@ -65,6 +65,8 @@
 #   DP        a pointer declared from a struct value (6.8.9): `var h: *P2 = *p;` with `p: *P` kept p's first word as its address and warned (3 for
 #             the filed program), and so did a call that gives a struct of 8 bytes; `var h: *Str = o;` of a wider struct said nothing in a
 #             fn (DPn). `h = *p;`, `w.h = *p;`, `W { *p }` and `take(*p)` are refused
+#   AQ        an array's name for a `*Str` parameter (6.8.9): its first number was taken for the header's address (SIGSEGV). For a `*P`, an
+#             operator's `*Str` and a generic's `*T` at Str it is refused
 #   K         what is taken as before, and what it gives
 #
 # mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s <= 0 || _pa_d != 1) { return 0; }" => "    if (s <= 0) { return 0; }" -> "OBd (x86"
@@ -163,6 +165,9 @@
 # mutant: declared_wider_struct_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            wide = 1;\n" => "" -> "DPn (x86"
 # mutant: declared_wider_dereference_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, b) == 8) { wide = 1; }" => "if (TOKTYP(S, b) == 8) { wide = 0; }" -> "DP (x86"
 # mutant: a_calls_result_as_a_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, pe - 1) != 11 || TOKTYP(S, b) == 8) { PRSTR(\"*\"); }" => "PRSTR(\"*\");" -> "DPt (x86"
+# mutant: arrays_name_is_a_strs_address src/frontend/parse/fn/call_args.cyr _sarg_byval_small "{ _arr_parg(S, fi, argc, st); }" => "{ }" -> "AQ (x86"
+# mutant: byte_pointers_first_is_a_strs_address src/frontend/parse/fn/call_args.cyr _sarg_byval_small " || _pa_ael(S) == 0) {" => ") {" -> "AQ var a: *u8[2] (x86"
+# mutant: struct_pointers_array_loses_its_words src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_anm_pw(S, st, GTI(S)) == 0 || _pa_ael(S) == 0) {" => "if (1 == 1) {" -> "AQe (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -1704,8 +1709,44 @@ syscall(60, m(&g));'
 with K26 "control: a pointer to its own struct from *p and from a struct, an untyped name for its first word" 6 'fn m(p: *P): i64 { var o = P { 9, 9, 9 }; var h: *P = *p; var k: *P = *(&p); var i: *P = o; var w = p; var q = *p; return (h == p) + (k == p) + (i == &o) * 2 + (q == 5) * 2; }
 syscall(60, m(&g));'
 
+# ── AQ ── an array's name for a `*Str` (6.8.9): its first number was taken for the address. For a `*P` and for an operator's it is refused
+AQE() { echo "cannot pass array '$1' to pointer parameter 'p' of '$2' - an array's name is its first element; pass &$1 for its address"; }
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+struct C { n: i64; }
+var gc: C = C { 1 };
+var u: Str = Str { "abc", 3 };
+var ga: i64[2];
+impl C { fn m(self, p: *Str): i64 { return p.len; } }
+fn C_sub(x: C, p: *Str): i64 { return p.len; }
+fn tp(p: *Str): i64 { return p.len; }
+fn t2(n, p: *Str): i64 { return p.len + n; }'
+with AQ "tp(a) with a: i64[2]: SIGSEGV before; in parentheses, callptr, captured" "$(AQE a tp)" 'fn m(): i64 { var a: i64[2]; var f = |n| tp(@@a) + n; return tp(@@a) + tp((@@a)) + callptr(&tp, @@a) + fncall1(f, 1); }
+syscall(60, m());'
+for x in 'var a[16]' 'var a: u8[16]' 'var a: f64[2]' 'var a: *u8[2]' 'var a: cstring[2]' 'var a: Str[2]' 'var a: C[2]'; do
+    with "AQ $x" "... of $x" "$(AQE a tp)" "fn m(): i64 { $x; return tp(@@a); }
+syscall(60, m());"
+done
+with AQa "a later argument, a named one" "$(AQE a t2)" 'fn m(): i64 { var a: i64[2]; return t2(1, @@a) + t2(n: 1, p: @@a); }
+syscall(60, m());'
+with AQb "a method" "$(AQE a C.m)" 'fn m(): i64 { var a: i64[2]; return gc.m(@@a); }
+syscall(60, m());'
+with AQc "a global, at top level; the operator beside it" "$(AQE ga tp)" 'var n = tp(@@ga);
+gc.n = 2;
+syscall(60, tp(@@ga) + n);'
+with AQd "control: the operator, refused before too" "$(AQE a C_sub)" 'fn m(): i64 { var a: i64[2]; return gc - @@a; }
+syscall(60, m());'
+with AQe "an array of pointers to another struct: the words it had" "cannot pass 'a' to a parameter of a different struct type in a call to 'tp'" 'fn m(): i64 { var a: *C[2]; return tp(@@a); }
+syscall(60, m());'
+with K29 "control: an array of *Str by its name, an element, the address of a Str, a Str, 0 and a number in a word" 19 'fn nz(p: *Str): i64 { return p == 0; }
+fn m(): i64 { var a: *Str[2]; store64(&a, &u); var b: i64[2]; b[0] = &u; var t: Str = str_from("abcd"); var w = &u; return tp(a) + tp(&u) + tp(t) + tp(*a) + tp(b[0]) + tp(w) * nz(0); }
+alloc_init();
+syscall(60, m());'
+
 echo
-floor=2688   # 384 programs on 7 targets
+floor=2786   # 398 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
