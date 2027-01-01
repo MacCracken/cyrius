@@ -18,7 +18,8 @@
 #               two and three results handed on by a fn that wipes, or asked for where the arms of a replayed body meet; slices;
 #               three results loaded, handed on and taken; masks of 32 bits; vector loops over memory of each width, with lanes
 #               behind the last whole register; float operations and compares with memory; x87 code; locals and
-#               whole vectors in xmm registers, more than there are, over a call, at one place at different times.
+#               whole vectors in xmm registers, more than there are, over a call, at one place at different times;
+#               structs that go to the caller's result pointer.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
@@ -58,12 +59,15 @@
 # mutant: first_result_over_the_second src/backend/x86/fn_write.cyr _fz_since "    return _fz_iadd(r, c * 2 + 1, i * 2);" => "    if (r == 8) { return _fz_iadd(r, c * 2 + 1, i * 2); }\n    return _fz_spend(i, 4);" -> "B plain"
 # mutant: mask_in_the_frame src/backend/x86/fn_write.cyr _fe_alu "else { _o2(0x8B40 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }" => "else { _o2(0x8B41 | ((t >> 3) << 2)); _o_bp(t, _fz_disp(a)); }" -> "C plain"
 # mutant: mask_asked_for_as_64_bits src/backend/x86/fn_write.cyr _fe_cmp "        if (bv == 0xFFFFFFFF) {" => "        if (bv == 0xFFFFFFFE) {" -> "B plain"
+# mutant: result_pointer_not_kept src/backend/x86/fn_read.cyr _fz_lift0 "{ _fz_wg(_z(Z_NS) + 23, 1, _z(Z_NG)); }" => "{ _fz_wg(_z(Z_NS) + 23, 1, _z(Z_NG) + 1); }" -> "B plain"
+# mutant: a_word_of_the_struct_lost src/backend/x86/fn_read.cyr _fz_retcopy "    while (i < n && _z(Z_WHY) == 0) {" => "    while (i + 8 < n && _z(Z_WHY) == 0) {" -> "B plain"
+# mutant: a_large_struct_in_registers src/backend/x86/fn_read.cyr _fz_retcopy "        _fz_taint(src, n);\n" => "" -> "B plain"
 # mutant: no_xmm_registers src/backend/x86/fn_write.cyr _fz_xkind "    if ((f & 3) != 2 " => "    if ((f & 3) != 3 " -> "V v_f64"
 # mutant: vectors_stay_in_memory src/backend/x86/fn_read.cyr _fz_ins "{ n = _fz_vecslot(w, _z(Z_G_DP)); }" => "{ n = 0; }" -> "V v_two"
 # mutant: xmm_over_a_call src/backend/x86/fn_write.cyr _fz_xplace "_z(Z_NCL), s, e) == 1) { k = 10; }" => "_z(Z_NCL), s, e) == 1) { }" -> "B plain"
 # mutant: upper_half_of_an_f32 src/backend/x86/fn_write.cyr _fe_gx "        if (w == 0x1997E && d < 32) { return _fe_low32(d & 15, x); }\n" => "" -> "B plain"
 # mutant: vectors_that_share_a_place src/backend/x86/fixup.cyr _fz_whole "if (_fz_vfight() == 0) { return 1; }" => "return 1;" -> "B plain"
-# mutant: frame_a_slot_short src/backend/x86/fn_write.cyr _fz_frame "            n = (s + 1 + _cur_fn_regalloc) * 8;" => "            n = (s + _cur_fn_regalloc) * 8;" -> "B plain"
+# mutant: frame_a_slot_short src/backend/x86/fn_write.cyr _fz_frame "            n = (s + 1 + _z(Z_SB)) * 8;" => "            n = (s + _z(Z_SB)) * 8;" -> "B plain"
 # mutant: rbp_for_nothing src/backend/x86/fn_read.cyr _fz_lift0 "    store64(_fzs + Z_BARE, 2);" => "    store64(_fzs + Z_BARE, 1);" -> "S frames"
 # mutant: stack_arguments_without_rbp src/common/fn_nodes.cyr _fz_met "    elif (_z(Z_BARE) == 2) { store64(_fzs + Z_BARE, 1); }\n" => "" -> "S rsp"
 # mutant: shorter_than_a_jump src/backend/x86/fn_write.cyr _fz_emit "    while (_z(Z_O) < 5) { _o1(0x90); }\n" => "" -> "E "
@@ -281,6 +285,23 @@ fn v_floats(n): i64 {
     return f64_to(s * 4.0) * 1000 + f64_to(f64_exp(0.0) * 100.0 + f64_log2(8.0) * 10.0 + f64_ln(1.0) + a[2] / b[0] * 20.0);
 }
 fn b_vecs(x): i64 { return v_ints(x, 3) + v_ints(x - 1, 1) * 7 + v_floats(x + 2) * 11 + v_floats(x); }
+# a struct of more than 16 bytes goes to the caller's result pointer: made here, handed on, on two ways, in a loop, of 160
+# bytes, with floats, by a fn that wipes or that has a large array, while a value waits; read back through a pointer
+struct Six { a: i64; b: f64; c: i64; d: i64; e: f64; f: i64; }
+struct Twenty { w: i64[20]; }
+struct Nine { a: i64; b: i64; c: i64; d: i64; e: i64; f: i64; h: i64; i: i64; j: i64; }
+fn r_three(x, y): Three { var a = x * y; var t: Three; t.a = a; t.b = a + x; t.c = a - y; return t; }
+fn r_arms(x): Three { if (x > 3) { return r_three(x, 5); } var t = Three { 1, 2, x }; if (x == 2) { t.b = 9; } return t; }
+fn r_loop(x, n): Three { var t = r_three(x, 3); while (n > 0) { t.a = t.a + t.c; t = r_three(t.a & 1023, n); n = n - 1; } return t; }
+fn r_six(x: f64, n): Six { var s: Six; s.a = n; s.b = x * 2.0; s.c = n * 7; s.d = o(n); s.e = x + s.b; s.f = s.a - s.c; return s; }
+fn r_twenty(x): Twenty { var t: Twenty; for i in 0..20 { t.w[i] = x * i + 1; } return t; }
+fn r_nine(x): Nine { var t: Nine; t.a = x; t.b = x + 1; t.c = x * 2; t.d = x - 3; t.e = x ^ 4; t.f = x * 5; t.h = x + 6; t.i = x * 7; t.j = x - 8; return t; }
+fn r_wipes(x): Three { var k = x * 77; g_i = k; k = 0; return r_three(x, 2); }
+fn r_large(x): Three { var w[1200]; store64(&w + 800, x); return r_three(load64(&w + 800), 4); }
+fn b_big(x): i64 {
+    var r = sum3(r_three(x, 7)) + sum3(r_arms(x)) * 3 + sum3(r_arms(2)) * 5 + sum3(r_loop(x, 6)) * 7 + sum3(r_wipes(x)) * 11 + sum3(r_large(x)) * 13; var s = r_six(1.25, x); var t = r_twenty(x); var p = &t; var n = r_nine(x); r = r + n.a + n.b * 2 + n.c * 3 + n.d * 4 + n.e * 5 + n.f * 6 + n.h * 7 + n.i * 8 + n.j * 9;
+    return r * 1000 + s.a + s.c * 3 + s.d * 5 + s.f * 7 + f64_to(s.b * 100.0 + s.e * 8.0) + t.w[19] * 17 + load64(p + 8) * 19 + load64(p + 72);
+}
 # locals in xmm registers: more of them than there are, over a call, read as words, made from an f32's 32 bits, wiped; the
 # operation that takes its right side where it is
 fn x_many(n, x: f64): i64 {
@@ -319,7 +340,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -358,10 +379,11 @@ slice 303499716426086
 mask 98041424807692
 vecs 5237738168690576660
 xmm 114750317248288
+big 249005333
 whole 145482155638064
 results 92776252754229
 meet 12351611160510
-calls 28
+calls 29
 WANT
 values() {      # <row> <out> <program...>
   _r=$1; _p=$2; shift 2

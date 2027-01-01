@@ -18,10 +18,11 @@
 #inline
 fn _fz_areg(i): i64 { return (0x981267 >> (i * 4)) & 15; }
 # The register of argument i of node p: a call's, or a system call's, whose first one is the number, or result i of a
-# return with three.
+# return with three, or where to, where from and how many bytes of a copy.
 fn _fz_argr(p, i): i64 {
     if (load64(p + N_OP) != FZ_SYSC) {
         if (load64(p + N_OP) == FZ_RET) { return (0x820 >> (i * 4)) & 15; }
+        if (load64(p + N_OP) == FZ_COPY) { return (0x167 >> (i * 4)) & 15; }
         return _fz_areg(i);
     }
     if (i == 0) { return 0; }
@@ -982,7 +983,11 @@ fn _fz_gget(w): i64 {
     if (k == 3) {
         if (w == 8 && dp < 0) {
             var s = _fz_slot(dp);
-            if (s < 0) { return _fz_bail(7); }
+            if (s < 0) {
+                s = _fz_retp(dp);
+                if (s < 0) { return _fz_bail(7); }
+                return _rset(1, s);
+            }
             if (s < _z(Z_NS)) { if ((load8(_fzs + Z_MEMWAS + s) & 1) == 0) { return _rset(1, s); } }
         } elif (dp < 0) { _fz_taint(dp, 8); }
         return _fz_ld(4, dp, w);
@@ -1328,12 +1333,56 @@ fn _fz_one0f(p, q, rex, W, pre): i64 {
     store64(_fzs + Z_FK, 0);
     return n + 1;
 }
+# `return t;` of a struct that goes to the caller's result pointer (ESTRUCT_BYVAL_COPY): `push rsi; push rdi; lea rsi, [t]; mov
+# rdi, [the pointer]; mov ecx, n; cld; rep movsb; pop rdi; pop rsi`, n a multiple of 8. Up to eight words are loaded and
+# stored one by one, so that a struct whose address nobody else takes is no memory at all; more are copied as they were. Its length,
+# or 0.
+fn _fz_retcopy(p): i64 {
+    var b = _codebuf_base + p;
+    if (load8(b + 4) != 0xB5 || (load32(b + 9) & 0xFFFFFF) != 0xBD8B48 || load8(b + 16) != 0xB9) { return 0; }
+    if (load32(b + 21) != 0x5FA4F3FC || load8(b + 25) != 0x5E) { return 0; }
+    var n = load32(b + 17);
+    var src = _fz_i32(p + 5);
+    var to = _fz_retp(_fz_i32(p + 12));
+    if (to < 0 || (n & 7) != 0) { return 0; }
+    _ss(1, 0, 0);
+    store64(_fzs + Z_FK, 0);
+    var i = 0;
+    if (n > 64) {
+        _fz_taint(src, n);
+        _fz_met(src);
+        if (_z(Z_NP) >= 16300) { return _fz_bail(18); }
+        i = _fz_nd(FZ_COPY, 0 - 1, 0, 0, 0, 0);
+        store64(_zn(i) + N_X, 3);
+        store64(_zn(i) + N_Y, _z(Z_NP));
+        var a = _fzs + Z_ARGS + _z(Z_NP) * 96;
+        store64(_fzs + Z_NP, _z(Z_NP) + 1);
+        _fz_arg(a, 1, to, i, 7);
+        _fz_arg(a + 16, 4, src, i, 6);
+        _fz_arg(a + 32, 2, n, i, 1);
+        return 26;
+    }
+    while (i < n && _z(Z_WHY) == 0) {
+        store64(_fzs + Z_G_K, 3);
+        store64(_fzs + Z_G_DP, src + i);
+        _fz_gget(8);
+        if (_z(Z_WHY) == 0) {
+            var k = _rk();
+            var v = _rv();
+            _fz_alu(FZ_ADD, 1, to, 2, i);
+            _fz_st(_rk(), _rv(), 8, k, v);
+        }
+        i = i + 8;
+    }
+    return 26;
+}
 # ... one whose operand, if it has any, is in the opcode itself or in rax: push, pop, call, moves of a constant. Its
 # length, 0 when it is not known, -1 when the opcode has a ModR/M operand.
 fn _fz_onereg(p, o, q, rex, W, pre): i64 {
     var r = (o & 7) | ((rex & 1) << 3);                              # the register that some opcodes name themselves
     if (o >= 0x50 && o <= 0x5F) {                                    # push, pop
         if (_fz_rok(r) == 0) { return 0; }
+        if (load32(_codebuf_base + p) == 0x8D485756) { r = _fz_retcopy(p); if (r != 0) { return r; } r = o & 7; }
         if (o >= 0x58) { _fz_popreg(r); } else { _fz_push(_sk(r), _sv(r)); }
         return q - p;
     }
@@ -1562,7 +1611,7 @@ fn _fz_lift0(S): i64 {
     _wzero(_fzs + Z_LANDS, n * 4 + 8);
     _wzero(_fzs + Z_DEPTHS, n * 4 + 8);
     # with vectors in the frame, one global more for each slot (`_fz_vv`)
-    var i = _z(Z_NS) + 23;
+    var i = _z(Z_NS) + 24;
     if (_z(Z_VECS) != 0) { i = i + _z(Z_NS); }
     store64(_fzs + Z_NG, i);
     store64(_fzs + Z_W, (i + 63) >> 6);
@@ -1600,6 +1649,8 @@ fn _fz_lift0(S): i64 {
         store64(_zv(_z(Z_NG) + i) + V_DEF, 0);
         i = i + 1;
     }
+    # the caller's result pointer came in rdi, and went to its word before the code that is read (_PARSE_FN_DEF_IMPL)
+    if (_z(Z_SB) != _cur_fn_regalloc) { _fz_wg(_z(Z_NS) + 23, 1, _z(Z_NG)); }
     return 1;
 }
 # The fn's code [Z_LO, Z_HI) into nodes: 1 when all of it was read.

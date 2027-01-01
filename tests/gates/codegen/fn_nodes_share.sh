@@ -87,7 +87,7 @@ who() {
 # around some system calls. No float and no vector code is among them: all that the emitters write is read.
 known() {
   case $1 in
-    15|61|62|63|65|75|81|82|83|84|85) return 0 ;;
+    15|62|63|65|75|81|82|83|84|85) return 0 ;;
     71|78.0[89].*|48.f7.f1) [ "$2" = macos ] && return 0 ;;      # what fork, pipe and nanosleep have behind their system call
   esac
   return 1
@@ -194,8 +194,8 @@ awk 'BEGIN { p = "a0"; q = "1"; for (i = 1; i < 125; i++) { p = p ", a" i; q = q
 report w "$T/w.cyr" CYRIUS_ASYNC=1 || bad "W: the program does not build: $(grep -v '^fz' "$T/w.e" | sed -n 1p)"
 why() { sed -n "s/^fz: left alone: $2 at [0-9]* of [0-9]* bytes: \(.*\)/\1/p" "$T/$1.r"; }
 for w in "w_asm 81, inline asm" "w_naked 82, #naked" "w_closure 83, a closure in it" "w_defer 84, a \`defer\` or a \`secret var\`" \
-         "w_secret 84, a \`defer\` or a \`secret var\`" "w_struct 61, a hidden return pointer" "w_switch 63, the jump table of a \`switch\`" \
-         "w_many 15, more than 120 values pushed"; do
+         "w_secret 84, a \`defer\` or a \`secret var\`" \
+         "w_switch 63, the jump table of a \`switch\`" "w_many 15, more than 120 values pushed"; do
   g=$(why w "${w%% *}")
   if [ "$g" = "reason ${w#* }" ]; then ok "W ${w%% *}: $g"; else bad "W ${w%% *}: '$g', not 'reason ${w#* }'"; fi
 done
@@ -208,7 +208,7 @@ report wn "$T/w.cyr" CYRIUS_ASYNC=1 CYRIUS_REGALLOC_AUTO_CAP=0 || bad "W: the pr
 g=$(why wn r_and)
 if [ "$g" = "reason 60, no register picker" ]; then ok "W r_and without a picker: $g"; else bad "W r_and without a picker: '$g'"; fi
 
-for f in r_and r_nested r_loop r_words r_meet r_third w_three w_takes_three; do
+for f in r_and r_nested r_loop r_words r_meet r_third w_three w_takes_three w_struct; do
   g=$(why w $f)
   if [ -s "$T/w.n" ] && [ -z "$g" ]; then ok "F $f is read"; else bad "F $f: ${g:-no report}"; fi
 done

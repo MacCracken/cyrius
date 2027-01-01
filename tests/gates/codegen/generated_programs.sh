@@ -48,7 +48,7 @@
 # mutant: rdx_not_spent src/backend/x86/fn_write.cyr _fz_clobn "if (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { return _fz_spend(i, 5); }" => "if (op == FZ_DIV || op == FZ_MOD || op == FZ_MULH) { return _fz_spend(i, 1); }" -> "N div"
 # mutant: f64_in_xmm0_alone src/backend/x86/fn_read.cyr _fz_insreg " && _fz_isret(_z(Z_P) + n) == 0) {" => ") {" -> "N edges"
 # mutant: stack_off_by_eight src/backend/x86/fn_write.cyr _fz_odd "    return (n + _z(Z_BARE) + 1) & 1;" => "    return (n + _z(Z_BARE)) & 1;" -> "N edges"
-# mutant: own_slot_of_a_wide_local src/common/fn_nodes.cyr _fz_taint "if (s >= 0 && s < 256) { store8(_fzs + Z_MEMNOW + s, 1); }" => "" -> "N wide"
+# mutant: own_slot_of_a_wide_local src/common/fn_nodes.cyr _fz_taint "if (s >= 0 && s < 256) { store8(_fzs + Z_MEMNOW + s, load8(_fzs + Z_MEMNOW + s) | 1); }" => "" -> "N wide"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}

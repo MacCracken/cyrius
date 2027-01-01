@@ -26,7 +26,7 @@
 # mutant: burn_loses_a_result src/backend/x86/fn_write.cyr _fz_burnt "        elif (v == 0 - 1) { set = 0xEC2; }\n        elif (v == 0 - 2) { if (_fz_third(i) == 1) { set = 0xEC2; } }\n" => "" -> "burns results"
 # mutant: only_large_burns src/common/fn_nodes.cyr _fz_big "if (w > 127) {" => "if (w > 255) {" -> "burns b_struct"
 # mutant: registers_kept_at_the_return src/backend/x86/fn_write.cyr _fe_clear "    return _fe_zregs(set, 0);" => "    return 0;" -> "shapes"
-# mutant: registers_kept_at_a_tail_call src/backend/x86/fn_write.cyr _fe_node "        if (_fz_clears() == 1) { _fe_zregs(0xFC6, x); }\n" => "" -> "shapes"
+# mutant: registers_kept_at_a_tail_call src/backend/x86/fn_write.cyr _fe_node "        if (_fz_clears() == 1) { _fe_zxmm(); _fe_zregs(0xFC6, x); }\n" => "" -> "shapes"
 # mutant: registers_kept_at_the_last_call src/backend/x86/fn_write.cyr _fe_call "    if (_fz_clears() == 1) { _fe_zregs(0x104, load64(p + N_X)); }" => "" -> "shapes"
 # mutant: results_cleared_too src/backend/x86/fn_write.cyr _fe_clear "    if (_fz_handson(k, v) == 1) { set = 0xEC2; }\n" => "" -> "returns"
 # mutant: wipe_dropped src/common/fn_nodes.cyr _fz_dst "if (_fz_wipe(i, p, b, d, 0, load64(q + V_TO) < 0) == 0) {" => "if (d >= 0) {" -> "shapes"

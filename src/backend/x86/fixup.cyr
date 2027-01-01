@@ -2595,7 +2595,6 @@ fn _fz_unlike(S, n, save_cp): i64 {
     if (_cur_fn_has_closure != 0) { return 83; }
     if (_cur_fn_has_defer != 0) { return 84; }
     if (_cur_fn_regalloc <= 0) { return 60; }
-    if (_cur_fn_ret_stash > 0) { return 61; }
     if (L64(S + 0x1AC800) != 0) { return 63; }
     if (n > 262000) { return 64; }
     if (_z(Z_LOST) != 0) { return 68; }
@@ -2715,6 +2714,7 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     store64(_fzs + Z_NS, n);
     store64(_fzs + Z_A, n);
     store64(_fzs + Z_BIG, _fz_big(S));
+    store64(_fzs + Z_SB, _cur_fn_regalloc + _cur_fn_ret_stash / 8);
     store64(_fzs + Z_GET8, 0);
     while (_fz_whole(S) == 0) {      # r8 read behind a call that gave it no value: once more, with one at each call
         if (_z(Z_GET8) != 0) { return 0; }
