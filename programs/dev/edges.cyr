@@ -664,6 +664,7 @@ var x_stm3: cstring = "
 60 @(v0 = vp(v0, v1, %I);@|v1 = iv(v0, %I);@|v0 = f64v2_add(v0, v1);@|v1 = f64v2_mul(v1, v0);@|v0 = f64v2_make(f0, 0.5);@|v1 = f64v2_splat(cl(%f));@)
 60 { var va%n: f64v2 = v0; var vb%n: f64v2 = v1; f64v_@(add@|sub@|mul@)(&va%n, &va%n, &vb%n, 2); @(va%n = vb%n;@|vb%n = va%n;@|va%n = v1;@|%s@) f64v_@(add@|mul@)(&@(va@|vb@)%n, &va%n, &vb%n, 2); @(v0@|v1@) = @(va@|vb@)%n; }
 20 { var kt%n: i32v4 = k0; k0 = i32v4_add(kt%n, k0); @(k0 = kt%n;@|kt%n = k0;@) k0 = i32v4_add(k0, kt%n); }
+20 { var ht%n: f32 = f32_from(cl(%f)); @(ht%n = ht%n + h0;@|@) store64(&IB + 8 * %4, ht%n); }
 40 @(w0 = vq(w0, %I);@|w0 = f64v4_add(w0, w0);@|w0 = f64v4_make(f0, f1, 0.5, 2.0);@|k0 = vi(k0, %I);@|k0 = i32v4_add(k0, k0);@|e0 = vs(e0, %I);@|e0 = f32v4_add(e0, e0);@)
 40 @(f64v_add(&VC, &VA, &VB, (%I) & 15);@|f64v_mul(&VC, &VA, &VB, %8);@|f64v_fmadd(&VC, &VA, &VB, &VC, %8);@|f0 = fl(f64v_dot(&VA, &VB, (%I) & 15));@|f64v_scale(&VC, &VA, 0.5, %8);@|f64v_axpy(&VC, &VA, f1, (%I) & 15);@|f64v_sqrt(&VA, &VA, %8);@) tame();
 40 @(iv_add(&IC, &IA, &IB, (%I) & 15, 8);@|iv_mul(&IC, &IA, &IB, (%I) & 31, 4);@|iv_sub(&IC, &IA, &IB, (%I) & 63, 2);@|iv_xor(&IC, &IA, &IB, (%I) & 127, 1);@|iv_shl(&IC, &IA, (%I) ^ a, (%I) & 31, @(1@|2@|4@));@|iv_shr(&IC, &IB, (%I) ^ b, (%I) & 15, 8);@|f32v_mul(&FB, &FA, &FA, (%I) & 15); tame();@|f32v_add(&FB, &FA, &FB, %8); tame();@)
