@@ -4203,9 +4203,8 @@ error:<source>:1:29: expected the end of the line after an include's file name
 
 Includes are **include-once by spelling**: a second `include` of the same spelling is skipped, so a
 file's top-level statements run once and its fns are defined once. The key is the spelling as
-written (`"./a.cyr"` and `"a.cyr"` are two spellings). A compilation unit
-holds at most 256 distinct includes; the 257th is refused (`include-once table full (256
-files)`).
+written (`"./a.cyr"` and `"a.cyr"` are two spellings). A program may take in any number of files
+(256 until 6.8.9).
 
 ### Where an include is looked for
 
@@ -5303,7 +5302,8 @@ source: 64 MiB hold more than 100 MiB of files that are commented as the standar
 are counted as it is read, comments and all.) Floating-point literals and the files that a program takes in have no limit of
 their own. A program over one of these is refused, and the message names the limit. For the source it names the program's
 size too:
-*the program is 68697288 bytes of source with its includes, and the limit is 67108864*.
+*the program is 68697288 bytes of source with its includes, and the limit is 67108864*. A text that goes on past 512 MiB is
+not read to its end: the program is *more than 536870912 bytes* then.
 
 **`pulsar` is an x86-64-Linux-HOST verb.** It rebuilds the
 *tracked* x86-64 Linux `build/cycc` from `src/main.cyr` and then the x86-hosted cross
