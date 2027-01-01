@@ -85,7 +85,7 @@ done
 # Full stdlib + macOS-specific modules.
 sh scripts/release-lib.sh "$WORK/$STAGE/lib" >/dev/null
 cp lib/syscalls_macos.cyr lib/alloc_macos.cyr "$WORK/$STAGE/lib/"
-cp VERSION LICENSE "$WORK/$STAGE/"
+cp VERSION LICENSE LICENSE-THIRD-PARTY "$WORK/$STAGE/"
 # v6.0.60: cyrius-init scaffolding templates (see arm64 builder). Resolved at
 # <install-root>/programs/cyrius-init-templates by the cyrius-init binary.
 mkdir -p "$WORK/$STAGE/programs"

@@ -1,0 +1,277 @@
+WHAT THE CYRIUS STANDARD LIBRARY HAS FROM OTHERS
+
+Cyrius is licensed under the GNU General Public License, version 3 (the file LICENSE). Some functions of its standard
+library, lib/, are ported from the works below, or have a table from one of them. This file names the functions, and it
+has each work's copyright lines and license text as the source has them, read on 2027-01-01.
+
+Each notice also stands in the library file, as a comment in front of the code that it belongs to. A compiled program has
+no comments. Sun's notice asks that it is preserved; the MIT license asks to be included in all copies or substantial
+portions; Go's license asks to be reproduced in the documentation or other materials that come with a binary. This file
+is made to go along with a program.
+
+tests/gates/toolchain/third_party_notices.sh reads this file: a section begins with "lib/<file>.cyr: ", and every line
+of a notice has four spaces in front.
+
+
+lib/math.cyr: f64_ln, f64_log2
+------------------------------
+From fdlibm 5.3 by Sun Microsystems, in FreeBSD's copy: github.com/freebsd/freebsd-src, lib/msun/src.
+License: Sun's own notice (SunPro in the SPDX list).
+Functions: _f64_ln_polyfill, _f64_log2_polyfill and the _f64_log_* functions that they call.
+
+In e_log.c, e_log2.c and k_log.h:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+
+lib/math.cyr: f64_sin, f64_cos, f64_sin_cos, f64_atan
+-----------------------------------------------------
+From fdlibm 5.3 by Sun Microsystems, in FreeBSD's copy, as above.
+License: Sun's own notice (SunPro in the SPDX list).
+Functions: _f64_sin_polyfill, _f64_cos_polyfill, _f64_atan_polyfill, _f64_rem_pio2, _f64_k_sin, _f64_k_cos and the
+_f64_trig_* functions. ganita's ganita_f64_tan calls _f64_rem_pio2 too.
+
+In s_sin.c, s_cos.c and s_atan.c:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunPro, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+In k_sin.c, k_cos.c, k_rem_pio2.c and e_rem_pio2.c:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+e_rem_pio2.c has one more line under it:
+
+    Optimized by Bruce D. Evans.
+
+
+lib/math.cyr: f64_exp, f64_exp2
+-------------------------------
+From Arm's optimized-routines: github.com/ARM-software/optimized-routines, math/exp.c, math/exp2.c and math/exp_data.c
+(below math/scalar/ since November 2026).
+License: MIT. Arm gives a choice, MIT or Apache-2.0 WITH LLVM-exception.
+Functions: _f64_exp_polyfill, _f64_exp2_polyfill, _f64_exp_scale and the table _F64_EXP_T.
+
+The copyright line of the three files, and then that of Arm's LICENSE file with the license:
+
+    Copyright (c) 2018-2026, Arm Limited.
+
+    Copyright (c) 1999-2022, Arm Limited.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+
+lib/math.cyr: f64_parse, f64_parse_n, f64_parse_ok, f32_parse, f32_parse_n, f32_parse_ok
+----------------------------------------------------------------------------------------
+Two works. The first is RapidJSON: github.com/Tencent/rapidjson, include/rapidjson/internal/diyfp.h.
+License: MIT.
+What: the table _F64P_POW10_SIG, and the product _f64p_mul_hi.
+
+From its license.txt, the copyright line and the MIT part:
+
+    Copyright (C) 2015 THL A29 Limited, a Tencent company, and Milo Yip.  All rights reserved.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+The second is the strconv package of Go: github.com/golang/go, decimal.go and atof.go.
+License: BSD with three clauses.
+Functions: _f64p_exact and the _f64p_dec_* functions.
+
+Go's LICENSE file:
+
+    Copyright 2009 The Go Authors.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are
+    met:
+
+       * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+       * Redistributions in binary form must reproduce the above
+    copyright notice, this list of conditions and the following disclaimer
+    in the documentation and/or other materials provided with the
+    distribution.
+       * Neither the name of Google LLC nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+    A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+    OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+    LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+    DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+    THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+lib/ganita.cyr: ganita_f64_sinh, _cosh, _tanh, _asinh, _acosh, _atanh, _pow, _tan, _fmod
+----------------------------------------------------------------------------------------
+From fdlibm 5.3 by Sun Microsystems, in FreeBSD's copy, as above.
+License: Sun's own notice, in four forms.
+Functions: those named, with _gn_expm1, _gn_log1p, _gn_k_tan and the _gn_pow_* functions that they call.
+
+In s_expm1.c, s_log1p.c, s_tanh.c, s_asinh.c and s_tan.c:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunPro, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+In e_sinh.c, e_cosh.c, e_acosh.c, e_atanh.c and e_fmod.c:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+In e_pow.c:
+
+    Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+In k_tan.c:
+
+    Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+And from the Cephes Math Library by Stephen L. Moshier (netlib.org/cephes, tanh.c of release 2.8, June 2000, "Copyright
+1984, 1995, 2000 by Stephen L. Moshier"): the six coefficients of ganita_f64_tanh_fast below 0.625. Its readme says "What
+you see here may be used freely but it comes with no support or guarantee." and names no notice to keep.
+
+
+lib/mabda.cyr: mabda_bc7_encode, mabda_bc7_decode
+-------------------------------------------------
+From DirectXTex by Microsoft: github.com/microsoft/DirectXTex, DirectXTex/BC6HBC7.cpp.
+License: MIT.
+What: the tables of partitions and anchors (g_aPartitionTable and g_aFixUp), entries 0 to 319 of _bc7_init.
+
+Its LICENSE file:
+
+    MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE
+
+
+lib/mabda.cyr: the native backends for AMD and NVIDIA
+-----------------------------------------------------
+From Mesa: gitlab.freedesktop.org/mesa/mesa.
+License: MIT.
+What, with the copyright lines of the source files:
+
+_native_block256_2d: a table of src/amd/addrlib/src/core/addrlib2.cpp. native_gfx9_vs_late_alloc_derive and
+native_gfx9_compute_topo_derive: src/amd/common/ac_shader_util.c and ac_gpu_info.c.
+
+    Copyright (C) 2007-2026 Advanced Micro Devices, Inc. All rights reserved.
+    Copyright 2012 Advanced Micro Devices, Inc.
+    Copyright © 2017 Advanced Micro Devices, Inc.
+
+native_sdma_build_copy_tiled: src/amd/common/ac_cmdbuf_sdma.c.
+
+    Copyright 2012 Advanced Micro Devices, Inc.
+    Copyright 2025 Valve Corporation
+
+The classes and latencies of _s75_raw and the SM75_LAT_* numbers: src/nouveau/compiler/nak/sm75_instr_latencies.rs.
+
+    Copyright © 2025 Red Hat.
+
+native_nv_bl_block_h_log2: src/nouveau/nil/tiling.rs.
+
+    Copyright © 2024 Collabora, Ltd.
+
+The license of all of them (Mesa's licenses/MIT):
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.

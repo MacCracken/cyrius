@@ -5,7 +5,7 @@
 #
 # ⛔ THE DEFECT. release.yml's "Package x86_64 tarball" step packs ONE top-level directory,
 # `tar czf "${STAGE}.tar.gz" "$STAGE"` with STAGE=cyrius-<v>-x86_64-linux (bin/, lib/,
-# programs/cyrius-init-templates/, scripts/cyriusly, VERSION, LICENSE, install.sh). ci.sh untarred
+# programs/cyrius-init-templates/, scripts/cyriusly, VERSION, the two LICENSE files, install.sh). ci.sh untarred
 # that straight into $CYRIUS_HOME and then linked $CYRIUS_HOME/versions/<v>/bin/* — a layout no
 # release has ever had — so every real install left the tree at $CYRIUS_HOME/cyrius-<v>-x86_64-linux/,
 # linked nothing and failed "cycc not found". It read green because the two gates that ran ci.sh
@@ -14,7 +14,7 @@
 #
 # ⭐ THE TARBALL HERE IS release.yml's. The step's `run:` body is read out of the workflow and run
 # under `bash -e` (GitHub's default `run:` shell) in a scratch checkout holding what it reads — the
-# tree's cyrius.cyml, VERSION, LICENSE, scripts/, lib/, src/, cbt/, programs/, bootstrap/asm, and a
+# tree's cyrius.cyml, VERSION, the two LICENSE files, scripts/, lib/, src/, cbt/, programs/, bootstrap/asm, and a
 # build/ that release.yml's own "Build tools" step fills from them with $CYCC (6.8.2; stubs but for
 # the compiler and the CLI before), so every binary the gate installs is the one a release ships. A
 # change to the packaging is a change to what this gate installs. A stub curl serves the step's dist/
@@ -211,7 +211,7 @@ grep -qF 'TARBALL="cyrius-${VERSION}-x86_64-linux.tar.gz"' "$ROOT/scripts/ci.sh"
 # ── a scratch checkout holding what the step reads ──
 CO="$W/co"
 mkdir -p "$CO/build" "$CO/bootstrap" "$W/stub" "$W/bhome" "$W/btmp"
-cp "$ROOT/cyrius.cyml" "$ROOT/VERSION" "$ROOT/LICENSE" "$CO/"
+cp "$ROOT/cyrius.cyml" "$ROOT/VERSION" "$ROOT/LICENSE" "$ROOT/LICENSE-THIRD-PARTY" "$CO/"
 for d in scripts lib programs cbt src; do cp -R "$ROOT/$d" "$CO/$d"; done
 cp "$ROOT/bootstrap/asm" "$CO/bootstrap/asm"
 X64=0

@@ -12,7 +12,7 @@
 #      a .sha256 that matches, one top-level directory in it
 #   2  its bin/ is exactly cycc_cx, every [release] bin but cybs (x86_64 assembly) and every [release] script, each program
 #      a riscv64 ELF; bin/cycc has the bytes that the cross compiler of this tree writes for src/main_riscv64.cyr; the shell
-#      twin, the templates and install.sh are the tree's
+#      twin, the templates, install.sh, VERSION and the two LICENSE files are the tree's
 #   3  (qemu-riscv64) cycc, cycc_cx with cxvm, cyrius, cyriusly and cyrfmt do their work, cyrsign takes a signature that the
 #      x86_64 cyrsign made and refuses it for another file, and every other program starts
 #   4  (qemu-riscv64, and the namespace of scripts/qemu-ns.sh or the host's own binfmt entry) install.sh with a `uname` that
@@ -38,6 +38,7 @@
 # On the board: the rv leg of scripts/cross-os-selfhost.sh. CHANGELOG [6.8.4]
 # mutant: cross_as_native scripts/build-linux-riscv64-tarball.sh - "\"$WORK/cc_x\" < src/main_riscv64.cyr > \"$WORK/$STAGE/bin/cycc\"" => "cp \"$WORK/cc_x\" \"$WORK/$STAGE/bin/cycc\"" -> "axis 1"
 # mutant: a_bin_left_out scripts/release-bins.sh _skip "cybs|cycc|cyrius)" => "cybs|cycc|cyrius|cyrld)" -> "axis 2: bin/cyrld is MISSING"
+# mutant: notices_left_out scripts/build-linux-riscv64-tarball.sh - "cp VERSION LICENSE LICENSE-THIRD-PARTY" => "cp VERSION LICENSE" -> "axis 2: LICENSE-THIRD-PARTY is not the tree's"
 # mutant: callers_mode_ships scripts/build-linux-riscv64-tarball.sh - "unset CYRIUS_BOUNDS " => "unset " -> "axis 2: bin/cycc is not"
 # mutant: rv_machine_unknown scripts/install.sh - "    riscv64) ARCH=\"riscv64\" ;;\n" => "" -> "axis 4"
 # mutant: first_release_unsaid scripts/install.sh - "! _version_ge \"$VERSION\" 6.8.4; then" => "false; then" -> "axis 5: riscv64, 6.8.3"
@@ -76,7 +77,7 @@ _last() { _plain "$1" | grep . | tail -1 | cut -c1-300; }
 
 # A checkout of what the builder reads, with the compiler under test as its build/cycc.
 CO="$W/co"; mkdir -p "$CO/build" "$W/tmp"
-cp "$ROOT/cyrius.cyml" "$ROOT/VERSION" "$ROOT/LICENSE" "$CO/"; cp "$CC" "$CO/build/cycc"
+cp "$ROOT/cyrius.cyml" "$ROOT/VERSION" "$ROOT/LICENSE" "$ROOT/LICENSE-THIRD-PARTY" "$CO/"; cp "$CC" "$CO/build/cycc"
 for d in scripts lib programs cbt src; do cp -R "$ROOT/$d" "$CO/$d"; done
 
 # ── axis 1 ──
@@ -114,6 +115,7 @@ done
 cmp -s "$X/scripts/cyriusly" "$ROOT/scripts/cyriusly" || bad "axis 2: scripts/cyriusly is not the tree's shell twin"
 diff -r "$X/programs/cyrius-init-templates" "$ROOT/programs/cyrius-init-templates" > /dev/null 2>&1 || bad "axis 2: the templates are not the tree's"
 cmp -s "$X/install.sh" "$ROOT/scripts/install.sh" || bad "axis 2: install.sh is not the tree's"
+for f in VERSION LICENSE LICENSE-THIRD-PARTY; do cmp -s "$X/$f" "$ROOT/$f" || bad "axis 2: $f is not the tree's"; done
 [ -s "$X/lib/syscalls_riscv64_linux.cyr" ] || bad "axis 2: lib/ has no syscalls_riscv64_linux.cyr"
 if [ "$GATE_FAILS" = "$red" ]; then WHOLE=1; ok "axis 2: bin/ is the $NB riscv64 programs and the $NS scripts, and the rest of the archive is the tree's"
 else WHOLE=0; fi

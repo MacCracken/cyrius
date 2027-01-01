@@ -25,7 +25,7 @@
 # low 32 (what f32_from gives).
 #
 # Some parts are ported from FreeBSD's msun, Arm's optimized-routines and Go's strconv, and one table is RapidJSON's.
-# The notice of each stands in front of its part: keep it there.
+# The notice of each stands in front of its part, and once more in cyrius's LICENSE-THIRD-PARTY: keep it there.
 
 include "lib/cpuid.cyr"
 
