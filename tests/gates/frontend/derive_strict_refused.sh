@@ -8,7 +8,7 @@
 #
 #   R  the filed repro VERBATIM but for the option at its derive, on either derive's line: five documents refused, one read
 #   H  a type held whose reader is not strict: a plain derive's, one with no derive, one derived below, the writer's alone; as a
-#      field, a Vec, an array, a matrix, a payload; and what may be held: a plain enum, a strict one, itself
+#      field, a Vec, an array, a matrix, a payload; and what may be held: a plain enum, a strict one, itself; a plain holder
 #   T  a type no derive reads at all: no advice to derive it
 #   O  beside `writer`; on a plain enum, after each word; given twice; with a value; an option of the other derives; on both lines
 #   P  `T_from_json(pairs)` is not written, and a call of it is refused by name; a field of the name has its getter
@@ -21,6 +21,7 @@
 # mutant: vec_unasked src/frontend/lex/pp/strict.cyr PP_DST_CHECK "t = _pp_dvel; need = 1; } }" => "t = _pp_dvel; } }" -> "H2"
 # mutant: array_unasked src/frontend/lex/pp/strict.cyr PP_DST_CHECK "need = PP_DARR_FAM(S, i) == 131072;" => "need = 0;" -> "H3"
 # mutant: variant_is_field src/frontend/lex/pp/strict.cyr PP_DST_BAD "if (_pp_decl_un == 1) {" => "if (_pp_decl_un == 2) {" -> "H5"
+# mutant: holder_walk_unwritten src/frontend/lex/pp/serialize.cyr PP_DKIND_SHARED "if (PP_DERIVE_OPEN(PP_DFT(S, i)) == 91)" => "if (PP_DERIVE_OPEN(PP_DFT(S, i)) == 92)" -> "H11"
 # mutant: builtin_cured src/frontend/lex/pp/strict.cyr PP_DST_BAD "if (PP_DST_BUILTIN(tn) == 1) {" => "if (PP_DST_BUILTIN(tn) == 2) {" -> "T1"
 # mutant: writer_beside src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (_pp_dwriter() == 1) { _pp_dwriter_none(S, \"strict\"," => "if (_pp_dwriter() == 2) { _pp_dwriter_none(S, \"strict\"," -> "O1"
 # mutant: plain_enum_taken src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (is_enum > _pp_decl_un) {\n            var w" => "        if (is_enum == 2) {\n            var w" -> "O2"
@@ -113,6 +114,11 @@ refused H9 "one that derives the writer alone" 3 "1: #derive: field 's' of T has
     "#derive(Serialize, writer)\nstruct Q { x; }\n${X}struct T { a; s: Q; }\n$E0"
 runs H10 "what may be held: strict ones, a plain enum above and below, itself, a strict one in a plain type" \
     "${X}struct Q { x; }\n${X}enum U: union { V(Q); W(); }\n${D}enum A { A1; A2; }\n${X}struct T { s: Q; v: Vec<U>; w: Q[2]; e: A; f: Vec<B>; k: Vec<T>; }\n${D}enum B { B1; B2; }\n${D}struct P { s: Q; u: U; }\nalloc_init();\nsyscall(60, load64(Q_from_json_str(\"{\\\\\"x\\\\\":7}\")));\n"
+
+# The pairs form of a plain holder finds the array by a helper of the inline arrays, which a strict type does not write: with no
+# array field in the program it was an undefined function.
+runs H11 "a strict one in the array form, held by a plain type in a program with no other array" \
+    "#derive(Serialize, array, strict)\nstruct Q { x; y; }\n${D}struct P { s: Q; }\nalloc_init();\nvar d = \"{\\\\\"s\\\\\":[3,4]}\";\nvar p = P_from_json(bayan_json_parse(str_from(d)));\nsyscall(60, load64(p) + load64(P_from_json_str(d) + 8));\n"
 
 echo "T — a type no derive reads"
 none() { refused "$1" "$2" 2 "1: #derive(.., strict): field 'v' of T holds $3, which no derive reads -- a Vec is one of integers, of f64 or of a type with a #derive of its own" \
@@ -228,6 +234,6 @@ else
     else ok "C1: one field of 250 missing among 32,000 names: $x tenths of what the reading takes"; fi
 fi
 
-if [ "$rows" -lt 38 ]; then echo "FAIL: $G — only $rows rows ran (floor 38)"; exit 1; fi
+if [ "$rows" -lt 39 ]; then echo "FAIL: $G — only $rows rows ran (floor 39)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails of $rows rows red"; exit 1; fi
 echo "PASS: $G — $rows rows: a strict type holds strict types only, the filed documents are refused, and a refusal costs about what a reading does"

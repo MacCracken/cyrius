@@ -1541,6 +1541,9 @@ fn PP_DKIND_SHARED(S, out, op, field_count): i64 {
         if (PP_DFIELD_SHADOW(S, i) == 0) {   # 6.7.20's a1
             op = PP_DKIND_ONE(out, op, PP_DFKIND(S, i));
             if (PP_DVEC_ENUM(S, i) == 1) { op = PP_DKIND_ONE(out, op, 10); }   # 6.7.21's a29: `Vec<E>`
+            # 6.8.9: the pairs form finds an array-form struct's `[` with `_cy_arr_src`, which that struct wrote with its
+            # own readers until a strict one wrote none of the plain helpers (an undefined function in its holder)
+            if (PP_DFKIND(S, i) == 8) { if (PP_DERIVE_OPEN(PP_DFT(S, i)) == 91) { op = PP_DARR_ONE(out, op, 8192); } }
         }
         i = i + 1;
     }
