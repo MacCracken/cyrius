@@ -9,8 +9,8 @@ no comments. Sun's notice asks that it is preserved; the MIT license asks to be 
 portions; Go's license asks to be reproduced in the documentation or other materials that come with a binary. This file
 is made to go along with a program.
 
-tests/gates/toolchain/third_party_notices.sh reads this file: a section begins with "lib/<file>.cyr: ", and every line
-of a notice has four spaces in front.
+tests/gates/toolchain/third_party_notices.sh reads this file: a section begins with "lib/<file>.cyr: " over a line of
+dashes, "Not in the file yet." stands on a line of its own, and every line of a notice has four spaces in front.
 
 
 lib/math.cyr: f64_ln, f64_log2
