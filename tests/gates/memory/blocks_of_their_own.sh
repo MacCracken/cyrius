@@ -21,6 +21,8 @@
 #                for each step that `_wd_eof_tick` lets it make at the least
 #   G            a program so dense that the tables grow: each token keeps its value and its line
 #   M <driver>   a program of one line compiles in 560,000 KiB of address space (1,610,000 through 6.8.8)
+#   K            no read names more than 256 KiB: Windows touches the whole buffer that a read names, so a source file read
+#                into what was left of 64 MiB would take that much memory there
 #   R            a file that the system has no room for is refused by name, and nothing is written
 #
 # mutant: kernel32_pad src/backend/x86/fixup.cyr EMITELF_KERNEL "(shdr_off + shnum * shentsize + 7) & (0 - 8)" => "shdr_off + shnum * shentsize" -> "W kernel, 32 bits"
@@ -28,6 +30,7 @@
 # mutant: dust_not_counted src/backend/fae/emit.cyr EMITFAE "        end = dat + du;\n" => "" -> "W agnos, FAE"
 # mutant: shared_symbols src/backend/x86/fixup.cyr EMITELF_SHARED "_output_open(S, filesz, _gv_isz)" => "_output_open(S, dynsym_off, _gv_isz)" -> "W shared object"
 # mutant: a_gib_again src/backend/common/runtime.cyr _output_open "_mem_block(filesz, " => "_mem_block(_output_cap, " -> "M main"
+# mutant: whole_rest_named src/frontend/lex/readfile.cyr READFILE "if (want > 262144) { want = 262144; }" => "if (want > 67108864) { want = 262144; }" -> "K"
 # mutant: js_moves src/backend/js/emit.cyr _js_grow "    _js_buf = p;\n" => "    if (_js_buf == 0) { _js_buf = p; }\n" -> "J"
 # mutant: no_room_for_payload src/frontend/parse/types/enum_union.cyr _eu_fold "    _tok_need(n + x);\n" => "" -> "T"
 # mutant: no_room_for_check src/frontend/parse/fn/stub_check.cyr _gk_parse "if (_tok_room(c0 + m + 1) == 0) { return 0; }" => "" -> "T"
@@ -188,6 +191,11 @@ printf 'var big[25000000] = {1};\nsyscall(60, 42);\n' > "$T/p.cyr"
 x=0; limited 650000 "$T/r/main" < "$T/p.cyr" > "$T/o" 2> "$T/e" || x=$?
 if [ "$x" = 1 ] && [ ! -s "$T/o" ] && grep -q '^error: cannot map 2000[0-9]* bytes for the output (the system refused it; check ulimit -v)$' "$T/e"; then ok "R 200 MB of output, refused by name"
 else bad "R 200 MB of output under ulimit -v 650000: rc $x, $(wc -c < "$T/o") bytes: $(head -c 200 "$T/e")"; fi
+
+big=$(grep -rn 'syscall(SYS_READ, ' src --include='*.cyr' | grep -vE ', (want|4096|65536)\)' | grep -v 'b + n, 2097152 - n)' || true)   # the last: the command line, on Linux
+n=$(grep -rc 'syscall(SYS_READ, ' src --include='*.cyr' | awk -F: '{ s += $2 } END { print s }')
+if [ -z "$big" ] && [ "$n" -ge 7 ] && [ "$(grep -c '^        if (want > 262144) { want = 262144; }$' src/frontend/lex/readfile.cyr)" = 1 ]; then ok "K $n reads, of 256 KiB at most"
+else bad "K a read names more than 256 KiB ($n reads): ${big:-READFILE has no bound}"; fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red"; exit 1; fi
 echo "PASS: $G: $GATE_ROWS rows: each block has the size that its user says, and a compile asks for no more"

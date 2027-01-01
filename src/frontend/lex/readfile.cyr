@@ -695,7 +695,11 @@ fn READFILE(path, dst, maxsz): i64 {
     var total = 0;
     var rgo = 1;
     while (rgo == 1) {
-        var n = syscall(SYS_READ, fd, dst + total, maxsz - total);
+        # 256 KiB at most: Windows touches the whole buffer that a read names, and through 6.8.8 each file named what was left
+        # of 24 MiB, so a self-compile had 93 MiB of memory in use there (42 now). CHANGELOG [6.8.9]
+        var want = maxsz - total;
+        if (want > 262144) { want = 262144; }
+        var n = syscall(SYS_READ, fd, dst + total, want);
         if (n <= 0) { rgo = 0; }
         else {
             total = total + n;
