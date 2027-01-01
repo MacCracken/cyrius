@@ -1020,10 +1020,9 @@ fn _ilsp_any(rec, p0, pc): i64 {
 # Bit k when struct parameter `k`'s argument (record `q`) is read in place, else 0.
 # An argument that is no inline local of this frame (a global, or storage through an address) is read in place only when
 # the body reads at most once a word (`_ilsp_per`): each such read computes its address again, which the copy did once
-# for every word (`len2(G)` reads each twice: on aarch64 it cost 42 instructions in place, 38 copied). One read through
-# an address
-# (a `*S` local, a handle, a global holding one) must also come first on every path: the copy read that address at the
-# call, so a null one faulted there, and must still.
+# for every word (6.8.8: three floats of a global, each read three times, are 41 instructions in place on aarch64 and 37
+# copied). One read through an address (a `*S` local, a handle, a global holding one) must also come first on every path:
+# the copy read that address at the call, so a null one faulted there, and must still.
 fn _ilsp_one(S, fi, rec, k, q): i64 {
     if (_inl_pw(rec, k, 7) < 0) { return 0; }   # no struct the prologue copies
     if (_ilsp_arg(S, rec, k, load64(q + 32), load64(q + 40), q) == 0) { return 0; }
