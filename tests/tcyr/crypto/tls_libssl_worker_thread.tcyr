@@ -33,7 +33,7 @@ var _wt_cert = 0;          # DER, self-signed P-256, CN = SAN DNS = localhost
 var _wt_key = 0;
 var _wt_ctx = 0;           # a connected libssl shim the main thread made
 var _wt_fd = 0 - 1;        # a spare socket for the worker's connect / accept attempts
-var _wt_got = 0;           # what each worker call returned: 40 i64 slots in a MAP_SHARED page,
+var _wt_got = 0;           # what each worker call returned: 41 i64 slots in a MAP_SHARED page,
 # so the parent reads them even if the child dies part-way
 var _wt_n = 0;
 
@@ -89,6 +89,7 @@ fn _wt_slots_init(): i64 {
     _wt_slot(&_fn_SSL_shutdown);
     _wt_slot(&_fn_SSL_get_error);
     _wt_slot(&_fn_SSL_pending);
+    _wt_slot(&_fn_SSL_version);
     _wt_slot(&_fn_ERR_peek_last_error);
     _wt_slot(&_fn_ERR_clear_error);
     _wt_slot(&_fn_SSL_get0_param);
@@ -219,6 +220,7 @@ fn _wt_worker_all(arg): i64 {
     _wt_note(tls_set_fallback(h));
     _wt_note(tls_get_last_error(c));                     # reads its own memory: 0, the connection is sound
     _wt_note(tls_get_peer_alert(c));
+    _wt_note(tls_get_version(c));                        # and the version that the main thread's handshake left there
     return 0;
 }
 
@@ -234,6 +236,7 @@ fn _wt_expect(i): i64 {
     if (i == 35) { return TLS_ERR_WRONG_THREAD; }        # tls_set_idle_timeout
     if (i == 36) { return TLS_ERR_WRONG_THREAD; }        # tls_pending
     if (i == 37) { return 0 - 1; }                       # tls_set_fallback
+    if (i == 40) { return TLS_VERSION_1_3; }             # tls_get_version
     return 0;
 }
 
@@ -258,7 +261,7 @@ fn _wt_case_warm(arg): i64 {
     thread_join(t);
     _wt_spies_off();
     store64(_wt_got + WT_INTRO_AFTER * 8, _tls_introspect_state);
-    if (_wt_n != 40) { return 53; }
+    if (_wt_n != 41) { return 53; }
     # The main thread's connection is intact: the worker touched none of it — and claimed no
     # latch (a worker that resolved introspection would have latched every pointer to 0).
     var sb[512];
@@ -404,7 +407,7 @@ fn test_worker_refused(): i64 {
     _wt_report(_wt_bounded(&_wt_case_warm),
       "warm: tls_available() on main, then every verb on a worker (spied), then main's ctx still works");
     i = 0;
-    while (i < 40) {
+    while (i < 41) {
         var f0 = _assert_fail;
         assert_eq(load64(_wt_got + i * 8), _wt_expect(i), _wt_name(i));
         assert_eq(load64(_wt_got + (WT_CALLS + i) * 8), 0, "    ... and made no libssl call");
@@ -464,12 +467,12 @@ var _wt_have = 0;
 #ifdef CYRIUS_TARGET_LINUX
 #ifdef CYRIUS_ARCH_X86
 _wt_got = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
-_wt_names = alloc(40 * 8);
-var _wt_nm = "  worker: _tls_libssl_thread_ok|  worker: tls_available|  worker: tls_init_main|  worker: tls_dlsym|  worker: tls_connect_alloc|  worker: tls_connect_alloc_in|  worker: tls_connect|  worker: tls_accept_alloc|  worker: tls_accept_alloc_in|  worker: tls_connect_complete|  worker: tls_accept_complete|  worker: tls_read|  worker: tls_write|  worker: tls_set_deadline|  worker: tls_get_alpn_selected|  worker: tls_get_peer_spki_der|  worker: tls_set_alpn|  worker: tls_set_verify|  worker: tls_ctx_load_verify_locations|  worker: tls_ctx_set_verify_paths|  worker: tls_ctx_use_certificate_file|  worker: tls_ctx_use_private_key_file|  worker: tls_get_session|  worker: tls_set_session|  worker: tls_session_free|  worker: tls_ctx_set_session_new_cb|  worker: tls_ctx_set_session_remove_cb|  worker: tls_ctx_set_session_get_cb|  worker: tls_ctx_set_session_cache_mode|  worker: tls_ctx_set_max_early_data|  worker: tls_write_early_data|  worker: tls_read_early_data|  worker: tls_get_early_data_status|  worker: tls_session_get_max_early_data|  worker: tls_close|  worker: tls_set_idle_timeout|  worker: tls_pending|  worker: tls_set_fallback|  worker: tls_get_last_error|  worker: tls_get_peer_alert";
+_wt_names = alloc(41 * 8);
+var _wt_nm = "  worker: _tls_libssl_thread_ok|  worker: tls_available|  worker: tls_init_main|  worker: tls_dlsym|  worker: tls_connect_alloc|  worker: tls_connect_alloc_in|  worker: tls_connect|  worker: tls_accept_alloc|  worker: tls_accept_alloc_in|  worker: tls_connect_complete|  worker: tls_accept_complete|  worker: tls_read|  worker: tls_write|  worker: tls_set_deadline|  worker: tls_get_alpn_selected|  worker: tls_get_peer_spki_der|  worker: tls_set_alpn|  worker: tls_set_verify|  worker: tls_ctx_load_verify_locations|  worker: tls_ctx_set_verify_paths|  worker: tls_ctx_use_certificate_file|  worker: tls_ctx_use_private_key_file|  worker: tls_get_session|  worker: tls_set_session|  worker: tls_session_free|  worker: tls_ctx_set_session_new_cb|  worker: tls_ctx_set_session_remove_cb|  worker: tls_ctx_set_session_get_cb|  worker: tls_ctx_set_session_cache_mode|  worker: tls_ctx_set_max_early_data|  worker: tls_write_early_data|  worker: tls_read_early_data|  worker: tls_get_early_data_status|  worker: tls_session_get_max_early_data|  worker: tls_close|  worker: tls_set_idle_timeout|  worker: tls_pending|  worker: tls_set_fallback|  worker: tls_get_last_error|  worker: tls_get_peer_alert|  worker: tls_get_version";
 var _wt_k = 0;
 var _wt_p = 0;
 var _wt_len = strlen(_wt_nm);
-while (_wt_k < 40) {
+while (_wt_k < 41) {
     var _wt_q = _wt_p;
     while (_wt_q < _wt_len && load8(_wt_nm + _wt_q) != 124) { _wt_q = _wt_q + 1; }
     var _wt_s = alloc(_wt_q - _wt_p + 1);

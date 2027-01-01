@@ -2243,7 +2243,8 @@ fn tls_native_get_cipher(ctx): i64 {
 }
 
 # Get the negotiated protocol version (TlsProtocolVersion). Returns
-# 0 if the handshake hasn't completed yet (or null ctx).
+# 0 before the ServerHello (or null ctx). A handshake that fails behind it keeps
+# the version that it named: tls_get_version (lib/tls.cyr) answers 0 there.
 fn tls_native_get_version(ctx): i64 {
     if (ctx == 0) { return 0; }
     return load64(ctx + TLS_CTX_OFF_VERSION);

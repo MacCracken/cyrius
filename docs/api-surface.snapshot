@@ -6275,6 +6275,7 @@ tls::tls_get_last_error/1
 tls::tls_get_peer_alert/1
 tls::tls_get_peer_spki_der/3
 tls::tls_get_session/1
+tls::tls_get_version/1
 tls::tls_init_main/0
 tls::tls_pending/1
 tls::tls_read/3
