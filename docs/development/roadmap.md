@@ -192,6 +192,8 @@ the register picker the rv64 emitters are written against, so the port starts af
   kernel linked in the upper half calls through a function's address (booted under QEMU). Record: CHANGELOG [6.8.6].
 - **6.8.7** — ✅ nothing of the port. riscv64 gains the most from the speed work: the compiler compiles itself in 46 % less time on the board. Record:
   CHANGELOG [6.8.7].
+- **6.8.8** — ✅ nothing of the port. A call's arguments and an operator's right side of any number of steps stay in registers on riscv64 and aarch64 as on
+  x86_64. Record: CHANGELOG [6.8.8].
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 

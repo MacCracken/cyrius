@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [6.8.8] — <<DATE>>
+## [Unreleased] — 6.8.8
 
 **<<P: the first sentence: `cyrius build --release`, what it does, what it gives.>> `?` goes on with the value of an
 `Option`'s `Some` and returns its `None`, and `k = 0;` takes a key out of memory.** A handle, a `Str`, a string literal
