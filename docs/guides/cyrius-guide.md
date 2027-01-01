@@ -5054,16 +5054,16 @@ instruction. An error in your entry still reports the entry's own line.
   embeds are the bytes that were checked.
 - One path string per entry. A `{ dir, glob, prefix }` set, an array or an `[embed.X]` section is
   refused: list each file (an order that depends on a directory listing is a trap).
-- **Size.** Every string literal lives in cycc's string pool, 2 MiB (2,097,152 bytes, NUL
-  terminators included). One file may be at most 2,097,150 bytes and all embeds together at most
-  2,097,151 (each plus its NUL); past that the build is refused with every entry's size listed.
+- **Size.** Every string literal lives in cycc's string pool, 8 MiB (8,388,608 bytes, NUL
+  terminators included; 2 MiB until 6.8.9). One file may be at most 8,388,606 bytes and all embeds together at most
+  8,388,607 (each plus its NUL); past that the build is refused with every entry's size listed.
   The pool is **shared with the program's own strings** — the stdlib's, the `[package] version`,
   your own — so real embeds should stay well under it. Anything larger (a 40 MB asset) is not an
   embed: read it at run time.
 
 **What it costs.** A program that the CLI builds carries the embeds that it calls, and no other: an embed
 nothing calls goes with the rest of the dead code. With `dce = false` or `--no-dce`, and in what `cyrius package` or
-`cycc` alone compiles, every program and every test binary of the project carries every embed. The 2 MiB of the string
+`cycc` alone compiles, every program and every test binary of the project carries every embed. The 8 MiB of the string
 pool count all of them either way.
 
 **Bundles.** `cyrius distlib` carries only the embeds a bundle names: `[lib] embed = ["NAME"]`

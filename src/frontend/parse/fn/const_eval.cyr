@@ -1772,8 +1772,8 @@ fn _cst_ann_err(S, q): i64 {
     return 0;
 }
 fn _cst_record(S, p, ini): i64 {
-    if (_cst_tab == 0) { _cst_tab = alloc(16384 * 64); }
-    if (_cst_n >= 16384) { _tr_cap(S, p, "too many top-level consts (max 16384)", 37); return 0; }
+    if (_cst_tab == 0) { _cst_tab = alloc(_CONST_MAX * 64); }
+    if (_cst_n >= _CONST_MAX) { _tr_cap(S, p, "too many top-level consts (max 65536)", 37); return 0; }
     var name = TOKVAL(S, p + 1);
     _RSV_INTRINSIC_DECL(S, name, p + 1, 0);
     var wname = name;   # as written: what a message about the declaration names
@@ -1787,6 +1787,9 @@ fn _cst_record(S, p, ini): i64 {
     S64(e, name);
     S64(e + 8, ini);
     S64(e + 16, p);
+    if (_cst_nm == 0) { _cst_nm = _nm_new(256); }
+    _nm_put(S, _cst_nm, name, _cst_n + 1);
+    if (_cst_n > 0) { if (p <= L64(e - 48)) { _cst_asc = 0; } }
     if (TOKTYP(S, p + 2) == 49) { if (_cst_ann_f32(S, p + 2) == 0) { _cst_ann_err(S, p + 2); } }
     var vcnt = GVCNT(S);
     S64(_varn_base + vcnt * 8, name);
@@ -1884,7 +1887,7 @@ fn _cst_reslot(S, ci): i64 {
 # An enum member of const `ci`'s name, its name token `ti` and its value: words 0 and 1 keep the last one above the
 # const, words 2 and 3 the first one below it (a second one meets the first, never the const: `_enum_dup_chk`).
 fn _cst_em_put(ci, ti, val): i64 {
-    if (_cst_em == 0) { _cst_em = alloc(16384 * 32); }
+    if (_cst_em == 0) { _cst_em = alloc(_CONST_MAX * 32); }
     var m = _cst_em + ci * 32;
     if (ti > L64(_cst_tab + ci * 64 + 16)) { m = m + 16; }
     S64(m, ti);
@@ -1942,13 +1945,12 @@ fn _cst_find_at(S, name, ti): i64 {
     _mod_rti = sv;
     return r;
 }
+# By a map (`_nm_new`): the walk over every const for each const, each use and each declaration was 5 s for the 65,536 that
+# a program may have. CHANGELOG [6.8.9]
+var _cst_nm = 0;      # name -> index + 1
 fn _cst_find_raw(S, name): i64 {
-    var i = 0;
-    while (i < _cst_n) {
-        if (STREQ(S, L64(_cst_tab + i * 64), name) == 1) { return i; }
-        i = i + 1;
-    }
-    return 0 - 1;
+    if (_cst_nm == 0) { return 0 - 1; }
+    return _nm_get(S, _cst_nm, name) - 1;
 }
 # Evaluate const ci (once): its value; its kind in `_cst_kk`.
 fn _cst_value(S, ci): i64 {
@@ -2458,8 +2460,21 @@ fn _cst_skip_decl(S): i64 {
     }
     return 0;
 }
+# 1 when a top-level const was declared at token ti. They are recorded from the first token to the last, so by halves; one
+# after the other if that should ever be otherwise.
+var _cst_asc = 1;
 fn _cst_is_top(S, ti): i64 {
     var i = 0;
+    if (_cst_asc == 1) {
+        var hi = _cst_n;
+        while (i < hi) {
+            var mid = (i + hi) / 2;
+            if (L64(_cst_tab + mid * 64 + 16) < ti) { i = mid + 1; } else { hi = mid; }
+        }
+        if (i == _cst_n) { return 0; }
+        if (L64(_cst_tab + i * 64 + 16) == ti) { return 1; }
+        return 0;
+    }
     while (i < _cst_n) {
         if (L64(_cst_tab + i * 64 + 16) == ti) { return 1; }
         i = i + 1;

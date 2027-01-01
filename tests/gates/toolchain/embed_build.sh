@@ -18,7 +18,7 @@
 #      generators' placement) — the best of 3 alternating samples of each (6.7.14). The prelude puts the embed FIRST, where cycc's linear interning
 #      scan made every later literal re-scan 2 MB (measured 12.4 s vs 0.87 s before B0b) — so this
 #      also guards B0b's interning index at the CLI level.
-#   7. near the pool: a 2,097,150-byte embed (the per-file cap) COMPILES and its length is right,
+#   7. near the pool: a 8,388,606-byte embed (the per-file cap) COMPILES and its length is right,
 #      in a fixture with no [package] version and no other literal (#@pkgver would add one).
 #   8. collisions are REFUSED by cbt, by name: a NAME equal to a stdlib fn (alloc_reset, and alloc of
 #      another arity), a NAME whose NAME_len is one (`vec` -> vec_len), a fn in src/ and a var in a
@@ -171,12 +171,12 @@ fi
 
 # ── axis 7: the per-file cap compiles ────────────────────────────────────────────────────
 x=$FAIL
-head -c 2097150 /dev/zero | tr '\0' 'a' > "$P/data/cap.txt"
-printf 'if (CAP_len() == 2097150) { if (load8(CAP() + 2097149) == 97) { if (load8(CAP() + 2097150) == 0) { syscall(60, 0); } } }\nsyscall(60, 1);\n' > "$P/cap.cyr"
+head -c 8388606 /dev/zero | tr '\0' 'a' > "$P/data/cap.txt"
+printf 'if (CAP_len() == 8388606) { if (load8(CAP() + 8388605) == 97) { if (load8(CAP() + 8388606) == 0) { syscall(60, 0); } } }\nsyscall(60, 1);\n' > "$P/cap.cyr"
 printf '[build]\nentry = "cap.cyr"\noutput = "build/main"\n[embed]\nCAP = "data/cap.txt"\n' > "$P/cyrius.cyml"
 br
-[ "$brc" = 0 ] && [ "$run" = 0 ] || fail "axis 7: a 2,097,150-byte embed (cbt's per-file cap) does not compile and check out (build $brc, run $run): $(grep -E 'error' "$W/b.out" | head -1) — cbt's cap and cycc's pool disagree"
-[ "$FAIL" = "$x" ] && echo "  ok axis 7: a 2,097,150-byte embed — the per-file cap — compiles, length and NUL right"
+[ "$brc" = 0 ] && [ "$run" = 0 ] || fail "axis 7: a 8,388,606-byte embed (cbt's per-file cap) does not compile and check out (build $brc, run $run): $(grep -E 'error' "$W/b.out" | head -1) — cbt's cap and cycc's pool disagree"
+[ "$FAIL" = "$x" ] && echo "  ok axis 7: a 8,388,606-byte embed — the per-file cap — compiles, length and NUL right"
 
 # ── axis 8: collisions are REFUSED, never "last definition wins" ─────────────────────────
 x=$FAIL

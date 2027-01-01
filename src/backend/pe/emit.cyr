@@ -1776,7 +1776,7 @@ fn EMITPE_EXEC(S): i64 {
     # ============================================================
     # .rdata section — the gvars with a value + string bytes.
     # Strings are copied from the compiler's str_data region
-    # (S + 0x21A000) so `movabs rax, imm64` fixups patched with
+    # (S + 0xD520000) so `movabs rax, imm64` fixups patched with
     # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + str_offset
     # resolve to real content at runtime. The zero gvars are past
     # SizeOfRawData (util.cyr _gv_lay_part): the loader zero-fills

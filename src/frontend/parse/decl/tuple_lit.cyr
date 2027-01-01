@@ -96,7 +96,7 @@ fn _tup_wide_name(S, nm): i64 {
 fn _tup_elem_bad(S, t0, asid): i64 {
     if (asid > 0) {
         if (asid < 2048) {
-            var nm = L64(S + 0x1A6018 + (asid - 1) * 8);
+            var nm = L64(S + 0xDD30000 + (asid - 1) * 8);
             var c = _classify_param_type(S, nm);
             if (c == 1 || c == 3 || c == 4 || c == 5) { return 0; }
             _tup_err(S, t0, "a tuple element is i64, f64 or bool, not struct ", _ei_sid(asid), 0);   # 6.7.17: as written
@@ -367,7 +367,7 @@ fn _mret_ek(S, fi, k): i64 {
     if (c == 0 - 10) { return 2; }
     if (c <= 0 - 2048) { return 9; }
     if (c > 0) {
-        var cl = _classify_param_type(S, L64(S + 0x1A6018 + (c - 1) * 8));
+        var cl = _classify_param_type(S, L64(S + 0xDD30000 + (c - 1) * 8));
         if (cl == 1 || cl == 3 || cl == 4 || cl == 5) { return 0; }
         return 9;
     }

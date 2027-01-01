@@ -2472,6 +2472,11 @@ _chk_gate "$ROOT/tests/gates/memory/blocks_of_their_own.sh"
 # that is refused with the size that it has, and not with a size just over the limit. 13 of the 14 rows are red on 6.8.8.
 _chk_gate "$ROOT/tests/gates/memory/source_limits.sh"
 
+# 6.8.9 — 2,047 structs, 32,768 fields, 4,095 enums, 65,536 consts, 8 MiB of strings, floats and files without a limit: a
+# test of the corpus behind that many unused ones is the same program, byte for byte, for a limit that is raised in one
+# place alone lets the compiler write past a table in another. Six mutants.
+_chk_gate "$ROOT/tests/gates/memory/tables_behind_the_first_thousand.sh"
+
 # 6.6.7 (bite 9) — the lint and doc walkers FAIL CLOSED. A cyrlint/cyrdoc that crashed, hung,
 # refused the file or did not exist scored "0 findings" in `cyrius audit`, the driver's lint
 # suite and CI (live in rekha: a 1.65 MB file cyrlint refuses read "ok: lint clean"). Drives

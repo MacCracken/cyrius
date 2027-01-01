@@ -93,12 +93,9 @@ fn _nmem_body(S, fi, msg): i64 {
 fn _nmem_say(S, msg): i64 {
     var n = _cstr_len(msg);
     var so = GSPOS(S);
-    if (so + n + 1 > 2097152) {
-        _ew("error: string data overflow (2MB limit)\n", 40);
-        _die(1);
-    }
+    if (so + n + 1 > _STR_MAX) { _str_over(); }
     var i = 0;
-    while (i <= n) { store8(S + 0x21A000 + so + i, load8(msg + i)); i = i + 1; }
+    while (i <= n) { store8(S + 0xD520000 + so + i, load8(msg + i)); i = i + 1; }
     _sp_set(S, so + n + 1);
     EMOVI(S, 1);
     EPUSHR(S);

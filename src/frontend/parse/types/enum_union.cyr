@@ -468,7 +468,7 @@ fn _eu_open(S, enoff, eti): i64 {
     _eu_prev = FINDSTRUCT(S, enoff);
     _eu_sid = REGSTRUCT(S, enoff);
     if (_eu_sid == 0) { return 0; }
-    if (_eu_mk == 0) { _eu_mk = alloc(1032); _wzero(_eu_mk, 1032); }
+    if (_eu_mk == 0) { _eu_mk = alloc(_STRUCT_MAX + 1); _wzero(_eu_mk, _STRUCT_MAX + 1); }
     store8(_eu_mk + _eu_sid, 1);
     _eu_tp_sv = _sdef_tp_ti;
     _sdef_tp_ti = eti + 1;
@@ -476,7 +476,7 @@ fn _eu_open(S, enoff, eti): i64 {
     var u = REGSTRUCT(S, _eu_uname(S, enoff));
     if (u == 0) { return 0; }
     _eu_usi = u - 1;
-    S64(S + 0x1A8018 + _eu_usi * 8, 1 << 63);
+    S64(S + 0xDD38000 + _eu_usi * 8, 1 << 63);
     return 0;
 }
 var _eu_h = 0;        # `_had_error` from before the enum, put back by `_eu_end`
@@ -534,7 +534,7 @@ fn _eu_end(S, enoff, eti, uti): i64 {
     if (_eu_usi < 0) { return 0; }
     _fld_pp_end(S, _eu_usi);
     var si = _eu_sid - 1;
-    S64(S + 0x1AA018 + si * 8, L64(S + 0x1AC018));
+    S64(S + 0xDD40000 + si * 8, L64(S + 0x1AC018));
     ADDFIELD(S, si, _eu_nt_of(S) - 1);
     ADDFIELDTYPED(S, si, _eu_nu_of(S) - 1, _eu_usi + 1);
     _sdef_over(S, _eu_sid, eti);
@@ -692,7 +692,7 @@ fn _eu_comma(S, a, c): i64 {
 fn _eu_named(S, a, vnoff): i64 {
     var tn = TOKVAL(S, a);
     var fs = FINDSTRUCT(S, tn);
-    var own = L64(S + 0x1A6018 + (_eu_sid - 1) * 8);
+    var own = L64(S + 0xDD30000 + (_eu_sid - 1) * 8);
     var self = STREQ(S, tn, own);
     if (fs > 0) {
         if (self == 0) { if (GSTP(S, fs - 1) != 0) { if (TOKTYP(S, a + 1) == 19) { self = _targs_name(S, a + 2, own); } } }

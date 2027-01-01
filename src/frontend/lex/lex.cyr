@@ -68,19 +68,16 @@ fn _LEX_HEX_VAL(c): i64 {
     return 0 - 1;
 }
 
-# v5.7.13: emit codepoint cp as UTF-8 into str_data at S+0x21A000+spos.
+# v5.7.13: emit codepoint cp as UTF-8 into str_data at S+0xD520000+spos.
 # Returns the new spos. Callers must reject surrogates (D800-DFFF)
 # and codepoints > U+10FFFF before calling.
 fn _LEX_EMIT_UTF8(S, spos, cp): i64 {
-    var dst = S + 0x21A000;
+    var dst = S + 0xD520000;
     var need = 1;
     if (cp >= 128) { need = 2; }
     if (cp >= 2048) { need = 3; }
     if (cp >= 65536) { need = 4; }
-    if (spos + need > 2097152) {
-        _ew("error: string data overflow (2MB limit)\n", 40);
-        _die(1);
-    }
+    if (spos + need > _STR_MAX) { _str_over(); }
     if (cp < 128) {
         store8(dst + spos, cp);
     }
@@ -953,11 +950,8 @@ fn LEX(S): i64 {
                                                                                                                                         # parser reported a misleading `expected ';'` at a later line). Named at the OPENING
                                                                                                                                         # quote's file:line:col. CHANGELOG [6.6.12]
                                                                                                                                         if (p >= bl) { _lex_unterm_str(S, _tok_start, sline); }
-                                                                                                                                        # str_data is 2 MB at S+0x21A000: a literal that would run past it is refused here, not written over what follows (the string-data region overflow bug). CHANGELOG [5.8.59]
-                                                                                                                                        if (spos >= 2097152) {
-                                                                                                                                            _ew("error: string data overflow (2MB limit)\n", 40);
-                                                                                                                                            _die(1);
-                                                                                                                                        }
+                                                                                                                                        # str_data ends at `_STR_MAX`: a literal that would run past it is refused here, not written over what follows (the string-data region overflow bug). CHANGELOG [5.8.59]
+                                                                                                                                        if (spos >= _STR_MAX) { _str_over(); }
                                                                                                                                         if (sgo == 1) {
                                                                                                                                             var sc = load8(S + 0x7400000 + p);
                                                                                                                                             if (sc == 34) { p = _lex_str_join(S, p + 1, bl, sline); sgo = _lex_jgo; }   # `"a" + "b"`: _lex_str_join. CHANGELOG [6.7.19]
@@ -969,17 +963,17 @@ fn LEX(S): i64 {
                                                                                                                                                     p = p + 1;
                                                                                                                                                     var ec = load8(S + 0x7400000 + p);
                                                                                                                                                     p = p + 1;
-                                                                                                                                                    if (ec == 110)      { store8(S + 0x21A000 + spos, 10); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 114)    { store8(S + 0x21A000 + spos, 13); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 116)    { store8(S + 0x21A000 + spos,  9); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 48)     { store8(S + 0x21A000 + spos,  0); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 92)     { store8(S + 0x21A000 + spos, 92); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 34)     { store8(S + 0x21A000 + spos, 34); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 39)     { store8(S + 0x21A000 + spos, 39); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 97)     { store8(S + 0x21A000 + spos,  7); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 98)     { store8(S + 0x21A000 + spos,  8); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 102)    { store8(S + 0x21A000 + spos, 12); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 118)    { store8(S + 0x21A000 + spos, 11); spos = spos + 1; }
+                                                                                                                                                    if (ec == 110)      { store8(S + 0xD520000 + spos, 10); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 114)    { store8(S + 0xD520000 + spos, 13); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 116)    { store8(S + 0xD520000 + spos,  9); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 48)     { store8(S + 0xD520000 + spos,  0); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 92)     { store8(S + 0xD520000 + spos, 92); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 34)     { store8(S + 0xD520000 + spos, 34); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 39)     { store8(S + 0xD520000 + spos, 39); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 97)     { store8(S + 0xD520000 + spos,  7); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 98)     { store8(S + 0xD520000 + spos,  8); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 102)    { store8(S + 0xD520000 + spos, 12); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 118)    { store8(S + 0xD520000 + spos, 11); spos = spos + 1; }
                                                                                                                                                     elif (ec == 120) {
                                                                                                                                                         # v5.7.13: \x## - exactly two hex digits.
                                                                                                                                                         if (p + 1 >= bl) {
@@ -993,7 +987,7 @@ fn LEX(S): i64 {
                                                                                                                                                         if (h2 < 0) {
                                                                                                                                                             _lex_die(S, esc, "\\x escape: bad hex digit");
                                                                                                                                                         }
-                                                                                                                                                        store8(S + 0x21A000 + spos, (h1 << 4) | h2);
+                                                                                                                                                        store8(S + 0xD520000 + spos, (h1 << 4) | h2);
                                                                                                                                                         spos = spos + 1;
                                                                                                                                                         p = p + 2;
                                                                                                                                                     }
@@ -1054,12 +1048,12 @@ fn LEX(S): i64 {
                                                                                                                                                     # continuation.sh) and counts the line; `\<CR><LF>` keeps both bytes, the LF counted
                                                                                                                                                     # by the plain arm below. Any other byte after `\` is refused: it used to be stored
                                                                                                                                                     # verbatim with the backslash dropped (`"\q"` was "q"). CHANGELOG [6.6.11]
-                                                                                                                                                    elif (ec == 10) { _lex_str_lf(S, p, sline); store8(S + 0x21A000 + spos, 10); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 13 && load8(S + 0x7400000 + p) == 10) { store8(S + 0x21A000 + spos, 13); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 10) { _lex_str_lf(S, p, sline); store8(S + 0xD520000 + spos, 10); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 13 && load8(S + 0x7400000 + p) == 10) { store8(S + 0xD520000 + spos, 13); spos = spos + 1; }
                                                                                                                                                     else { _lex_die(S, esc, "unknown string escape"); }
                                                                                                                                                 } else {
                                                                                                                                                     if (sc == 10) { _lex_str_lf(S, p + 1, sline); }   # a raw LF in a string is a line. CHANGELOG [6.6.11]
-                                                                                                                                                    store8(S + 0x21A000 + spos, sc);
+                                                                                                                                                    store8(S + 0xD520000 + spos, sc);
                                                                                                                                                     spos = spos + 1;
                                                                                                                                                     p = p + 1;
                                                                                                                                                 }
@@ -1067,7 +1061,7 @@ fn LEX(S): i64 {
                                                                                                                                         }
                                                                                                                                     }
                                                                                                                                     # Add null terminator after string literal
-                                                                                                                                    store8(S + 0x21A000 + spos, 0);
+                                                                                                                                    store8(S + 0xD520000 + spos, 0);
                                                                                                                                     var slen = spos - sstart;
                                                                                                                                     # String interning: an identical literal already in str_data is reused (its offset), so
                                                                                                                                     # pointer-identity comparison works. `_lex_intern` looks a NUL-free literal up in an index
@@ -1077,13 +1071,10 @@ fn LEX(S): i64 {
                                                                                                                                         sstart = interned;
                                                                                                                                     } else {
                                                                                                                                         spos = spos + 1;
-                                                                                                                                        if (spos >= 2097152) {
-                                                                                                                                            _ew("error: string data buffer full (2MB limit)\n", 43);
-                                                                                                                                            _die(1);
-                                                                                                                                        }
+                                                                                                                                        if (spos >= _STR_MAX) { _str_over(); }
                                                                                                                                         _sp_set(S, spos);   # 6.7.21: a known writer (util.cyr)
                                                                                                                                     }
-                                                                                                                                    # Token-30 value = (pool offset << 32) | length. str_data is 2 MB (offsets and
+                                                                                                                                    # Token-30 value = (pool offset << 32) | length. str_data is 8 MB (offsets and
                                                                                                                                     # lengths both need 21 bits); the old 16-bit length field OR-ed a >= 64 KB
                                                                                                                                     # literal's length INTO the offset, so the literal read from its 2nd byte.
                                                                                                                                     # Decoders: parse/expr/factor.cyr ESADDR, parse/builtin.cyr #assert, parse/stmt.cyr #pe_import, parse/fn/def.cyr

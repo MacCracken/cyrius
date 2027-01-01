@@ -2485,8 +2485,8 @@ fn _gsc_addr_of(S, noff): i64 {
 var _sinst = 0;
 fn _sinst_note(S, inst, base, c0, c1): i64 {
     if (inst <= 0) { return 0; }
-    if (inst > 1024) { return 0; }
-    if (_sinst == 0) { _sinst = alloc(1024 * 24); }
+    if (inst > _STRUCT_MAX) { return 0; }
+    if (_sinst == 0) { _sinst = alloc((_STRUCT_MAX + 1) * 24); }
     var e = _sinst + (inst - 1) * 24;
     S64(e, base);
     S64(e + 8, c0);
@@ -2496,14 +2496,14 @@ fn _sinst_note(S, inst, base, c0, c1): i64 {
 # The generic struct whose instance struct `c` is (its 1-based id, as `_sinst_conc` takes it), else 0.
 fn _sinst_base(c): i64 {
     if (c <= 0) { return 0; }
-    if (c > 1024) { return 0; }
+    if (c > _STRUCT_MAX) { return 0; }
     if (_sinst == 0) { return 0; }
     return L64(_sinst + (c - 1) * 24);
 }
 # The type argument in `slot` of struct c when c is an instance of the generic struct g, else 0.
 fn _sinst_conc(S, c, g, slot): i64 {
     if (c <= 0) { return 0; }
-    if (c > 1024) { return 0; }
+    if (c > _STRUCT_MAX) { return 0; }
     if (g <= 0) { return 0; }
     if (_sinst == 0) { return 0; }
     var e = _sinst + (c - 1) * 24;
@@ -2885,7 +2885,7 @@ fn _append_conc_name(S, wp, conc): i64 {
         elif (conc == 0 - 2) { store8(S + 0xEC00000 + wp, 49); wp = wp + 1; store8(S + 0xEC00000 + wp, 54); wp = wp + 1; }
         elif (conc == 0 - 1) { store8(S + 0xEC00000 + wp, 56); wp = wp + 1; }
     } else {
-        var snoff = L64(S + 0x1A6018 + (conc - 1) * 8);
+        var snoff = L64(S + 0xDD30000 + (conc - 1) * 8);
         if (_conc_sname_scalar(S, snoff) == 1) { store8(S + 0xEC00000 + wp, 46); wp = wp + 1; }   # '.'
         var j = 0;
         while (load8(S + 0xEC00000 + snoff + j) != 0) { store8(S + 0xEC00000 + wp, load8(S + 0xEC00000 + snoff + j)); wp = wp + 1; j = j + 1; }
@@ -2902,7 +2902,7 @@ fn _append_conc_name(S, wp, conc): i64 {
 # CHANGELOG [6.7.14]
 fn _conc_name_nested(S, conc): i64 {
     if (conc <= 0) { return 0; }
-    var p = S + 0xEC00000 + L64(S + 0x1A6018 + (conc - 1) * 8);
+    var p = S + 0xEC00000 + L64(S + 0xDD30000 + (conc - 1) * 8);
     var j = 0;
     while (load8(p + j) != 0) {
         if (load8(p + j) == 36) { return 1; }
@@ -2920,7 +2920,7 @@ fn _append_conc_frag2(S, wp, conc): i64 {
 # The most bytes `_append_conc_frag2` writes for `conc`: the name, its '.' mark and the brackets.
 fn _conc_frag_len(S, conc): i64 {
     if (conc <= 0) { return 3; }
-    var p = S + 0xEC00000 + L64(S + 0x1A6018 + (conc - 1) * 8);
+    var p = S + 0xEC00000 + L64(S + 0xDD30000 + (conc - 1) * 8);
     var j = 0;
     while (load8(p + j) != 0) { j = j + 1; }
     return j + 3;
@@ -3286,7 +3286,7 @@ var _sfg_in = 0;   # 1: asked for a struct's field, the struct's own fields half
 # again there. CHANGELOG [6.8.6]
 var _gsi_b = 0;
 fn _instantiate_generic_struct(S, base_si, conc0, conc1): i64 {
-    var base_noff = L64(S + 0x1A6018 + base_si * 8);
+    var base_noff = L64(S + 0xDD30000 + base_si * 8);
     var mangled = _mint_generic_name(S, base_noff, conc0, conc1);
     var existing = FINDSTRUCT(S, mangled);
     if (existing > 0) { return existing; }           # dedup hit (1-based)
@@ -3473,7 +3473,7 @@ fn _ta_list_n(S, lt): i64 {
 }
 # `_ta_rest` for generic struct `sid` (1-based) / generic fn `fi` (a fn that is no generic, or none: two, as before).
 fn _ta_rest_s(S, sid): i64 {
-    return _ta_rest(S, _tp_np(GSTP(S, sid - 1)), 1, L64(S + 0x1A6018 + (sid - 1) * 8));
+    return _ta_rest(S, _tp_np(GSTP(S, sid - 1)), 1, L64(S + 0xDD30000 + (sid - 1) * 8));
 }
 fn _ta_rest_f(S, fi): i64 {
     var tp = 0;

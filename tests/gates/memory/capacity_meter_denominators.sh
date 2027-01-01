@@ -54,7 +54,7 @@ CAP_VAR=$(num     src/common/util.cyr        'if \(_var_cap \* 2 > [0-9]+\)')
 fnbody() { awk -v h="fn $1(" 'index($0, h) == 1 { f = 1 } f { print } f && /^}/ { exit }' "$ROOT/src/common/util.cyr"; }
 CAP_FIX=$(fnbody _fixup_max | sed -n 's/^    return \([0-9]*\);$/\1/p')                     # the native targets'
 CAP_FIXCX=$(fnbody _fixup_max | sed -n 's/^    if (_fixup_cap == 0) { return \([0-9]*\); }$/\1/p')   # cx's
-CAP_STR=$(num     src/frontend/lex/lex.cyr       'if \(spos >= [0-9]+\)')
+CAP_STR=$(num     src/common/util.cyr        '^var _STR_MAX = [0-9]+;')
 # ⚠ NOT via num(): `_capacity_warnings(S, 67108864, 1)` contains TWO numbers and num()'s
 # `tail -1` picks the trailing `1`, silently deriving a cap of 1. Take the first argument.
 CAP_CODE=$(grep -oE '_capacity_warnings\(S, [0-9]+, 1\)' "$ROOT/src/main.cyr" \
@@ -84,8 +84,9 @@ MBODY=$(awk '/^fn _capacity_stats\(/{f=1} f{print} f && /^}/{exit}' "$ROOT/src/c
 [ -n "$MBODY" ] || fail "axis 1: no fn _capacity_stats in src/common/util.cyr — the meter moved and this gate can no longer read it"
 STATS=$(printf '%s\n' "$MBODY" | grep -oE '"[[:space:]]/[[:space:]][0-9]+' | grep -oE '[0-9]+' | head -6)
 set -- $STATS
-[ "$#" -eq 4 ] || fail "axis 1: expected 4 literal denominators in _capacity_stats, found $# — the meter changed shape and this gate can no longer read it"
-M_FN=$1; M_ID=$2; M_VAR=$3; M_STR=$4
+[ "$#" -eq 3 ] || fail "axis 1: expected 3 literal denominators in _capacity_stats, found $# — the meter changed shape and this gate can no longer read it"
+M_FN=$1; M_ID=$2; M_VAR=$3; M_STR=
+if printf '%s\n' "$MBODY" | grep -A1 'string_data:' | grep -q 'PRNUM(_STR_MAX);'; then M_STR=$CAP_STR; fi
 printf '%s\n' "$MBODY" | grep -A1 'fixup_table:' | grep -q 'PRNUM(_fixup_max());' \
     || fail "axis 1: _capacity_stats does not print fixup_table against _fixup_max()"
 fnbody _fixup_grow | grep -qF 'if (nc > _fixup_max()) {' || fail "axis 1: _fixup_grow does not refuse past _fixup_max()"
@@ -111,16 +112,16 @@ chk code_size   "$M_CODE" "$CAP_CODE"
 # Two independent hand-maintained copies of the same six facts. They DID disagree at 6.5.40 —
 # the warning had been updated to the new pool and the meter had not — so a build could warn
 # "identifier buffer at 87%" while the meter serenely reported 2%.
-W=$(grep -oE 'GFNC\(S\) \* 100 / [0-9]+|GNPOS\(S\) \* 100 / [0-9]+|GVCNT\(S\) \* 100 / [0-9]+|GSPOS\(S\) \* 100 / [0-9]+' "$ROOT/src/common/util.cyr" \
+W=$(grep -oE 'GFNC\(S\) \* 100 / [0-9]+|GNPOS\(S\) \* 100 / [0-9]+|GVCNT\(S\) \* 100 / [0-9]+' "$ROOT/src/common/util.cyr" \
      | grep -oE '[0-9]+$' | awk '!seen[NR%2]++ || 1' | awk 'NR%2==1')
 set -- $W
-[ "$#" -ge 4 ] || fail "axis 2: expected 4 _capacity_warnings denominators, found $#"
+[ "$(fnbody _capacity_warnings | grep -c 'GSPOS(S) \* 100 / _STR_MAX')" = 2 ] || fail "axis 2: _capacity_warnings does not measure string_data against _STR_MAX"
+[ "$#" -ge 3 ] || fail "axis 2: expected 3 _capacity_warnings denominators, found $#"
 [ "$(fnbody _capacity_warnings | grep -c 'GFCNT(S) \* 100 / _fixup_max()')" = 2 ] || fail "axis 2: _capacity_warnings does not measure fixup_table against _fixup_max()"
 chkw() { [ "$2" = "$3" ] || fail "axis 2: _capacity_warnings uses $2 for $1 but the meter prints $3 — the two user-facing numbers disagree"; }
 chkw fn_table    "$1" "$M_FN"
 chkw identifiers "$2" "$M_ID"
 chkw var_table   "$3" "$M_VAR"
-chkw string_data "$4" "$M_STR"
 
 # ── axis 3: ONE meter, reached by every driver ─────────────────────────────────────
 # No driver carries its own "cyrius stats:" block (a second copy is how the denominators drifted

@@ -18,10 +18,10 @@
 #      HFS+ ignores (U+200C, U+FEFF), a file with a second hard link, a committed link `data/k ->
 #      /etc/hostname`, a path through a linked directory, `.git/config` and `.GIT/config`, a
 #      missing file, a directory.
-#   2. sizes, against cycc's pool (2,097,152 B; LEX refuses at `spos + 1 >= 2097152`, so it holds
-#      2,097,151 bytes NULs included): one file of 2,097,151 B (cap + 1) is refused; two files
-#      whose (len + 1) sum to 2,097,152 are refused WITH each entry's size listed; the exact caps
-#      (2,097,150 alone; a pair summing to 2,097,151) are accepted. (The near-cap file is COMPILED
+#   2. sizes, against cycc's pool (8,388,608 B; LEX refuses at `spos + 1 >= _STR_MAX`, so it holds
+#      8,388,607 bytes NULs included): one file of 8,388,607 B (cap + 1) is refused; two files
+#      whose (len + 1) sum to 8,388,608 are refused WITH each entry's size listed; the exact caps
+#      (8,388,606 alone; a pair summing to 8,388,607) are accepted. (The near-cap file is COMPILED
 #      in embed_build.sh — accepted here only proves cbt's arithmetic, not cycc's.)
 #   3. names: `a.b`, `"a b"`, `9x`, `a-b`; `X` alongside `X_len`; a duplicate.
 #   4. values: an inline table (the {dir, glob} set form), an array, a `[embed.x]` section.
@@ -67,11 +67,11 @@ printf 'in-project\n' > "$P/real/x.json"
 printf '[core]\n\textraheader = AUTHORIZATION: basic c2VjcmV0\n' > "$P/.git/config"
 ln -s /etc/hostname "$P/data/k"
 ln -s real "$P/lnk"
-head -c 2097151 /dev/zero > "$P/over"
-head -c 2097150 /dev/zero > "$P/cap"
-head -c 1048575 /dev/zero > "$P/h1"
-head -c 1048574 /dev/zero > "$P/h2"
-head -c 1048575 /dev/zero > "$P/h3"
+head -c 8388607 /dev/zero > "$P/over"
+head -c 8388606 /dev/zero > "$P/cap"
+head -c 4194303 /dev/zero > "$P/h1"
+head -c 4194302 /dev/zero > "$P/h2"
+head -c 4194303 /dev/zero > "$P/h3"
 HDR='[package]
 name = "p"
 [build]
@@ -120,15 +120,15 @@ x=$FAIL
 refused "axis 2 cap+1" 'OVER = "over"' 'OVER = "over"'
 printf '%s[embed]\nH1 = "h1"\nH3 = "h3"\n' "$HDR" > "$P/cyrius.cyml"
 rc=0; cli build > "$W/out" 2>&1 || rc=$?
-[ "$rc" != 0 ] && grep -qF 'error: cyrius.cyml [embed]: together the embeds need 2097152 bytes' "$W/out" \
-    && grep -qF '[embed] H1 = "h1": 1048575 bytes' "$W/out" && grep -qF '[embed] H3 = "h3": 1048575 bytes' "$W/out" \
+[ "$rc" != 0 ] && grep -qF 'error: cyrius.cyml [embed]: together the embeds need 8388608 bytes' "$W/out" \
+    && grep -qF '[embed] H1 = "h1": 4194303 bytes' "$W/out" && grep -qF '[embed] H3 = "h3": 4194303 bytes' "$W/out" \
     || fail "axis 2 pool: two files summing to the pool + 1 were not refused with each size listed (exit $rc): $(head -3 "$W/out" | tr '\n' ' ')"
 printf '%s[embed]\nCAP = "cap"\n' "$HDR" > "$P/cyrius.cyml"
 rc=0; cli build --print-config > "$W/out" 2>&1 || rc=$?
-[ "$rc" = 0 ] && grep -qF 'embed = ["CAP=cap"]' "$W/out" || fail "axis 2: a 2,097,150-byte file (the per-file cap) was refused: $(grep error: "$W/out" | head -1)"
+[ "$rc" = 0 ] && grep -qF 'embed = ["CAP=cap"]' "$W/out" || fail "axis 2: a 8,388,606-byte file (the per-file cap) was refused: $(grep error: "$W/out" | head -1)"
 printf '%s[embed]\nH1 = "h1"\nH2 = "h2"\n' "$HDR" > "$P/cyrius.cyml"
 rc=0; cli build --print-config > "$W/out" 2>&1 || rc=$?
-[ "$rc" = 0 ] && grep -qF 'embed = ["H1=h1", "H2=h2"]' "$W/out" || fail "axis 2: a pair summing to exactly the pool (2,097,151) was refused: $(grep error: "$W/out" | head -1)"
+[ "$rc" = 0 ] && grep -qF 'embed = ["H1=h1", "H2=h2"]' "$W/out" || fail "axis 2: a pair summing to exactly the pool (8,388,607) was refused: $(grep error: "$W/out" | head -1)"
 [ "$FAIL" = "$x" ] && echo "  ok axis 2: cap + 1 and pool + 1 refused (each size listed); the exact caps accepted"
 
 # ── axis 3: names ────────────────────────────────────────────────────────────────────────

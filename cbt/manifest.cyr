@@ -907,11 +907,11 @@ fn _mf_key_str(section, key): i64 {
 # One path string per entry: the proposal's {dir, glob, prefix} set form is refused by name.
 # CHANGELOG [6.6.19].
 #
-# cycc's string pool `str_data` is 2,097,152 bytes (heap map 0x21A000, src/main.cyr), and LEX
-# (src/frontend/lex/lex.cyr) refuses a literal once `spos + 1 >= 2097152` after its NUL: the pool
-# holds 2,097,151 bytes, NULs included, so one literal is at most 2,097,150. It is SHARED with
+# cycc's string pool `str_data` is 8,388,608 bytes (`_STR_MAX`, src/common/util.cyr; 2 MiB until 6.8.9), and LEX
+# (src/frontend/lex/lex.cyr) refuses a literal once `spos + 1 >= _STR_MAX` after its NUL: the pool
+# holds 8,388,607 bytes, NULs included, so one literal is at most 8,388,606. It is SHARED with
 # the program's own literals (the pkgver, the stdlib, the entry), so real embeds stay well under.
-var _EMBED_POOL = 2097151;
+var _EMBED_POOL = 8388607;
 var _embed_state = 0;      # 0 = not read, 1 = read (_embed_all), 2 = refused (already named)
 var _embed_all = 0;        # vec of 32-byte entries { name, path, bytes, len }, in file order
 var _embed_coll_later = 0; # 1 while _auto_deps loads [embed] ahead of a [deps] resolve (CBTB-04)
@@ -1209,7 +1209,7 @@ fn _proj_read(path, lenp, whyp, kind): i64 {
         str_builder_add_cstr(sb, "is ");
         str_builder_add_int(sb, size);
         if (kind == _PP_FILE) { str_builder_add_cstr(sb, " bytes; a ${file:} version file is one line of at most 511 bytes"); }
-        else { str_builder_add_cstr(sb, " bytes; one embed holds at most 2097150 (cycc's 2 MiB string pool, less the literal's NUL, and the pool is shared with the program's own strings)"); }
+        else { str_builder_add_cstr(sb, " bytes; one embed holds at most 8388606 (cycc's 8 MiB string pool, less the literal's NUL, and the pool is shared with the program's own strings)"); }
         store64(whyp, str_data(str_builder_build(sb)));
         return 0;
     }

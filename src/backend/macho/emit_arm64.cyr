@@ -479,7 +479,7 @@ fn EMITMACHO_ARM64(S): i64 {
     while ((o - CODE_OFF) < code_aligned) { store8(O + o, 0); o = o + 1; }
     # __cstring data (if any) sits immediately after padded code.
     if (has_cstring == 1) {
-        _wcopy(O + o, S + 0x21A000, spos); o = o + spos;
+        _wcopy(O + o, S + 0xD520000, spos); o = o + spos;
     }
     # Zero-fill to end of __TEXT segment (next segment starts at TEXT_VMSIZE).
     o = _wzero_to(O, o, TEXT_VMSIZE);

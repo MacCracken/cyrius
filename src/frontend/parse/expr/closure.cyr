@@ -249,7 +249,7 @@ fn _cl_snap_is_sptr(S, esl): i64 {
     if (t <= 0 - 2048) { return 0; }
     var sid = 0 - t;
     if (STRUCTSZ(S, sid - 1) <= 8) { return 0; }
-    if (_classify_param_type(S, L64(S + 0x1A6018 + (sid - 1) * 8)) != 0) { return 0; }
+    if (_classify_param_type(S, L64(S + 0xDD30000 + (sid - 1) * 8)) != 0) { return 0; }
     return 1;
 }
 # 6.6.17 — the step word of enclosing slot `esl` when it is a typed pointer (`_slot_ptr_word`, read
@@ -514,7 +514,7 @@ fn _lsz_g(S, g, s0, s1): i64 {
     var p = GSTP(S, g - 1);
     var u0 = (p & 0xFFFFFFFF) - 1;
     var u1 = (p >> 32) - 1;
-    var lt = _gs_gdef(S, L64(S + 0x1A6018 + (g - 1) * 8));
+    var lt = _gs_gdef(S, L64(S + 0xDD30000 + (g - 1) * 8));
     var z = 0;
     var i = 0;
     while (i < GETFCOUNT(S, g - 1)) {

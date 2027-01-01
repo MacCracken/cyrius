@@ -36,7 +36,7 @@ fn _tup_fname(S, k): i64 {
 fn _tup_is(S, sid): i64 {
     if (sid <= 0) { return 0; }
     if (sid > GSTC(S)) { return 0; }
-    if (load8(S + 0xEC00000 + L64(S + 0x1A6018 + (sid - 1) * 8)) == 40) { return 1; }
+    if (load8(S + 0xEC00000 + L64(S + 0xDD30000 + (sid - 1) * 8)) == 40) { return 1; }
     return 0;
 }
 # A tuple refusal at token `ti`: "<msg>['<name>'][<tail>]". Reported ONCE per token, in sync — the

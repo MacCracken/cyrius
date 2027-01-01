@@ -151,7 +151,7 @@
 #      in one body read O(N x body) tokens. Row T's program past the 1,024-struct cap (each later `Q` unresolved,
 #      in `main` and in each impl): the parent read 18,812,533 TOKTYP at 1,200 impls, 72,744,133 at 1,600 (3.87x;
 #      5,000: 8 s); the tree 1,776,717 -> 2,354,317 (1.33x; 5,000: 1.3 s) — one forward walk whose cursor the next
-#      query advances. Bound: 1,600 under 2x the TOKTYP calls of 1,200; both refused with the cap's error and the
+#      query advances. Bound: 3,200 under 2x the TOKTYP calls of 2,400 (1,600 and 1,200 until the cap was 2,047, 6.8.9); both refused with the cap's error and the
 #      same diagnostics as the walk gives (the corpus and the cap programs, byte-identical at the change).
 #   TE (6.7.20) `_tok_enclosing_fn` (parse/types/tuple.cyr) — the fn whose signature or body holds a tuple type, an
 #      un-annotated tuple literal, a tuple return or a `dyn` (refused in a generic fn, R4 / T11) — walked back to the
@@ -687,20 +687,20 @@ run_refused() {
     rm -f "$D/cov.txt"
     crc=0; "$D/cc_cov" < "$1" > "$D/prog" 2> "$D/prog.err" || crc=$?
     if [ ! -s "$D/cov.txt" ]; then echo "FAIL: $G: no coverage block for $1"; sed -n 1,5p "$D/prog.err"; FAIL=1; return 1; fi
-    if [ "$crc" -ne 1 ] || ! grep -q 'too many struct definitions (max 1024)' "$D/prog.err"; then
+    if [ "$crc" -ne 1 ] || ! grep -q 'too many struct definitions (max 2047)' "$D/prog.err"; then
         echo "FAIL: $G: $1 was not refused at the struct cap (rc $crc)"; sed -n 1,5p "$D/prog.err"; FAIL=1; return 1
     fi
     return 0
 }
-tgen 1200 > "$D/w1.cyr"; tgen 1600 > "$D/w2.cyr"
+tgen 2400 > "$D/w1.cyr"; tgen 3200 > "$D/w2.cyr"
 if run_refused "$D/w1.cyr"; then
     W1=$(count TOKTYP)
     if run_refused "$D/w2.cyr"; then
         W2=$(count TOKTYP); WA=$(count _arr_fn_tparam)
-        if [ "$WA" -lt 1000 ]; then echo "FAIL: $G [W]: only $WA _arr_fn_tparam calls at 1,600 impls — the fixture no longer takes the path"; FAIL=1
+        if [ "$WA" -lt 1000 ]; then echo "FAIL: $G [W]: only $WA _arr_fn_tparam calls at 3,200 impls — the fixture no longer takes the path"; FAIL=1
         elif [ "$W1" -lt 1 ] || [ "$W2" -ge $((W1 * 2)) ]; then
-            echo "FAIL: $G [W]: TOKTYP calls $W1 (1,200 impls) -> $W2 (1,600): $((W2 * 100 / (W1 + 1)))% (bound 200%)"; FAIL=1
-        else echo "  ok [W] TOKTYP calls $W1 (1,200 impls) -> $W2 (1,600), $((W2 * 100 / W1))% (bound 200%; $WA _arr_fn_tparam calls)"; fi
+            echo "FAIL: $G [W]: TOKTYP calls $W1 (2,400 impls) -> $W2 (3,200): $((W2 * 100 / (W1 + 1)))% (bound 200%)"; FAIL=1
+        else echo "  ok [W] TOKTYP calls $W1 (2,400 impls) -> $W2 (3,200), $((W2 * 100 / W1))% (bound 200%; $WA _arr_fn_tparam calls)"; fi
     fi
 fi
 

@@ -225,29 +225,49 @@ fn SVCNT(S, v): i64 {
 # the prior 256 cap had a 1-2 release runway before tripping.
 # enum_variant_count[] grew 256×8B=2KB → 1024×8B=8KB; enum_name[]
 # same. +12KB total in the metadata band. Layout shifts:
-# enum_name[] moved 0x214808 → 0x216008. var_enum_id[8192] stays
+# enum_name[] moved 0x214808 → 0xDD50000. var_enum_id[8192] stays
 # at 0x204000 (variant-keyed; the 8192 cap is the variant cap,
 # not the enum cap — different bucket).
 fn GVENUMID(S, vi): i64 { return load64(_venid_base + vi * 8); }
 fn SVENUMID(S, vi, v): i64 { store64(_venid_base + vi * 8, v); return 0; }
+# ================================================================
+# HOW MANY OF EACH THING A PROGRAM MAY HAVE. Each limit is written here alone: its table, the question at the table, the
+# meter and its warning (`_cap_rows`) read the name. ⛔ A table in another file that has an entry for each struct, field or
+# const is sized by the name too. Through 6.8.8 they were sized by the number, and raising it here alone wrote past them.
+# tests/gates/memory/tables_behind_the_first_thousand.sh. CHANGELOG [6.8.9]
+# ================================================================
+var _STR_MAX = 8388608;     # bytes of string literals (str_data)
+var _ENUM_MAX = 4095;
+var _STRUCT_MAX = 2047;     # a type is one number: `0 - sid` is a struct, and from -2048 down it is a vector
+var _FIELD_MAX = 32768;     # fields of all structs and unions together
+var _CONST_MAX = 65536;     # consts at top level
+fn _str_over(): i64 {
+    _ew("error: string data overflow (", 29);
+    PRNUM(_STR_MAX);
+    _ew(" bytes at most)\n", 16);
+    _die(1);
+    return 0;
+}
 fn GENUMC(S): i64 { return load64(S + 0x214000); }
 fn SENUMC(S, v): i64 {
-    if (v >= 1024) {
-        _ew("error: enum table full (1024) — too many enum decls\n", 54);
+    if (v > _ENUM_MAX) {
+        _ew("error: enum table full (", 24);
+        PRNUM(_ENUM_MAX);
+        _ew(") — too many enum decls\n", 26);
         _die(1);
     }
     store64(S + 0x214000, v);
     return 0;
 }
-fn GENUMVCNT(S, eid): i64 { return load64(S + 0x214008 + eid * 8); }
-fn SENUMVCNT(S, eid, v): i64 { store64(S + 0x214008 + eid * 8, v); return 0; }
+fn GENUMVCNT(S, eid): i64 { return load64(S + 0xDD48000 + eid * 8); }
+fn SENUMVCNT(S, eid, v): i64 { store64(S + 0xDD48000 + eid * 8, v); return 0; }
 # v5.8.22 bite #2 — per-enum name (offset into the tok_names ident
 # pool, S+0xEC00000) for diagnostic messages at exhaustive-match check time.
 # Written by PARSE_ENUM_DEF in pass 1 alongside variant tagging.
-# v5.8.24 — moved 0x214808 → 0x216008 to accommodate
+# v5.8.24 — moved 0x214808 → 0xDD50000 to accommodate
 # enum_variant_count[] growing from 256 to 1024 slots.
-fn GENUMNM(S, eid): i64 { return load64(S + 0x216008 + eid * 8); }
-fn SENUMNM(S, eid, v): i64 { store64(S + 0x216008 + eid * 8, v); return 0; }
+fn GENUMNM(S, eid): i64 { return load64(S + 0xDD50000 + eid * 8); }
+fn SENUMNM(S, eid, v): i64 { store64(S + 0xDD50000 + eid * 8, v); return 0; }
 #inline
 fn GTCNT(S): i64 { return load64(S + 0x18C118); }
 fn STCNT(S, v): i64 { store64(S + 0x18C118, v); return 0; }
@@ -621,7 +641,6 @@ fn FLIT_ADD(bits, b32): i64 {
     return i;
 }
 var _flit_slots = 0;
-fn _flit_full(): i64 { if (_flit_n >= _FLIT_CAP) { return 1; } return 0; }
 fn _flit_grow(): i64 {
     var c = _flit_slots * 2;
     if (c == 0) { c = _FLIT_CAP; }
@@ -1146,7 +1165,8 @@ fn _capacity_stats(S, codebuf_cap): i64 {
     _ew(" / ", 3); PRNUM(_fixup_max());   # 6.8.8: was the table's first size
     _ew("\n", 1);
     _ew("  string_data: ", 15); PRNUM(GSPOS(S));
-    _ew(" / 2097152\n", 11);
+    _ew(" / ", 3); PRNUM(_STR_MAX);
+    _ew("\n", 1);
     _ew("  code_size:   ", 15); PRNUM(GCP(S));
     _ew(" / ", 3); PRNUM(codebuf_cap);   # v6.4.73: the region's own cap (was a stale 1 MiB)
     _ew("\n", 1);
@@ -1204,11 +1224,12 @@ fn _capacity_warnings(S, codebuf_cap, codebuf_growable): i64 {
             _ew("/", 1); PRNUM(_fixup_max());
             _ew(") — too many cross-fn refs\n", 29);
         }
-        if (GSPOS(S) * 100 / 2097152 >= 85) {
+        if (GSPOS(S) * 100 / _STR_MAX >= 85) {
             _ew("warning: string_data at ", 24);
-            PRNUM(GSPOS(S) * 100 / 2097152);
+            PRNUM(GSPOS(S) * 100 / _STR_MAX);
             _ew("% (", 3); PRNUM(GSPOS(S));
-            _ew("/2097152 bytes)\n", 16);
+            _ew("/", 1); PRNUM(_STR_MAX);
+            _ew(" bytes)\n", 8);
         }
         if (GCP(S) * 100 / codebuf_cap >= 75) {
             _ew("warning: code buffer at ", 24);
@@ -1783,9 +1804,9 @@ fn _dfi_note(fi, v): i64 {
 var _struct_tparams = 0;
 var _struct_defstart = 0;
 fn GSTP(S, si): i64 { if (_struct_tparams == 0) { return 0; } return load64(_struct_tparams + si * 8); }
-fn SSTP(S, si, v): i64 { if (_struct_tparams == 0) { _struct_tparams = alloc(1024 * 8); } store64(_struct_tparams + si * 8, v); return 0; }
+fn SSTP(S, si, v): i64 { if (_struct_tparams == 0) { _struct_tparams = alloc((_STRUCT_MAX + 1) * 8); } store64(_struct_tparams + si * 8, v); return 0; }
 fn GSDS(S, si): i64 { if (_struct_defstart == 0) { return 0; } return load64(_struct_defstart + si * 8); }
-fn SSDS(S, si, v): i64 { if (_struct_defstart == 0) { _struct_defstart = alloc(1024 * 8); } store64(_struct_defstart + si * 8, v); return 0; }
+fn SSDS(S, si, v): i64 { if (_struct_defstart == 0) { _struct_defstart = alloc((_STRUCT_MAX + 1) * 8); } store64(_struct_defstart + si * 8, v); return 0; }
 # 6.6.10 — the FLOAT KIND of a struct/union field, one byte per packed field-pool entry
 # (1 = f64, 2 = f32, 0 = everything else), so `p.x` on an `x: f64` field loads TYPED and
 # `p.x + p.y` takes the float arm. The ftype cell cannot carry it: an f64 field is 8 bytes
@@ -1796,15 +1817,15 @@ fn SSDS(S, si, v): i64 { if (_struct_defstart == 0) { _struct_defstart = alloc(1
 var _fld_fk = 0;
 fn SFFK(S, ent, k): i64 {
     ent = ent & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
-    if (_fld_fk == 0) { _fld_fk = alloc(8192); }
+    if (ent >= _FIELD_MAX) { return 0; }
+    if (_fld_fk == 0) { _fld_fk = alloc(_FIELD_MAX); }
     store8(_fld_fk + ent, k);
     return 0;
 }
 fn GFFK(S, si, fi): i64 {
     if (_fld_fk == 0) { return 0; }
-    var ent = (load64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
+    var ent = (load64(S + 0xDD40000 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= _FIELD_MAX) { return 0; }
     return load8(_fld_fk + ent);
 }
 # 6.7.3 (B2) — one byte per field: declared `: bool` (a store into it is checked, a load of it is a
@@ -1812,15 +1833,15 @@ fn GFFK(S, si, fi): i64 {
 var _fld_bool = 0;
 fn SFBOOL(S, ent, b): i64 {
     ent = ent & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
-    if (_fld_bool == 0) { if (b == 0) { return 0; } _fld_bool = alloc(8192); }
+    if (ent >= _FIELD_MAX) { return 0; }
+    if (_fld_bool == 0) { if (b == 0) { return 0; } _fld_bool = alloc(_FIELD_MAX); }
     store8(_fld_bool + ent, b);
     return 0;
 }
 fn GFBOOL(S, si, fi): i64 {
     if (_fld_bool == 0) { return 0; }
-    var ent = (load64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
+    var ent = (load64(S + 0xDD40000 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= _FIELD_MAX) { return 0; }
     return load8(_fld_bool + ent);
 }
 # 6.7.10 (B7) — one byte per field: an UNSIGNED narrow field (`u8` / `u16` / `u32`, ftype
@@ -1831,15 +1852,15 @@ fn GFBOOL(S, si, fi): i64 {
 var _fld_uns = 0;
 fn SFUNS(S, ent, b): i64 {
     ent = ent & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
-    if (_fld_uns == 0) { if (b == 0) { return 0; } _fld_uns = alloc(8192); }
+    if (ent >= _FIELD_MAX) { return 0; }
+    if (_fld_uns == 0) { if (b == 0) { return 0; } _fld_uns = alloc(_FIELD_MAX); }
     store8(_fld_uns + ent, b);
     return 0;
 }
 fn GFUNS(S, si, fi): i64 {
     if (_fld_uns == 0) { return 0; }
-    var ent = (load64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
+    var ent = (load64(S + 0xDD40000 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= _FIELD_MAX) { return 0; }
     return load8(_fld_uns + ent);
 }
 # v6.3.9 (F-fns): the ACTIVE generic-instantiation binding — up to 2 type-params,
@@ -4817,7 +4838,7 @@ fn _sn_prefix(S, nm): i64 {
     var i = 0;
     while (i < sc) {
         if (_sinst_base(i + 1) > 0) {
-            var sn = S + 0xEC00000 + load64(S + 0x1A6018 + i * 8);
+            var sn = S + 0xEC00000 + load64(S + 0xDD30000 + i * 8);
             var q = S + 0xEC00000 + nm;
             var k = 0;
             var go = 1;

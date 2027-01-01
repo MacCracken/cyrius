@@ -14,7 +14,7 @@
 # '=', got string` because a post-corruption token noff now pointed
 # at garbled bytes.
 fn BUILD_METHOD_NAME(S, si, mnoff): i64 {
-    var snoff = L64(S + 0x1A6018 + si * 8);
+    var snoff = L64(S + 0xDD30000 + si * 8);
     # v5.11.65 (the compiler heap guard-page gap): walk source lengths first so NPOS_GUARD
     # bounds the actual write — replaces the pre-v5.11.65 magic-256
     # pessimistic budget that the byte-copy loops below could exceed
@@ -525,7 +525,7 @@ fn _fld_rtype_add(S, snoff, fnoff): i64 {
 }
 fn _fld_rtype_at(S, si, fnoff): i64 {
     if (_fld_rtype == 0) { return 0; }
-    var snoff = L64(S + 0x1A6018 + si * 8);
+    var snoff = L64(S + 0xDD30000 + si * 8);
     var n = vec_len(_fld_rtype);
     var i = 0;
     while (i < n) {
@@ -2191,7 +2191,7 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
             # (`Q7_seven` for a call to `q.nosuch()`). Commit it before REGFN.
             if (mname == GNPOS(S)) { var _mnl = 0; while (load8(S + 0xEC00000 + mname + _mnl) != 0) { _mnl = _mnl + 1; } SNPOS(S, mname + _mnl + 1); }
             mfi = REGFN(S, mname);
-            _fn_meth_note(S, mfi, L64(S + 0x1A6018 + si * 8), fnoff);   # 6.7.14: named `T.m` by its diagnostics
+            _fn_meth_note(S, mfi, L64(S + 0xDD30000 + si * 8), fnoff);   # 6.7.14: named `T.m` by its diagnostics
         }
         mfi = _mcall_gen_x(S, mfi, GTI(S), sid);   # 6.7.11: the instance its arguments bind (6.7.14: or `<..>` names)
         mname = L64(_fnt_names + mfi * 8);   # the registered string, never the scratch copy

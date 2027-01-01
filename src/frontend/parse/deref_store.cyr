@@ -618,7 +618,7 @@ fn _dsr_iex(S): i64 {
     if (_sc_fi >= 0) { return 0; }
     if (_sc_sid <= 0) { return 0; }
     if (_sc_sid >= 2048) { return 0; }
-    if (_sc_fn != L64(S + 0x1A6018 + (_sc_sid - 1) * 8)) { return 0; }
+    if (_sc_fn != L64(S + 0xDD30000 + (_sc_sid - 1) * 8)) { return 0; }
     return 1;
 }
 # ⛔ 6.7.17 (D106, the user's decision, 2026-10-22: "refuse it as the struct call is there", the struct twin of D24)

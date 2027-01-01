@@ -683,7 +683,7 @@ fn _fx_patch_fn(coff, idx, entry, kmode): i64 {
 # Building blocks already in place:
 #   0x1C4000: fn_start   [fnc]  start offset of each defined fn
 #   0x1E0000: fn_end     [fnc]  end offset (GFNE) — recorded by PARSE_FN_DEF
-#   0x91A000: fixup_tbl [fcnt] (coff, type|idx) — all calls + addr-of refs
+#   0xDD58000: fixup_tbl [fcnt] (coff, type|idx) — all calls + addr-of refs
 #
 # Algorithm:
 # 1. For each call and each type-3 fixup (an address-of: `&f`, a closure, a dyn's vtable fill, an
@@ -1738,7 +1738,7 @@ fn EMITELF_SHARED(S): i64 {
     _wcopy(O + code_off, _codebuf_base, cp);
 
     # ---- Data (zeroed already by the fill above) + string data ----
-    _wcopy(O + str_off, S + 0x21A000, spos);
+    _wcopy(O + str_off, S + 0xD520000, spos);
 
     # ---- .dynsym ----
     # Entry 0 is null (all zeros, already from fill).
@@ -2300,7 +2300,7 @@ fn EMITELF_OBJ(S): i64 {
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
 
     # --- Write .rodata section (string data) ---
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    _wcopy(O + op, S + 0xD520000, spos); op = op + spos;
 
     # --- Pad to symtab alignment ---
     op = _wzero_to(O, op, symtab_off);

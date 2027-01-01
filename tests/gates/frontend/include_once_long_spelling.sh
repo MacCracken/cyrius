@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/gates/frontend/include_once_long_spelling.sh — 6.7.15 (the infratools lane, I2)
 #
-# INCLUDE-ONCE KEYS ON THE WHOLE SPELLING, at any length. The include-once table (S + 0x1C0000) held 256 entries of
+# INCLUDE-ONCE KEYS ON THE WHOLE SPELLING, at any length. The include-once table held 256 entries of
 # 128 B: PP_MARK_INCLUDED kept the first 127 bytes of a spelling and PP_ALREADY_INCLUDED compared the whole one, so a
 # spelling of 128+ bytes never matched its own entry and a second `include` of it was not skipped — its top-level
 # statements ran twice, its fns were defined twice (the later binds), no message. Since v4.8.4-alpha2. The table now
@@ -14,7 +14,9 @@
 #   D   two DISTINCT spellings sharing their first 250 characters, each included twice -> both once (40 + 1 + 1):
 #       comparing only a stored prefix would merge them
 #   N1  256 distinct includes compile, and a re-include at 256 (of a 128+ character spelling) is still skipped (42)
-#   N2  the 257th distinct include is still refused, with the same message, rc 1
+#   N2  600 distinct includes compile, each taken in once, and a re-include of the last and of the 257th is skipped (6.8.9:
+#       the table grows; the 257th was refused)
+# mutant: table_not_grown src/frontend/lex/pp/include.cyr PP_MARK_INCLUDED "        _wcopy(nt, _inc_tab, cnt * 8);\n" => "" -> "N2"
 # Every row on five legs: x86 (the compiler under test), aarch64 (cycc_aarch64, run under qemu-aarch64), cx (cycc_cx,
 # run under cxvm), PE (CYRIUS_TARGET_WIN=1, run under wine) and PE through cycc_win (src/main_win.cyr), the cross
 # compilers built from this tree by the compiler under test. The Mach-O compilers (and every host's own) meet the
@@ -128,22 +130,16 @@ pa="$d/$d/$(rp k 48)a.cyr"; pb="$d/$d/$(rp k 48)b.cyr"
 printf 'r = r + 1;\n' > "$W/$pa"; printf 'r = r + 1;\n' > "$W/$pb"
 printf 'var r = 40;\ninclude "%s"\ninclude "%s"\ninclude "%s"\ninclude "%s"\nsyscall(60, r);\n' "$pa" "$pb" "$pa" "$pb" > "$W/dd.cyr"
 runs D 'two distinct spellings sharing 250 characters, each included twice' dd.cyr 42
-# N1 / N2 — the count: 255 files, then the 256th (the 128-character name), its re-include, then a 257th
+# N1 / N2 — the count: 255 files, then the 256th (the 128-character name), its re-include; then 600
 i=1; while [ $i -le 255 ]; do printf '# f%s\n' $i > "$W/f$i.cyr"; i=$((i + 1)); done
 { printf 'var r = 40;\n'; i=1; while [ $i -le 255 ]; do printf 'include "f%s.cyr"\n' $i; i=$((i + 1)); done
   printf 'include "%s"\ninclude "%s"\ninclude "f1.cyr"\nsyscall(60, r + 1);\n' "$q128" "$q128"; } > "$W/n256.cyr"
 runs N1 '256 distinct includes, then re-includes of the 256th (128 characters) and the 1st' n256.cyr 42
-{ printf 'var r = 40;\n'; i=1; while [ $i -le 255 ]; do printf 'include "f%s.cyr"\n' $i; i=$((i + 1)); done
-  printf 'include "%s"\ninclude "z.cyr"\nsyscall(60, r);\n' "$q128"; } > "$W/n257.cyr"
-FULL='error: include-once table full (256 files) — split compilation unit'
-for L in $LEGS; do
-    leg_cc "$L" n257.cyr n257.$L.bin n257.$L.err
-    if [ "$rc" -eq 127 ]; then bad "N2 [$L]: the leg's compiler did not build"
-    elif [ "$rc" -ne 1 ]; then bad "N2 [$L]: the 257th distinct include: rc $rc, want 1"
-    elif grep -qxF "$FULL" "$W/n257.$L.err"; then ok "N2 [$L]: the 257th distinct include refused: $FULL"
-    else bad "N2 [$L]: the 257th distinct include: printed [$(head -1 "$W/n257.$L.err")], want [$FULL]"; fi
-done
+i=1; while [ $i -le 600 ]; do printf 'r = r + 1;\n' > "$W/g$i.cyr"; i=$((i + 1)); done
+{ printf 'var r = 0;\n'; i=1; while [ $i -le 600 ]; do printf 'include "g%s.cyr"\n' $i; i=$((i + 1)); done
+  printf 'include "g600.cyr"\ninclude "g257.cyr"\ninclude "g1.cyr"\nif (r == 600) { syscall(60, 42); }\nsyscall(60, 1);\n'; } > "$W/n600.cyr"
+runs N2 '600 distinct includes, then re-includes of the last, the 257th and the 1st' n600.cyr 42
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — include-once keys on the whole spelling (128, 308 and 766 characters included once on x86, aarch64, cx, PE and cycc_win; two spellings sharing 250 characters stay distinct; 256 distinct includes compile, the 257th is refused with the same message)"
+echo "PASS: $G — include-once keys on the whole spelling (128, 308 and 766 characters included once on x86, aarch64, cx, PE and cycc_win; two spellings sharing 250 characters stay distinct; 256 distinct includes compile, and 600)"

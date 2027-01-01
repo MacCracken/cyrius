@@ -152,7 +152,7 @@ fn _dyn_is(S, sid): i64 {
     if (_dyn_nx == 0) { return 0; }
     if (sid <= 0) { return 0; }
     if (sid > GSTC(S)) { return 0; }
-    if (L64(S + 0xEC00000 + L64(S + 0x1A6018 + (sid - 1) * 8)) & 0xFFFFFFFF == 0x206E7964) { return 1; }
+    if (L64(S + 0xEC00000 + L64(S + 0xDD30000 + (sid - 1) * 8)) & 0xFFFFFFFF == 0x206E7964) { return 1; }
     return 0;
 }
 # 1 = struct `sid` is a dyn or holds one in a field, directly or through a nested struct field
@@ -162,7 +162,7 @@ fn _dyn_held(S, sid): i64 {
     if (_dyn_nx == 0) { return 0; }
     if (sid <= 0) { return 0; }
     if (sid > GSTC(S)) { return 0; }
-    if (_dyn_hm == 0) { _dyn_hm = alloc(1024); }
+    if (_dyn_hm == 0) { _dyn_hm = alloc(_STRUCT_MAX + 1); }
     var m = load8(_dyn_hm + sid - 1);
     if (m != 0) { return m - 1; }
     var r = 0;
@@ -448,7 +448,7 @@ fn _dyn_pq(S, noff): i64 {
     return 0;
 }
 # The trait a dyn struct `sid` names (`dyn Show` -> Show's index), -1 when none.
-fn _dyn_tx(S, sid): i64 { return _tr_find(S, L64(S + 0x1A6018 + (sid - 1) * 8) + 4); }
+fn _dyn_tx(S, sid): i64 { return _tr_find(S, L64(S + 0xDD30000 + (sid - 1) * 8) + 4); }
 
 # ⛔ 6.7.8 (D5) — FORMING A DYN (the user's decisions 1, 2, 4, 6, 2026-10-07). At a destination typed
 # `dyn Tr` the source is classified from its TOKENS, before anything is emitted (`_dyn_src`):
@@ -581,7 +581,7 @@ fn _dyn_tset(S, noff): i64 {
     return 1;
 }
 fn _dyn_sform(S, sid): i64 {
-    _dyn_tset(S, L64(S + 0x1A6018 + (sid - 1) * 8));
+    _dyn_tset(S, L64(S + 0xDD30000 + (sid - 1) * 8));
     _dsr_tsid = sid;
     return 1;
 }

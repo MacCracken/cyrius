@@ -1561,7 +1561,7 @@ fn _dl_fn_at(S, i, d, isid): i64 {
     if (isid <= 0) { return 0; }
     var mn = BUILD_METHOD_NAME(S, isid - 1, n);
     if (mn == GNPOS(S)) { var l = 0; while (load8(S + 0xEC00000 + mn + l) != 0) { l = l + 1; } SNPOS(S, mn + l + 1); }
-    return _dl_fn_quiet(S, mn, i, ((L64(S + 0x1A6018 + (isid - 1) * 8) + 1) << 32) | n);
+    return _dl_fn_quiet(S, mn, i, ((L64(S + 0xDD30000 + (isid - 1) * 8) + 1) << 32) | n);
 }
 # `impl T {` / `impl Tr for T {` at token `i`: T's struct id, 0 when T names none. 6.7.17: a refused
 # `impl<T: B> Bx<T> {` (PARSE_IMPL's malformed header, `_impl_hdr_bad`) names Bx: a `<..>` list after `impl` is

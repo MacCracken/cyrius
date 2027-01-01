@@ -11,7 +11,8 @@
 #              6.6.20: the array is gone (a growable vector, `_cont_vec`) and so is the cap,
 #              which counted the whole loop NEST and blamed the inner loop; that row now
 #              asserts 400 continues compile, bind and leave later diagnostics intact.
-#   REGSTRUCT  struct 1025+ written over fcount[0]    -> struct 0's size corrupted; and
+#   REGSTRUCT  struct 1025+ written over fcount[0]    -> struct 0's size corrupted (2,047 and 32,768 entries since
+#                                                         6.8.9); and
 #                                                         DUMP_STRUCTS ran per refused struct
 #                                                         (80,753 stderr lines at 1100)
 #   ADDFIELD   field 257+ stored anyway               -> sizeof grew past the cap
@@ -21,9 +22,9 @@
 # Each behavioural row FAILS on the pre-6.6.10 compiler. CHANGELOG [6.6.10]
 #
 # mutant: await_stores_on src/frontend/parse/expr/factor.cyr - "in one `async fn` (max 63)\", 58);\n            return 0;" => "in one `async fn` (max 63)\", 58);" -> "await x86: rc"
-# mutant: struct_stores_on src/frontend/parse/types/struct.cyr REGSTRUCT "ERR_MSG(S, \"too many struct definitions (max 1024)\", 38);\n        return 0;" => "ERR_MSG(S, \"too many struct definitions (max 1024)\", 38);" -> "structs: a refused"
+# mutant: struct_stores_on src/frontend/parse/types/struct.cyr REGSTRUCT "ERR_MSG(S, \"too many struct definitions (max 2047)\", 38);\n        return 0;" => "ERR_MSG(S, \"too many struct definitions (max 2047)\", 38);" -> "structs: the first refused struct was stored"
 # mutant: field_stores_on src/frontend/parse/types/struct.cyr ADDFIELD "(max 256)\", 32); return 0; }" => "(max 256)\", 32); }" -> "fields: fields 257+ were stored"
-# mutant: pool_stores_on src/frontend/parse/types/struct.cyr ADDFIELD "(8192 max)\", 38); return 0; }" => "(8192 max)\", 38); }" -> "pool: entries past 8192 were stored"
+# mutant: pool_stores_on src/frontend/parse/types/struct.cyr ADDFIELD "(32768 max)\", 39); return 0; }" => "(32768 max)\", 39); }" -> "pool: entries past 32768 were stored"
 # mutant: union_flag_read_raw src/frontend/parse/types/struct.cyr ADDFIELD "var fc = raw & 0x7FFFFFFFFFFFFFFF;" => "var fc = raw;" -> "union fields: rc 0"
 # mutant: define_stores_on src/frontend/lex/pp/macro.cyr PP_DEFINE "(max 16)\"); return 0; }" => "(max 16)\"); }" -> "pp define: #define past the cap was stored"
 # mutant: predefine_stores_on src/frontend/lex/pp/macro.cyr PP_PREDEFINE "return 0; }" => "}" -> "pp predefine: the cap in PP_PREDEFINE"
@@ -136,26 +137,29 @@ else
     bad "continue nest: 5 outer + 4 inner refused (rc $rc): $(grep -m1 '^error' "$D/err")"
 fi
 
-# ── REGSTRUCT: 1100 structs (cap 1024), then a union and a struct past the cap ─────
+# ── REGSTRUCT: 2123 structs (cap 2047), then a union and a struct past the cap ─────
 # The two callers must skip a refused body: indexing it with sid - 1 = -1 writes the union
-# flag over struct 1023's name slot and reads a garbage field count for the struct.
+# flag over struct 2046's name slot and reads a garbage field count for the struct.
 {
-    awk 'BEGIN { for (i = 0; i < 1100; i++) printf "struct S%d { a; }\n", i }'
+    awk 'BEGIN { for (i = 0; i < 2123; i++) printf "struct S%d { a; }\n", i }'
     echo 'union UPast { a; b; }'
     echo 'struct SPast { a; b; }'
     echo '#assert sizeof(S0) == 8;'
-    echo '#assert sizeof(S1023) == 8;'
+    echo '#assert sizeof(S2046) == 8;'
+    echo 'fn past(): i64 { var t: S2047; return t.a; }'
     echo 'syscall(60, 0);'
 } > "$D/st.cyr"
 comp "$CC" "$D/st.cyr"
 [ "$rc" = 1 ] || bad "structs: rc $rc, want 1"
 grep -q 'too many struct definitions' "$D/err" || bad "structs: cap message missing"
-grep -q '#assert failed' "$D/err" && bad "structs: a refused struct was stored (over struct 0's field count, or at index -1 over struct 1023's name)"
-grep -q "unknown type 'S1023'" "$D/err" && bad "structs: a refused union/struct body wrote at index -1 (struct 1023's name slot)"
+grep -q '#assert failed' "$D/err" && bad "structs: a refused struct was stored (over struct 0's field count, or at index -1 over struct 2046's name)"
+# 6.8.9: the tables have room for 4,096, so what the first refused one left there hurt nobody yet: its name must be unknown
+grep -q "unknown type 'S2047'" "$D/err" || bad "structs: the first refused struct was stored"
+grep -q "unknown type 'S2046'" "$D/err" && bad "structs: a refused union/struct body wrote at index -1 (struct 2046's name slot)"
 n=$(grep -c 'structs registered' "$D/err")
 [ "$n" = 1 ] || bad "structs: DUMP_STRUCTS ran $n times, want once"
 lines=$(wc -l < "$D/err")
-[ "$lines" -le 1200 ] || bad "structs: $lines stderr lines, want <= 1200 (the dump is once, not per refused struct)"
+[ "$lines" -le 2223 ] || bad "structs: $lines stderr lines, want <= 2223 (the dump is once, not per refused struct)"
 # 6.7.16: the refusal itself once too — each refused declaration ends at its own `}` (pass 1's `_tl_decl1`), and every
 # struct past the cap printed it again (78 lines; measured RED at 6b80792df..9af62f08a, 1259 stderr lines).
 n=$(grep -c 'too many struct definitions' "$D/err")
@@ -179,9 +183,9 @@ grep -q 'too many struct fields' "$D/err" || bad "fields: cap message missing"
 grep -q "unknown field 'f299' on struct 'Big'" "$D/err" || bad "fields: fields 257+ were stored (b.f299 reads)"
 grep -q '#assert failed' "$D/err" && bad "fields: the next struct's layout moved (sizeof(After) != 16)"
 
-# ── ADDFIELD pool: 40 x 250 = 10000 entries (pool 8192), then one more struct ─────
+# ── ADDFIELD pool: 140 x 250 = 35000 entries (pool 32768), then one more struct ─────
 {
-    awk 'BEGIN { for (s = 0; s < 40; s++) { printf "struct T%d {\n", s; for (i = 0; i < 250; i++) printf "  f%d;\n", i; print "}" } }'
+    awk 'BEGIN { for (s = 0; s < 140; s++) { printf "struct T%d {\n", s; for (i = 0; i < 250; i++) printf "  f%d;\n", i; print "}" } }'
     echo 'struct TPast { a; b; }'
     echo 'fn past(): i64 { var t: TPast; return t.b; }'
     echo 'fn first(): i64 { var t: T0; return t.f249; }'
@@ -190,12 +194,12 @@ grep -q '#assert failed' "$D/err" && bad "fields: the next struct's layout moved
 comp "$CC" "$D/pool.cyr"
 [ "$rc" = 1 ] || bad "pool: rc $rc, want 1"
 grep -q 'struct field pool exhausted' "$D/err" || bad "pool: cap message missing"
-grep -q "unknown field 'b' on struct 'TPast'" "$D/err" || bad "pool: entries past 8192 were stored (t.b reads)"
-grep -q "unknown field 'f249' on struct 'T0'" "$D/err" && bad "pool: entries past 8192 were stored (over the field-name pool: T0 lost f249)"
+grep -q "unknown field 'b' on struct 'TPast'" "$D/err" || bad "pool: entries past 32768 were stored (t.b reads)"
+grep -q "unknown field 'f249' on struct 'T0'" "$D/err" && bad "pool: entries past 32768 were stored (over the field-name pool: T0 lost f249)"
 
 # ── union flag: a union keeps bit 63 in its field count (6.6.11) ────────────────────
 # Read raw, that count was negative, so a union's 256 cap never fired, and the flag rode the
-# pool top into every later struct, so the 8192 pool cap never fired for anything after a
+# pool top into every later struct, so the pool's cap never fired for anything after a
 # union — the writes ran on past the pool and corrupted the compiler's own tables (the pool
 # row below reported "passing integer literal 8 to 'alloc'" from lib/). CHANGELOG [6.6.11]
 {
@@ -210,15 +214,15 @@ grep -q 'too many struct fields' "$D/err" || bad "union fields: cap message miss
 {
     echo 'include "lib/syscalls.cyr"'
     echo 'union U0 { a; b; }'
-    awk 'BEGIN { for (s = 0; s < 40; s++) { printf "struct T%d {\n", s; for (i = 0; i < 250; i++) printf "  f%d;\n", i; print "}" } }'
+    awk 'BEGIN { for (s = 0; s < 140; s++) { printf "struct T%d {\n", s; for (i = 0; i < 250; i++) printf "  f%d;\n", i; print "}" } }'
     echo 'struct TPast { a; b; }'
     echo 'fn past(): i64 { var t: TPast; return t.b; }'
     echo 'syscall(60, 0);'
 } > "$D/upool.cyr"
 comp "$CC" "$D/upool.cyr"
 [ "$rc" = 1 ] || bad "union-first pool: rc $rc, want 1"
-grep -q 'struct field pool exhausted' "$D/err" || bad "union-first pool: cap message missing (the union flag disabled the 8192 cap)"
-grep -q "unknown field 'b' on struct 'TPast'" "$D/err" || bad "union-first pool: entries past 8192 were stored"
+grep -q 'struct field pool exhausted' "$D/err" || bad "union-first pool: cap message missing (the union flag disabled the pool's cap)"
+grep -q "unknown field 'b' on struct 'TPast'" "$D/err" || bad "union-first pool: entries past 32768 were stored"
 {
     echo 'union UA { a; b: i64; }'
     echo 'struct SB { x; y; z; }'

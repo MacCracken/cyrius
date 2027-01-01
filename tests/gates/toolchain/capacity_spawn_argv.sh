@@ -173,7 +173,7 @@ meter() {  # meter <label> <code cap> <compiler...> — CYRIUS_STATS=1 over m.cy
     else bad "$_l: no meter under CYRIUS_STATS=1: $(head -3 "$T/m.err" | tr '\n' ' ')"; fi
 }
 # D: a program that is nearly all dead code, its literals 86% of their table
-awk 'BEGIN { print "var r = 0;"; for (i = 0; i < 900; i++) { printf "fn d%d(): i64 {\n    var s = 0;\n", i; for (j = 0; j < 20; j++) { printf "    s = s + load8(\"%05d%03d%092d\");\n", i, j, 0 }; print "    return s;\n}" } }' > "$T/full.cyr"
+awk 'BEGIN { print "var r = 0;"; for (i = 0; i < 900; i++) { printf "fn d%d(): i64 {\n    var s = 0;\n", i; for (j = 0; j < 20; j++) { printf "    s = s + load8(\"%05d%03d%0392d\");\n", i, j, 0 }; print "    return s;\n}" } }' > "$T/full.cyr"
 dead() {   # dead <driver> <compiler...>
     _l=$1; shift
     for _d in 0 1; do
