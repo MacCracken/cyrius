@@ -23,6 +23,9 @@
 #           (sinh, cosh, tanh, pow and hypot live in lib/ganita.cyr.)
 # All f64 functions operate on f64 bit patterns; an f32 one takes binary32 bits in the
 # low 32 (what f32_from gives).
+#
+# Some parts are ported from FreeBSD's msun and Arm's optimized-routines. The notice of each stands in front of its
+# part: keep it there.
 
 include "lib/cpuid.cyr"
 
@@ -136,6 +139,31 @@ var _F64_LN2_LO    = 0x3DEA39EF35793C76;
 # and read from that sum's low bits; adding k << 45 to the table's H_j bits − (j << 45)
 # puts (k − j)/128 into the exponent field with integer wrap-around, which
 # `_f64_exp_scale` undoes for the arguments near overflow and underflow.
+#
+# Arm gives a choice of two licenses, MIT or Apache-2.0 WITH LLVM-exception; this is the MIT one. The notice of all
+# from here to _f64_exp2_polyfill: the copyright line of exp.c, exp2.c and exp_data.c, and then Arm's LICENSE file:
+#
+# Copyright (c) 2018-2026, Arm Limited.
+#
+# Copyright (c) 1999-2022, Arm Limited.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
 
 # 2^(j/128) ≈ H_j·(1 + T_j) for j = 0 … 127, two words per j: T_j's bits at 2j, and
 # H_j's bits − (j << 45) at 2j + 1. H_j is 2^(j/128) correctly rounded, T_j the
@@ -302,6 +330,16 @@ fn _f64_exp2_polyfill(x): i64 {
     return f64_add(sbits, f64_mul(sbits, tmp));
 }
 
+# ln and log2: from here to _f64_log2_polyfill, with _F64_LN2_HI and _F64_LN2_LO above. Sun's notice, as it stands in
+# e_log.c, e_log2.c and k_log.h:
+#
+# Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+#
+# Developed at SunSoft, a Sun Microsystems, Inc. business.
+# Permission to use, copy, modify, and distribute this
+# software is freely granted, provided that this notice
+# is preserved.
+
 # The special values ln and log2 share. Returns the answer for a NaN, a zero, a
 # negative or +inf, and 1 (not a double any of those can produce) for a positive
 # finite x that needs the real computation. Keyed on the BIT PATTERN, before any
@@ -442,6 +480,28 @@ fn _f64_log2_polyfill(x): i64 {
 # (v6.4.16 sin/cos, v6.4.25 atan) that reduced with a ONE-word π/2 below 8192
 # (millions of ulp near every kπ/2, sin(π) = -0), a two-word 2/π above it (wrong
 # past ~2^50, |sin| > 1 or inf past 2^55) and read atan(1) 26 ulp off.
+#
+# Sun's notices, for all from here to _f64_atan_polyfill. In s_sin.c, s_cos.c and s_atan.c:
+#
+# Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+#
+# Developed at SunPro, a Sun Microsystems, Inc. business.
+# Permission to use, copy, modify, and distribute this
+# software is freely granted, provided that this notice
+# is preserved.
+#
+# In k_sin.c, k_cos.c, k_rem_pio2.c and e_rem_pio2.c:
+#
+# Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+#
+# Developed at SunSoft, a Sun Microsystems, Inc. business.
+# Permission to use, copy, modify, and distribute this
+# software is freely granted, provided that this notice
+# is preserved.
+#
+# e_rem_pio2.c has one more line under it:
+#
+# Optimized by Bruce D. Evans.
 
 var _F64_INVPIO2 = 0x3FE45F306DC9C883;   # 2/π, 53 bits
 var _F64_PIO2_1  = 0x3FF921FB54400000;   # first 33 bits of π/2
