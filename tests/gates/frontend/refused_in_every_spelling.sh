@@ -179,6 +179,8 @@
 # mutant: str_in_front_of_a_compound_is_a_number src/frontend/parse/assign.cyr _asg_compound_op "{ _strh_cop(S, cop); }" => "{ }" -> "SN (x86"
 # mutant: compound_distance_reads_one_name src/frontend/parse/expr/pexpr.cyr _strh_rchk "            t = _vsl_sbeg(S, ti0 - 2);" => "            t = ti0 - 3;" -> "SN (x86"
 # mutant: compound_distance_is_refused src/frontend/parse/expr/pexpr.cyr _strh_rchk "            return _strh_dist(S, t, ti0 - 2, ti0);" => "            return _strh_say(S, 0);" -> "SNc (x86"
+# mutant: a_strs_own_operator_is_refused src/frontend/parse/expr/pexpr.cyr _strh_rchk "    if (n == 2) { if (_strh_opfn(S, ti0) == 1) { return 0; } }\n" => "" -> "SNf (x86"
+# mutant: a_handle_has_an_operator src/frontend/parse/expr/pexpr.cyr _strh_opfn "    if (_strh_k != 2) { return 0; }\n    var ss = _STR_SID(S);\n    if (_op_lst(S, ti0) != ss) { return 0; }" => "    var ss = _STR_SID(S);" -> "SN (x86"
 # mutant: generic_distance_is_refused src/frontend/parse/expr/pexpr.cyr _strh_dist "_strh_say(S, _gth_dep(S, b, k))" => "_strh_say(S, 0)" -> "SNk (x86"
 # mutant: distance_of_two_strs_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "    if (_strh_at(S, b, e) != 0) { return 1; }" => "" -> "SNk (x86"
 # mutant: distance_from_a_handle_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "{ if (_hl_name_ty(S, TOKVAL(S, b)) != 0) { return 1; } }" => "{ }" -> "SNk (x86"
@@ -2163,9 +2165,17 @@ fn m(s: Str): i64 { var w = W { 1, s, 0, s + 8 }; var d: *u8 = s + 8; var p: **u
     var v: Str = s; v += 8; v -= 8; v &= 0 - 1; v |= 0; v ^= 0;
     return (w.e == 8) + (w.s == 0) * 2 + (d == 8) * 4 + (t == 0 && d3(s, s) == 0) * 8 + (v == s) * 16; }
 syscall(60, m(GS));'
+with SNf "control: an inline Str in front of its own Str_mul and Str_div, that fn's argument as any struct is" 95 'fn Str_mul(x: Str, n: i64): i64 { return x.len * n; }
+fn Str_div(x: *Str, y: Str): i64 { return x.len * 10 + y.len; }
+var z = U * 2;
+fn m(s: Str): i64 { var u = Str { "ab", 2 }; var f = |x| u * x; return U * 3 + (u) * 2 + u *% 2 + 9 - u * 3 + U / u + callptr(f, 3) + u * s.len; }
+var a = 0;
+alloc_init();
+a = U * 2;
+syscall(60, m(GS) + z + a);'
 
 echo
-floor=3164   # 452 programs on 7 targets
+floor=3171   # 453 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

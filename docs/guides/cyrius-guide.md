@@ -2870,7 +2870,8 @@ fn rest(s: Str, x: i64): i64 { return x - s.len; }   # `x - s` is refused
   `Str`, a `cstring`, a `*u8`, `&x`, a struct's handle, or a sum with one of these (`s + 8 - t`);
   `w.end -= s;` is such a distance where the field `end` is a `*u8`.
 - **The distance from an address in a name without a type** is the one shape that was right: write `x - (s + 0)`.
-- The operand of an operator fn is its argument: `o * s` with `fn O_mul(x: O, y: Str)` passes the `Str`.
+- The operand of an operator fn is its argument: `o * s` with `fn O_mul(x: O, y: Str)` passes the `Str`, and `u * 3` with an
+  inline `u` and a `fn Str_mul(x: Str, n: i64)` of your own calls that one. A handle and `*p` are addresses in front of a `*`.
 
 ### `*p` where a `*S` is expected is `p`
 

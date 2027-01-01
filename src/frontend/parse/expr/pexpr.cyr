@@ -233,7 +233,19 @@ fn _strh_rchk(S, ti0): i64 {
     elif (t != 37) { if (un == 1 || _gz_bin(t) != 2) { return 0; } }
     if (ti0 == _sop_rti) { if (n != 2 || _op_opd_cont(S, ti0, TOKTYP(S, GTI(S))) == 0) { return 0; } }   # `o * s`: an argument
     if (_strh_at(S, ti0, GTI(S)) == 0) { return 0; }
+    if (n == 2) { if (_strh_opfn(S, ti0) == 1) { return 0; } }
     return _strh_say(S, 0);
+}
+# 1 = the `*` or `/` at the cursor calls the program's own `Str_mul` / `Str_div` with the inline `Str` [ti0, cursor), as it calls `P_mul` for a P:
+# the operand is that fn's argument. A handle and `*p` are addresses there, and dispatch nothing.
+fn _strh_opfn(S, ti0): i64 {
+    if (_strh_k != 2) { return 0; }
+    var ss = _STR_SID(S);
+    if (_op_lst(S, ti0) != ss) { return 0; }
+    var t = TOKTYP(S, GTI(S));
+    if (t == 8 || t == 119) { return _op_fn_peek(S, ss, "mul", 3) >= 0; }
+    if (t == 9) { return _op_fn_peek(S, ss, "div", 3) >= 0; }
+    return 0;
 }
 # The binary `-` at token k with the left side [b, k), its right side just parsed.
 fn _strh_sub(S, b, k): i64 {
