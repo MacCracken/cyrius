@@ -45,12 +45,15 @@ struct by value inside an `#inline` call*). Then at a `callptr(p, x)?` with p a 
 `lib/tagged.cyr` in it, and sigil, sandhi, tls, tls_native, ws_server and yantra bring that file. Then at a string
 literal, or a value declared `: cstring`, that is stored in a `Str`, and at a handle that is given another struct's
 handle. Then at a `println` of a field that is declared `i64` and holds a text. Then at a build that sets `CYRIUS_IR`:
-it stops. And at patterns given to niyama (*The folds*). On agnos, at code that counted on a name's lookup failing at
-once. A program that reads `TLS_ERR_*` after a failed connection finds other numbers. Rarer, each below: an
-if-expression of addresses that goes into a struct, `t = &u;` with two `Str`s, arithmetic on `*(&pa)` of an array of
-pointers and its `*pa`, an operator's operand, `x - s` with a captured `Str` in a closure, a generic that takes an array
-of pointers, and code around `asm`. A program with none of these computes what it did, in fewer instructions. E1 – E8
-are the user's decisions, the b-numbers agent defaults (CHANGELOG [6.8.8]'s head).
+it stops. So does one that sets `CYRIUS_RELEASE` to something else than `0` or `1`, and a source with a line that is
+`#release` and nothing else, in any place but the entry file's head (*The optimized build*). And at patterns given to
+niyama (*The folds*). On agnos, at code that counted on a name's lookup failing at once. A program that reads
+`TLS_ERR_*` after a failed connection finds other numbers. Rarer, each below: an if-expression of addresses that goes
+into a struct, `t = &u;` with two `Str`s, arithmetic on `*(&pa)` of an array of pointers and its `*pa`, an operator's
+operand, `x - s` with a captured `Str` in a closure, a generic that takes an array of pointers, and code around `asm`. A
+program with none of these computes what it did, in fewer instructions. `cyrius build --release`, new, makes an
+optimized build of it on x86_64. E1 – E8 are the user's decisions, the b-numbers agent defaults (CHANGELOG [6.8.8]'s
+head).
 
 #### `?` on an `Option` (E8), between two enums (b14), and where the enum is not known (b5)
 
@@ -248,7 +251,7 @@ and one line, and `cyrius build`, `run`, `test`, `check` and `lint` stop with it
 
 | Set so | Through 6.8.7 | Write |
 |---|---|---|
-| `CYRIUS_IR=3`, x86_64 | an optimized build: 0.6 % less code and 0.9 % fewer instructions for cycc itself | <<P: `cyrius build --release`, or `CYRIUS_RELEASE=1` for the compiler>> |
+| `CYRIUS_IR=3`, x86_64 | an optimized build: 0.6 % less code and 0.9 % fewer instructions for cycc itself | `cyrius build --release`, or `CYRIUS_RELEASE=1` where `cycc` is called by hand: another pass, and far more of it (*The optimized build*) |
 | `CYRIUS_IR=1` | the plain build's bytes, and a line `ir: ..` on stderr | take it out |
 | `CYRIUS_IR=2` | the same, and a dump of what was recorded | take it out; nothing prints that any more |
 | any other value, `on`, `4` | the plain build, with no message | take it out |
@@ -257,27 +260,43 @@ and one line, and `cyrius build`, `run`, `test`, `check` and `lint` stop with it
 | `CYRIUS_FOLD_OFF`, `CYRIUS_LASE_OFF`, `CYRIUS_IR_LIVENESS`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP` | a part of the passes | take them out; they are ignored, as any unknown name is |
 
 A script that reads the lines `ir: ..` or `wp-compact: ..` on stderr finds none. ⚠ A variable that is exported in a
-shell profile or a CI job's `env:` stops every build in it, the library's own too. Building cyrius from its seed stops
-as well, and `scripts/seed-derive-cycc.sh` does not say why (it was so for each variable that a compiler refuses).
-<<P: if P7 changes that script>>
+shell profile or a CI job's `env:` stops every build in it, the library's own too, and building cyrius from its seed.
 
-#### The release build (E5)
+#### The optimized build (E5)
 
-<<P: this subsection, on the last tree: the switch's names, what the other targets say, and each bullet below.>>
+New, for the asking, and without the switch nothing changes. On x86_64 Linux, Intel macOS and agnos the compiler writes
+the functions of a program a second time, each as a whole, with its values in registers. The guide says what it is and
+how the four ways to ask for it rank: [*An optimized build*](../guides/cyrius-guide.md#an-optimized-build).
 
-- **Nothing changes until you ask:** a plain build does not run the pass. x86_64 Linux, Intel macOS and agnos have a
-  release build; <<P: what the other targets say>>.
-- ⚠ <<P: a line `#release` in the entry file is a switch now. Through 6.8.7 it is a comment: say what a comment such as
-  `#release notes` does.>>
-- **Around `asm` and C callbacks:** a function with an `asm` block is left as the plain build has it, and its parameters
-  and locals stand where the guide says. But the functions round it hold values in `rbx` and `r12` to `r15` more often.
-  A block, or a C function, that changes one of them and does not give it back was wrong before, and shows now.
-- **A function that keeps nothing in memory has no `push rbp; mov rbp, rsp` (b25).** A debugger without symbols, a
-  profiler or a handler that walks the stack by `rbp` does not see it. On agnos every function has one.
-- **A debugger that looks for a local in its slot may find nothing there:** it is in a register. For a float that was so
-  in the plain build already.
-- **`k = 0;` promises what it promises in a plain build.** A function that wipes, or that has a `secret var` or a local
-  of 1 KB or more, also clears the registers that its caller does not read.
+- **To try it:** `cyrius build --release`, and `CYRIUS_RELEASE=1 cyrius test` for the tests. `run`, `test`, `bench` and
+  the other verbs take no `--release`; they read the variable and the manifest. **To have it always:** `release = true`
+  under `[build]`, and then the tests run on the build that you ship; `cyrius build --no-release` is a plain build once.
+- **Older pins read such a manifest too.** 6.8.7 warns, *cyrius.cyml [build] release is not a known key and nothing
+  reads it*, and builds as before. `--release` it refuses, *unknown option '--release'*, and `CYRIUS_RELEASE` it does
+  not read.
+- **One manifest serves all targets.** aarch64, riscv64, Windows, UEFI, cx, and a source with `kernel;`, `object;` or
+  `shared;`, take the switch and give the plain build, byte for byte, with no message.
+- ⚠ **A line that is `#release` and nothing else was a comment.** In the entry file, in front of its first declaration
+  or statement, it asks for an optimized build now. Anywhere else, in an included file too, the compile stops: *#release
+  must sit in the entry file's leading block (before any declaration, statement, #define or #if) - it switches the whole
+  program; or use --release / CYRIUS_RELEASE=1 / [build] release*. Write `# release`. With a text behind it,
+  `#release 1.4` or `#release notes`, it is the comment that it was.
+- ⚠ **A variable `CYRIUS_RELEASE` of your own**, a version number in a CI job for example, stops every compile:
+  *CYRIUS_RELEASE must be 0 or 1 (or unset): 1.4*. Give it another name.
+- **What the program does is the same**: what it prints, its exit code, and where it traps. What the language does not
+  define may come out otherwise: the bytes of a local array that nobody has written, the address that a local has, and
+  the order of the locals in the frame.
+- **Around `asm` and C callbacks:** a function with an `asm` block keeps its plain code, and its parameters and locals
+  stand where the guide says. But the functions round it hold values in `rbx` and `r12` to `r15` more often. A block, or
+  a C function, that changes one of them and does not give it back was wrong before, and shows now.
+- **A function that needs no frame has no `push rbp; mov rbp, rsp` (b25).** A debugger without symbols, a profiler or a
+  handler that walks the stack by `rbp` does not see it: of 133 functions of `cyrfmt` 112 have none. On agnos every
+  function has one.
+- **A debugger that looks for a local in its slot may find nothing there:** it is in a register. So it was for the
+  busiest locals of the plain build already.
+- **`k = 0;` promises what it promises in a plain build** (*Wiping a key*, above). A function that wipes, or that has a
+  `secret var` or a local of 1 KB or more, also clears the registers that its caller does not read.
+- **The cost:** a compile takes about a tenth longer.
 
 #### The command line
 
@@ -393,7 +412,7 @@ as well, and `scripts/seed-derive-cycc.sh` does not say why (it was so for each 
   that was stored. Behind `x * f(y)` rdx does not hold the high half of the product: call `mulh64(x, y)`. In a function
   that is reached through its address with fewer than three arguments, `callptr(f, 1, 2)`, rcx does not hold that
   address (the word behind the arguments does, as before: rdx here, rcx with three). `k(); asm { .. }` still finds k's
-  value in rax. <<P: with the release switch.>>
+  value in rax. All of it holds in an optimized build too.
 - **aarch64 and riscv64: a handler of interrupts or traps that is written in `asm` has to save x10 to x15, and t3 to t6
   and a6**, with the other registers that a call may change. An expression keeps values there now; ordinary code left
   them alone before.
