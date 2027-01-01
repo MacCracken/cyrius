@@ -58,6 +58,8 @@
 #             a pointer to another struct is wanted (97, the string's first byte, for the filed program)
 #   OP        an operator's right operand: a call of several values (SIGSEGV for the filed program), a dereference of another struct, and a
 #             constant for a tuple (a name exempts it, as in the call: it may be an address). `S_add(o, two())` is refused
+#   OL        ... and its left operand for a parameter declared an integer, a float, a `cstring` or a bool (6.8.9): `p - q` with `fn P3_sub(x: i64, y: P3)`
+#             passed p's address, another number on each run. `P3_sub(p, q)` is refused, and p on the right side
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   CP        ... as an argument (6.8.9), of a call, a method, an operator, through `&f` and a dyn: the callee read the length out of the text. And
@@ -168,6 +170,9 @@
 # mutant: arrays_name_is_a_strs_address src/frontend/parse/fn/call_args.cyr _sarg_byval_small "{ _arr_parg(S, fi, argc, st); }" => "{ }" -> "AQ (x86"
 # mutant: byte_pointers_first_is_a_strs_address src/frontend/parse/fn/call_args.cyr _sarg_byval_small " || _pa_ael(S) == 0) {" => ") {" -> "AQ var a: *u8[2] (x86"
 # mutant: struct_pointers_array_loses_its_words src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_anm_pw(S, st, GTI(S)) == 0 || _pa_ael(S) == 0) {" => "if (1 == 1) {" -> "AQe (x86"
+# mutant: left_operand_is_an_address src/frontend/parse/expr/term.cyr _op_lhs_word "    var r = _ssc_arg(S, fi, 0, beg);" => "    var r = 0;" -> "OL (x86"
+# mutant: left_operand_is_any_bool src/frontend/parse/expr/term.cyr _op_lhs_word "if (_pbool_get(fi, 0) == 1) {" => "if (fi < 0) {" -> "OLb (x86"
+# mutant: left_operand_has_no_way_out src/frontend/parse/expr/term.cyr _op_lhs_word "    _ssc_ol = 1;" => "" -> "OL (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -1745,8 +1750,52 @@ fn m(): i64 { var a: *Str[2]; store64(&a, &u); var b: i64[2]; b[0] = &u; var t: 
 alloc_init();
 syscall(60, m());'
 
+# ── OL ── an operator's LEFT operand for a parameter of one word (6.8.9): its address went in, another number on each run
+OLT="passed to parameter 'x' of 'P3_sub': declare it 'x: P3' or 'x: *P3', and read its fields"
+OLE() { echo "a struct value cannot be passed to an integer parameter - '$1' is the struct 'P3', $OLT"; }
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+struct P3 { a: i64; b: i64; c: i64; }
+struct Q { a: i64; }
+struct W { s: P3; n: i64; }
+fn P3_sub(x: i64, y: P3): i64 { return x + y.a; }
+fn P3_add(x: f64, y: P3): P3 { return y; }
+fn P3_mul(x: bool, y: P3): i64 { return y.a; }
+fn P3_div(x: cstring, y: P3): i64 { return y.a; }
+fn Q_sub(x: i64, y: Q): i64 { return x * 10 + y.a; }
+fn Q_mul(x: bool, y: Q): i64 { return y.a; }
+var g: P3 = P3 { 1, 2, 3 };
+fn mk(): P3 { var r = P3 { 1, 2, 3 }; return r; }'
+with OL "p - q with fn P3_sub(x: i64, y: P3), as P3_sub(p, q) is refused" "$(OLE p)" 'fn m(p: P3): i64 { var q = P3 { 4, 5, 6 }; return @@p - q; }
+syscall(60, m(g));'
+for x in 'w.s' '*r' '*h'; do
+    with "OL $x" "$x - g" "$(OLE "$x")" "fn m(r: *P3): i64 { var w = W { 1, 2, 3, 4 }; var h: P3 = &g; return @@$x - g; }
+syscall(60, m(&g));"
+done
+with OLm "a call; its result" "a struct value cannot be passed to an integer parameter - 'mk' returns the struct 'P3', $OLT" 'fn m(): i64 { return @@mk() - g; }
+syscall(60, m());'
+with OLg "at top level, in parentheses" "$(OLE g)" 'g.a = 2;
+syscall(60, (@@g) - g);'
+with OLc "captured" "$(OLE q)" 'fn m(q: P3): i64 { var f = |n| (@@q - g) + n; return fncall1(f, 1); }
+syscall(60, m(g));'
+with OLt "in a generic, called or not" "$(OLE q)" 'fn k<T>(t: T, q: P3): i64 { return @@q - g; }
+fn u<T>(t: T, q: P3): i64 { return @@q - g; }
+syscall(60, k(1, g));'
+with OLf "a float parameter, of a fn that gives a struct" "a struct value cannot be passed to an f64 parameter - 'p' is the struct 'P3', passed to parameter 'x' of 'P3_add': declare it 'x: P3' or 'x: *P3', and read its fields" 'fn m(p: P3): i64 { var q: P3 = @@p + g; return q.a; }
+syscall(60, m(g));'
+with OLs "a cstring parameter" "a struct value cannot be passed to an integer parameter - 'p' is the struct 'P3', passed to parameter 'x' of 'P3_div': declare it 'x: P3' or 'x: *P3', and read its fields" 'fn m(p: P3): i64 { return @@p / g; }
+syscall(60, m(g));'
+with OLb "a bool parameter: a struct of any size, the call beside it" "cannot pass a value that is not a bool to bool parameter 'x' of 'P3_mul'" 'fn m(p: P3): i64 { return P3_mul(@@p, g) + @@p * g; }
+syscall(60, m(g));'
+with OLd "... of 8 bytes" "cannot pass a value that is not a bool to bool parameter 'x' of 'Q_mul'" 'fn m(q: Q): i64 { return Q_mul(@@q, q) + @@q * q; }
+var gq: Q = Q { 1 };
+syscall(60, m(gq));'
+with K30 "control: a struct of 8 bytes is its word; a handle on the left is its address" 15 'fn m(q: Q): i64 { var h: P3 = &g; return (q - q) + (h + 8 == &g + 8) * 4; }
+var gq: Q = Q { 1 };
+syscall(60, m(gq));'
+
 echo
-floor=2786   # 398 programs on 7 targets
+floor=2877   # 411 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -1891,7 +1891,10 @@ fn f() { var h: H; h.v = 5; return h + 3; }
   the `dyn` (6.8.8). Two literals in a row are one, so `o + "ab" + "cd"` is `o + "abcd"`. A vector is no operand: call the fn
   by its name. A struct over 8 bytes is passed by address: a write through a `*T` first parameter reaches the field or the
   pointee. ⚠ An UNTYPED parameter takes the address too, where the call `P3_add(a, b)` passes the first word: declare
-  it, `a: P3`.
+  it, `a: P3`. A parameter declared an integer, a float or a `cstring` refuses such a struct, on the left as on the right and
+  in the call: *a struct value cannot be passed to an integer parameter - 'p' is the struct 'P3', passed to parameter 'x' of
+  'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields*. Through 6.8.8 the left one passed its address. A `bool`
+  parameter refuses a struct of any size.
 - **Operators group as they do on numbers**: `*` and `/` before `+` and `-`, a chain left to right. Each result picks
   the next operator: a struct result dispatches again, and a scalar goes on as that scalar, so `q * q * 2.0` with
   `fn mul(self, o: R): f64` is the dot product times 2.0. `v * n / 4` is `(v * n) / 4`.
@@ -1948,6 +1951,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `tp(a)`, `tp(b)` with `p: *Str`, `a: i64[2]`, `var b[16]` (6.8.9) | `tq(a)` with `q: *P` |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
 | `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, and for a pointer to another struct `H { *s, 1 }`, `return *s;`; `mks` returns a `Str`, `s` is one or a `*Str`, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
+| `p - q` with `fn P3_sub(x: i64, y: P3)` and a P3 of more than 8 bytes (6.8.9) | `P3_sub(p, q)` |
 | `o + two()`, `o + callptr(&two)`, `o + *pz` (6.8.8) | `P_add(o, two())`, `P_add(o, *pz)` |
 | `var a, b, c = callptr(&two);`, `return callptr(&one);` in a fn declared `: (i64, i64)` | `= two()`, `return one();` |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `two` returns two values | `= two()`, `take(two())` |

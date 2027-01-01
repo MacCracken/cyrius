@@ -842,6 +842,7 @@ fn _ssc_err(S, kind, x, y): i64 {
         _sn_pr(S, _dsr_sid);   # 6.8.0: a generic struct's instance as written, `Bx<P3>` (it said `Bx$P3`)
         PRSTR("'");
         if (kind == 1) { _vsc_pof(S, x, y); }
+        if (_ssc_ol == 1) { _ssc_otail(S, x, y); }
         if (kind == 2) { _vsc_bname(S, x); }
         if (kind == 4) { _ssc_ptail(S, x); }
         if (kind == 5) { _ssc_gtail(x); }
@@ -852,6 +853,23 @@ fn _ssc_err(S, kind, x, y): i64 {
     }
     STI(S, sv);
     return 1;
+}
+# 1 while an operator's left operand is judged as argument 0 of its fn (`_op_lhs_check`): the line ends in what to write,
+# ": declare it 'x: P3' or 'x: *P3', and read its fields" (`ord` the parameter of the operator fn `fi`). CHANGELOG [6.8.9]
+var _ssc_ol = 0;
+fn _ssc_otail(S, fi, ord): i64 {
+    var k = _bx_pname(S, fi, ord);
+    if (k < 0) { return 0; }
+    PRSTR(": declare it '");
+    PRSTR(S + 0xEC00000 + k);
+    PRSTR(": ");
+    _sn_pr(S, _dsr_sid);
+    PRSTR("' or '");
+    PRSTR(S + 0xEC00000 + k);
+    PRSTR(": *");
+    _sn_pr(S, _dsr_sid);
+    PRSTR("', and read its fields");
+    return 0;
 }
 # Kind 4's tail: ", passed to 'Ok' - carry a pointer to a record that outlives the call, or pack its bytes into an
 # integer" (`fi` the constructor). CHANGELOG [6.7.21]
