@@ -7,6 +7,8 @@
 # touches the ones tagged `(not cx)`. tests/gates/memory/heapmap.sh checks both layouts.
 # CHANGELOG [6.6.20] The bytecode buffer and the break-chain shadow are off-heap allocs (see
 # `_cx_code_base` below). CHANGELOG [6.7.12]
+# The next line asks for an optimized build, where this compiler runs on x86_64 Linux; CYRIUS_RELEASE=0 beats it.
+#release
 
 # agnos's own numbers in an agnos build: lib/alloc.cyr's lib/syscalls.cyr defines them again, and
 # with the Linux values here that was four "redefined with conflicting value" warnings (and notes

@@ -12,6 +12,8 @@
 # tests/gates/memory/heapmap.sh FAILS if a fork carries a map line: the
 # copies that stood here had drifted from the live layout. CHANGELOG [6.6.20]
 # ================================================================
+# The next line asks for an optimized build, where this compiler runs on x86_64 Linux; CYRIUS_RELEASE=0 beats it.
+#release
 
 
 # ================================================================

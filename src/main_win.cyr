@@ -26,6 +26,9 @@
 #   68=F64EQ 69=F64LT 70=F64GT 71=F64NEG
 #   72=MOD 73=PUB 74=USE 75=MATCH 76=IN 77=IMPL
 #   97=RET2 98=RETHI 99=F64ATAN 100=SIZEOF
+# The next line asks for an optimized build of this compiler's stage that runs on x86_64 Linux (a PE is written as
+# without it); CYRIUS_RELEASE=0 beats it.
+#release
 
 
 # x86_64 syscall number constants (used by shared cc/ modules)

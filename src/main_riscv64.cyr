@@ -10,6 +10,8 @@
 # has): a raw system-call number under 1000 is x86_64's on riscv64 and is translated, so `Sys` below serves both.
 # The heap map is src/main.cyr's (tests/gates/memory/heapmap.sh).
 # CHANGELOG [6.8.1]
+# The next line asks for an optimized build, where this compiler runs on x86_64 Linux; CYRIUS_RELEASE=0 beats it.
+#release
 
 # ================================================================
 # MODULES
