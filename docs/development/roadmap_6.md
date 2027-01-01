@@ -140,13 +140,19 @@ names each of them and says what to write (1164 for `setrlimit`).
 
 Both exist for x86_64 only. The pass of `cyrius build --release` (6.8.8) reads a function back from its own code into nodes and
 writes it again. The nodes (`src/common/fn_nodes.cyr`) name no x86 register; what reads them and writes them is x86's
-(`src/backend/x86/fn_read.cyr`, `fn_write.cyr`). The integer register picker of a plain build is a pass over x86 encodings
+(`src/backend/x86/fn_read.cyr`, `fn_write.cyr`), and so is the hook at the end of each function (`x86/fixup.cyr`). The switch is
+there for every target already: aarch64 and riscv64 take it and build as without it, until the stand-in in
+`src/backend/common/foreign_shims.cyr` goes. The integer register picker of a plain build is a pass over x86 encodings
 (`src/backend/aarch64/emit.cyr`: "aarch64 has no regalloc slots"), and a `switch` is a jump table on x86_64 alone. Float locals
-live in registers on aarch64 (v16 – v31), not on riscv64. The same compiler is 2,705,496 B for x86_64, 2,954,632 B for aarch64
-and 3,611,880 B for riscv64 at 6.8.7. What the pass would give there is NOT measured: it needs bench rows on pi and rv first.
+live in registers on aarch64 (v16 – v31), not on riscv64. The same compiler is 2,705,496 B for x86_64, 2,954,632 B for aarch64 and
+3,611,880 B for riscv64 at 6.8.7. What the pass would give there is NOT measured: it needs bench rows on pi and rv first. On
+x86_64 it took a fifth of the cycles off eleven small programs, and 29 % off cycc's size.
 
-The question at the arc's open is what a third and a fourth architecture need of their own beside a reader and a writer.
-[The measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md).
+The question at the arc's open is what a third and a fourth architecture need of their own beside a reader and a writer. Two
+things are known from x86_64. Some facts stand in no instruction, and the emitters write them down as notes: how a call's
+arguments were put in their registers, that a callee is `#naked`, that a large array or a `secret var` was there, that a call
+never comes back. And what the plain build promises the pass has to keep: a wiped key, the registers that an `asm` block may find,
+the frames that agnos's crash reports walk. [The measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md).
 
 ### Line-level debug information (v6.9.x, 2026-12-27)
 

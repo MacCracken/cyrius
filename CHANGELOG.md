@@ -1359,7 +1359,7 @@ had both. Random programs found them.
   or a list of type arguments that one of the compiler's readers does not know. Each is in 6.8.5 too, with a program that shows it. Three crash and six
   give a wrong value with no message. Eight wait for the user's answer, and it has no place yet.
 - [`CYRIUS_IR=3` saves under 1 % of the
-  instructions](docs/development/issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) and leaves the hot loops as they are (the
+  instructions](docs/development/issues/archived/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) and leaves the hot loops as they are (the
   user, 2026-12-28). It is placed inside v6.8.x, after this release, as a release of its own.
 
 ### Metrics

@@ -64,7 +64,7 @@ left: DUST's line data (item 4) comes with § *Line-level debug information* in 
 
 **The optimizer and its IR**, after 6.8.6: a release of its own inside v6.8.x, beside S3's speed work and before item 7's stage-1 rung
 (the user, 2026-12-28: "add to later roadmap work where performance and improvements are being done to stdlibs / before cybs work";
-"it can be a release of its own just keep it in the 6.8.x workloads"): [the issue](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md).
+"it can be a release of its own just keep it in the 6.8.x workloads"): [the issue](issues/archived/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md).
 It is two releases (the user, 2026-12-29, after the scoping built both parts):
 
 **6.8.7** — ✅ what needs no IR and helps every build, on x86_64, aarch64 and riscv64: operands, arguments and addresses in registers, a division by a constant
@@ -93,8 +93,9 @@ meant](issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md)
 are the user's, in one round at the open, and [a TLS 1.2 server's warning that ends our handshake](issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md).
 The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of
 the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and with `cyrius build --release`, so the pass is proven on every
-library, and drops what it worked around in older compilers. On 6.8.8's tree the pass makes each library 10 to 32 % smaller than 6.8.7 did, and writes 91 % or more of eleven of
-them; ganita's float code is the exception, at 67 %. sandhi's release is a minor, 1.15.0 (the user, 2026-12-31: "flip to 1.15 line
+library, and drops what it worked around in older compilers. On 6.8.8's tree an optimized build makes each library 7 to 39 % smaller than 6.8.7 did, niyama with its tables the
+least, and writes nearly every function of each again, ganita's float code too: what it leaves has an `asm` block, a `defer` or a `secret var` in it.
+sandhi's release is a minor, 1.15.0 (the user, 2026-12-31: "flip to 1.15 line
 and take care of the cookie jar task"): a cookie jar with rules by setting and by domain, as browsers have, and voyager's three filings of that day: a followed redirect that says where it ended, names on agnos, and
 TLS 1.2 where the caller allows it, with the reason when a TLS connection fails. Three questions wait for the open: whose
 cookies the jar takes for a whole domain, who undoes a `Content-Encoding`, and what a POST becomes after a 301 or 302 (sandhi's roadmap).
@@ -133,7 +134,8 @@ show two values of one word.
     [roadmap-future.md](roadmap-future.md) today. The measure is C (the user, the same day: "its really C we have to compete with"), on four
     programs, 6.8.7 beside `gcc -O2`: the prime sieve takes 1.4 times as long, Collatz 2.2, Fibonacci 4.0, the matrix product 4.1. Go, whose
     compiler is its own as Cyrius's is, is the mark on the way: level on Fibonacci, 1.2 times on the sieve and 1.15 on Collatz, 2.4 on the
-    matrix product. [The issue](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) has the loops.
+    matrix product. An optimized build of 6.8.8 is nearer on three of the four, and not on Fibonacci:
+    [the closed issue](issues/archived/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) has the loops, and what was tried.
 11. **Security**: the next full audit and its repairs, the minor's last release work before its closeout (the last full
     audit was 6.7.18's). The process: [CLAUDE.md](../../CLAUDE.md) § *Security Audit Process*.
 
@@ -229,7 +231,6 @@ with S4, the rest of S3 is 6.8.11 (the user, 2026-12-31): § *The line after 6.8
 - [Constant `if` arms](issues/2026-10-08-constant-if-arms-not-folded.md) → roadmap_6, beside the DCE compaction arc.
 - [The public-constants `const` migration](issues/2026-10-08-lib-public-constants-const-migration.md) → roadmap_6:
   a stdlib arc that changes what compiles, with sandhi's patch planned at its open, in v6.9.x.
-- [The optimizer and its IR](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) → 6.8.8 (§ *The line after 6.8.1*); what needs no IR came in 6.8.7.
 - [Build profiles and `[build] target`](issues/2026-10-08-manifest-build-profiles-and-target-unread.md) →
   roadmap-future: a CLI feature with two forks.
 - [Poison guard pages](issues/2026-10-08-poison-guard-pages-unbuilt.md) → roadmap-future: P6's unbuilt step, which
