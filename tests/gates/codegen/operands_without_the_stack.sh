@@ -356,10 +356,10 @@ body range_b > "$T/b"
 m=$(grep -cE '^4[89c] (89|8b) ' "$T/b" || :); body range > "$T/b"; n=$(grep -cE '^4[89c] (89|8b) ' "$T/b" || :)
 if [ "$m" -gt "$n" ]; then ok "B range_b keeps its end"; else bad "B range_b: $m moves, range has $n: its end is not kept"; fi
 
-# C: the compiler, by itself
+# C: the compiler, by itself: its plain build, whose code is what the emitters wrote. (src/main.cyr asks for an optimized one.)
 "$CC" < src/main.cyr > "$T/cc" 2> "$T/err" && [ -s "$T/cc" ] || { echo "FAIL: operands_without_the_stack: the compiler does not build: $(grep -m1 '^error' "$T/err")"; exit 1; }
 chmod +x "$T/cc"
-"$T/cc" < src/main.cyr > "$T/cc2" 2> /dev/null && chmod +x "$T/cc2"
+CYRIUS_RELEASE=0 "$T/cc" < src/main.cyr > "$T/cc2" 2> /dev/null && chmod +x "$T/cc2"
 set -- $("$OD" -d "$T/cc2" 2> /dev/null | awk '
     /^ *[0-9a-f]+:/ {
         sub(/^ *[0-9a-f]+:[ \t]*/, ""); k = split($0, t, /[ \t]+/); s = "";

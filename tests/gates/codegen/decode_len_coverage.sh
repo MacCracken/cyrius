@@ -76,7 +76,11 @@ audit() {   # audit <source-file> <label> [environment]; sets FNS CLEAN UNDEC DE
 }
 
 # ── axis 1 — every function of the COMPILER ITSELF walks cleanly ─────────────────────────
-audit "$R/src/main.cyr" axis1
+# The plain build, whose code the emitters wrote, and the optimized one (6.8.8), which the dead-code pass walks too.
+audit "$R/src/main.cyr" "axis1, CYRIUS_RELEASE=1" CYRIUS_RELEASE=1
+[ "$UNDEC" -eq 0 ] && [ "$DESYNC" -eq 0 ] && [ "$FNS" -ge 1000 ] \
+  || { echo "FAIL decode_len_coverage axis1: an optimized build: $FNS fns, $UNDEC undecodable, $DESYNC desynced"; exit 1; }
+audit "$R/src/main.cyr" axis1 CYRIUS_RELEASE=0
 [ "$UNDEC" -eq 0 ] || { echo "FAIL decode_len_coverage axis1: $UNDEC of $FNS fn bodies hit an undecodable byte."; echo "  DECODE_LEN has a gap. RA_SCAN_LOOPS returns -1 for those fns, so the register"; echo "  allocator falls back to whole-function intervals and v6.5.35 is silently off there."; exit 1; }
 [ "$DESYNC" -eq 0 ] || { echo "FAIL decode_len_coverage axis1: $DESYNC of $FNS fn bodies OVERSHOT their end."; echo "  That is a WRONG length, not a missing one — the walk desynchronises and can step over"; echo "  a real backward edge. This is the miscompile class, not the lost-optimisation class."; exit 1; }
 

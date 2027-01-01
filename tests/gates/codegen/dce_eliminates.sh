@@ -39,6 +39,9 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: dce_eliminates: mktemp -d failed 
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL dce_eliminates: no compiler at $CC"; exit 1; }
 
+# 6.8.8: the plain build of the compiler, whose every fn the compaction moves; the optimized one that src/main.cyr asks for
+# has its rows in fn_written.sh (C dce, D) and release_dce_corpus.sh.
+CYRIUS_RELEASE=0; export CYRIUS_RELEASE
 "$CC" < "$R/src/main.cyr" > "$T/stage1" 2>"$T/e1" || {
   echo "FAIL dce_eliminates: stage1 build failed"; sed -n 1,3p "$T/e1"; exit 1; }
 chmod +x "$T/stage1"

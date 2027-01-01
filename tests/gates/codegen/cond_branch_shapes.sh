@@ -108,7 +108,7 @@ if build probe "$T/probe.cyr"; then
         ok "(1) the probe: exit 0, no setCC-test branch, no link shuttle, no double cmp, no link value branched on"
     else bad "(1) the probe: exit $rc (want 0), $3 setCC-test branches, $1 link shuttles, $2 double cmps, $4 link values branched on (want 0 0 0 0), $5 link values (want 2: var w's)"; fi
 fi
-if "$T/cc" < src/main.cyr > "$T/cc2" 2> "$T/cc2.err" && [ -s "$T/cc2" ]; then
+if CYRIUS_RELEASE=0 "$T/cc" < src/main.cyr > "$T/cc2" 2> "$T/cc2.err" && [ -s "$T/cc2" ]; then   # the plain build: what the emitters wrote (6.8.8)
     set -- $(shapes "$T/cc2")
     if [ "$2" = 0 ] && [ "$3" = 0 ] && [ "$4" -le "$LINKV_CEIL" ]; then ok "(1) the compiler: no setCC-test branch, no double cmp, $4 link values branched on (ceiling $LINKV_CEIL)"
     else bad "(1) the compiler holds $3 setCC-test branches and $2 double cmps (want 0 0), $4 link values branched on (ceiling $LINKV_CEIL)"; fi

@@ -1021,7 +1021,7 @@ done
 
 # ── N ── the compiler's own work: $CC alone, for the readers are the front end's. The enum is there for the pass over the tokens, which reads
 # no call since 6.8.8 in a program without a `: stack` constructor.
-NMAX=300000000
+NMAX=180000000   # 300 million until 6.8.8: the compiler is an optimized build since
 nest() {   # <file> <how many> <one call, @ its argument> <the innermost argument> <the line, @ the calls>
     e=$4
     i=0
