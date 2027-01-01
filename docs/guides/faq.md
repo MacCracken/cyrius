@@ -201,4 +201,4 @@ A string that you build yourself needs a 0 after its last byte: `store8(buf + le
    declared one, a loop's variable, a `const`, `x + 1`. A function that is declared `: i64` can still return a pointer to
    text, and `println(getenv("HOME"))` prints its address. Say what it is: `var home: cstring = getenv("HOME");`, then
    `println(home)`. An element of an `i64[N]` is taken for a text, for that is how a list of strings is kept: write
-   `println_int(a[i])` for a number. `println(0)` and `println(1.5)` crash: write `println_int(0)` and `fmt_float(1.5, 2)`.
+   `println_int(a[i])` for a number. `println(1.5)` is refused: write `fmt_float(1.5, 2)`.

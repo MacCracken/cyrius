@@ -2743,7 +2743,9 @@ char\*)* — and so does handing it a `Str`'s data pointer (`str_data(s)`, `s.da
 not NUL-terminated at its length (a slice borrows its parent's), so the callee reads past it. The hint
 offers `str_cstr(s)` (a NUL-terminated copy) or annotating the parameter `: Str`, and names a `_str`
 sibling (*call 'f_str', which takes a Str*) when one exists. An integer literal other than `0` (the NULL)
-is an ERROR there: *passing integer literal 42 to 'f' which expects a cstring (a POINTER, not a number)*.
+is an ERROR there: *passing integer literal 42 to 'f' which expects a cstring (a POINTER, not a number)*. With a sibling
+`f_int` it goes to that one, 0 too. A float is refused for every `cstring` (6.8.9): *cannot pass an f64 to cstring parameter
+'s' of 'f' - a float is no text: fmt_float(x, 2) prints one, ..*.
 
 A callee that takes the length beside the pointer never looks for a NUL, so a data pointer is right
 there and does not warn (6.7.21): a parameter AFTER the `: cstring` one named `n`, `len` or
@@ -7675,9 +7677,15 @@ fn show(item: *Item, x: i64): i64 {
 `i64`), a field declared `T` in a generic struct, `g<i64>(..)` of a fn declared `: T`, the variable of a range between two
 addresses (`for p in s..s + 3`), and an element of 8 bytes: an `i64[N]` is how a program keeps a list of strings, for a
 `cstring[N]` takes no subscript, so `println(names[i])` prints a string. Write `println_int(x)` for a number there. An `i32`, a
-`u8` or a `bool` element is a number. A string in a field declared `i64` prints as a number: declare that field `cstring`. A
-number written out is refused, `println(42)`: write `println_int(42)`. A fn of your own gets the same treatment when its first
-parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
+`u8` or a `bool` element is a number. A string in a field declared `i64` prints as a number: declare that field `cstring`.
+
+A number written out prints too, `println(42)` and `println(0)` (6.8.9; the first was refused, the second crashed). A float is
+refused, here and for every `cstring` parameter: `fmt_float(x, 2)` prints one. A fn of your own gets the same treatment when its
+first parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined: `f(0)` and `f(NUL)` with
+`const NUL = 0;` both go to `f_int`. To hand such an f no string, pass a name that is declared one: `var s: cstring = 0; f(s);`.
+⚠ Through 6.8.8 `f(0)` was that no string, so the compiler warns at a 0 when the body of f asks for it (`s == 0`, `!s`, `if (s)`):
+write `f_int(0)` for the number. Where there is no `_int` fn, 0 is the null of a `cstring`, and any other whole number written out
+is refused.
 
 ## Standard Libraries
 

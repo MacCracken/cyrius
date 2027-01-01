@@ -8,6 +8,9 @@
 # operand that is not known, a tuple's element (its vocabulary has no text, so an i64 there is how it holds one), an element
 # of 8 bytes (a `cstring[N]` takes no subscript, so an `i64[N]` is how a program keeps a list of texts), and the variable
 # of a range from one address to another (`for p in s..s + 3`).
+# 6.8.9: a literal is a number as well, 0 among them (`println(42)` was refused, `println(0)` crashed), so `f(0)` and
+# `f(NUL)` with `const NUL = 0;` are one call. A base whose sibling cannot take the call keeps 0 as a cstring's NULL. A
+# float is refused by name (tests/gates/frontend/overload_arity_dispatch.sh, axis 6).
 #
 # ⚠ CROSS-HOST: the route is front-end only, but println_int's output path runs per target.
 include "lib/syscalls.cyr"
@@ -21,11 +24,15 @@ include "lib/assert.cyr"
 
 fn which(s: cstring): i64 { return 1; }
 fn which_int(n: i64): i64 { return 2; }
+fn alone(s: cstring): i64 { if (s == 0) { return 3; } return 1; }
+fn pair(s: cstring, k): i64 { if (s == 0) { return 3; } return 1; }
+fn pair_int(n: i64): i64 { return 2; }
 
 enum Color { Red = 3; Green; }
 const NUM = 5;
 const TXT = "text";
 const YES = true;
+const NUL = 0;
 var G: i64 = 40;
 var GA: i32[4];
 var GT = "g";
@@ -137,7 +144,6 @@ fn members(): i64 {
     assert_eq(which(r.t), 1, "M11: an untyped field");
     assert_eq(which(r.c), 1, "M12: a cstring field");
     assert_eq(which(r.p), 1, "M13: a pointer field");
-    assert_eq(which(r.f) * 10 + which(r.g), 11, "M20: an f64 and an f32 field are no integers");
     assert_eq(which(r.s.data), 1, "M21: a Str's data pointer");
     var e: Ev = Num(4);
     assert_eq(which(e.tag), 2, "M22: an inline enum's tag");
@@ -173,8 +179,6 @@ fn elements(): i64 {
     var pn: *i32 = &GA;
     var pp: **i32 = &pn;
     assert_eq(which(*pp) * 10 + which(**pp), 12, "E21: *pp of a **i32 is a pointer, **pp is a number");
-    var ff: f32[2];
-    assert_eq(which(ff[0]), 1, "E22: an f32 element is no integer");
     var f: bool[2];
     assert_eq(which(f[1]), 2, "E16: a bool array's");
     var sn: slice<i32> = &GA;
@@ -207,12 +211,26 @@ fn calls(): i64 {
     return 0;
 }
 
+fn literals(u): i64 {
+    assert_eq(which(42), 2, "L1: a literal");
+    assert_eq(which(0), 2, "L2: 0 is one");
+    assert_eq(which((0)) * 10 + which(((42))), 22, "L3: ... in parentheses");
+    assert_eq(which(NUL), 2, "L4: ... by a const's name");
+    assert_eq(which('a') * 10 + which(0x1F), 22, "L5: a character's code, a hexadecimal one");
+    var p: cstring = 0;
+    assert_eq(which(p), 1, "L6: a name declared cstring is a text, whatever it holds");
+    assert_eq(alone(0) * 10 + alone(NUL), 33, "L7: with no sibling 0 is the NULL of a cstring");
+    assert_eq(pair(0, u) * 10 + pair(NUL, u), 33, "L8: ... and with one that cannot take the call");
+    return 0;
+}
+fn tail0(): i64 { return which(0); }
+
 fn prints(x: i64): i64 {
     var s: Rec;
     s.n = 11;
     var r = 0;
     for i in 0..2 { r = r + println(i); }
-    r = r + println(NUM) + println(s.n) + println(x + 1) + println(-x) + println(Green);
+    r = r + println(NUM) + println(s.n) + println(x + 1) + println(-x) + println(Green) + println(42) + println(0);
     return r;
 }
 
@@ -221,6 +239,9 @@ sums(41, 7, "txt");
 members();
 elements();
 calls();
+literals(1);
+assert_eq(tail0(), 2, "L9: a literal in a returned call");
+assert_eq(which(0), 2, "T2: a literal at top level");
 for k in 7..8 {
     assert_eq(which(k), 2, "T1: a range's variable at top level");
 }

@@ -971,6 +971,7 @@ fn _op_rhs(S, fi): i64 {
     if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }
     if (_err_n + _tsc_n == er) { if (fi >= 0) { _op_rhs_kind(S, fi, rb); } }   # 6.8.8
     _sfs_arg(S, fi, 1, rb, er);   # 6.7.23 (a17): `q * 2.0`, `q * 5`
+    _csf_arg(S, fi, 1, rb, er);   # 6.8.9
     _pa_chk(S, fi, 1, rb, GTI(S));   # 6.7.16 (D97): a pointer to another struct
     # 6.7.10 (B7-1): a HANDLE of 8 B or less into a by-value parameter passes its struct (`b + a`);
     # (B7-1b) a typed pointer or `&s` passes the struct it points at (`b + sp`, `b + &s`).

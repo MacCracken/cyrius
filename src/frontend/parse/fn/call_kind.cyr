@@ -1219,13 +1219,54 @@ fn _ik_code(c): i64 {
     return 1;
 }
 # 1 = the argument at the cursor is a number for the `_int` overload route: what `_od_arg_kind` has read as one since
-# 6.0.3 and 6.7.6, else any value above. A literal by itself is not: it is refused by name (6.5.2), and 0 is a cstring's
-# NULL. Nor is a Str's data pointer, which prints as a text and is warned about.
+# 6.0.3 and 6.7.6, else any value above; not a Str's data pointer, which prints as a text and is warned about.
+# ⛔ 6.8.9 (the user's Q8, 2027-01-01) — A LITERAL IS ONE TOO, 0 AMONG THEM. `println(42)` was refused and `println(0)` crashed,
+# where `println(-42)`, `println(N)` and `println(0 + 0)` print; and with `const NUL = 0;` `f(NUL)` went to f_int and
+# `f(0)` to f, as NULL. Without an `_int` sibling 0 stays a cstring's NULL and 42 refused. CHANGELOG [6.8.9]
 fn _ik_arg(S): i64 {
     var a = GTI(S);
     if (TOKTYP(S, a) == 2) { if (_od_arg_kind(S) == 8) { return 1; } }
-    if (_ik_lit(S, a) == 1) { return 0; }
     return _ik_val(S, a, _arg_next(S, a));
+}
+# ⛔ 6.8.9 — `f(0)` FOR AN f THAT ASKS FOR NULL IS SAID. Through 6.8.8 it called f with no text, and where f's body tests its parameter against 0
+# that was right; now it is the number 0 for f_int (`t`), and nothing else shows it. The literal at token `k`; an f with no such test crashed on
+# a 0, so `println(0)` says nothing. CHANGELOG [6.8.9]
+fn _ik_null(S, fi, t, k): i64 {
+    if (TOKVAL(S, k) != 0 || _ik_tests(S, fi) == 0) { return 0; }
+    if (_warn_seen(k, "_ik_null", fi) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, k);
+    _ew("warning:", 8);
+    _err_head(S);
+    PRSTR(": 0 is a number for ");
+    _dyn_pq(S, L64(_fnt_names + t * 8));
+    PRSTR(" here (6.8.9), and ");
+    _dyn_pq(S, L64(_fnt_names + fi * 8));
+    PRSTR(" takes a 0 for no text - write `");
+    _dyn_pn(S, L64(_fnt_names + t * 8));
+    PRSTR("(0)` for the number, or `var s: cstring = 0;` and pass `s`\n");
+    STI(S, sv);
+    return 0;
+}
+# 1 = fn `fi`'s body asks whether its first parameter is 0: `s == 0`, `0 != s`, `!s`, `if (s)`.
+fn _ik_tests(S, fi): i64 {
+    var i = _bx_ptok(S, fi, 0);
+    if (i < 0) { return 0; }
+    var nm = TOKVAL(S, i);
+    while (TOKTYP(S, i) != 13) { if (TOKTYP(S, i) == 12 || TOKTYP(S, i) == 5) { return 0; } i = i + 1; }
+    var e = _pa_brace(S, i);
+    while (i < e) {
+        if (TOKTYP(S, i) == 2) { if (STREQ(S, TOKVAL(S, i), nm) == 1) {
+                var p = TOKTYP(S, i - 1);
+                var n = TOKTYP(S, i + 1);
+                if (p == 171) { return 1; }
+                if (n == 17 || n == 18) { if (TOKTYP(S, i + 2) == 1 && TOKVAL(S, i + 2) == 0) { return 1; } }
+                if (p == 17 || p == 18) { if (TOKTYP(S, i - 2) == 1 && TOKVAL(S, i - 2) == 0) { return 1; } }
+                if (p == 10 && n == 11) { p = TOKTYP(S, i - 2); if (p == 15 || p == 50 || p == 16) { return 1; } }
+            } }
+        i = i + 1;
+    }
+    return 0;
 }
 # 1 = the argument at token `a` is one number literal, in any parentheses: `_ie_pe - 1` is its token.
 fn _ik_lit(S, a): i64 {
