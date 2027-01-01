@@ -359,7 +359,7 @@ has.>>
   `#release`. For 6.8.7's source it runs <<FIG: 2,631 M>> instructions where 6.8.7's ran 4,475 M, 41 % fewer, and takes
   <<FIG: 24 %>> less time; for a program with sigil or sandhi it runs <<FIG: 46 %>> fewer. It nests deeper on the same
   stack: <<FIG: 4,054>> generic instances in a chain, each called by the one before, where 6.8.7's took 2,247. The seed
-  derives it.
+  derives it, and `CYRIUS_RELEASE=0` builds it plain.
 - **aarch64 and riscv64: a call's arguments are made in the registers they are passed in, and a right side of any number
   of steps stays off the stack.** Every argument but the last went over it, and `a - (b - i)` too. A call `f(a, b)` is 3
   instructions where it was 6 and 8, one with six locals 7 where it was 18 and 24. Programs get smaller: one with all of
