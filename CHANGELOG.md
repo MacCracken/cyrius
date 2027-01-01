@@ -92,8 +92,9 @@ tag 0 as the good case. Code that tests the tag itself, `if (is_none(t)) { retur
 the pin. No `?` stands in `lib/`, the folds or the tools.
 
 *Is refused now, with a message at the wrong value:*
-- **`h = hz;` and `var h: S = hz;` with a handle of another struct (E2)**, a global's and at top level too, and a `Str`
-  on either side. h read the other struct's fields as its own.
+- **`h = hz;` with a handle of another struct (E2)**, and `var h: S = hz;` where hz is a global or the line stands at
+  top level; with a local hz that was refused before. A `Str` on either side counts as one, `h = s;`, `s = h;`,
+  `var h: S = mks();`. h read the other struct's fields as its own.
 - **What is no `Str` where one is wanted:** a string literal, or the name of a string const (b8), and a value declared
   `: cstring` (b16), in `var s: Str = ..;`, `s = ..;`, `w.name = ..;`, `W { .., 1 }`, `*ps = ..;`, `return ..;`,
   `return (.., 1);`, a branch `{ .. }` and `"abcd" + 1`. The address of the bytes was taken for the header, and
@@ -107,7 +108,8 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
   `var h: *S = *u;`.
 - **A struct of 8 bytes or less for a `*Str`:** `pst = u;`, `w.pst = u;`, `*pp = u;`, `var pst: *Str = u;`. Its word was
   taken for the pointer. Into a `*S` of another struct it was refused before.
-- **`a, h = f();` that binds h to another struct than its own**, a handle or a pointer, where f gives a `*Z` or a `Str`.
+- **`a, h = f();` that binds a handle h, or a `Str`, to a `*Z`,** and one that binds a handle or a `*S` to a `Str`. A
+  `*S` was refused a `*Z` before.
 - **`return callptr(&mks);`, `return pp;` with a `**Q` and `return if (c) { &z } else { &q };`** from a function of a
   struct Q of 8 bytes or less.
 - **`return (t, 1);` with a frame's inline `Str`** from a function declared `: (Str, i64)`, and a struct of 8 bytes or
@@ -115,7 +117,8 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
 - **An operator's operand that the call of its function refuses (b33):** `o + two()`, `o + callptr(&two)` and
   `o + x.two()`, where two gives several values, `o * 5` and `o * f`, f an `f64`, where the operand is a tuple, and
   `o - a`, a an `i64[2]`, for a `y: *S`; each crashed. `o + *pz` with another struct, where S is 8 bytes or less or the
-  operand is a `Str`; `o - s` and `o - *p` of another struct for a pointer; `o * 7` for a `y: cstring`.
+  operand is a `Str`; `o - s` and `o - *p` of any struct for a `y: *i64`, and `o - *p` of a `Str` for a `y: *S`; `o * 7`
+  for a `y: cstring`.
 - **`?` that would hand a `None` out of a function that gives another enum (b14):**
   `fn g(n) { var v = half(n)?; return Ok(v); }` with half an `Option`, and the other way round,
   `var v = f(n)?; return Some(v);` with f a `Result`. Tag 0 is the `None` of the one and the `Ok` of the other, so the
@@ -127,7 +130,8 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
   the method behind a `dyn` too; on one declared `: Option` that gives none. ⚠ `callptr(p, x)?` on a box worked there:
   write `var r = callptr(p, x); var v = r?;`.
 - **`var v = f(x);` where f gives a pair of a `: stack` enum that is declared below,** or where f stands above a chain
-  of six or more functions that hand the pair on. v kept the tag. In any other order it was refused before.
+  of six or more functions that hand the pair on (18 or more where `lib/tagged.cyr` is in the program). v kept the tag.
+  In any other order it was refused before.
 - **With `pa: *S[2]`, what `p: *S` refuses:** `var q: *Z = *(&pa);`, `take(*(&pa))` where take wants another struct,
   `var n: i64 = **(&pa);`, `***(&pa)`, and `*(&pa) - &g` with g of elements of another size. The array's name for a
   pointer to another struct (b31), `var q: *Z = pa;` (it warned), `w.q = pa;`, `return pa;`, `take(pa)`. And `*pa` as a
@@ -259,8 +263,8 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
 - **`fn f(b: i64, q = offsetof(S, b))` compiles**, and so does a default `k(b: 3)` with a `const fn k(b)`: the field's
   name and the label were taken for the parameter.
 - **A generic call with one type argument of two compiles.** `g<Z>(&z)` of `fn g<U, V>(x: *U): *D2<U, V>` was refused at
-  the definition, *unknown type 'V' as a type argument*. V is an `i64`, as it was in `sizeof(V)`. The same for a method
-  and for a V in the body.
+  the definition, *unknown type 'V' as a type argument*. V is an `i64`, as it was in `sizeof(V)`. The same for a method,
+  and for a `D2<U, V>` in the body.
 - **A program with more than 1,048,576 places to fill in compiles** where the address of a function, a closure, a `dyn`
   or an `async fn` stands behind them. It was *fixup table full (1048576)*, though the table grows to 67,108,864.
   `cyrius capacity`, its `--check` and the warning at 85 % measure against that number.
@@ -294,10 +298,10 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
   caller will read the box's address as the tag, as `return bx(n);` did; and so does `return f(n) == 0;` beside
   `return Ok(x);`.
 - **Messages.** *a fn returning the 9-16 byte struct `P2` returns it in two registers*; it said that the fn is returned.
-  A field's refusal stands at the value, no longer at the parenthesis or the `if` before it. A method that gives several
-  values where a tuple is wanted is named `'P.tw'`, as the source has it; it was `'P_tw'`. A vector beside an operator
-  says *an operator passes no vector, and 'S_add' takes one - call it by its name*; 6.8.7 refused it too, and named only
-  the vector.
+  A field's refusal stands at the value, no longer at the parenthesis or the `if` before it. A method of an `impl P`
+  that gives several values where a tuple is wanted is named `'P.tw'`; it was `'P_tw'`. A vector beside an operator says
+  *an operator passes no vector, and 'S_add' takes one - call it by its name*; 6.8.7 refused it too, and named only the
+  vector.
 - **The bootstrap compiler `cybs` holds 4,096 enum members** and refuses one more by name. It held 256 and checked
   nothing: with one more, the compiler that the seed builds crashed.
 
