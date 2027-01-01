@@ -82,7 +82,8 @@
 #       stages agreeing. Every derived script, bootstrap.sh, check.sh (at its top, with CYRIUS_BOUNDS:
 #       the suite's .tcyr compiles never received them), both setups and the compiled helpers unset
 #       them; cbt's `_envp_self_build` drops them (tests/gates/toolchain/cbt_self_builds_scrub_env.sh).
-#       E4g: each alone changes cycc(src) (anti-vacuous) and leaves scripts/build-cycc-verify.sh green.
+#       E4g: each alone changes cycc(src) (anti-vacuous), as CYRIUS_RELEASE=0 does, and leaves
+#       scripts/build-cycc-verify.sh green.
 #       (6.8.8) E4, E4e and E4f hold CYRIUS_RELEASE too: src/main.cyr asks for an optimized build itself, and an
 #       inherited `0` beats it. (Not E4h: a kernel image is the same with it and without.)
 #       E4i: a knob that cycc refuses (CYRIUS_IR=3) stops seed-derive-cycc.sh with the compiler's own line; it ended
@@ -564,22 +565,23 @@ e4rc=0; CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh > "$T/e4i" 2>&1 || e4rc=$?
 if [ "$e4rc" = 1 ] && grep -q 'FAIL: gen1 does not compile src/main.cyr (exit 1)' "$T/e4i" && grep -q '^error: CYRIUS_IR=3: ' "$T/e4i"; then
     ok "E4i CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh fails, and says what gen1 said"
 else bad "E4i CYRIUS_IR=3 sh scripts/seed-derive-cycc.sh: rc $e4rc, and not the compiler's line: $(tail -1 "$T/e4i")"; fi
-# E4g (6.7.20) — CYRIUS_DCE and CYRIUS_PIE at run time, each alone: an inherited one changes cycc(src)
+# E4g (6.7.20; 6.8.8: CYRIUS_RELEASE=0) — CYRIUS_DCE and CYRIUS_PIE at run time, each alone: an inherited one changes cycc(src)
 # (the premise, per variable), and the cheapest self-build script stays green under it. A red run
 # is judged against a clean one (red alone too: this row cannot judge).
-for v in CYRIUS_DCE CYRIUS_PIE; do
-    ( unset CYRIUS_DCE CYRIUS_PIE; eval "$v=1"; export "$v"; "$CC" < src/main.cyr > "$T/e4g.cc" 2> /dev/null ) || true
+for e in CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_RELEASE=0; do
+    v=${e%=*}
+    ( unset CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; eval "$e"; export "$v"; "$CC" < src/main.cyr > "$T/e4g.cc" 2> /dev/null ) || true
     if [ ! -s "$T/e4g.cc" ] || cmp -s "$T/e4g.cc" build/cycc; then
-        bad "E4g cannot judge: under $v=1 cycc(src) is build/cycc (or did not build) — the premise is gone"
+        bad "E4g cannot judge: under $e cycc(src) is build/cycc (or did not build) — the premise is gone"
         continue
     fi
     e4rc=0
-    ( unset CYRIUS_DCE CYRIUS_PIE; eval "$v=1"; export "$v"; sh scripts/build-cycc-verify.sh ) > "$T/e4g.on" 2>&1 || e4rc=$?
-    if [ "$e4rc" = 0 ]; then ok "E4g $v=1 ($(wc -c < "$T/e4g.cc") B cycc(src) vs $(wc -c < build/cycc) B) sh scripts/build-cycc-verify.sh is green"
+    ( unset CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; eval "$e"; export "$v"; sh scripts/build-cycc-verify.sh ) > "$T/e4g.on" 2>&1 || e4rc=$?
+    if [ "$e4rc" = 0 ]; then ok "E4g $e ($(wc -c < "$T/e4g.cc") B cycc(src) vs $(wc -c < build/cycc) B) sh scripts/build-cycc-verify.sh is green"
     else
         e4rc0=0
-        ( unset CYRIUS_DCE CYRIUS_PIE; sh scripts/build-cycc-verify.sh ) > "$T/e4g.off" 2>&1 || e4rc0=$?
-        if [ "$e4rc0" = 0 ]; then bad "E4g sh scripts/build-cycc-verify.sh is green alone and RED (rc $e4rc) under $v=1: $(grep -m1 -E 'FAIL|WARN|differ' "$T/e4g.on" || tail -1 "$T/e4g.on")"
+        ( unset CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE; sh scripts/build-cycc-verify.sh ) > "$T/e4g.off" 2>&1 || e4rc0=$?
+        if [ "$e4rc0" = 0 ]; then bad "E4g sh scripts/build-cycc-verify.sh is green alone and RED (rc $e4rc) under $e: $(grep -m1 -E 'FAIL|WARN|differ' "$T/e4g.on" || tail -1 "$T/e4g.on")"
         else bad "E4g cannot judge: sh scripts/build-cycc-verify.sh is RED without $v too (rc $e4rc0)"; fi
     fi
 done

@@ -1,5 +1,5 @@
 #!/bin/sh
-# fn_nodes.sh — 6.8.8: a fn read as nodes (src/common/fn_nodes.cyr) with CYRIUS_FZ=1, and what is left alone.
+# fn_nodes.sh — 6.8.8: a fn read as nodes (src/common/fn_nodes.cyr) in a build with CYRIUS_RELEASE=1, and what is left alone.
 #
 # WHY. At a fn's end the x86-64 compiler can read the fn's own code back into nodes over virtual registers, and write it
 # again from them (what that does to a program: fn_written.sh). A fn that it leaves alone, for any reason and at any
@@ -16,7 +16,7 @@
 #       product's, the call's. A remainder and the high word of a product are made where they are read first, and have the
 #       position of the instruction that worked them out.
 #   K   CYRIUS_FZ=0 is off; CYRIUS_FZ_CAP=N names the N-th fn, and CYRIUS_FZ_FROM=N leaves the first N out.
-#   S <program> <mode>   the same bytes and the same messages with CYRIUS_FZ=1 and no room for new code (CYRIUS_FZ_ROOM=1),
+#   S <program> <mode>   the same bytes and messages with CYRIUS_RELEASE=1 and no room for new code (CYRIUS_FZ_ROOM=1) as with 0,
 #       so that every fn is read, gets its registers and is left alone: the compiler itself and seven tests, as a plain
 #       build, with CYRIUS_DCE=1, CYRIUS_PIE=1 and for Intel macOS. For Windows, a kernel and an object, with all the room.
 #       (CYRIUS_FZ_OFF=16 leaves out the one thing that a fn which is left alone gets: a burn clears a few words more at its
@@ -131,7 +131,7 @@ done
 l=$(awk '$2 != 0' "$T/nodes" | wc -l); n=$(wc -l < "$T/nodes")
 if [ "$n" -gt 2000 ] && [ $((l * 4)) -gt $((n * 3)) ]; then ok "C $l of $n nodes are past their fn's start"; else bad "C only $l of $n nodes are past their fn's start"; fi
 k=$(CYRIUS_FZ=0 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep -c '^fz' || true)
-k="$k $(CYRIUS_FZ=1 CYRIUS_FZ_CAP=2 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep '^fz' || true)"
+k="$k $(CYRIUS_RELEASE=1 CYRIUS_FZ_CAP=2 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep '^fz' || true)"
 k="$k $(CYRIUS_FZ=3 CYRIUS_FZ_FROM=3 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep '^fz: fn' || true)"
 if [ "$k" = "0 fz: fn 2 is f_rem fz: fn 4 is f_ten
 fz: fn 5 is f_quot" ]; then ok "K the switches"; else bad "K the switches say: $k"; fi
@@ -141,12 +141,12 @@ printf 'kernel;\nfn k(a): i64 { return a * 3; }\nvar x = k(4);\n' > "$T/kernel.c
 printf 'object;\nfn o(a, b): i64 { return a %% b; }\n' > "$T/object.cyr"
 same() {      # <label> <source> <env> <more env for the second build...>
   _l=$1; _s=$2; _m=$3; shift 3
-  env "$_m" "$CC" < "$_s" > "$T/a" 2> "$T/ae"; _ra=$?
-  env "$_m" CYRIUS_FZ=1 "$@" "$CC" < "$_s" > "$T/b" 2> "$T/be"; _rb=$?
-  if [ "$_ra" -ne 0 ] || [ ! -s "$T/a" ]; then bad "S $_l: the default build gives rc $_ra"
-  elif [ "$_rb" -ne 0 ]; then bad "S $_l: rc $_rb with CYRIUS_FZ=1: $(sed -n 1p "$T/be")"
-  elif ! cmp -s "$T/a" "$T/b"; then bad "S $_l: another program with CYRIUS_FZ=1 ($(wc -c < "$T/a") and $(wc -c < "$T/b") bytes)"
-  elif ! cmp -s "$T/ae" "$T/be"; then bad "S $_l: other messages with CYRIUS_FZ=1: $(sed -n 1p "$T/be")"
+  env "$_m" CYRIUS_RELEASE=0 "$CC" < "$_s" > "$T/a" 2> "$T/ae"; _ra=$?      # (0: src/main.cyr asks for the pass itself)
+  env "$_m" CYRIUS_RELEASE=1 "$@" "$CC" < "$_s" > "$T/b" 2> "$T/be"; _rb=$?
+  if [ "$_ra" -ne 0 ] || [ ! -s "$T/a" ]; then bad "S $_l: the plain build gives rc $_ra"
+  elif [ "$_rb" -ne 0 ]; then bad "S $_l: rc $_rb with CYRIUS_RELEASE=1: $(sed -n 1p "$T/be")"
+  elif ! cmp -s "$T/a" "$T/b"; then bad "S $_l: another program with CYRIUS_RELEASE=1 ($(wc -c < "$T/a") and $(wc -c < "$T/b") bytes)"
+  elif ! cmp -s "$T/ae" "$T/be"; then bad "S $_l: other messages with CYRIUS_RELEASE=1: $(sed -n 1p "$T/be")"
   else ok "S $_l"; fi
 }
 for m in A=0 CYRIUS_DCE=1 CYRIUS_PIE=1; do same "src/main.cyr $m" src/main.cyr $m CYRIUS_FZ_ROOM=1 CYRIUS_FZ_OFF=16; done

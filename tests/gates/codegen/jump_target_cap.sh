@@ -128,7 +128,8 @@ HA='                var _swn = L64(S + 0x1AC800);'
 awk -v a="$HA" '{ print } $0 == a { print "                PRSTR(\"fs: \"); PRSTR(S + 0xEC00000 + L64(_fnt_names + fi * 8)); PRSTR(\" \"); PRNUM(L64(S + 0x19E000)); PRSTR(\" \"); PRNUM(_jsn); PRSTR(\" \"); PRNUM(_nrn); PRSTR(\"\\n\");" }' "$HF" > "$HF.p" && mv "$HF.p" "$HF"
 (cd "$H" && "$CC" < src/main.cyr > probe 2> probe.err) && [ -s "$H/probe" ] || { echo "FAIL: H: the probe compiler did not build: $(grep -m1 error "$H/probe.err")"; exit 1; }
 chmod +x "$H/probe"
-(cd "$H" && ./probe < src/main.cyr > /dev/null 2> fs.txt) || { echo "FAIL: H: the probe did not compile src/main.cyr"; exit 1; }
+# (6.8.8: the plain build of it, for an optimized one does not ask the compaction)
+(cd "$H" && CYRIUS_RELEASE=0 ./probe < src/main.cyr > /dev/null 2> fs.txt) || { echo "FAIL: H: the probe did not compile src/main.cyr"; exit 1; }
 HR=$(awk -v ct="$HCAP_T" -v cs="$HCAP_S" -v cn="$HCAP_N" '
   $1 == "fs:" { n++; if ($2 == "_PARSE_FN_DEF_IMPL") seen = 1
     if ($3 > mt) { mt = $3; ft = $2 }  if ($4 > ms) { ms = $4; fs = $2 }  if ($5 > mn) { mn = $5; fn = $2 }

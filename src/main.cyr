@@ -6,6 +6,8 @@
 #
 # Build: cat src/main.cyr | ./build/cycc > /tmp/cycc && chmod +x /tmp/cycc
 # Self-host: cat src/main.cyr | /tmp/cycc > /tmp/cc5b && cmp /tmp/cycc /tmp/cc5b
+# The next line asks for an optimized build (src/common/fn_nodes.cyr); CYRIUS_RELEASE=0 beats it.
+#release
 # ================================================================
 # HEAP MAP — Authoritative offset registry
 # ================================================================

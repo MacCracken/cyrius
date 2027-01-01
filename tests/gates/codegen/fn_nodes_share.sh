@@ -22,7 +22,7 @@
 #               have it: the operation, the value, the width, the index, its scale, the displacement, the arguments in order. Of a
 #               slice's element the two compares and the call that comes back to nobody, how many ways end, and how many values
 #               have a place that a call keeps: the index is no third result, and it does not live to the next call.
-#   T           the report adds up, and it changes no byte (CYRIUS_FZ=1 has none); a program for Windows, a kernel, an object: no fn is read.
+#   T           the report adds up, and it changes no byte (CYRIUS_RELEASE=1 has none); a program for Windows, a kernel, an object: no fn is read.
 #
 # mutant: a_reason_by_luck src/backend/x86/fixup.cyr _fz_unlike "    if (_cur_fn_has_defer != 0) { return 84; }\n" => "" -> "W w_"
 # mutant: closures_are_read src/backend/x86/fixup.cyr _fz_unlike "    if (_cur_fn_has_closure != 0) { return 83; }\n" => "" -> "W w_closure"
@@ -310,7 +310,7 @@ for x in c_linux l_macos w; do
   if [ "$n" -gt 0 ] && [ "$each" -eq $((n - r)) ] && [ "$sum" -eq $((n - r)) ]; then ok "T $x: $each fns named, $sum counted, $n - $r"
   else bad "T $x: $each fns named and $sum counted, but $n - $r left alone"; fi
 done
-CYRIUS_FZ=1 "$CC" < src/main.cyr > "$T/plain" 2> "$T/plain.e" || true
+CYRIUS_RELEASE=1 "$CC" < src/main.cyr > "$T/plain" 2> "$T/plain.e" || true
 if [ -s "$T/plain" ] && cmp -s "$T/plain" "$T/c_linux.out" && ! grep -q '^fz' "$T/plain.e"; then ok "T the compiler with the report is the one without it"; else bad "T the report changes the compiler"; fi
 printf 'kernel;\nfn k(a): i64 { return a * 3; }\nvar x = k(4);\n' > "$T/kernel.cyr"
 printf 'object;\nfn o(a, b): i64 { return a %% b; }\n' > "$T/object.cyr"

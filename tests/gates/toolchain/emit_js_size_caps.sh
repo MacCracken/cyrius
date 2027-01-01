@@ -58,7 +58,7 @@
 # mutant: types_have_no_end src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 types at 80000"
 # mutant: type_arguments_tried_again src/frontend/ts/parse.cyr TS_TRY_TYPE_ARGS "    if (TS_PARSE_GETERR(ts_base) == 20) { return 0 - 1; }\n" => "" -> "R7 type-arguments at 40000"
 # mutant: patterns_have_no_end src/frontend/ts/parse.cyr TS_PARSE_BINDING_PATTERN "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 patterns at 80000"
-# mutant: blocks_have_no_end src/frontend/ts/parse.cyr TS_PARSE_STMT "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 blocks at 80000"
+# mutant: blocks_have_no_end src/frontend/ts/parse.cyr TS_PARSE_STMT "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 labelled blocks at 60000"
 # mutant: elements_have_no_end src/frontend/ts/parse.cyr TS_PARSE_JSX_ELEMENT "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 elements in brackets"
 # mutant: chain_has_no_end src/backend/js/emit.cyr _TS_JS "    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, \"syntax nested this deep\"); }\n" => "" -> "R7 members at 80000"
 # mutant: calls_have_no_end src/backend/js/emit.cyr _ej_jsx "    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, \"syntax nested this deep\"); }\n" => "" -> "R7 elements in a chain"
@@ -291,6 +291,7 @@ rm -f "$T"/r6.*
 # ── R7 — what is nested too deep is refused; no input ends the compiler by a signal ─────────
 _rep() { awk -v n="$1" -v t="$2" 'BEGIN { while (n-- > 0) printf "%s", t }'; }      # _rep N TEXT, on one line
 ulimit -c 0 2> /dev/null || :
+# (6.8.8: the compiler is an optimized build and takes half the stack for a level, so bare blocks fill the tables first)
 # label | in front | what opens a level | the innermost | what closes it | behind | how many levels | the refusal
 while IFS='|' read -r l a o m c z n w; do
     [ -n "$l" ] || continue
@@ -315,7 +316,8 @@ new|x = |new |a|||80000|syntax nested this deep is not supported
 types|let x: |[|a|]||80000|syntax nested this deep is not supported
 type-arguments|f|<A||>|()|40000|syntax nested this deep is not supported
 patterns|let |[|a|]| = b|80000|syntax nested this deep is not supported
-blocks||{||}||80000|syntax nested this deep is not supported
+blocks||{||}||80000|a file with more syntax than the front end's tables hold is not supported
+labelled blocks||a:{||}||60000|syntax nested this deep is not supported
 members|x = a|.b||||80000|syntax nested this deep is not supported
 ROWS
 # Two kinds of nesting that fit alone. How much of the stack they take together is the target's: written or

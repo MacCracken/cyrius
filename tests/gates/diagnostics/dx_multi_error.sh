@@ -247,7 +247,7 @@ KENV=
 #     with it (K12's for step after a zone error); ZO6 a warning rides too (pass 2's typed-pointer warning after a zone
 #     error); ZO7 CYRIUS_DIAG_UNBUFFERED=1 prints the old order (ZO1's source: 3:8 first); ZO8 an exit mid-parse writes
 #     what is held first (pass 1's struct-layout warning, then the unmatched `}` that stops the compile: `_die`); ZO9 a
-#     compiler FAULT mid-parse (a 64 KiB stack, a 1000-deep expression) writes what is held and dies of the fault (rc
+#     compiler FAULT mid-parse (a 64 KiB stack, calls nested 1000 deep) writes what is held and dies of the fault (rc
 #     139; `_eb_fault`, Linux). Each on the x86_64, aarch64, cx and PE compilers built from this tree.
 #     RED on e3d59ddc1 (before the holding): ZO1-ZO6 on every leg (the old order). `_die` without its `_eb_end`: ZO8
 #     (the warning lost). `_eb_arm` returning at once: ZO9 (nothing printed). `_eb_begin` ignoring the switch: ZO7.
@@ -288,10 +288,10 @@ KENV=CYRIUS_DIAG_UNBUFFERED=1
 ordered_legs ZO7 1 "$ZR" "error:<source>:3:8: expected '=', got ';'" "error:<source>:2:13: expected ')', got number 2"
 KENV=
 ordered_legs ZO8 1 'struct A { x; }\nstruct A { y; }\n}\n' "warning:<source>:2:8: struct 'A' redefined with a different layout" "error:<source>:3:1: unmatched '}' at module scope" "  hint: if it was meant to close a fn or block"
-ZD=$(awk 'BEGIN { s = ""; for (i = 0; i < 1000; i++) s = s "("; printf "%s1", s; for (i = 0; i < 1000; i++) printf ")" }')
+ZD=$(awk 'BEGIN { s = ""; for (i = 0; i < 1000; i++) s = s "f("; printf "%s1", s; for (i = 0; i < 1000; i++) printf ")" }')   # 6.8.8: bare parens fit
 for _lg in x86 a64 cx pe; do
     case $_lg in x86) KCC=$CC ;; a64) KCC=$A64C ;; cx) KCC=$CX ;; pe) KCC=$PEC ;; esac
-    printf 'const X;\nfn f(): i64 { return %s; }\nsyscall(60, f());\n' "$ZD" > "$T"
+    printf 'const X;\nfn f(x): i64 { return %s; }\nsyscall(60, f(1));\n' "$ZD" > "$T"
     rc=0; ( ulimit -s 64; ulimit -c 0; timeout 30 "$KCC" < "$T" > "$O" 2>"$E" ) 2> /dev/null || rc=$?
     if [ "$rc" -ne 139 ]; then echo "FAIL: ZO9 $_lg: rc $rc, want 139 (the compiler's fault on a 64 KiB stack)"; head -3 "$E"; kfail=$((kfail + 1))
     elif ! grep -q "^error:<source>:1:8: expected '=', got ';'" "$E"; then echo "FAIL: ZO9 $_lg: the held error was lost at the fault:"; cat "$E"; kfail=$((kfail + 1)); fi

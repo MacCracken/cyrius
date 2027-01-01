@@ -1,15 +1,15 @@
 #!/bin/sh
-# fn_written.sh — 6.8.8: with CYRIUS_FZ=1 the x86-64 compiler writes a fn again from its nodes, and the program does what it did.
+# fn_written.sh — 6.8.8: with CYRIUS_RELEASE=1 the x86-64 compiler writes a fn again from its nodes, and the program does what it did.
 #
 # WHY. src/common/fn_nodes.cyr and src/backend/x86/fn_write.cyr give a whole fn registers and write it again over the code
 # that the emitters left. No byte of that is the default build's, so nothing that holds those bytes says anything of it.
 # These rows hold what the programs do. ⚠ They are the shapes that somebody thought of: the generated programs
-# (generated_programs.sh, modes x86.f, x86.df, pie.f and mx.f) are the others, and wiped_keys.sh has what a wipe promises.
+# (generated_programs.sh, modes x86.r, x86.rd, pie.r and mx.r) are the others, and wiped_keys.sh has what a wipe promises.
 #
 # ROWS
 #   C <mode>    the compiler itself, plain, with CYRIUS_DCE=1 and with CYRIUS_PIE=1: written by the pass it writes the
-#               default compiler's bytes, and with the switch itself, once more.
-#   C size      it is at most 72 of 100 bytes of the default one.
+#               plain compiler's bytes (CYRIUS_RELEASE=0, for src/main.cyr asks for the pass itself), and itself, once more.
+#   C size      it is at most 72 of 100 bytes of the plain one.
 #   B <mode>    b.cyr: each value it prints is the one worked out by hand (a model of its own, in Python); the default
 #               build, the pass in three modes, and for Intel macOS through tests/fixtures/darwin_x86_run.cyr. `(a && b) || c`
 #               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
@@ -38,7 +38,7 @@
 #   V <fn>      a local that float code reads, an f32, a whole vector have an xmm register in a loop, and nothing is loaded.
 #   T <test>    a test of the corpus, in the three modes.
 #   R           a fn that does not fit is left alone (reason 50) with its jumps and its fixups: a compiler with some
-#               hundreds of those writes the default one's bytes.
+#               hundreds of those writes the plain one's bytes.
 #
 # mutant: ring_not_seen src/backend/x86/fn_write.cyr _fe_wanted "== r) { return 1; }" => "== 99) { return 1; }" -> "B plain"
 # mutant: meeting_flags_of_nothing src/backend/x86/fn_read.cyr _fz_land "{ _rset(1, _z(Z_A)); _fz_fl(4, 0, p); }" => "{ _rset(2, 0); _fz_fl(4, 0, p); }" -> "B plain"
@@ -123,15 +123,15 @@ MODES="A=0 CYRIUS_DCE=1 CYRIUS_PIE=1"
 name() { case $1 in A=0) echo plain ;; CYRIUS_DCE=1) echo dce ;; CYRIUS_PIE=1) echo pie ;; CYRIUS_MACHO=1) echo macos ;; esac; }
 
 # ── C: the compiler ──────────────────────────────────────────────────────────────────────────
-built "$T/cc" "$CC" src/main.cyr A=0 || bad "C: the default compiler does not build: $(sed -n 1p "$T/cc.e")"
+built "$T/cc" "$CC" src/main.cyr CYRIUS_RELEASE=0 || bad "C: the plain compiler does not build: $(sed -n 1p "$T/cc.e")"
 for m in $MODES; do      # (no `=` in a program's name: env would take it for a variable)
   (
     x=$(name $m)
-    if ! built "$T/w_$x" "$CC" src/main.cyr "$m" CYRIUS_FZ=1; then bad "C $x: it does not build: $(grep -v '^note' "$T/w_$x.e" | sed -n 1p)"
-    elif ! built "$T/a_$x" "$T/w_$x" src/main.cyr A=0; then bad "C $x: the compiler that the pass wrote builds nothing"
-    elif ! cmp -s "$T/a_$x" "$T/cc"; then bad "C $x: the compiler that the pass wrote writes another one"
-    elif ! built "$T/b_$x" "$T/w_$x" src/main.cyr "$m" CYRIUS_FZ=1 || ! cmp -s "$T/b_$x" "$T/w_$x"; then bad "C $x: with the switch it does not write itself"
-    else ok "C $x: it writes the default compiler, and itself"; fi
+    if ! built "$T/w_$x" "$CC" src/main.cyr "$m" CYRIUS_RELEASE=1; then bad "C $x: it does not build: $(grep -v '^note' "$T/w_$x.e" | sed -n 1p)"
+    elif ! built "$T/a_$x" "$T/w_$x" src/main.cyr CYRIUS_RELEASE=0; then bad "C $x: the compiler that the pass wrote builds nothing"
+    elif ! cmp -s "$T/a_$x" "$T/cc"; then bad "C $x: the compiler that the pass wrote does not write the plain one"
+    elif ! built "$T/b_$x" "$T/w_$x" src/main.cyr "$m" CYRIUS_RELEASE=1 || ! cmp -s "$T/b_$x" "$T/w_$x"; then bad "C $x: with the switch it does not write itself"
+    else ok "C $x: it writes the plain compiler, and itself"; fi
     echo "$GATE_FAILS" > "$T/f_$x"
   ) > "$T/r_$(name $m)" 2>&1 &
 done
@@ -511,10 +511,10 @@ values() {      # <row> <out> <program...>
 }
 if built "$T/b0" "$CC" "$T/b.cyr" A=0; then values "the default build" "$T/b0.o" "$T/b0"; else bad "B the default build does not compile: $(grep -m1 error "$T/b0.e")"; fi
 for m in $MODES; do
-  if built "$T/b1" "$CC" "$T/b.cyr" "$m" CYRIUS_FZ=1; then values "$(name $m)" "$T/b1.o" "$T/b1"; else bad "B $(name $m): it does not compile: $(grep -m1 error "$T/b1.e")"; fi
+  if built "$T/b1" "$CC" "$T/b.cyr" "$m" CYRIUS_RELEASE=1; then values "$(name $m)" "$T/b1.o" "$T/b1"; else bad "B $(name $m): it does not compile: $(grep -m1 error "$T/b1.e")"; fi
 done
 if ! built "$T/dxr" "$CC" tests/fixtures/darwin_x86_run.cyr A=0; then bad "B macos: tests/fixtures/darwin_x86_run.cyr does not compile"
-elif ! built "$T/bm" "$CC" "$T/b.cyr" CYRIUS_MACHO=1 CYRIUS_FZ=1; then bad "B macos: it does not compile: $(grep -m1 error "$T/bm.e")"
+elif ! built "$T/bm" "$CC" "$T/b.cyr" CYRIUS_MACHO=1 CYRIUS_RELEASE=1; then bad "B macos: it does not compile: $(grep -m1 error "$T/bm.e")"
 else values macos "$T/bm.o" "$T/dxr" "$T/bm"; fi
 
 # ── A, X: asm, #naked, and what must still stop ──────────────────────────────────────────────
@@ -552,7 +552,7 @@ stops() {      # <what> <exit> <row>
   { echo "var what = $1;"; cat "$T/x.cyr"; } > "$T/x1.cyr"
   _g=""
   for m in $MODES; do
-    if built "$T/x1" "$CC" "$T/x1.cyr" "$m" CYRIUS_FZ=1; then ran "$T/x1.o" "$T/x1"; else rc="no program"; fi
+    if built "$T/x1" "$CC" "$T/x1.cyr" "$m" CYRIUS_RELEASE=1; then ran "$T/x1.o" "$T/x1"; else rc="no program"; fi
     [ "$rc" = "$2" ] || _g="$_g $(name $m) ends with $rc,"
   done
   if [ -z "$_g" ]; then ok "$3: exit $2"; else bad "$3:$_g not with $2"; fi
@@ -586,7 +586,7 @@ _g=""
 if built "$T/g1" "$CC" "$T/g.cyr" A=0; then ran "$T/g1.o" "$T/g1"; else rc="no program"; fi
 [ "$rc" = 0 ] || _g=" the default build ends with $rc,"
 for m in $MODES; do
-  if built "$T/g1" "$CC" "$T/g.cyr" "$m" CYRIUS_FZ=1; then ran "$T/g1.o" "$T/g1"; else rc="no program"; fi
+  if built "$T/g1" "$CC" "$T/g.cyr" "$m" CYRIUS_RELEASE=1; then ran "$T/g1.o" "$T/g1"; else rc="no program"; fi
   [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
 done
 if [ -z "$_g" ]; then ok "G a struct copied for a call in an \`#inline\` call's arguments"; else bad "G a struct copied for a call in an \`#inline\` call's arguments:$_g not with 0"; fi
@@ -630,12 +630,12 @@ _g=""
 if built "$T/s1" "$CC" "$T/s1.cyr" A=0; then ran "$T/s1.o" "$T/s1"; else rc="no program"; fi
 [ "$rc" = 0 ] || _g=" the default build ends with $rc,"
 for m in $MODES; do
-  if built "$T/s1" "$CC" "$T/s1.cyr" "$m" CYRIUS_FZ=1; then ran "$T/s1.o" "$T/s1"; else rc="no program"; fi
+  if built "$T/s1" "$CC" "$T/s1.cyr" "$m" CYRIUS_RELEASE=1; then ran "$T/s1.o" "$T/s1"; else rc="no program"; fi
   [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
 done
 if [ -z "$_g" ]; then ok "S rsp is a multiple of 16 at each call, whatever the caller pushed"; else bad "S rsp is no multiple of 16 at a call, or a value is lost:$_g not with 0"; fi
 # begins <fn>: the first bytes of it, in hex (the image is mapped at 0x400000, code first)
-CYRIUS_FZ=1 CYRIUS_SYMS="$T/s.syms" "$CC" < "$T/s1.cyr" 2> /dev/null | od -An -v -tx1 | tr -d ' \n' > "$T/s.hex"
+CYRIUS_RELEASE=1 CYRIUS_SYMS="$T/s.syms" "$CC" < "$T/s1.cyr" 2> /dev/null | od -An -v -tx1 | tr -d ' \n' > "$T/s.hex"
 begins() { _a=$(awk -v f="$1" '$2 == f { print $1 }' "$T/s.syms"); cut -c$((0x${_a:-400000} * 2 - 0x800000 + 1))-$((0x${_a:-400000} * 2 - 0x800000 + 24)) "$T/s.hex"; }
 _g=""
 case $(begins leaf) in 55*|""|7f45*) _g=" leaf pushes rbp," ;; esac                     # 55: push rbp
@@ -683,7 +683,7 @@ fn z_word(a): i64 { var k = a * 77; g = k; k = 0; return a; }
 fn z_end(a): i64 { return a; }
 syscall(60, z_float(1.5) + z_word(2) + z_end(3));
 CYR
-CYRIUS_FZ=1 CYRIUS_SYMS="$T/z.syms" "$CC" < "$T/z.cyr" 2> /dev/null | od -An -v -tx1 | tr -d ' \n' > "$T/z.hex"
+CYRIUS_RELEASE=1 CYRIUS_SYMS="$T/z.syms" "$CC" < "$T/z.cyr" 2> /dev/null | od -An -v -tx1 | tr -d ' \n' > "$T/z.hex"
 # cleared <fn>: how often its code has `xorps xmm<n>, xmm<n>` for n 6 and 7
 cleared() {
   _a=$(awk -v f="$1" '$2 == f { print $1 }' "$T/z.syms"); _e=$(sort "$T/z.syms" | awk -v f="$1" 'on { print $1; exit } $2 == f { on = 1 }')
@@ -715,7 +715,7 @@ syscall(60, main());
 CYR
 _g=""
 for m in $MODES; do
-  if built "$T/e1" "$CC" "$T/e.cyr" "$m" CYRIUS_FZ=1; then ran "$T/e1.o" "$T/e1"; else rc="no program"; fi
+  if built "$T/e1" "$CC" "$T/e.cyr" "$m" CYRIUS_RELEASE=1; then ran "$T/e1.o" "$T/e1"; else rc="no program"; fi
   [ "$rc" = 0 ] || _g="$_g $(name $m) ends with $rc,"
 done
 if [ -z "$_g" ]; then ok "E a fn that is declared again: every call reaches the last one"; else bad "E a fn that is declared again:$_g not with 0"; fi
@@ -725,7 +725,7 @@ if [ -z "$_g" ]; then ok "E a fn that is declared again: every call reaches the 
 # `pop rbx; ret`, `ret` or a jump, where the sweep looked for `leave; ret`.
 names() { CYRIUS_DCE=1 CYRIUS_SYMS="$T/d.syms" env "$2" "$CC" < "$1" > /dev/null 2>&1; awk '{ print $2 }' "$T/d.syms" | sort; }
 for s in src/main.cyr programs/cyrfmt.cyr cbt/cyrius.cyr tests/tcyr/crossos/cli_host_pie_refusal.tcyr; do      # (the last one: a dead fn calls one that is nowhere)
-  names "$s" A=0 > "$T/d0"; names "$s" CYRIUS_FZ=1 > "$T/d1"
+  names "$s" CYRIUS_RELEASE=0 > "$T/d0"; names "$s" CYRIUS_RELEASE=1 > "$T/d1"
   if [ "$(wc -l < "$T/d0")" -gt 15 ] && cmp -s "$T/d0" "$T/d1"; then ok "D $s: $(wc -l < "$T/d0") fns stay, the default build's"
   else bad "D $s: not the default build's $(wc -l < "$T/d0") fns; more: $(comm -13 "$T/d0" "$T/d1" | head -5 | tr '\n' ' ') fewer: $(comm -23 "$T/d0" "$T/d1" | head -5 | tr '\n' ' ')"; fi
 done
@@ -734,7 +734,7 @@ done
 cat > "$T/t1.sh" <<'SH'
 o=$T/t.$$
 r=0
-env "$2" CYRIUS_FZ=1 "$CC" < "tests/tcyr/$1.tcyr" > "$o" 2> "$o.e" && chmod +x "$o" || r="no program"
+env "$2" CYRIUS_RELEASE=1 "$CC" < "tests/tcyr/$1.tcyr" > "$o" 2> "$o.e" && chmod +x "$o" || r="no program"
 [ "$r" = 0 ] && { timeout 100 "$o" > "$o.o" 2>&1 < /dev/null || r=$?; }
 echo "$1 $2 $r $(grep -a -m1 FAIL "$o.o" 2>/dev/null | cut -c1-90)"
 rm -f "$o" "$o".*
@@ -757,8 +757,8 @@ rc=0; CYRIUS_FZ=2 CYRIUS_FZ_ROOM=4400 "$CC" < src/main.cyr > "$T/r" 2> "$T/r.e" 
 chmod +x "$T/r"
 n=$(sed -n 's/^fz: \([0-9]*\) left alone, [0-9]* bytes: reason 50, .*/\1/p' "$T/r.e")
 if [ "$rc" -ne 0 ] || [ "${n:-0}" -lt 500 ]; then bad "R a compile with little room: exit $rc, ${n:-0} fns did not fit"
-elif built "$T/r1" "$T/r" src/main.cyr A=0 && cmp -s "$T/r1" "$T/cc"; then ok "R $n fns did not fit, and the compiler writes the default one"
-else bad "R $n fns did not fit, and the compiler with them does not write the default one"; fi
+elif built "$T/r1" "$T/r" src/main.cyr CYRIUS_RELEASE=0 && cmp -s "$T/r1" "$T/cc"; then ok "R $n fns did not fit, and the compiler writes the plain one"
+else bad "R $n fns did not fit, and the compiler with them does not write the plain one"; fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: fn_written: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows red"; exit 1; fi
 echo "PASS: fn_written: $GATE_ROWS rows, a fn that is written again does what it did"
