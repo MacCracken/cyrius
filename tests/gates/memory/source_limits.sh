@@ -16,6 +16,8 @@
 #   G   the last byte: 67,108,864 bytes compile, with what the bounds and the coverage mode append too; one more is refused
 #   K  60 MiB of plain code, functions of 35 lines without a comment: 23 million tokens (the issue's `code 60`, whose functions
 #      had one line: 660,000 of them, and 131,072 is the limit for those)
+#   I   a derive writes each name of a struct again, and a name may be of any length: one struct's fns of 60 MiB and more
+#       behind 40 MiB of text are refused with the size that the program has
 #   H   an error in a file that is taken in names that file, when its block has the place that the entry's had
 #
 # The text is code with blanks behind it: what a comment line weighs is included_comments_left_out.sh's.
@@ -26,6 +28,8 @@
 # mutant: moved_unseen_file src/frontend/lex/pp/pass.cyr PP_IFDEF_PASS "if (handled == 1) { out = _ppo_room(S, op, bl - ip + _PP_ROOM); }" => "" -> "E by a file"
 # mutant: not_brought_home src/common/util.cyr _ppo_home "        _wcopy(S + 0x7400000, _ppo, n);\n" => "" -> "E"
 # mutant: macro_unasked src/frontend/lex/pp/pass.cyr PP_MACRO_PASS "                    out = _ppo_room(S, op, bl - ip + _PP_ROOM);   # 6.8.9: nobody asked here\n" => "" -> "F 140 MiB"
+# mutant: members_uncounted src/frontend/lex/pp/pass.cyr _pp_derive_line " + 16 * (end - ip)" => "" -> "I long field names"
+# mutant: name_uncounted src/frontend/lex/pp/pass.cyr _pp_derive_line " + 4096 * _pp_dh_nl" => "" -> "I a long struct name"
 # mutant: place_kept src/common/util.cyr _srcb_drop "    _SRCB = 0 - S;\n" => "" -> "H"
 # CHANGELOG [6.8.9]
 set -u
@@ -111,6 +115,18 @@ awk 'BEGIN { for (k = 0; k < 16; k++) b = b "    var c" k " = aa * " k + 3 " + b
     # f(1, 0): bb stays 0 until aa * 18 is over 100, which it is not
     printf "if (f%06d(1, 0) == %d) { syscall(60, 42); }\nsyscall(60, 1);\n", i - 1, (i - 1) % 97 }' > k.cyr
 runs "K 60 MiB of plain code" k.cyr
+
+# derive <MiB in front> <the derives> <x's behind the struct's name> <x's behind each field's>
+derive() {
+    awk -v m="$1" -v d="$2" -v a="$3" -v b="$4" 'BEGIN { s = sprintf("%1048575s", ""); for (i = 0; i < m; i++) print s
+        n = sprintf("%" a "s", ""); gsub(/ /, "x", n); f = sprintf("%" b "s", ""); gsub(/ /, "x", f)
+        k = split(d, D, " "); for (i = 1; i <= k; i++) print "#derive(" D[i] ")"
+        print "struct P" n " {"; for (i = 0; i < 250; i++) print "  f" i f ": i64;"; print "}\nsyscall(60, 42);" }'
+}
+derive 47 "accessors Debug" 1 60000 > i.cyr
+refused "I long field names" i.cyr 109000000 110000000
+derive 40 accessors 200000 1 > i.cyr
+refused "I a long struct name" i.cyr 142000000 143000000
 
 # the walk over this stream maps as many pages as the entry's block had (262,144 bytes and two pages)
 { echo "var y = 1;"; echo "#else"; awk 'BEGIN { s = sprintf("%1013s", ""); for (i = 0; i < 225; i++) print "x = x + 1;" s }'; } > h1.cyr

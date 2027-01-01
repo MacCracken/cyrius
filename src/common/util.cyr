@@ -4016,7 +4016,7 @@ fn _xd_check(S, d0, tag): i64 {
 #   _ppt        PP_IFDEF_PASS's input, a block for each of its walks that is longer than the one before.
 # ⛔ The last byte of each is the last that its user asked for. A pass asks before it writes (_ppo_room), for the whole of
 # what is left of its input and _PP_ROOM more: one construct never writes more than that (an expansion of the largest
-# macro is 4.2 MB), but for a file that is taken in, whose reader asks by its size.
+# macro is 4.2 MB), but for a file that is taken in, whose reader asks by its size, and a derive, which asks by its names.
 # A text that outgrows the arena's 65 MiB goes on in a block of its own, and so does the pass: when all is done it is
 # small enough (the comments of a file count only until it is taken in) and comes back, or the program is refused with the
 # size that it has. Through 6.8.8 the limit was 24 MiB, asked for by a number in eleven places and by no one in
