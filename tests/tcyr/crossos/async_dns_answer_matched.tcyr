@@ -28,7 +28,8 @@
 #   E  no random id to be had: -1, and nothing is sent (a seccomp filter refuses getrandom)
 #   F  no ending leaves a socket open
 # A lookup that never ends FAILS its row after 9 s instead of hanging the file.
-# Only the Linux reactor resolves by itself: macOS and agnos answer no task, Windows asks the system.
+# Only the Linux reactor resolves by itself: macOS answers no task, Windows asks the system, and agnos has
+# lib/net.cyr's lookup (6.8.8, tests/gates/platform/agnos_name_lookup.sh).
 # CHANGELOG [6.8.2]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -540,7 +541,7 @@ fn main(): i64 {
     _ad_no_random_rows();
     #endif
     #ifndef CYRIUS_TARGET_LINUX
-    assert_skip("not Linux: only its reactor asks a nameserver (macOS, agnos: no task; Windows: the system resolver)");
+    assert_skip("not Linux: only its reactor asks (macOS: no task; Windows: the system's; agnos: lib/net.cyr's)");
     #endif
     var r = assert_summary();
     return r;

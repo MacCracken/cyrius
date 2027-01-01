@@ -1,7 +1,7 @@
 # `lib/tls.cyr` — the contract
 
 What a program may rely on when it calls the public functions of `lib/tls.cyr`: what each takes, answers and leaves
-behind, on both of its backends. It holds for 6.8.7. A release in parentheses, `(6.8.3)`, is the first in which the
+behind, on both of its backends. It holds for 6.8.8. A release in parentheses, `(6.8.3)`, is the first in which the
 sentence before it holds; what has no mark held before 6.7.0. How a behaviour came to be is in the
 [CHANGELOG](../../CHANGELOG.md); a short description of each function is in the
 [reference](../stdlib-reference.md#tlscyr).
@@ -70,8 +70,34 @@ Between the halves a program sets a deadline or an idle timeout for the handshak
 |---|---|---|
 | Trusted roots | OpenSSL's default store | The system's: see [below](#the-systems-roots-native) |
 | Verification | `SSL_VERIFY_PEER` | The peer's certificate chain must reach a trusted root, and its certificate must be `host`'s |
-| Versions, client | OpenSSL's | **TLS 1.3 alone.** A server that speaks only TLS 1.2 refuses it, and the connect fails (`TLS_ERR_ALERT`). To reach one, ask for TLS 1.2 in the hook: `tls_native_set_version_range(handle, TLS_VERSION_1_2, TLS_VERSION_1_2)`. A client offers the highest version of its range and no other |
+| Versions, client | OpenSSL's | **TLS 1.3 alone.** A server that speaks only TLS 1.2 refuses it, and the connect fails (`TLS_ERR_ALERT`): see [below](#a-server-with-tls-12-only) how to reach one. A program that wants TLS 1.2 from the start asks for it in the hook, `tls_native_set_version_range(handle, TLS_VERSION_1_2, TLS_VERSION_1_2)`. A client offers the highest version of its range and no other |
 | Versions, server | OpenSSL's | TLS 1.3 and TLS 1.2, as the client asks; the same function narrows it |
+
+### A server with TLS 1.2 only
+
+A native client offers TLS 1.3 alone, so to such a server it takes two connections (6.8.8). A libssl client offers both
+versions at once and needs one.
+
+1. Connect as ever, in two halves. When `tls_connect_complete` answers 0, `tls_get_last_error(ctx)` is `TLS_ERR_ALERT` and
+   `tls_get_peer_alert(ctx)` is 70 (protocol_version) or 40 (handshake_failure), the server may have TLS 1.2 only. After
+   any other failure there is nothing to try again.
+2. Close the ctx and its socket, connect a new socket, and make the second try with a hook that calls
+   `tls_set_fallback(handle)` and returns what it answers.
+
+```
+fn hook_again(hctx, handle): i64 { return tls_set_fallback(handle); }
+```
+
+- **40 or 70.** A server that can read a TLS 1.3 hello and has TLS 1.2 only says 70, as OpenSSL's and cyrius's do. One
+  that is older than TLS 1.3 sees a hello without a suite that it knows, and says 40. So does a server that has TLS 1.3
+  and shares no suite or group with the client: a second try costs one connection there, and is refused.
+- **Why the call.** An alert before the handshake is over can be forged, and a connection can be cut, by anyone on
+  the way. Without the call that would be enough to make two sides that both have TLS 1.3 speak TLS 1.2. With it a server
+  that has TLS 1.3 refuses the second try: `TLS_ERR_ALERT` with 86 (inappropriate_fallback), because the hello says that
+  it is one (RFC 7507), or `TLS_ERR_VERSION`, because the server's signed random says that it has TLS 1.3 (RFC 8446
+  §4.1.3). Either means that something broke the first try. Go back to TLS 1.3, never to a second try without the call.
+  (`TLS_ERR_VERSION` is also what a server older than TLS 1.2 ends in: it answers with its own version, and there is
+  none in common.)
 
 ### Server identity
 
@@ -181,15 +207,19 @@ table.
 | Alert | For |
 |---|---|
 | decode_error | A length that does not fit, bytes after the last field or the last extension, an odd list of suites, an empty list where one entry must stand, an ALPN list that does not add up, a certificate list that does not frame (6.8.1), a session id over 32 bytes, a cookie or an extended master secret of the wrong shape |
-| illegal_parameter | An extension type named twice, a compression list without the null method (TLS 1.3: any other than it alone), a key for a group that was not listed or two for one, a point that is not on the curve, a parameter the other side did not offer, a ServerHello whose random says that the version was lowered |
+| illegal_parameter | An extension type named twice, a compression list without the null method (TLS 1.3: any other than it alone), a key for a group that was not listed or two for one, a point that is not on the curve, a parameter the other side did not offer, a ServerHello whose random says that the version was lowered (a TLS 1.2 client: on an announced second try only, 6.8.8) |
 | unsupported_extension | An extension that nobody asked for, in a ServerHello, a HelloRetryRequest or a certificate entry (6.8.1) |
 | missing_extension | A TLS 1.3 hello with groups and no keys, or keys and no groups; a ServerHello without a key |
 | unexpected_message | A message out of order; a byte after a message behind which the keys change (6.8.3); data or a ChangeCipherSpec between the records of one hello (6.8.3) |
 | handshake_failure | Nothing in common: no suite, no group |
-| protocol_version | A TLS 1.2 hello, a client's or a server's, to a ctx set to TLS 1.3 alone |
+| protocol_version | A TLS 1.2 hello, a client's or a server's, to a ctx set to TLS 1.3 alone; a client that cannot do TLS 1.2, to a server set to it (6.8.8) |
+| inappropriate_fallback | A TLS 1.2 hello that lists TLS_FALLBACK_SCSV (RFC 7507), to a server that has TLS 1.3 too (6.8.8) |
 
 - **Which version a client asks for** is what its supported_versions says: with 0x0304 in it TLS 1.3, without it, or
-  without the extension, TLS 1.2.
+  without the extension, TLS 1.2. A TLS 1.2 handshake begins only with a client that has TLS 1.2: 0x0303 is in its
+  supported_versions, or, without the extension, its hello's own version is not below it (6.8.8).
+- **A server that has TLS 1.3 and answers with TLS 1.2** ends its random in the mark of RFC 8446 §4.1.3, `DOWNGRD` and a
+  1, under its signature (6.8.8). One set to TLS 1.2, and `tls_native_accept_12`, do not.
 - **A TLS 1.2 server's suites** are ECDHE_ECDSA with AES-256-GCM-SHA384 and with ChaCha20-Poly1305: its key is ECDSA or
   Ed25519. A client that offers neither is told handshake_failure.
 - **A hello may come in any number of records** (6.8.3), and so may a TLS 1.3 client's last flight. A peer that stops in
@@ -273,6 +303,9 @@ A server's hook asks for one with `tls_set_verify(handle, mode, 0)`, and install
 | `TLS_ERR_ALERT` | -17 | The peer sent an alert: any but a warning-level close_notify or user_canceled. A write that the socket refuses looks for one that had arrived before (6.7.22) — not over a transport of your own, on Windows after a reset, nor on an agnos kernel before 1.57.18 | both |
 | `TLS_ERR_PROTOCOL` | -19 | The peer broke the protocol; or a call on a ctx that is not connected, is closed, or, for a write, has failed. On libssl any failure without a code of its own, a record that does not authenticate among them. On native also 32 records in one read, or 33 key updates (6.7.18), without data between | both |
 | `TLS_ERR_INVALID_PARAM` | -10 | `maxlen <= 0`, or `len < 0`. The connection goes on (6.8.3) | both |
+| `TLS_ERR_CERT_INVALID` | -6 | The peer's certificate does not chain to a trusted root, or is not in its dates. From the handshake only | both; libssl since 6.8.8, it was -19 |
+| `TLS_ERR_CERT_HOSTNAME_MISMATCH` | -7 | The server's certificate is another host's. From the handshake only | both; libssl since 6.8.8, it was -19 |
+| `TLS_ERR_VERSION` | -14 | No version of TLS in common, or a second try with TLS 1.2 at a server that has TLS 1.3 ([above](#a-server-with-tls-12-only)). From the handshake only | both; since 6.8.8 on libssl, and on native for a server set to TLS 1.3 alone and for a ServerHello before TLS 1.2: it was -19 |
 | `TLS_ERR_WOULD_BLOCK` | -9 | A non-blocking socket has nothing ready, and there is no deadline or idle timeout: call again, a write with the same `buf` and `len`, of which part may be out | libssl |
 | `TLS_ERR_WRONG_THREAD` | -23 | The call was not made on the main thread. Nothing was done: make it there | libssl |
 | `TLS_ERR_HANDSHAKE_FAILED` | -2 | The handshake had failed and libssl gave no reason, one that would have blocked among them | libssl |
@@ -285,8 +318,10 @@ A server's hook asks for one with `tls_set_verify(handle, mode, 0)`, and install
 | `TLS_ERR_KEY_MISMATCH` | -25 | The private key is not the certificate's (6.8.1). From `tls_native_server_load_creds`, `tls_native_set_client_cert` and `tls_native_set_client_key` only | native |
 
 Every code has a value of its own, and native may pass on others from its record layer. **A libssl-only build defines**
-only `TLS_ERR_NOT_IMPLEMENTED`, `_HANDSHAKE_FAILED`, `_WOULD_BLOCK`, `_INVALID_PARAM`, `_IO`, `_ALERT`, `_PROTOCOL`,
-`_TIMEOUT`, `_WRONG_THREAD`, `_CLOCK` and `_KEY_MISMATCH`: a program that names another does not compile there.
+only `TLS_ERR_NOT_IMPLEMENTED`, `_HANDSHAKE_FAILED`, `_CERT_INVALID`, `_CERT_HOSTNAME_MISMATCH` and `_VERSION` (these
+three since 6.8.8), `_WOULD_BLOCK`, `_INVALID_PARAM`, `_IO`, `_ALERT`, `_PROTOCOL`, `_TIMEOUT`, `_WRONG_THREAD`, `_CLOCK`
+and `_KEY_MISMATCH`: a program that names another does not compile there, nor one that names a `TLS_AD_*` or a
+`TLS_VERSION_*`.
 
 **After a code below 0 the connection is over**, but for `TLS_ERR_INVALID_PARAM`, `TLS_ERR_WOULD_BLOCK` and
 `TLS_ERR_WRONG_THREAD`. Every later `tls_read` answers the same code, every later `tls_write` of 1 byte or more
@@ -353,6 +388,7 @@ They are called from the hook, on its `handle`.
 |---|---|---|
 | `tls_set_alpn(handle, protos, protos_len)` | **0 = success** / other | The ALPN names to offer or accept, each with its length in front: `\x02h2\x08http/1.1`. Native takes 1 to 255 bytes |
 | `tls_set_verify(handle, mode, callback)` | 0 / other | Another verification than `SSL_VERIFY_PEER`: 0 none, else [the bits above](#client-certificates). On a client every `mode` but 0 is the same. `callback` 0: none; native never runs one |
+| `tls_set_fallback(handle)` | **0 = success** / other | This connection is a second try with TLS 1.2 (6.8.8): it offers TLS 1.2 alone and says so. A client's hook only, which MUST end the connect on any other answer. See [above](#a-server-with-tls-12-only) |
 | `tls_ctx_load_verify_locations(handle, cafile, capath)` | **1 = success** / 0 / -1 | Trust the PEM bundle `cafile`. libssl ADDS it to the roots and reads `capath`; native REPLACES the ctx's roots with it and ignores `capath`. Native takes at most 16 MiB, skips a certificate it cannot use, and answers 0 when none is left; on the global heap about twice the file's size stays for each call |
 | `tls_ctx_set_verify_paths(handle)` | **1 = success** / 0 / -1 | Trust the system's roots |
 | `tls_ctx_use_certificate_file(handle, path, type)` | **1 = success** / 0 / -1 | The certificate a client shows when a server asks. `type` 1: PEM, 2: DER. Native: clients only, at most 1 MiB |
@@ -412,7 +448,7 @@ The types of the callbacks are OpenSSL's own, so a program that writes one depen
   public key, at most 32 of them. So a key that was loaded is in the process's memory until it exits. A further key is
   decoded again at each load. A first load that found no memory is tried again by the next.
 - **A ctx's own copy of the private key** is wiped by `tls_close`, and when the ctx does not come to be (6.8.1).
-- **libssl** uses OpenSSL's heap, and `tls_close` frees it; 48 bytes a connection stay on the global heap.
+- **libssl** uses OpenSSL's heap, and `tls_close` frees it; 56 bytes a connection stay on the global heap.
 
 ```
 var a = arena_allocator(262144);              # once
@@ -444,8 +480,8 @@ while (serving) {
                       tls_set_session?       (libssl only)
                                |
           tls_connect_complete / tls_accept_complete --> 0 --+
-                               | 1                          |
-                        [connected ctx]                     |
+                               | 1                          | tls_get_last_error?
+                        [connected ctx]                     | tls_get_peer_alert?
                       tls_write / tls_read (repeated)       |
                       tls_get_session? (libssl)             |
                                |                            |
@@ -460,13 +496,38 @@ while (serving) {
 - **`tls_connect_alloc(_in)` or `tls_accept_alloc(_in)` answers 0**: there is nothing to close. What native had made is
   in its allocator.
 - **`tls_connect_complete` or `tls_accept_complete` answers 0**: the ctx is still the caller's, who MUST call
-  `tls_close`. Nothing resumes the handshake. Why it failed: on native `tls_native_get_last_error(handle)`, on the
-  handle the hook received (`TLS_ERR_CERT_HOSTNAME_MISMATCH`, `TLS_ERR_CERT_INVALID`, `TLS_ERR_ALERT`, …); on libssl the
-  next `tls_read(ctx, …)` answers the code. A libssl handshake on a non-blocking socket without a deadline fails so: set
+  `tls_close`. Nothing resumes the handshake. Why it failed is asked before that ([below](#why-it-failed)). A libssl
+  handshake on a non-blocking socket without a deadline fails so: set
   one.
 - **A read or a write answers a code below 0**: the connection is over, but for the three codes named above. `tls_close`
   it.
 - **A session or early-data function that is not supported** answers the value of its row.
+
+### Why it failed
+
+| Function | Answers | Contract |
+|---|---|---|
+| `tls_get_last_error(ctx)` | `TLS_ERR_*` / 0 | What ended the handshake, or a read or a write after it; 0 for a connection that has not failed. A failed one always has a reason (6.8.8) |
+| `tls_get_peer_alert(ctx)` | number / 0 | For `TLS_ERR_ALERT`, which alert the peer sent (RFC 8446 §6). 0: none, or a close_notify in the middle of a handshake, whose number is 0 (6.8.8) |
+
+Ask between the failure and `tls_close`. They read what was recorded, touch neither the socket nor libssl, and work on
+every thread; ctx 0 is `TLS_ERR_INVALID_PARAM`. `tls_connect` and `tls_connect_with_ctx_hook` close a ctx that failed
+themselves, so a program that asks uses the two halves. On a bare native ctx they are `tls_native_get_last_error` and
+`tls_native_get_peer_alert`.
+
+| Why a client's handshake failed | native | libssl |
+|---|---|---|
+| The certificate is from nobody it trusts, or out of its dates | `TLS_ERR_CERT_INVALID` | the same |
+| It is another host's | `TLS_ERR_CERT_HOSTNAME_MISMATCH` | the same |
+| `host` names nobody | the same | `tls_connect_alloc` answers 0: there is no ctx to ask |
+| The server refuses the version | `TLS_ERR_ALERT`, the alert 70 or 40, or `TLS_ERR_VERSION` when it answers a TLS 1.2 hello with an older one | the same; not for a server with TLS 1.2, which it connects to |
+| A second try, and the server has TLS 1.3 | `TLS_ERR_ALERT` with 86, or `TLS_ERR_VERSION` | the same |
+| The clock cannot be read | `TLS_ERR_CLOCK` | not told: OpenSSL reads the clock itself, and to a wrong one a certificate is out of its dates |
+| The socket, or the time | `TLS_ERR_IO`, `TLS_ERR_TIMEOUT` | the same |
+
+⚠ An alert is the peer's word only once the handshake is over. Until then the reads take one in the clear too, behind
+the ServerHello as well, because a peer that fails there may have no keys yet: anyone on the way can have written it, and
+a refusal of the version always comes before.
 
 ## Thread safety
 
@@ -485,8 +546,9 @@ while (serving) {
 
 - Off the main thread every function refuses, without touching libssl, and the same call works on the main thread
   afterwards. `tls_read`, `tls_write`, `tls_set_deadline`, `tls_set_idle_timeout` and `tls_pending` answer
-  `TLS_ERR_WRONG_THREAD`; `tls_set_alpn`, `tls_set_verify`, the `tls_ctx_*` functions for roots and certificates,
-  `tls_write_early_data` and `tls_read_early_data` answer -1; every other answers 0. A `tls_close` there frees nothing.
+  `TLS_ERR_WRONG_THREAD`; `tls_set_alpn`, `tls_set_verify`, `tls_set_fallback`, the `tls_ctx_*` functions for roots and
+  certificates, `tls_write_early_data` and `tls_read_early_data` answer -1; `tls_get_last_error` and `tls_get_peer_alert`
+  answer as they do on the main thread; every other answers 0. A `tls_close` there frees nothing.
 - The main thread is the one whose id is the process's; in a forked child, the thread that lives on.
 - To tell, and to hold SIGPIPE, takes a few system calls for each call into libssl; native makes none of them.
 

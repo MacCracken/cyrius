@@ -6,8 +6,8 @@
 # THE READER (`ft_frames`) says whether a message's lengths add up: every vector inside the one that holds it, each one
 # used up by what is in it, and the message filled. It is written from RFC 5246's and RFC 8446's grammars, not from the
 # library, so that the two can disagree. It reads the extensions the library reads, and says nothing of values. A
-# ClientHello's supported_versions is read by the version probe and by neither body parser, so it counts only for
-# `ft_frames_versions`.
+# ClientHello's supported_versions is read by the version probe and, since 6.8.8, by the TLS 1.2 body parser, not by the
+# TLS 1.3 one, so it counts only for `ft_frames_versions`.
 #
 # THE CHECKS (`ft_answer`), each a FAIL that names the message:
 #   - a message that is taken has lengths that add up. Its refusal may have any reason;

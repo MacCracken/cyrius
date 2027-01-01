@@ -132,6 +132,15 @@ if (helper_ok == 1) {
     assert_eq(tls_dlsym("SSL_CTX_set_alpn_protos"), 0, "tls_dlsym returns 0 when fdlopen helper missing");
 }
 
+# ── a libssl-only build has the reasons and the second try too (6.8.8) ──
+test_group("why it failed, without the native stack");
+assert_eq(TLS_ERR_CERT_INVALID, 0 - 6, "TLS_ERR_CERT_INVALID is -6, as native's");
+assert_eq(TLS_ERR_CERT_HOSTNAME_MISMATCH, 0 - 7, "TLS_ERR_CERT_HOSTNAME_MISMATCH is -7");
+assert_eq(TLS_ERR_VERSION, 0 - 14, "TLS_ERR_VERSION is -14");
+assert_eq(tls_get_last_error(0), TLS_ERR_INVALID_PARAM, "tls_get_last_error(0)");
+assert_eq(tls_get_peer_alert(0), TLS_ERR_INVALID_PARAM, "tls_get_peer_alert(0)");
+assert_eq(tls_set_fallback(0), 0 - 1, "tls_set_fallback(0)");
+
 # ── negative: unknown symbol ──
 test_group("negative cases");
 

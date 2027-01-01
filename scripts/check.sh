@@ -2401,6 +2401,11 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_negative_fd_not_socket.sh"
 # the guards must not exit 14.
 _chk_gate "$ROOT/tests/gates/platform/agnos_null_path_efault.sh"
 
+# 6.8.8 (issues/archived/2026-12-31-net-resolve-ipv4-asks-no-nameserver-on-agnos.md) — a name is looked up on agnos: the
+# kernel's nameserver asked over #51 to #54, the calls with their operands, what is no answer, the clock, the random
+# port, the listener given back, and what stands on it. Fake kernel.
+_chk_gate "$ROOT/tests/gates/platform/agnos_name_lookup.sh"
+
 # 6.6.7 bite 4 — an agnos socket read waits for its deadline on a REAL clock (#95, then the RTC
 # armed on its first non-zero read, then — only with no clock — the pause count) and a timeout
 # is -11, not EOF; a stalled send is retried. Fake-kernel tiers (6.7.16: the live exchange under

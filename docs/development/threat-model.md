@@ -39,7 +39,7 @@ Where an attacker's input or files reach Cyrius code. The ids are the ledger's.
 |------|------|------------|
 | **A network peer or a host on the path: TLS** | The handshake and record parsers, chain, hostname, EKU and client-certificate checks of both backends | The chain is checked against the OS trust store and the leaf is bound to the host by default, on both backends; records are capped at the protocol's 2^14 bytes; the work one certificate message can cost has a limit (`CYRIUS-2026-0052`); a deadline can be set on every connection (`tls_set_deadline`) |
 | **A network peer: plain sockets, HTTP, WebSocket, sandhi** | Lengths and counts the peer chooses, allocations made from them, waits, a write to a connection that was reset | A length from the wire is checked before it is used (a WebSocket frame: 1 MB on a server, 16 MB on a client); the send and receive timeouts and the `http_get` deadline end a wait; a reset peer gives `-EPIPE` and no signal (`CYRIUS-2026-0021`, `-0025`) |
-| **A host that forges DNS answers** | The resolvers | Each query has a random id, and an answer has to carry it and the question that was asked (`CYRIUS-2026-0062`); the resolver does not authenticate DNS, so a program that needs to know its peer uses TLS |
+| **A host that forges DNS answers** | The resolvers | Each query has a random id, and an answer has to carry it and the question that was asked (`CYRIUS-2026-0062`), and to come from the nameserver's address and port; on agnos, whose kernel has no connected datagram socket, `lib/net.cyr` draws the source port and compares the sender itself; the resolver does not authenticate DNS, so a program that needs to know its peer uses TLS |
 | **Whoever supplies a document or a text** that a program parses | The JSON readers, protobuf, PDF, the Unicode case tables | Bounded nesting (`CYRIUS-2026-0057`), lengths checked for sign and wrap (`-0061`), a budget for what a PDF inflates to (`-0045`). The decoders are the program's to feed: give them a length limit where the source is remote |
 | **Another user of the same machine** | Predictable names in shared directories, planted links, permissions | The CLI works in a private directory and does not fall back to a shared name; a temp file is created exclusively and follows no link (`CYRIUS-2026-0034`, `-0046`) |
 | **Another user of the same Windows machine** | Rooted Unix paths, which Windows reads on the current drive, where any user may create `C:\etc` | No such path is opened in a Windows build (`CYRIUS-2026-0012`, `-0055`, `-0056`) |
@@ -120,6 +120,10 @@ fails a TLS open when `tls_available()` is 0 and sends no early data when
   `tls_set_verify(handle, 0, 0)` in a hook turns both off, and the hook owns the consequence. On libssl a verify callback that accepts
   errors also accepts a wrong chain or name (OpenSSL reports both through it); the native backend
   runs no callback and fails closed. Override the defaults only for mTLS / pinning.
+- Whoever is on the path can break a TLS 1.3 connection before it is encrypted, with a forged alert or by cutting it. A
+  program that then tries again with TLS 1.2 on its own hands them the choice of the version. One that calls
+  `tls_set_fallback(handle)` in the hook of the second try does not: a server that has TLS 1.3 refuses it, or its signed
+  random gives the attack away (RFC 7507; RFC 8446 §4.1.3, which the native server keeps since 6.8.8).
 
 ## Design Principles
 

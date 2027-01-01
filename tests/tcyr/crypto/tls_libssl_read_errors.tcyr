@@ -527,7 +527,7 @@ fn test_libssl_complete_final(): i64 {
         else { println("  verification on, the server untrusted:"); }
         assert_eq(_lc_obs[0], 1, "  the connection is built");
         assert_gte(_lc_obs[2], 1, "  the complete ran SSL_connect");
-        _lc_final(TLS_ERR_PROTOCOL, 768);
+        _lc_final(TLS_ERR_CERT_INVALID, 768);         # the reason, by its name since 6.8.8: it was TLS_ERR_PROTOCOL
 
         _lc_row(LC_SERVER_GARBAGE, dl);
         if (dl == 1) { println("  a libssl server, its peer sending an HTTP request (under a 5 s deadline):"); }
