@@ -176,11 +176,12 @@ address and says nothing. No source of the folds and of vidya's examples stops c
   program keeps a list of strings. So do an untyped name, field or call, a pointer, a const that is a text, and the
   variable of `for p in s..s + 3` over the addresses of a text.
 - **What to write for a number.** `println_int(x)` is right on every pin. `println(x)` prints one from 6.8.8 wherever
-  the compiler knows that x is one: a range's variable, a const, a field declared an integer, `x + 1`, `-x`, a
-  comparison. ⚠ An element of 8 bytes (`a[i]` of an `i64[N]`) still has to be `println_int(a[i])`: `println` takes the
-  number for an address and crashes, as on 6.8.7. So do `for i in lo..hi` with both ends untyped, a getter that
-  `#derive(accessors)` writes for an `i64` field, an operator of two structs that is declared `: i64`, `println(0)`,
-  `println(1.5)` and an `f64`.
+  the compiler knows that x is one: a range's variable, a const, a field declared an integer, `x + 1` and `-x` with an
+  `x: i64`, a comparison. ⚠ A name that declares no type is not known to be one: `var n = 5; println(n);` crashes, as on
+  6.8.7. Declare it, `var n: i64 = 5;`. An element of 8 bytes (`a[i]` of an `i64[N]`) still has to be
+  `println_int(a[i])`: `println` takes the number for an address and crashes. So do `for i in lo..hi` with both ends
+  untyped, a getter that `#derive(accessors)` writes for an `i64` field, an operator of two structs that is declared
+  `: i64`, `println(0)`, `println(1.5)` and an `f64`.
 - **A function `f(s: cstring): i64` beside an `f_int(n: i64)`** is routed the same way, wherever `f_int` stands.
   `f(x + 1)` called f with the number as its text and calls `f_int` now. ⚠ `f(NUL)` with `const NUL = 0;` goes to
   `f_int` too. Write the literal, `f(0)`, for the NULL of a text.
@@ -230,8 +231,9 @@ return pick(y, sum(t3, next(x))) + note(x, y);      # sum got a word of the fram
 - **What only `secret var` promises:** that the bytes of its array or tuple are 0 on every way out, without a line of
   yours. It covers those bytes alone; a word that you load from them into a local is that local's to wipe.
 - **What neither reaches:** a copy without a name, for in `(k ^ f(x)) & 255` the stack holds k while f runs (call first:
-  `var y = f(x);`); a copy with another name, `var j = k;`; an argument that goes over the stack, the seventh, on
-  Windows the fifth (pass the key's address); a scratch register, until the next instruction that uses it.
+  `var y = f(x);`); a copy with another name, `var j = k;`, and the parameter of a function that k is passed to, for
+  that function has to wipe its own; an argument that goes over the stack, the seventh, on Windows the fifth (pass the
+  key's address); a scratch register, until the next instruction that uses it.
 - To see what the compiler took for a wipe: `CYRIUS_REGALLOC_DUMP=1` prints a line `wz:   lidx=N` on stderr for each
   local that it keeps out of the registers. The guide: [*Wiping a key*](../guides/cyrius-guide.md#wiping-a-key).
 

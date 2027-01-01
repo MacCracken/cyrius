@@ -240,10 +240,11 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
   all of it for finding them.
 - **`println(x)` prints a number for every value that the compiler knows is one (b50).** The variable of
   `for i in 0..n`, a `const`, an enum's constant, a field declared `i64`, an `i32` element, a slice's or a `Str`'s
-  `len`, `x + 1`, `-x`, `a == b`, a method declared `: i64` and a call declared `: i32` crashed with exit 139 and no
-  message; only a name declared an integer and a call declared `: i64` printed (6.7.6, 6.0.3). `println(1 + x)` and
-  `println(1 + 2)` were refused. An element of an `i64[N]` may be a string and prints as one, as before: write
-  `println_int(a[i])` for a number.
+  `len`, `x + 1` and `-x` with an `x: i64`, `a == b`, a method declared `: i64` and a call declared `: i32` crashed with
+  exit 139 and no message; only a name declared an integer and a call declared `: i64` printed (6.7.6, 6.0.3).
+  `println(1 + x)` and `println(1 + 2)` were refused. A name that declares no type may be a string, and so may an
+  element of an `i64[N]`; both print as one, as before, so `var n = 5; println(n);` crashes as it did: declare
+  `var n: i64 = 5;`, and write `println_int(a[i])`.
 - **Crashes at a `?`.** `none()?` where every `return` of the function is a variant without a field, however it is
   written: `None()`, `None`, `Option.None`, in an if-expression, or of an enum of your own; it goes on with 0 now.
   `f(x)?` with the `: stack` enum declared below the functions that use it, and above a chain of six or more functions
