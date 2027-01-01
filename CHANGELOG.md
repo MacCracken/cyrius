@@ -14,8 +14,8 @@ to 6.8.7 could pass a wrong struct by value inside an `#inline` call, with no me
 who is hit. With no switch, a call's arguments and an operator's right side stay in registers on aarch64 and riscv64
 too, and a store on x86_64 takes half the instructions.
 <<FIG: the compiler compiles the same source in .. % less time on ..>> A name is looked up on agnos (so far against a
-fake kernel, for no agnos was booted), and a TLS connection that fails says why. Five folds are at a new release; ⚠
-niyama's answers change on purpose.
+fake kernel, for no agnos was booted), and a TLS connection that fails says why. Five folds are at a new release;
+⚠ niyama's answers change on purpose.
 
 Decisions, the user's of 2026-12-30 (one round, at the open; the last one of the day after):
 - **E1** `o = if (c) { &o2 } else { &o3 };` copies the struct, as `o = &o2;` does since 6.8.7. It stored an address in
@@ -193,8 +193,8 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
   `http_get` and its family, found only addresses, `localhost` and the names in `/etc/hosts` there. They ask the
   kernel's nameserver now, or the first IPv4 one in `/etc/resolv.conf` when the kernel has none. `net_dns_query_ipv4`,
   `net_dns_query_ipv4_ms` and `async_resolve`, which ask the nameserver that they are given, found nothing and work too.
-  A query has a random id and leaves from a random port, and an answer counts only from the nameserver that was asked. ⚠
-  Proven against a fake kernel, a program that answers the system calls as agnos's documentation says. No agnos was
+  A query has a random id and leaves from a random port, and an answer counts only from the nameserver that was asked.
+  ⚠ Proven against a fake kernel, a program that answers the system calls as agnos's documentation says. No agnos was
   booted. sandhi has a lookup of its own, which still finds nothing there until sandhi 1.15.0 (6.8.9).
 - **A TLS client can try again with TLS 1.2, and nobody on the way can force it to** (voyager's filing at sandhi).
   `tls_set_fallback(handle)` in the hook of a second connection, `tls_native_set_fallback(ctx)` on a bare ctx: the
