@@ -201,6 +201,15 @@ _fb_at = 0;
 _fb_outn = 0;
 assert_eq(_fb_server(_FB_BOTH), TLS_ERR_BAD_HANDSHAKE, "S10 a byte behind the extensions comes first");
 assert_eq(_fb_alert(), TLS_AD_DECODE_ERROR, "S10 decode_error");
+# 56 and 00 side by side are the SCSV only as one suite: here they end the first (0xC056) and begin the second (0x009F).
+_fb_inn = _fb_hello(1, 0);
+_tn_be16_w(_fb_ch + 5 + 41 + 8, 0xC056);
+_tn_be16_w(_fb_ch + 5 + 41 + 10, 0x009F);
+_fb_in = _fb_ch;
+_fb_at = 0;
+_fb_outn = 0;
+assert_eq(_fb_server(_FB_BOTH), TLS_ERR_IO, "S11 half of one suite and half of the next announce nothing");
+assert_neq(_fb_tail(), 0, "S11 a ServerHello");
 
 # ================================================================
 test_group("V: a TLS 1.2 handshake is for a client that can do TLS 1.2");
@@ -390,6 +399,14 @@ fn _t_hears(ver, rec, n): i64 {
     _t_logn[1] = n;
     return _t_side(0, ver, ver == TLS_VERSION_1_2, 0, 0);
 }
+assert_eq(_t_hears(TLS_VERSION_1_3, "\x15\x03\x03\x00\x02\x01\x56", 7), TLS_ERR_ALERT,
+  "T12 an alert of any level ends a handshake");
+assert_eq(tls_native_get_peer_alert(_t_ctx[0]), 86, "T12 and its number is told");
+assert_eq(_t_hears(TLS_VERSION_1_3, "\x15\x03\x03\x00\x03\x02\x46\x02", 8), TLS_ERR_ALERT,
+  "T13 one of three bytes too");
+assert_eq(tls_native_get_peer_alert(_t_ctx[0]), 0, "T13 but that is no alert with a number");
+assert_eq(_t_hears(TLS_VERSION_1_3, "\x15\x03\x03\x00\x01\x02", 6), TLS_ERR_ALERT, "T13 nor is one of one byte");
+assert_eq(tls_native_get_peer_alert(_t_ctx[0]), 0, "T13 no number");
 # A server older than TLS 1.2 answers with what it has: a ServerHello of TLS 1.1 (no session id, suite 0xC00A), and a
 # ServerHelloDone, with which its flight is whole.
 var _old = alloc(64);
