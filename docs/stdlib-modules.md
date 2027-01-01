@@ -1,6 +1,6 @@
 # Standard Library — Module Index
 
-What there is in `lib/`: 118 files, and 11 in `lib/unicode/` (at 6.8.7: `ls lib/*.cyr | wc -l`). Every one is named
+What there is in `lib/`: 118 files, and 11 in `lib/unicode/` (at 6.8.8: `ls lib/*.cyr | wc -l`). Every one is named
 below. How to call a module is in [`stdlib-reference.md`](stdlib-reference.md).
 
 A program takes a module with `include "lib/<name>.cyr"`, or a project names it in `[deps] stdlib` of its

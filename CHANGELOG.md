@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] — 6.8.8
+## [6.8.8] — 2027-01-01
 
 **`cyrius build --release` makes an optimized build: on x86_64 Linux, Intel macOS and AGNOS the compiler writes nearly
 every function a second time, as a whole, with its values in registers. Built so, eleven small programs take
