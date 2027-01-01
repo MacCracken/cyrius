@@ -801,6 +801,10 @@ fn m(): i64 { var p: *P = &g; var h: P = &g; var i = 3;
     var x = MT { &buf, 1 }; var y = MT { &i, 2 };
     return a.l.z.b + b.l.z.b + c.l.z.b + d.l.z.b + e.l.z.b + f.l.z.b + k.l.z.b + a.l.n + e.k + (x.t.a == &buf) * 4 + (y.t.a == &i) * 5; }
 syscall(60, m());'
+she LP+e 74 "... the name of an array of *P, whose first element it is (PN), in a closure too" "$LPT"'fn m(): i64 { var pa: *P[2]; store64(&pa, &g); var w = W { pa, 1 }; var x = W { (pa), 2 }; var f = |z| { var l = W { pa, z }; return l.s.b; };
+    return w.s.a * 10 + w.s.b + w.n + x.s.b + x.n + fncall1(f, 3) + (w.s.a == x.s.a) * 3; }
+alloc_init();
+syscall(60, m());'
 she LP+d 16 "... and a first leaf that is a Str the name of a *Str, as &u and p + 0" 'struct WS { s: Str; n: i64; }
 struct OS { v: WS; k: i64; }
 var U: Str = Str { "abcd", 4 };
@@ -1324,7 +1328,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=1116   # 158 programs on 7 targets, 5 compiles in seconds
+floor=1123   # 159 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
