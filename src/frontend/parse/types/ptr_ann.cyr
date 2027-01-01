@@ -28,7 +28,10 @@ fn _pa_chk(S, fi, k, a, e): i64 {
     if (sp <= 0) { sp = _pa_bv(S, fi, k); dp = 0; }
     if (sp <= 0) { return 0; }
     var dw = dp;
-    if (dw == 0) { dw = 1; }   # a by-value struct takes a `*S` of its own struct
+    if (dw == 0) {   # a by-value struct takes a `*S` of its own struct
+        dw = 1;
+        if (sp == _STR_SID(S)) { if (_csv_err(S, a, e) == 1) { return 1; } }   # 6.8.9: a `cstring` is no `Str` here either
+    }
     var sa = _pa_sid(S, a, e);
     if (sa <= 0) {   # 6.8.6: an if-expression whose branches differ, a handle no argument arm read
         if (dw == 1 && sp == _STR_SID(S)) { if (_strl_err(S, a, e) == 1) { return 1; } }   # 6.8.8: a branch that is a string literal
@@ -224,8 +227,12 @@ fn _strl_err(S, ti, e): i64 {
 }
 # ⛔ 6.8.8 (AGENT DEFAULT b16) — A VALUE DECLARED `: cstring` IS NO `Str` EITHER, for it is the same address: `var s: Str = p;` with `p: cstring`,
 # `s = w.c;`, `return name();` read the length out of the bytes, in silence. Refused where the literal is, with the same way out. What the
-# value is declared, its own declaration says: a variable's, a parameter's, a capture's, a field's, a fn's return type. An argument is not
-# asked, as a literal is none there. An untyped name (`var a = p;`) is a word that may be either. CHANGELOG [6.8.8]
+# value is declared, its own declaration says: a variable's, a parameter's, a capture's, a field's, a fn's return type. An untyped name
+# (`var a = p;`) is a word that may be either. CHANGELOG [6.8.8]
+# ⛔ 6.8.9 — AND NONE AS AN ARGUMENT (the user's rule of 2026-12-29: what one spelling refuses, every spelling refuses): `tl(p)` with `fn tl(s:
+# Str)` handed on the address as the header, so the length was wrong, with no message (`_pa_chk`). A literal there is still wrapped in
+# `str_from`, its text and its length are known. And `p + n`, `p - n` and `1 + p` are addresses in the same bytes, as `"ab" + 1` is one, in
+# every place. CHANGELOG [6.8.9]
 # 1 = the name at `noff` is the built-in type `cstring`, not a type of the program's.
 fn _csv_nm(S, noff): i64 {
     if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFFFFFFFF) != 0x676E6972747363) { return 0; }
@@ -259,7 +266,9 @@ fn _csv_is(S, a, e): i64 {
         if (TOKTYP(S, a) != 2) { return 0; }
         return _csv_name(S, TOKVAL(S, a));
     }
-    if (_gz_split(S, a, e) != 0 - 1) { return 0; }
+    var sp = _gz_split(S, a, e);
+    if (sp >= 0) { return _csv_sum(S, a, sp, e); }
+    if (sp != 0 - 1) { return 0; }
     if (TOKTYP(S, a) == 8) {   # `*(&p)` is p
         var n = _hl_dampn(S, a, e);
         if (n < 0) { return 0; }
@@ -284,6 +293,14 @@ fn _csv_is(S, a, e): i64 {
     if (ti <= 0) { return 0; }
     if (TOKTYP(S, ti + 1) != 49 || TOKTYP(S, ti + 2) != 2) { return 0; }
     return _csv_nm(S, TOKVAL(S, ti + 2));
+}
+# ... a sum [a, e) whose last operator is at sp: a cstring plus or minus what is none (`q - p` of two is a number), or a number plus one.
+fn _csv_sum(S, a, sp, e): i64 {
+    var t = TOKTYP(S, sp);
+    if (t != 6 && t != 7) { return 0; }
+    if (_csv_at(S, a, sp) >= 0) { return _csv_at(S, sp + 1, e) < 0; }
+    if (t == 7 || sp != a + 1 || TOKTYP(S, a) != 1) { return 0; }
+    return _csv_at(S, sp + 1, e) >= 0;
 }
 # ... of a variable, as the factor finds it: a local or a parameter, a capture, a global.
 fn _csv_name(S, noff): i64 {
@@ -312,6 +329,10 @@ fn _csv_cap(S, esl): i64 {
 # A string literal, or such a value, into a `Str` place that is no argument. 1 = refused.
 fn _strw_err(S, ti, e): i64 {
     if (_strl_err(S, ti, e) == 1) { return 1; }
+    return _csv_err(S, ti, e);
+}
+# ... such a value alone: an argument's literal is wrapped.
+fn _csv_err(S, ti, e): i64 {
     if (_syntax_only == 1 || _panic == 1) { return 0; }
     var a = _csv_at(S, ti, e);
     if (a < 0) { return 0; }

@@ -1942,7 +1942,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
 | `s = ("ab");`, `w.st = "ab";`, `W { KS, 1 }`, `return if (c) { s } else { "ab" };`, `(Str, i64)`'s `return ("ab", 1);`, `KS` a string const (6.8.8) | `var s: Str = "ab";` |
-| `var s: Str = p;`, `s = w.c;`, `w.st = nmc();`, `return p;`, `s, n = f();`, the value declared `: cstring` (6.8.8) | `var s: Str = "ab";` |
+| `var s: Str = p;`, `s = w.c;`, `w.st = nmc();`, `return p;`, `s, n = f();`, the value declared `: cstring` (6.8.8); `tl(p)`, `o.m(p)`, `o + p` for a `Str` parameter, and `p + 1` in each of these places (6.8.9) | `var s: Str = "ab";` |
 | `pst = u;`, `x.pst = u;`, `*pp = u;`, `var pst: *Str = u;`, a `*Str` and `u` a struct of 8 bytes or less (6.8.8) | `pz = u;` with `pz: *Z` |
 | `var h: *Z = *p;`, `var h: *Z = mk1();`, `var pst: *Str = o;`, with `p` a `*P`, `o` a `P` and `mk1` returning a struct of 8 bytes (6.8.9) | `h = *p;`, `h = mk1();`, `pst = o;` |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
@@ -2728,8 +2728,11 @@ pointer does.
 
 **So is a value that is declared `: cstring`** (6.8.8), for it is the same address: a variable, a parameter, a field, a fn's
 result. `var s: Str = p;` with `p: cstring` says *'p' is a cstring, the address of its bytes, no 'Str' (a {data, len} header):
-write str_from(p)*. ⚠ An argument is not checked: `slen(p)` hands `slen` the address as the header, so write
-`slen(str_from(p))`. A name with no type is a word that may hold either: `var a = p; var s: Str = a;` compiles.
+write str_from(p)*. An argument is refused in the same words (6.8.9): `slen(p)`, a method's, an operator's operand, through
+`&slen`. It handed `slen` the address as the header, and the length was read out of the text. Only a literal is wrapped for
+you, for its length is known: write `slen(str_from(p))`, which makes a new header on each call. `p + 1` is such an address
+too, in every one of these places (6.8.9), while the distance `q - p` of two is a number. A name with no type is a word that
+may hold either: `var a = p; var s: Str = a;` compiles.
 
 ### A `Str` passed to a `: cstring` parameter warns
 

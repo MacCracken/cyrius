@@ -60,6 +60,8 @@
 #             constant for a tuple (a name exempts it, as in the call: it may be an address). `S_add(o, two())` is refused
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
+#   CP        ... as an argument (6.8.9), of a call, a method, an operator, through `&f` and a dyn: the callee read the length out of the text. And
+#             `p + n`, `p - n`, `1 + p` in every `Str` place, as `"ab" + 1` is refused (K28: what stays)
 #   DP        a pointer declared from a struct value (6.8.9): `var h: *P2 = *p;` with `p: *P` kept p's first word as its address and warned (3 for
 #             the filed program), and so did a call that gives a struct of 8 bytes; `var h: *Str = o;` of a wider struct said nothing in a
 #             fn (DPn). `h = *p;`, `w.h = *p;`, `W { *p }` and `take(*p)` are refused
@@ -105,7 +107,7 @@
 # mutant: small_struct_in_a_later_branch src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }" => "            return _ppd_sval(S, kind, o + 1, c, ds, dn);" -> "PS (x86"
 # mutant: small_struct_in_a_branch src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            if (_ppd_sval(S, kind, o + 1, c, ds, dn) == 1) { return 1; }\n" => "" -> "PS (x86"
 # mutant: returned_word_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "        if (kind != 1 && kind != 3) { return 0; }\n" => "" -> "K23 (x86"
-# mutant: cstring_is_a_str src/frontend/parse/types/ptr_ann.cyr _strw_err "    if (a < 0) { return 0; }" => "    if (a >= 0 || a < 0) { return 0; }" -> "CS (x86"
+# mutant: cstring_is_a_str src/frontend/parse/types/ptr_ann.cyr _csv_err "    if (a < 0) { return 0; }" => "    if (a >= 0 || a < 0) { return 0; }" -> "CS (x86"
 # mutant: cstring_is_unmarked src/frontend/parse/types/dyn_call.cyr _dsc_name "    if (_dyn_nx == 0) { if (_csv_nm(S, TOKVAL(S, ann)) == 0) { return 0; } }" => "    if (_dyn_nx == 0) { return 0; }" -> "CS (x86"
 # mutant: global_cstring_is_unmarked src/frontend/parse/types/dyn_call.cyr _gv_tn_set "        if (nm == 0) { return 0; }" => "        if (_dyn_nx == 0) { return 0; }" -> "CSt (x86"
 # mutant: any_marked_name_is_a_cstring src/frontend/parse/types/ptr_ann.cyr _csv_nm "    if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFFFFFFFF) != 0x676E6972747363) { return 0; }\n" => "" -> "K22d (x86"
@@ -152,6 +154,11 @@
 # mutant: array_of_pointers_is_no_pointer_to_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_bad "            sa = _pa_ael(S);" => "            sa = 0;" -> "APp (x86"
 # mutant: array_of_pointers_is_said_twice src/frontend/parse/decl/vector.cyr _arr_parg_err "    _tn_once(S, a);" => "" -> "APv (x86"
 # mutant: named_double_pointers_element_takes_any src/frontend/parse/types/ptr_ann.cyr _ppd_der "        dd = _pa_d - 2;" => "        dd = 0;" -> "APo (x86"
+# mutant: cstring_argument_is_a_str src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (sp == _STR_SID(S)) { if (_csv_err(S, a, e) == 1) { return 1; } }" => "" -> "CP (x86"
+# mutant: cstring_plus_n_is_a_word src/frontend/parse/types/ptr_ann.cyr _csv_is "    if (sp >= 0) { return _csv_sum(S, a, sp, e); }\n" => "" -> "CPp (x86"
+# mutant: n_plus_a_cstring_is_a_word src/frontend/parse/types/ptr_ann.cyr _csv_sum "    return _csv_at(S, sp + 1, e) >= 0;" => "    return 0;" -> "CPr 1 + p (x86"
+# mutant: distance_of_two_cstrings_is_one src/frontend/parse/types/ptr_ann.cyr _csv_sum "{ return _csv_at(S, sp + 1, e) < 0; }" => "{ return 1; }" -> "K28 (x86"
+# mutant: an_operators_result_is_a_cstring src/frontend/parse/types/ptr_ann.cyr _csv_sum "    if (t != 6 && t != 7) { return 0; }\n" => "" -> "K28 (x86"
 # mutant: declaration_keeps_the_first_word src/frontend/parse/types/ptr_ann.cyr _ppd_say "if (kind == 0) { return _ppd_sval(S, 0, ti, e, ds, dn); }" => "if (kind == 0) { return 0; }" -> "DP (x86"
 # mutant: declared_wider_struct_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            wide = 1;\n" => "" -> "DPn (x86"
 # mutant: declared_wider_dereference_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, b) == 8) { wide = 1; }" => "if (TOKTYP(S, b) == 8) { wide = 0; }" -> "DP (x86"
@@ -1304,6 +1311,85 @@ fn m(p: cstring): i64 {
 }
 alloc_init();
 syscall(60, m("abcd"));'
+# ... as an argument (6.8.9): its address went in as the header, so the length was read out of the text, where the store is refused and the
+# literal is wrapped. And `p + n` in every place, as `"ab" + 1`
+CSA='struct C { n: i64; c: cstring; }
+impl C { fn nm(self): cstring { return self.c; } fn eq(self, n, s: Str): i64 { return str_len(s) + n; } }
+trait Tk { fn tk(self, s: Str): i64; }
+impl Tk for C { fn tk(self, s: Str): i64 { return str_len(s); } }
+impl C { fn add(self, s: Str): i64 { return str_len(s); } }
+fn C_sub(a: C, s: Str): i64 { return str_len(s); }
+fn nmc(): cstring { return "ab"; }
+fn tl(s: Str): i64 { return str_len(s); }
+fn t2(n, s: Str): i64 { return str_len(s) + n; }
+fn gn<T>(x: T, s: Str): i64 { return str_len(s); }
+fn gi<T>(x: T): T { return x; }
+#inline
+fn il(s: Str): i64 { return str_len(s); }
+var gc: C = C { 1, 0 };'
+with CP "tl(p) with p: cstring; in parentheses, a later argument, a named one, a method, an operator, an #inline fn, a generic, callptr, a branch" "$(CSE p)" "$CSA"'
+fn m(p: cstring, c: C): i64 {
+    var n = tl(@@p) + tl((@@p)) + t2(1, @@p) + t2(n: 1, s: @@p) + c.eq(1, @@p) + (c - @@p) + il(@@p) + gn(1, @@p) + callptr(&tl, @@p) + fncall2(&t2, 1, @@p);
+    return n + tl(if (g.a) { gt } else { @@p }) + str_len(gi<Str>(@@p));
+}
+syscall(60, m(0, gc));'
+with CPt "a tail call" "$(CSE p)" "$CSA"'
+fn m(p: cstring): i64 { return tl(@@p); }
+syscall(60, m(0));'
+with CPd "through a dyn" "$(CSE p)" "$CSA"'
+fn m(p: cstring, c: C): i64 { var d: dyn Tk = &c; return d.tk(@@p); }
+syscall(60, m(0, gc));'
+with CPf "a field, a call" "$(CSE 'c.c')" "$CSA"'
+fn m(c: C): i64 { return tl(@@c.c) + c.eq(0, @@c.c) + (c - @@c.c); }
+syscall(60, m(gc));'
+with CPc "a call" "$(CSE 'nmc()')" "$CSA"'
+fn m(c: C): i64 { return tl(@@nmc()) + c.eq(0, @@nmc()) + (c - @@nmc()); }
+syscall(60, m(gc));'
+with CPm "a method" "$(CSE 'c.nm()')" "$CSA"'
+fn m(c: C): i64 { return tl(@@c.nm()) + c.eq(0, @@c.nm()); }
+syscall(60, m(gc));'
+with CPl "captured, and in a generic that is called or not" "$(CSE p)" "$CSA"'
+fn k<T>(t: T, p: cstring): i64 { return tl(@@p); }
+fn u<T>(t: T, p: cstring): i64 { return tl(@@p); }
+fn m(p: cstring): i64 { var f = |n| tl(@@p) + n; return fncall1(f, 1) + k(1, p); }
+syscall(60, m(0));'
+with CPz "a global, in the declaration zone, at top level" "$(CSE G)" "$CSA"'
+var G: cstring = "ab";
+var n = tl(@@G);
+g.a = 1;
+n = tl(@@G);
+syscall(60, n + tl(@@G));'
+with CPp "p + 1, as an argument and stored" "$(CSE 'p + 1')" "$CSA"'
+fn r(p: cstring): Str { return @@p + 1; }
+fn m(p: cstring): i64 { var s: Str = @@p + 1; s = @@p + 1; s = (@@p + 1); var w: W; w.st = @@p + 1; return tl(@@p + 1) + tl((@@p + 1)) + t2(1, @@p + 1); }
+syscall(60, m(0));'
+with CPq "... a field of one plus n" "$(CSE 'c.c + n')" "$CSA"'
+fn m(c: C, n): i64 { var s: Str = @@c.c + n; s = @@c.c + n; return tl(@@c.c + n); }
+syscall(60, m(gc, 0));'
+with CPr "... and (p) + 1" "$(CSE '(p) + 1')" "$CSA"'
+fn m(p: cstring): i64 { return tl(@@(p) + 1); }
+syscall(60, m(0));'
+for x in 'p - 1' 'p + n + 1' 'nmc() + 1' '1 + p' '*(&p) + 1'; do
+    with "CPr $x" "tl($x)" "$(CSE "$x")" "$CSA
+fn m(p: cstring, n): i64 { return tl(@@$x); }
+syscall(60, m(0, 0));"
+done
+with K28 "control: a Str of a cstring, a literal, 0, an untyped name of one and the distance of two and p & 0 are taken; so is a cstring for a cstring, a *Str and a word" 67 "$CSA"'
+fn cl(p: cstring): i64 { return strlen(p); }
+fn ps(p: *Str): i64 { return p == 0; }
+fn w(x): i64 { return x != 0; }
+fn nz(s: Str): i64 { return s == 0; }
+fn z(s: Str): i64 { return s == 2; }
+fn C_mul(a: C, k: cstring): Str { return str_from(k); }
+fn m(p: cstring): i64 {
+    var a = p; var q = str_from(p); var c = C { 1, p }; var e: cstring = p + 2;
+    var n = tl(str_from(p)) + tl("abc") + tl(str_from(p + 1)) + tl(str_from(nmc())) + cl(p) + cl(p + 2) + ps(p) + w(p) + nz(0) + z(e - p);   # 4 3 3 2 4 2 0 1 1 1
+    { var p = q; n += tl(p); }
+    return n + tl(c * p) * 10 + w(a) + nz(p & 0);
+}
+gt = str_from("abcd");
+alloc_init();
+syscall(60, m("abcd"));'
 with CSo "... a struct of the program, named cstring, is another struct" "cannot copy 'c' into a variable of a different struct/vector type: 's'" 'struct cstring { d: i64; n: i64; }
 struct C { n: i64; c: cstring; }
 fn m(p: *C): i64 { var s: Str = p.c@@; s = p.c@@; return s.len; }
@@ -1619,7 +1705,7 @@ with K26 "control: a pointer to its own struct from *p and from a struct, an unt
 syscall(60, m(&g));'
 
 echo
-floor=2569   # 367 programs on 7 targets
+floor=2688   # 384 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
