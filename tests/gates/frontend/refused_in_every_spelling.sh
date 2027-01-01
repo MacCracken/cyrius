@@ -60,6 +60,10 @@
 #             constant for a tuple (a name exempts it, as in the call: it may be an address). `S_add(o, two())` is refused
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
+#   LZ        a pointer to another struct, or of another depth, as the element of a nested struct field, `MT { &z, 1 }` (6.8.9, the user's Q7), as
+#             `MT { pz, 1 }` with the name of a `*Z`: with one field in T its address was stored in it, in silence
+#   LF        ... and a literal with an element left over behind a pointer that filled a whole field: "expected '}', got number 5" named neither
+#   LW        ... and the one shape that both readings fit, `Item { &head, 5 }` whose Link is one `next: *Link`: taken, with a warning
 #   K         what is taken as before, and what it gives
 #
 # mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s > 0 && _pa_d != 1) { return 0; }\n" => "" -> "OBd (x86"
@@ -148,6 +152,13 @@
 # mutant: counted_callee_in_a_pointer_is_refused src/frontend/parse/deref_store.cyr _psv_not "    if (_icall_open_at(S, a) >= 0) { fi = _hl_ic_fi(S, a); }" => "    if (_icall_open_at(S, a) >= 0) { return 0; }" -> "K13 (x86"
 # mutant: array_of_pointers_is_no_pointer_to_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_bad "            sa = _pa_ael(S);" => "            sa = 0;" -> "APp (x86"
 # mutant: array_of_pointers_is_said_twice src/frontend/parse/decl/vector.cyr _arr_parg_err "    _tn_once(S, a);" => "" -> "APv (x86"
+# mutant: another_structs_address_is_a_leaf src/frontend/parse/decl/struct_lit.cyr _spi_psrc "    _fsc_perr(S, nm, fnm, ps, ft, b);\n    PCMPE(S);\n    return 4;" => "    return 0;" -> "LZ &gz (x86"
+# mutant: element_left_over_is_any_error src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_slit_full(S) == 0) {" => "if (S != 0) {" -> "LF (x86"
+# mutant: inner_literals_pointer_is_named src/frontend/parse/decl/gvar.cyr _slit_full "    if (_spi_open_at(S, _spi_wt - 1, 1) != o) { return 0; }" => "" -> "LFk (x86"
+# mutant: whole_struct_left_over_is_a_pointer src/frontend/parse/decl/gvar.cyr _slit_full "{ if (_anm_pw(S, a, e) == 0) { return 0; } }" => "{ }" -> "LFk (x86"
+# mutant: both_readings_say_nothing src/frontend/parse/decl/struct_lit.cyr _spi_psrc "        _spi_own(S, ft, fnm, ps, a, e);\n" => "" -> "LW (x86"
+# mutant: a_longer_struct_warns src/frontend/parse/decl/struct_lit.cyr _spi_own "    if (STRUCTSZ(S, ps - 1) != 8) { return 0; }" => "" -> "LWk (x86"
+# mutant: any_first_field_warns src/frontend/parse/decl/struct_lit.cyr _spi_own "    if (_ppd_fsid(S, _spi_first_si, _spi_first_fi) != ps || _ppd_d != 1) { return 0; }\n" => "" -> "LWk (x86"
 # mutant: named_double_pointers_element_takes_any src/frontend/parse/types/ptr_ann.cyr _ppd_der "        dd = _pa_d - 2;" => "        dd = 0;" -> "APo (x86"
 set -u
 G=refused_in_every_spelling
@@ -175,11 +186,12 @@ for d in $(drv_distinct target); do
     drv_runs "$d" || { echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"; skips=$((skips + 1)); }
 done
 
-# row <id> <exit status, or no: refused> <what> <the lines wanted, `line:column: words`, `-` none>, the program on stdin
+# row <id> <exit status, or no: refused> <what> <the lines wanted, `line:column: words`, `-` none>, the program on stdin. Errors, but for a
+# line that says `warning:` in front
 row() {
     cat > "$T/p.cyr"
     : > "$T/want"
-    [ "$4" = - ] || printf '%s\n' "$4" | sed 's/^/error:<source>:/' > "$T/want"
+    [ "$4" = - ] || printf '%s\n' "$4" | sed -e '/^warning:/!s/^/error:<source>:/' -e 's/^warning:/&<source>:/' > "$T/want"
     for d in $LEGS; do
         leg=$(drv "$d" label)
         rc=0
@@ -213,6 +225,14 @@ with() {
     at=$(awk '{ while ((k = index($0, "@@")) > 0) { print NR ":" k; $0 = substr($0, 1, k - 1) substr($0, k + 2) } }' "$T/marked")
     [ -n "$at" ] || { bad "$1: no @@ in the program"; return 0; }
     row "$1" no "$2" "$(for w in $at; do printf '%s: %s\n' "$w" "$3"; done)" < "$T/with"
+}
+# said <id> <exit status> <what> <the words of a warning> <the program below $PRE>: as `with`, and it compiles and gives that status
+said() {
+    { printf '%s\n' "$PRE"; printf '%s\n' "$5"; } > "$T/marked"
+    sed 's/@@//g' "$T/marked" > "$T/with"
+    at=$(awk '{ while ((k = index($0, "@@")) > 0) { print NR ":" k; $0 = substr($0, 1, k - 1) substr($0, k + 2) } }' "$T/marked")
+    [ -n "$at" ] || { bad "$1: no @@ in the program"; return 0; }
+    row "$1" "$2" "$3" "$(for w in $at; do printf 'warning:%s: %s\n' "$w" "$4"; done)" < "$T/with"
 }
 
 BIG="an if expression branch cannot be a struct value over 8 bytes: struct 'T3' - branch on a pointer (\`&x\`, or a \`*T\` value)"
@@ -1560,8 +1580,86 @@ fn m(): i64 { var o = P { 1, 2 }; var p: *P = &g; var q = Q { 5 }; var pq: *Q = 
 alloc_init();
 syscall(60, m());'
 
+# ── LZ ── a pointer to another struct, or of another depth, as the element of a nested struct field (6.8.9), as the name of a `*Z`
+PRE='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+struct P { a: i64; b: i64; }
+struct Z { c: i64; d: i64; }
+struct T { a: i64; }
+struct MT { s: T; n: i64; }
+struct W { s: P; n: i64; }
+var gz: Z = Z { 1, 2 };
+var g: P = P { 1, 2 };
+var azz: Z[2];
+var GZ: *Z = &gz;
+fn mkz(): *Z { return &gz; }
+fn mks(): Str { return str_from("abc"); }'
+LZE() { echo "cannot copy '$1' into a struct field of a different struct type: 's'"; }
+for x in '&gz' GZ 'mkz()' 'callptr(&mkz)' 'pz + 0' '&azz' pa '*ppz' '&p' pp 'mks()'; do
+    with "LZ $x" "W { $x, 1 } and MT { $x, 1 }" "$(LZE "$x")" "fn m(pz: *Z, p: *P): i64 { var pa: *Z[2]; store64(&pa, pz); var ppz: **Z = &pz; var pp: **P = &p; var u = mks(); var m = W { @@$x, 1 }; var k = MT { @@$x, 1 }; return m.n + k.n; }
+syscall(60, m(&gz, &g));"
+done
+with LZi "a branch of an if, in parentheses" "$(LZE '&gz')" 'fn m(c): i64 { var m = W { if (c) { &g } else { @@&gz }, 1 }; var k = W { (@@&gz), 1 }; return m.n + k.n; }
+syscall(60, m(1));'
+with LZz "in the declaration zone, at top level, in a closure and in a generic" "$(LZE '&gz')" 'var x = W { @@&gz, 1 };
+fn k<T>(t: T): i64 { var w = W { @@&gz, 1 }; return w.n; }
+fn m(): i64 { var f = |n| { var w = MT { @@&gz, n }; return w.n; }; return fncall1(f, 1) + k(1); }
+g.a = 1;
+var y = MT { @@&gz, 1 };
+syscall(60, x.n + y.n + m());'
+with LZk "control: through a name with no type the address, of any struct; what points at no struct" 15 'var buf[2];
+fn m(): i64 { var w = &gz; var v = &g; var i = 3; var a = MT { w, 1 }; var b = MT { v, 1 }; var c = MT { &buf, 1 }; var d = MT { &i, 1 };
+    return (a.s.a == &gz) + (b.s.a == &g) * 2 + (c.s.a == &buf) * 4 + (d.s.a == &i) * 8; }
+syscall(60, m());'
+
+# ── LF ── an element left over behind a pointer that filled a whole field
+PRE='include "lib/syscalls.cyr"
+struct L1 { next: *L1; }
+struct L2 { next: *L2; prev: *L2; }
+struct P { a: i64; b: i64; }
+struct T { a: i64; }
+struct I1 { l: L1; n: i64; }
+struct I2 { l: L2; n: i64; }
+struct W { s: P; n: i64; }
+struct O { p: *P; w: W; }
+struct MT { t: T; n: i64; }
+struct N { i: I1; k: i64; }
+struct CL { f: i64; n: i64; }
+var h1: L1 = L1 { 0 };
+var h2: L2 = L2 { 0, 0 };
+var g: P = P { 7, 8 };
+fn gp(): *L1 { return &h1; }'
+LFE() { echo "an element too many: '$1' fills all of '$2', for the struct that it points at is copied - for the address in its first field write \`var w = $1;\` and \`w\`"; }
+with LF "Item { &head, &head, 5 }, two addresses through 6.8.8" "$(LFE '&h2' l)" 'fn m(): i64 { var i = I2 { &h2, &h2, @@5 }; return i.n; }
+syscall(60, m());'
+with LFn "... by the name of a *S, of untyped fields, in an if" "$(LFE p s)" 'fn m(p: *P, c): i64 { if (c) { var i = W { p, 1, @@2 }; return i.n; } return 0; }
+syscall(60, m(&g, 1));'
+with LFz "... in the declaration zone and at top level" "$(LFE '&h2' l)" 'var x = I2 { &h2, &h2, @@5 };
+h1.next = 0;
+var y = I2 { &h2, &h2, @@5 };
+syscall(60, x.n + y.n);'
+with LFk "control: an element left over behind a struct, its dereference, a pointer field, a closure with such a literal" "expected '}', got number 9" 'fn m(p: *P): i64 { var a = W { g, 1, @@9 }; var b = W { *p, 1, @@9 }; var c = O { &g, 1, 2, 3, @@9 }; var d = CL { |z| { var w = W { &g, z }; return w.n; }, 1, @@9 }; return a.n + b.n; }
+syscall(60, m(&g));'
+
+# ── LW ── the one shape that both readings fit
+said LW 21 "Item { &head, 5 } copies head, whose one field is a *Link: it was the address of head there" "'&h1' copies the 'L1' into 'l' (6.8.9): it was the address in the field 'next' before - write \`h1\` for the copy, or for the address \`var w = &h1;\` and \`w\`" 'var z = I1 { @@&h1, 5 };
+fn m(): i64 { var i = I1 { @@&h1, 5 }; var j = I1 { (@@&h1), 5 }; return i.n + j.n + (i.l.next == 0) * 4 + (j.l.next == 0) * 2; }
+syscall(60, m() + z.n);'
+said LWc 7 "... by a call" "'gp()' copies the 'L1' into 'l' (6.8.9): it was the address in the field 'next' before - write \`*gp()\` for the copy, or for the address \`var w = gp();\` and \`w\`" 'fn m(): i64 { var i = I1 { @@gp(), 5 }; return i.n + (i.l.next == 0) * 2; }
+syscall(60, m());'
+said LWd 9 "... a struct further down the first fields" "'&h1' copies the 'L1' into 'i' (6.8.9): it was the address in the field 'next' before - write \`h1\` for the copy, or for the address \`var w = &h1;\` and \`w\`" 'fn m(): i64 { var i = N { @@&h1, 5, 2 }; return i.i.n + i.k + (i.i.l.next == 0) * 2; }
+syscall(60, m());'
+with LWk "control: the ways that it names say nothing, nor does a struct of two fields, one whose field is no pointer to itself, or the name of a *S" 127 'fn m(p: *L1): i64 {
+    var a = I1 { h1, 5 }; var w = &h1; var b = I1 { w, 5 }; var c = I1 { *gp(), 5 }; var d = I1 { *(p + 0), 5 }; var e = I1 { p, 5 }; var f = I2 { &h2, 5 };
+    var t = T { 3 }; var i = MT { &t, 1 };
+    return (a.l.next == 0) + (b.l.next == &h1) * 2 + (c.l.next == 0) * 4 + (d.l.next == 0) * 8 + (e.l.next == 0) * 16 + (f.l.next == 0) * 32 + (i.t.a == 3) * 64;
+}
+syscall(60, m(&h1));'
+
 echo
-floor=2401   # 343 programs on 7 targets
+floor=2555   # 365 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

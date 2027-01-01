@@ -52,6 +52,10 @@
 #       *pa;` took S's first field for an address (SIGSEGV), `(*pa).b` and `*pa = s;` were refused, `*pi` of a `*i32[2]` read 8 bytes
 #   AN+ ... each beside its twin with a `p: *S`, in the places of AP+; `pa + n` steps a byte as before
 #   AF  ... and the forwarders of a pair below their callers on such receivers, the array a global: refused before
+#   LP  a pointer to the struct is a nested struct field's element in every spelling, `MT { &t2, 1 }` as `MT { p, 1 }` (6.8.9, the user's Q7): with
+#       one field in T its address was stored in it, in silence; with two, *missing struct field in initializer*
+#   LP+ ... each spelling; further down the first fields, in a generic struct, in the declaration zone; a first leaf that is declared a `*P` takes
+#       every pointer to one, its name too, which was refused
 #   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
 #       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
 #   GA  ... by the address of an array of structs, `width(&az)`: an i64 before (`sizeof(T)` 8), and refused through a `p: *Bx<T>`
@@ -114,6 +118,11 @@
 # mutant: dereferenced_str_in_a_branch_is_its_bytes src/frontend/parse/ctrl.cyr _ie_hval "    if (_istr_at(S, ti, e) == 0) { if (_istr_vdx(S, ti, e) == 1) { return 0; } }\n" => "" -> "SH+b (x86"
 # mutant: str_in_an_inner_if_is_its_bytes src/frontend/parse/ctrl.cyr _ie_hval "{ _ie_hif = a; return PCMPE(S); }" => "{ return PCMPE(S); }" -> "SH+b (x86"
 # mutant: if_through_a_str_pointer_is_its_bytes src/frontend/parse/deref_store.cyr _dst_stra "    _ie_hwant(S, a, e);" => "" -> "SH+c (x86"
+# mutant: pointer_element_is_a_word src/frontend/parse/decl/struct_lit.cyr _spi_src "    rd = _spi_psrc(S, ft, fnm);\n" => "    rd = 0;\n" -> "LP (x86"
+# mutant: pointer_globals_name_is_a_word src/frontend/parse/decl/struct_lit.cyr _spi_src "{ return _spi_psrc(S, ft, fnm); }" => "{ return 0; }" -> "LP+a (x86"
+# mutant: leafs_pointer_name_is_refused src/frontend/parse/decl/struct_lit.cyr _spi_src "return _spi_named(S, ft, GTI(S) - 1);" => "return 1;" -> "LP+c (x86"
+# mutant: leafs_wrapped_name_is_refused src/frontend/parse/decl/struct_lit.cyr _spi_src "{ return _spi_named(S, ft, st); }" => "{ return 1; }" -> "LP+c (x86"
+# mutant: str_leafs_pointer_name_is_refused src/frontend/parse/decl/struct_lit.cyr _spi_named "if (ps != _STR_SID(S) || d != 1 || _spi_first_str(S, ft) == 0) { return 1; }" => "return 1;" -> "LP+d (x86"
 # mutant: returned_if_is_an_address src/frontend/parse/fn/ret_agg.cyr _ret_small_pw "{ return _hl_pval_ra(S, _cur_fn_ret_sid); }" => "{ return 0; }" -> "IR (x86"
 # mutant: str_operand_is_its_first_word src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (str == 1) { _dro_want = 0 - 2 - (rb + _op_wrap(S, rb)); }" => "" -> "OS (x86"
 # mutant: inline_str_operand_is_its_first_word src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_istr_am == 1) { _istr_ra(S, ik); return 0 - 1; }" => "" -> "OS+a (x86"
@@ -737,6 +746,52 @@ she SH+c 33 "... through a *Str, when a branch is an address; the others are a h
 }
 alloc_init(); syscall(60, f(1, str_from("abcd"), str_from("")));'
 
+# ── LP ── a pointer to the struct as the element of a nested struct field (6.8.9, the user's Q7)
+she LP 1 "MT { &t2, 1 } copies t2, as MT { p, 1 }: the filed program, 11 before" 'struct T { a: i64; }
+struct MT { t: T; n: i64; }
+var t2: T = T { 7 };
+fn f(): i64 { var m = MT { &t2, 1 }; return (m.t.a == &t2) * 10 + m.n; }
+syscall(60, f());'
+LPT='struct P { a: i64; b: i64; }
+struct W { s: P; n: i64; }
+struct N { k: i64; w: W; }
+struct L { z: *P; n: i64; }
+struct O { l: L; k: i64; }
+struct Bx<T> { v: T; n: i64; }
+struct H { p: *P; }
+var g: P = P { 5, 6 };
+var G: *P = &g;
+var gh: H = H { &g };
+fn gp(): *P { return &g; }
+fn of(w: *W): i64 { return (w.s.a * 10 + w.s.b + w.n == 57); }
+'
+she LP+a 11 "every spelling: &g, (&g), a global, (a global), a call, callptr(&f), a field, p + 0, *pp, an if, captured" "$LPT"'fn m(c): i64 { var p: *P = &g; var pp: **P = &p;
+    var w1 = W { &g, 1 }; var w2 = W { (&g), 1 }; var w3 = W { G, 1 }; var w4 = W { gp(), 1 }; var w5 = W { callptr(&gp), 1 }; var w6 = W { gh.p, 1 };
+    var w7 = W { p + 0, 1 }; var w8 = W { *pp, 1 }; var w9 = W { (G), 1 }; var wa = W { if (c) { &g } else { p }, 1 };
+    var f = |z| { var l = W { p, z }; var k = W { &g, z }; return of(&l) * of(&k); };
+    return of(&w1) + of(&w2) + of(&w3) + of(&w4) + of(&w5) + of(&w6) + of(&w7) + of(&w8) + of(&w9) + of(&wa) + fncall1(f, 1); }
+alloc_init();
+syscall(60, m(1));'
+she LP+b 73 "a struct further down the first fields, a generic one, a frame own copy; in the declaration zone and at top level" "$LPT"'var z = N { 3, &g, 4 };
+fn m(): i64 { var l = P { 1, 2 }; var w = W { &l, 9 }; l.a = 7; var n = N { 3, &g, 4 }; var b = Bx<P> { &g, 8 };
+    return w.s.a + n.w.s.b + n.w.n + b.v.a * 10 + b.n + z.k * z.w.s.a - z.w.n; }
+var r = m();
+var w = W { &g, 1 };
+syscall(60, r + of(&w) - 8);'
+she LP+c 54 "a first leaf that is a *P takes every pointer to one, its name too (refused before); what points at no struct is a word" "$LPT"'var buf[2];
+struct T { a: i64; }
+struct MT { t: T; n: i64; }
+fn m(): i64 { var p: *P = &g; var h: P = &g; var i = 3;
+    var a = O { &g, 1, 2 }; var b = O { p, 1, 2 }; var c = O { h, 1, 2 }; var d = O { gp(), 1, 2 }; var e = O { p + 0, 1, 2 }; var f = O { (p), 1, 2 }; var k = O { ((h)), 1, 2 };
+    var x = MT { &buf, 1 }; var y = MT { &i, 2 };
+    return a.l.z.b + b.l.z.b + c.l.z.b + d.l.z.b + e.l.z.b + f.l.z.b + k.l.z.b + a.l.n + e.k + (x.t.a == &buf) * 4 + (y.t.a == &i) * 5; }
+syscall(60, m());'
+she LP+d 16 "... and a first leaf that is a Str the name of a *Str, as &u and p + 0" 'struct WS { s: Str; n: i64; }
+struct OS { v: WS; k: i64; }
+var U: Str = Str { "abcd", 4 };
+fn m(p: *Str): i64 { var a = OS { p, 1, 2 }; var b = OS { &U, 1, 2 }; var c = OS { (p), 1, 2 }; var d = OS { p + 0, 1, 2 }; return a.v.s.len + b.v.s.len + c.v.s.len + d.v.s.len; }
+syscall(60, m(&U));'
+
 # ── OS ── a `Str` operand by its dereference
 opstr() {   # <id> <what> <the body of m>: 56
     { cat <<'P'; printf 'fn m(): i64 { var o = S { 5, 1 }; var t = T { 5 }; var u = str_new("abcdefgh", 6); var ps: *Str = u; var i = Str { "abcdef", 6 }; %s }\nalloc_init();\nsyscall(60, m());\n' "$3"; } > "$T/ops"
@@ -1173,7 +1228,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=1025   # 145 programs on 7 targets, 5 compiles in seconds
+floor=1060   # 150 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

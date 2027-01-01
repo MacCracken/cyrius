@@ -1323,6 +1323,14 @@ error:<source>:3:21: a struct literal is an initializer: declare `var t: P = P {
   **value** of that field's type, copied byte for byte: a variable, a field, a call, a method or operator result, a
   dereference. A value of another struct is an error that names both. One leaf short is
   `missing struct field in initializer`.
+- **A pointer to that struct is such a value**, in every spelling (6.8.9): with a field `t: T`, `MT { &t2, 1 }` copies t2, as
+  `MT { p, 1 }` with `p: *T` does, and the address of another struct is refused. But a first leaf that is itself declared a
+  `*Z` takes a `*Z`, and what points at no struct (`&buf`, `&n`, a `*i64`, an untyped word) goes into the first leaf. To
+  keep a struct's address in a number, go through a name without a type: `var w = &t2; MT { w, 1 }`.
+- ⚠ **`Item { &head, 5 }` copies `head`** where `l: Link` is Item's first field and `struct Link { next: *Link; }`. Through 6.8.8
+  it was the address for `next`. Both readings take the same elements, so the compiler warns: write `Item { head, 5 }` for
+  the copy, or `var w = &head; Item { w, 5 }` for the address. With two such fields in Link, `Item { &head, &head, 5 }` is
+  *an element too many: '&head' fills all of 'l' ..*.
 - **The named form** takes the fields in any order and wants every one. It takes no nested struct field and no array
   field (use the positional form); a `Str` field is one handle slot and is fine.
 - **A field of no size** (an empty struct, `e: i64[0]`) has no leaf, so it takes no element: `struct S { k; e: E; }` is
@@ -1934,6 +1942,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct | `&z` |
 | `o = &z;`, `h = &z;`, `var x: P = if (c) { &z } else { .. };`, `z` another struct | `o = pz;` with `pz: *Z` |
 | `var q: *Z = *(&pa);`, `vz(**(&pa))`, `vz(*pa)`, `var n: i64 = *pa;`, `pa` an array of `*P` (6.8.8) | `*(&p)`, `*p` with `p: *P` |
+| `MT { &z, 1 }`, `MT { gpz(), 1 }`, `MT { pz + 0, 1 }`, the field a struct and z another one (6.8.9) | `MT { pz, 1 }` with `pz: *Z` |
 | `h = hz;`, `var h: P = hz;`, `s = hz;`, a handle of another struct into one, a `Str`'s too (6.8.8) | `h = pz;` |
 | `var x: P = &p;`, `o = &p;`, with `p` a `*P` or a handle | `var x: P = pp;` with `pp: **P` |
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
