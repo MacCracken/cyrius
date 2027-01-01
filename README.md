@@ -250,4 +250,6 @@ checked.
 
 ## License
 
-[GPL-3.0-only](LICENSE), for the compiler, the tools and the standard library.
+[GPL-3.0-only](LICENSE), for the compiler, the tools and the standard library. Some functions of the library are ported from
+other people's work, or have a table from it. [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY) names them and has the notices of
+those works, for your program to take along. It is in every archive of a release.
