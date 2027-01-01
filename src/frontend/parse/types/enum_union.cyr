@@ -135,7 +135,7 @@ fn _eu_fold(S): i64 {
         i = i + 1;
     }
     if (c == 0) { return 0; }
-    _eu_room(n + x);
+    _tok_need(n + x);
     _eu_ne = _dyn_word(S, "the value", 9);
     _eu_np = _dyn_word(S, "the payload", 11);
     _eu_ni = _dyn_word(S, "the offset", 10);
@@ -162,15 +162,6 @@ fn _eu_fold(S): i64 {
     STCNT(S, n + x);
     return 0;
 }
-# As the lexer's own cap (ADDTOK), with its words.
-fn _eu_room(n): i64 {
-    if (n <= 4194304) { return 0; }
-    _ew("error: token limit exceeded: needed ", 36);
-    PRNUM(n);
-    _ew(", cap is 4194304\n", 17);
-    _die(1);
-    return 0;
-}
 # The token indices `_dyn_fold` recorded, moved as the fold moves their tokens.
 fn _eu_dyn(S): i64 {
     var i = 0;
@@ -194,7 +185,7 @@ fn _eu_gens(S, b, sh, c): i64 {
     var m = 0;
     var i = b;
     while (_eu_next(S, i) == 1) { m = m + 1; i = _eu_vc + 1; }
-    _eu_lw = L64(S + 0xCC00000 + _eu_vt * 8);
+    _eu_lw = GTLW(S, _eu_vt);
     c = c - m;
     var k = c;
     i = b;
@@ -206,8 +197,8 @@ fn _eu_gens(S, b, sh, c): i64 {
     return c;
 }
 fn _eu_put(S, t, v): i64 {
-    S64(S + 0x8C00000 + _eu_w * 8, t);
-    S64(S + 0xAC00000 + _eu_w * 8, v);
+    STOKTYP(S, _eu_w, t);
+    STOKVAL(S, _eu_w, v);
     STLINE(S, _eu_w, _eu_lw);
     _eu_w = _eu_w + 1;
     return 0;
@@ -280,17 +271,17 @@ fn _eu_arm(S, vn): i64 {
 fn _eu_ptr(S, r): i64 {
     var i = L64(r + 16) - 5;   # its `=`
     var a = L64(r + 56) + 3;
-    S64(S + 0x8C00000 + (i + 2) * 8, 2);
-    S64(S + 0xAC00000 + (i + 2) * 8, _em_nm(S));
-    S64(S + 0x8C00000 + (i + 3) * 8, 5);
-    S64(S + 0x8C00000 + (i + 1) * 8, 4);
+    STOKTYP(S, i + 2, 2);
+    STOKVAL(S, i + 2, _em_nm(S));
+    STOKTYP(S, i + 3, 5);
+    STOKTYP(S, i + 1, 4);
     while (i > a) {
-        S64(S + 0x8C00000 + i * 8, TOKTYP(S, i - 1));
-        S64(S + 0xAC00000 + i * 8, TOKVAL(S, i - 1));
+        STOKTYP(S, i, TOKTYP(S, i - 1));
+        STOKVAL(S, i, TOKVAL(S, i - 1));
         i = i - 1;
     }
-    S64(S + 0x8C00000 + a * 8, 8);
-    S64(S + 0xAC00000 + a * 8, 0);
+    STOKTYP(S, a, 8);
+    STOKVAL(S, a, 0);
     return 0;
 }
 # 1 = variant `vn`'s payload, a member of the payload union `usi` (0-based), is a struct or a union (a `Str` is a word).
@@ -391,8 +382,8 @@ fn _eu_init(S): i64 {
     SLTYPE(S, ev, 0 - sid);
     var k = (8 + L64(r + 32)) / 8;
     if (ns - k > 16) {
-        S64(S + 0xAC00000 + (ti + 4) * 8, k * 8);
-        S64(S + 0xAC00000 + (ti + 10) * 8, ns * 8);
+        STOKVAL(S, ti + 4, k * 8);
+        STOKVAL(S, ti + 10, ns * 8);
         STI(S, ti + 1);
         return 0;
     }

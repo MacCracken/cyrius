@@ -287,15 +287,15 @@ fn _em_bind(S): i64 {
 fn _em_decl(S, r, x): i64 {
     var t = L64(r + 56);
     var e = L64(r + 16);
-    var lw = L64(S + 0xCC00000 + t * 8);
+    var lw = GTLW(S, t);
     var sv = GTI(S);
-    _em_lines(S, t, e, L64(S + 0xCC00000 + x * 8));
-    S64(S + 0xAC00000 + (t + 1) * 8, TOKVAL(S, x));
+    _em_lines(S, t, e, GTLW(S, x));
+    STOKVAL(S, t + 1, TOKVAL(S, x));
     _eu_hold = t + 1;
     STI(S, t);
     PARSE_VAR(S);
     _eu_hold = 0;
-    S64(S + 0xAC00000 + (t + 1) * 8, _em_nm(S));
+    STOKVAL(S, t + 1, _em_nm(S));
     _em_lines(S, t, e, lw);
     STI(S, sv);
     return 0;

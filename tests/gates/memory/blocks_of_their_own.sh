@@ -15,6 +15,11 @@
 #   W <writer>   each writer of a file, with 8 lengths of one string so that every pad has its turn: the same bytes as
 #                the real compiler
 #   J            JavaScript, whose buffer doubles as the text grows
+#   T            the tokens' values and places (util.cyr `_tok_room`), cut to the last token: no right program is read past
+#                it, and the parser asks for room before it writes behind it (an enum's payload, a generic's check)
+#   D            programs cut short: the parser looks past the last token then and finds zeros there (`_TOK_PAST`), three
+#                for each step that `_wd_eof_tick` lets it make at the least
+#   G            a program so dense that the tables grow: each token keeps its value and its line
 #   M <driver>   a program of one line compiles in 560,000 KiB of address space (1,610,000 through 6.8.8)
 #   R            a file that the system has no room for is refused by name, and nothing is written
 #
@@ -24,6 +29,12 @@
 # mutant: shared_symbols src/backend/x86/fixup.cyr EMITELF_SHARED "_output_open(S, filesz, _gv_isz)" => "_output_open(S, dynsym_off, _gv_isz)" -> "W shared object"
 # mutant: a_gib_again src/backend/common/runtime.cyr _output_open "_mem_block(filesz, " => "_mem_block(_output_cap, " -> "M main"
 # mutant: js_moves src/backend/js/emit.cyr _js_grow "    _js_buf = p;\n" => "    if (_js_buf == 0) { _js_buf = p; }\n" -> "J"
+# mutant: no_room_for_payload src/frontend/parse/types/enum_union.cyr _eu_fold "    _tok_need(n + x);\n" => "" -> "T"
+# mutant: no_room_for_check src/frontend/parse/fn/stub_check.cyr _gk_parse "if (_tok_room(c0 + m + 1) == 0) { return 0; }" => "" -> "T"
+# mutant: no_zeros_behind src/common/util.cyr - "var _TOK_PAST = 65536;" => "var _TOK_PAST = 0;" -> "D"
+# mutant: steps_past_the_zeros src/common/util.cyr _wd_eof_tick "if (_wd_eof > 20000) {" => "if (_wd_eof > 200000) {" -> "D"
+# mutant: lines_left_behind src/common/util.cyr _tok_room "_tkl = _tok_grow(_tkl, c);" => "_tkl = _mem_block((c + _TOK_PAST) * 8, 0);" -> "G"
+# mutant: values_left_behind src/common/util.cyr _tok_room "_tkv = _tok_grow(_tkv, c);" => "_tkv = _mem_block((c + _TOK_PAST) * 8, 0);" -> "G"
 # CHANGELOG [6.8.9]
 set -u
 G=blocks_of_their_own
@@ -51,6 +62,30 @@ for d in $(drivers here=direct); do
     drv_cc "$d" "$T/r" || { echo "FAIL: $G: $DRV_WHY"; exit 1; }
     ( cd "$T/t" && "$CC" < "src/$d.cyr" > "$T/g/$d" 2> "$T/err" ) && [ -s "$T/g/$d" ] || { echo "FAIL: $G: src/$d.cyr with the missing pages does not build: $(grep -a -m1 error "$T/err")"; exit 1; }
     chmod +x "$T/g/$d"
+done
+
+# ... and two in which the token tables are cut to the last token as the parser starts: $T/g/last with the zeros behind
+# it, $T/g/end with none
+cat >> "$U" <<'X'
+fn _tok_cut(S): i64 {
+    var n = GTCNT(S);
+    var v = _mem_block((n + _TOK_PAST) * 8, "x");
+    _wcopy(v, _tkv, n * 8);
+    _tkv = v;
+    v = _mem_block((n + _TOK_PAST) * 8, "x");
+    _wcopy(v, _tkl, n * 8);
+    _tkl = v;
+    _tok_cap = n;
+    return 0;
+}
+X
+sed -i 's/^LEX(S);$/LEX(S); _tok_cut(S);/' "$T/t/src/main.cyr"
+a=$(grep -c '^LEX(S); _tok_cut(S);$' "$T/t/src/main.cyr"); b=$(grep -c '^var _TOK_PAST = [0-9]*;' "$U")
+[ "$a$b" = 11 ] || { echo "FAIL: $G: the lexer's call or _TOK_PAST is not as this gate knows it ($a, $b lines)"; exit 1; }
+for v in last end; do
+    [ "$v" = last ] || sed -i 's/^var _TOK_PAST = [0-9]*;/var _TOK_PAST = 0;/' "$U"
+    ( cd "$T/t" && "$CC" < src/main.cyr > "$T/g/$v" 2> "$T/err" ) && [ -s "$T/g/$v" ] || { echo "FAIL: $G: the compiler whose tables end at the last token does not build: $(grep -a -m1 error "$T/err")"; exit 1; }
+    chmod +x "$T/g/$v"
 done
 
 # src <mode line or nothing> <n>: a program with each kind of global, n letters in its string
@@ -103,6 +138,44 @@ x=0; "$T/r/main" --emit-js < "$T/p.ts" > "$T/o" 2> "$T/e" || x=$?
 y=0; "$T/g/main" --emit-js < "$T/p.ts" > "$T/o2" 2> "$T/e2" || y=$?
 if [ "$x$y" = 00 ] && [ "$(grep -c '^export const name[0-9]* = "[a-z]*";$' "$T/o")" = 4000 ] && cmp -s "$T/o" "$T/o2"; then ok "J JavaScript, $(wc -c < "$T/o") bytes"
 else bad "J JavaScript: rc $x and $y, $(wc -c < "$T/o") and $(wc -c < "$T/o2") bytes, $(grep -c '^export const' "$T/o") lines of 4000"; fi
+
+# same <compiler> <file>: the real compiler's exit code, bytes and words
+same() {
+    x=0; "$T/r/main" < "$2" > "$T/o" 2> "$T/e" || x=$?
+    y=0; "$1" < "$2" > "$T/o2" 2> "$T/e2" || y=$?
+    [ "$x" = "$y" ] && cmp -s "$T/o" "$T/o2" && cmp -s "$T/e" "$T/e2"
+}
+find tests/tcyr -name '*.tcyr' -size -12k | sort > "$T/all"
+{ awk 'NR % 12 == 1' "$T/all"; xargs grep -lE ': stack|enum .*<|trait ' < "$T/all" | awk 'NR % 3 == 1'
+  echo tests/tcyr/crossos/spelling_twins.tcyr; } | sort -u > "$T/some"
+n=0; why=""
+while read -r f; do
+    n=$((n + 1)); same "$T/g/end" "$f" || { why="$why $f ($x, $y)"; }
+done < "$T/some"
+if [ "$n" -ge 50 ] && [ -z "$why" ]; then ok "T $n programs, no token read past the last"
+else bad "T of $n programs (want 50 or more) these end otherwise with no token behind the last:$(echo "$why" | cut -c1-300)"; fi
+n=0; why=""
+grep -E '^tests/tcyr/(compiler|codegen)/' "$T/all" > "$T/cut"
+while read -r f; do
+    z=$(wc -c < "$f")
+    for k in 3 5 7; do
+        head -c $((z * k / 8 + k)) "$f" > "$T/p.cyr"
+        n=$((n + 1)); same "$T/g/last" "$T/p.cyr" || { why="$why $f cut to $((z * k / 8 + k)) ($x, $y)"; }
+    done
+done < "$T/cut"
+past=$(sed -n 's/^var _TOK_PAST = \([0-9]*\);.*/\1/p' src/common/util.cyr); steps=$(sed -n 's/^    if (_wd_eof > \([0-9]*\)) {.*/\1/p' src/common/util.cyr)
+if [ "${past:-0}" -lt $((${steps:-65536} * 3)) ]; then bad "D ${past:-?} zeros behind the last token, and the parser may step ${steps:-?} times past it"; fi
+if [ "$n" -ge 80 ] && [ -z "$why" ]; then ok "D $n programs cut short"
+else bad "D of $n programs cut short (want 80 or more) these end otherwise:$(echo "$why" | cut -c1-300)"; fi
+# the same tokens on the same lines, with room between them and without
+awk 'BEGIN { print "var x=0;\nfn f(a): i64 { return a + 1; }"; for (i = 0; i < 30000; i++) print "x=" i % 10 ";"; print "syscall(60,f(x));" }' > "$T/p.cyr"
+sed 's/^x=\(.\);$/x                     =                     \1  ;/' "$T/p.cyr" > "$T/q.cyr"
+x=0; "$T/r/main" < "$T/q.cyr" > "$T/o" 2> "$T/e" || x=$?
+y=0; "$T/g/main" < "$T/p.cyr" > "$T/o2" 2> "$T/e2" || y=$?
+echo 'q=1;' > "$T/w"; sed '7r '"$T/w" "$T/p.cyr" > "$T/q.cyr"
+z=0; "$T/g/main" < "$T/q.cyr" > "$T/o3" 2> "$T/e3" || z=$?
+if [ "$x$y" = 00 ] && [ -s "$T/o" ] && cmp -s "$T/o" "$T/o2" && [ "$z" = 1 ] && grep -a -q '^error:<source>:8:1: ' "$T/e3"; then ok "G 120,000 tokens in $(wc -c < "$T/p.cyr") bytes"
+else bad "G 120,000 tokens in $(wc -c < "$T/p.cyr") bytes: rc $y, $(wc -c < "$T/o2") bytes for $(wc -c < "$T/o"); with an error on line 8 rc $z: $(head -c 120 "$T/e3")"; fi
 
 limited() { ( ulimit -v "$1" || exit 3; shift; exec "$@" ); }
 echo 'syscall(60, 42);' > "$T/p.cyr"

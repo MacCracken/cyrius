@@ -2214,7 +2214,7 @@ fn _ibm_ask(S, fi, open, w, x, y): i64 {
     var sc = _gi_sc;
     var ms = _gu_miss;
     var r = _ibm + ((open % 31) * 2 + (w & 1)) * 64;
-    var k = open + (fi << 24) + (w << 44) + 1;
+    var k = open + (fi << 26) + (w << 44) + 1;   # a token < 2^25 (`_TOK_MAX`), a fn < 2^17
     var tp = (_tp_c0 << 32) + (_tp_c1 & 0xFFFFFFFF);
     var b = 0;
     if (load64(r) == k && load64(r + 8) == tp && load64(r + 16) == _ibm_when(S) && load64(r + 24) == x && load64(r + 32) == y) {

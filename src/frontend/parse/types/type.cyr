@@ -322,7 +322,7 @@ fn _tpn_put(S, lt, kw, nm): i64 {
     var i = lt + 1;
     while (i < e) {
         if (TOKTYP(S, i) == 2) { if (TOKVAL(S, i) == nm) {
-                if (_tpn_field(S, i, b, kw) == 0) { S64(S + 0xAC00000 + i * 8, own); }
+                if (_tpn_field(S, i, b, kw) == 0) { STOKVAL(S, i, own); }
             } }
         i = i + 1;
     }

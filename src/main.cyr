@@ -559,41 +559,13 @@
 #                                        12 KB, then its tables, by the names FzState, FzSmall and FzTable there. Only the
 #                                        x86 drivers have it, and past its first page only in an optimized build; `_fzs`
 #                                        is its address (heap_regions.cyr). Ends 0x3D03000; free up to 0x457C000.
-#   TS frontend arena:
-#     v6.4.82 — RESOLVED. There is no TS reservation here and there is no longer a
-#     TS region in this map at all: the arena is now `alloc(TS_HEAP_SIZE)`, taken
-#     only when a TS mode is active (src/main.cyr, "TS frontend arena").
-#     What was wrong before: the map claimed a 13.3 MB reservation between
-#     fixup_tbl end (0x207B000) and tok_types (0x8C00000), but the live base was
-#     0x298B000 with TS_HEAP_SIZE 0xD81000, so the arena ran to 0x370C000 and
-#     OVERLAPPED tok_types entirely plus 1.6 MB of tok_values — 10,027,008 bytes.
-#     0x298B000 - 0x207B000 = 9,502,720, exactly the 9.06 MB the v5.11.68 reorg
-#     shrank the heap by: the base was that reorg's PRE-move fixup end, the one
-#     literal it missed. Nothing corrupted, because all three TS modes SYS_EXIT
-#     before PREPROCESS/LEX — a temporal invariant this map could not express.
-#     alloc() was chosen over another fixed base precisely because a literal is
-#     what the next reorg misses; ts/lex.cyr:20-22 already named alloc() as the
-#     contract. The gap below is now genuinely free.
-#   0x8C00000 tok_types     [33554432]    4194304 entries × 8 bytes (v6.5.39: 8 -> 32 MiB,
-#                                        RELOCATED from 0x2D7C000 to the arena top. The old
-#                                        1048576-token cap became the binding wall once
-#                                        preprocess_out went 8 -> 24 MB — measured, it tripped
-#                                        at 12.5 MB of realistic 45 %-comment source, so the
-#                                        preprocess raise alone would have bought ~30 %, not 3x.
-#                                        The three arrays were boxed in between fixup_tbl and
-#                                        preprocess_out; each has only 2-3 code sites, so moving
-#                                        them is cheap. Frees 0x2D7C000..0x457C000 (24 MiB).) — was 0x4D9D000
-#                                        (overlap w/ output_buf, capped at 262144). Cap raise
-#                                        from 262144 → 1048576 (4×) sized to absorb sandhi
-#                                        consumers (sit v0.7.2 with sandhi in [deps].stdlib
-#                                        threshold-aborted at 262144); empirical M from the
-#                                        v5.8.46 `needed M, cap is N` diagnostic.
-#   0xAC00000 tok_values    [33554432]    4194304 entries × 8 bytes (v6.5.39 raised the token
-#                                        cap 1048576 -> 4194304 and resized tok_types and tok_lines
-#                                        to match; THIS line was missed and still said [8388608],
-#                                        so the machine-read auditor reported 24 MiB of free band
-#                                        that is fully occupied — corrected v6.5.46) — was 0xD4A000
-#   0xCC00000 tok_lines     [33554432]    4194304 entries × 8 bytes (v6.5.39, see tok_types) — was 0xF4A000
+#   (The TypeScript front end has no region here: its arena is `alloc(TS_HEAP_SIZE)`, taken only when a TS mode is on.
+#    A fixed base stood in this map until 6.4.82 and overlapped the token tables.)
+#   0xB510000 tok_types     [33619968]    6.8.9: a byte a token, 33554432 tokens (`_TOK_MAX`, common/util.cyr), and 65536
+#                                        zeros behind the last that fits (`_TOK_PAST`). A token's two words, its value
+#                                        and its place, stand in blocks of their own that grow (`_tok_room`): the
+#                                        three tables of 32 MiB at 0x8C00000, 0xAC00000 and 0xCC00000 held 4194304
+#                                        tokens (v6.5.39). Ends 0xD520000.
 #
 # --- LEXID dedup index (v5.10.40 — lex-hot-path optimization) ---
 #   0x457C000  lexid_count   [8]            entries used so far (≤262144, the lex.cyr cap since v6.5.40)

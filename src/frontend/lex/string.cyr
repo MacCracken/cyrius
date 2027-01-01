@@ -239,7 +239,7 @@ fn _lex_dir_msg_fix(S, interned): i64 {
     var so = _lex_side_put(S + 0x21A000 + off, n + 1);
     if (so < 0) { return 0; }
     _sp_set(S, off);
-    S64(S + 0xAC00000 + tc * 8, ((so | 0x40000000) << 32) | n);
+    STOKVAL(S, tc, ((so | 0x40000000) << 32) | n);
     return 0;
 }
 # Copy `n` bytes to the side table; its offset, or -1 when it cannot grow (the literal stays in

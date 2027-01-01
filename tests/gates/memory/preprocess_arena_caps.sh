@@ -37,7 +37,7 @@
 # mutant: ref_cap_raised src/frontend/lex/pp/pass.cyr PP_REF_PASS "if (op > 25165824) {" => "if (op > 33554432) {" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (33554432)"
 # mutant: ref_cap_lowered src/frontend/lex/pp/pass.cyr PP_REF_PASS "if (op > 25165824) {" => "if (op > 8388608) {" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (8388608)"
 # mutant: pool_wall_back src/frontend/lex/lex.cyr LEXID "if (npos >= 8388336) {" => "if (npos >= 524016) {" -> "identifier buffer full"
-# mutant: token_wall_back src/frontend/lex/lex.cyr ADDTOK "if (tc >= 4194304) {" => "if (tc >= 1048576) {" -> "token limit exceeded"
+# mutant: token_wall_back src/common/util.cyr - "var _TOK_MAX = 33554432;" => "var _TOK_MAX = 1048576;" -> "token limit exceeded"
 # mutant: dedup_wall_back src/frontend/lex/lex.cyr - "if (ec >= 262144) {" => "if (ec >= 65536) {" -> "identifier dedup table full"
 # mutant: function_wall_back src/frontend/parse/fn/table.cyr _fnt_grow "if (nc > 131072) {" => "if (nc > 32768) {" -> "axis 1"
 # mutant: include_read_cap_raised src/frontend/lex/pp/pass.cyr _pp_include_line "READFILE(fname, out + op, 25165824 - op)" => "READFILE(fname, out + op, 33554432 - op)" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (33554432)"
