@@ -1017,19 +1017,57 @@ fn _dce_raw_note(fi): i64 {
 }
 
 var _codebuf_cap = 0;
-# v6.4.51: the final output image (ELF/Mach-O/PE) is emitted here — an off-heap,
-# lazy-mapped 1 GiB `alloc()` set per-driver, replacing the fixed 16 MiB in-heap
-# region at S+0x4D9D000 (which capped a large single-translation-unit test binary
-# — thoth hit 16.78 MB). Off-heap because it sits mid-heap (regions above it) so
-# it couldn't grow in place; lazy overcommit means only touched pages cost RAM.
-# Every emit/fixup/write site reaches the buffer through this base. CHANGELOG [6.4.51].
+# The final image (ELF, Mach-O, PE, FAE) is written here. 0 until its writer has the file's size: runtime.cyr
+# `_output_open` maps that many bytes then, and gives the address. Through 6.8.8 every compile asked for 1 GiB before it
+# had read a byte, which Windows counts as used and a small board refuses. cx writes its bytecode straight from
+# `_cx_code_base`. CHANGELOG [6.8.9], [6.4.51]
 var _output_base = 0;
-# The output buffer's real capacity, set per-driver: 1 GiB on every platform since
-# v6.4.52, and the six native-code drivers refuse to start when that alloc fails (cx
-# writes its bytecode straight from `_cx_code_base` and never sets it). (Until then macOS and
-# Windows fell back to the fixed 16 MiB S+0x4D9D000 region, retired since.)
-# `_check_output_cap` keys on this so the cap always matches the actual buffer.
-var _output_cap = 0;
+var _output_cap = 0;     # the largest file a compile writes: heap_regions.cyr, 1 GiB. `_check_output_cap` refuses more
+
+# ================================================================
+# BLOCKS OF THEIR OWN: a buffer whose size is known late, or that is outgrown, is a mapping beside the arena and the
+# heap. Its memory is counted when it is written (on Windows when it is mapped), and it can be given back.
+# ⛔ An address into one is good until it is outgrown: take it again after each call that may map. CHANGELOG [6.8.9]
+# ================================================================
+# `n` bytes of zeros, 0 when the system has none. The flags are Linux's (MAP_PRIVATE | MAP_ANONYMOUS, 0x22) and then
+# macOS's (0x1002: it refuses the first, for its 0x20 is no MAP_ANON). agnos has no such call: its 9 is mkdir and its 11
+# mount. Its mmap is 27, the length alone, in pieces of 2 MiB, and its munmap 28.
+fn _mem_map(n): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return syscall(27, (n + 0x1FFFFF) & (0 - 0x200000));
+    #else
+    var p = syscall(9, 0, n, 3, 34, 0 - 1, 0);
+    if (p < 0) { p = syscall(9, 0, n, 3, 0x1002, 0 - 1, 0); }
+    if (p < 4096) { return 0; }
+    return p;
+    #endif
+}
+fn _mem_unmap(p, n): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return syscall(28, p, (n + 0x1FFFFF) & (0 - 0x200000));
+    #else
+    return syscall(11, p, n);
+    #endif
+}
+# `n` bytes for `what`, or the end of the compile by name. A page of zeros lies on each side, for a reader that looks at
+# the byte in front of the first one or a few behind the last.
+fn _mem_block(n, what): i64 {
+    var p = _mem_map(n + 8192);
+    if (p == 0) {
+        _ew("error: cannot map ", 18);
+        PRNUM(n);
+        _ew(" bytes for ", 11);
+        PRSTR(what);
+        PRSTR(" (the system refused it; check ulimit -v)\n");
+        _die(1);
+    }
+    return p + 4096;
+}
+# The block of `n` bytes at p goes back.
+fn _mem_drop(p, n): i64 {
+    if (p != 0) { _mem_unmap(p - 4096, n + 8192); }
+    return 0;
+}
 fn _codebuf_grow(S): i64 {
     var nc = _codebuf_cap + 8388608;   # v6.4.49: +8 MiB linear steps (was *2)
     if (nc > 67108864) {
@@ -1947,8 +1985,7 @@ fn GVSI(S, vi): i64 { return load64(_vgsi_base + vi * 8); }
 # v5.11.64 — stable mirror of FIXUP's prefix-sum table. Each entry
 # is the byte offset of var vi within the var area (post m128
 # alignment padding for size > 8 vars). Written in lockstep with
-# the codebuf-fixup `pfx` scratch at `_output_base`+131072 (latter gets
-# clobbered once output writing passes 128 KB into output_buf).
+# the codebuf-fixup's `pfx` block (x86/fixup.cyr).
 fn GVOFF(S, vi): i64 { return load64(_vgoff_base + vi * 8); }
 # ⛔ 6.6.13 — EVERY GLOBAL STARTS AT ITS NATURAL ALIGNMENT. The one rule every layout pass
 # applies before it records a global's offset: x86 FIXUP (both loops), aarch64 FIXUP, PE

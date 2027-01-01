@@ -325,8 +325,7 @@ fn EMITELF(S): i64 {
     var filesz = (dfoff + _gv_fend + 7) & (0 - 8);
     var memsz = ((dfoff + _gv_zend + 7) & (0 - 8)) + 4096;
     var shdr = filesz + 40;           # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
-    _check_output_cap(S, shdr + 6 * 64, _gv_isz);
-    var O = _output_base;
+    var O = _output_open(S, shdr + 6 * 64, _gv_isz);
     S64(O, 0x00010102464C457F);       # \x7fELF, 64-bit, little-endian, version 1
     S64(O + 8, 0);
     S64(O + 16, 0x0000000100F30002 + _pie_mode);   # e_type 2 (3 with --pie), e_machine 243, e_version 1
@@ -392,8 +391,7 @@ fn EMITELF_KERNEL(S): i64 {
     var at = 4096;
     if (_rv_k_flat == 1) { at = 0; }
     var shdr = at + isz + 40;                           # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
-    _check_output_cap(S, shdr + 6 * 64, _gv_isz);
-    var O = _output_base + at;
+    var O = _output_open(S, shdr + 6 * 64, _gv_isz) + at;
     _wzero(_output_base, at + _RV_K_HEAD);
     store32(O, _rv_j(0, _RV_K_HEAD));                   # code0: over the header
     store32(O + 4, 0x00000013);                         # code1: nop

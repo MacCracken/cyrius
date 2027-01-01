@@ -18,7 +18,9 @@
 var _dust_ent = 0;      # the entry file's path as the CLI names it (CYRIUS_FAE_ENTRY), or 0: "<source>"
 var _dust_n = 0;        # entries written so far
 var _dust_nn = 0;       # bytes of names
-var _dust_nb = 0;       # where the names are gathered: behind the most entries and paths there can be, then moved down
+var _dust_nb = 0;       # where the names are gathered, a block that doubles (_dust_room), and its size
+var _dust_nc = 0;
+var _dust_t = 0;        # the header and the entries
 var _dust_nf = 0;       # files
 var _dust_ft = 0;       # per file: its id (GFFI's form), its path's offset in the names
 var _dust_nm = 0;       # per fn: its name's offset + 1
@@ -36,8 +38,9 @@ fn _dust_entry(): i64 {
     return 0;
 }
 
-# The DUST of the program at D, in the output buffer; its size, 0 when there was no memory for it (said).
-fn _dust_put(S, D, cp): i64 {
+# The DUST of the program, gathered before the file is laid out, whose size it is a part of (_dust_put stores it there);
+# its bytes, 0 when there was no memory for it (said).
+fn _dust_make(S, cp): i64 {
     var fnc = GFNC(S);
     var all = fnc + _fnr_n;
     var ends = alloc(all * 8 + 8);
@@ -45,8 +48,8 @@ fn _dust_put(S, D, cp): i64 {
     var stk = alloc(all * 8 + 8);
     _dust_nm = alloc(fnc * 8 + 16);
     _dust_ft = alloc((_fm_count + 2) * 16);
-    _dust_nb = D + 64 + (2 * all + 2) * 24 + (_fm_count + 2) * 4;
-    if (ends == 0 || keys == 0 || stk == 0 || _dust_nm == 0 || _dust_ft == 0) {
+    _dust_t = alloc(64 + (2 * all + 2) * 24);      # a fn has one entry more than it holds others: two for each at most
+    if (ends == 0 || keys == 0 || stk == 0 || _dust_nm == 0 || _dust_ft == 0 || _dust_t == 0) {
         PRSTR("error: no memory for the program's DUST\n");
         _had_error = 1;
         return 0;
@@ -54,7 +57,7 @@ fn _dust_put(S, D, cp): i64 {
     _dust_n = 0;
     _dust_nn = 0;
     _dust_nf = 0;
-    _wzero(D, 64);
+    _wzero(_dust_t, 64);
     _wzero(_dust_nm, fnc * 8 + 16);
     # The ranges: each fn that is in the image, and each losing body (index fnc and up).
     var n = 0;
@@ -98,14 +101,14 @@ fn _dust_put(S, D, cp): i64 {
                 var h = L64(stk + (sp - 1) * 8);
                 var he = L64(ends + h * 8);
                 if (he <= s) {
-                    at = _dust_piece(S, D, h, fnc, at, he, top);
+                    at = _dust_piece(S, h, fnc, at, he, top);
                     sp = sp - 1;
                     more = 1;
                 }
             }
         }
-        if (sp > 0) { at = _dust_piece(S, D, L64(stk + (sp - 1) * 8), fnc, at, s, top); }
-        else { at = _dust_piece(S, D, fnc + _fnr_n, fnc, at, s, top); }
+        if (sp > 0) { at = _dust_piece(S, L64(stk + (sp - 1) * 8), fnc, at, s, top); }
+        else { at = _dust_piece(S, fnc + _fnr_n, fnc, at, s, top); }
         if (k < n) {
             # an inner range never ends after the one around it
             if (sp > 0) {
@@ -117,13 +120,13 @@ fn _dust_put(S, D, cp): i64 {
         }
         k = k + 1;
     }
-    return _dust_close(S, D);
+    return 64 + _dust_n * 24 + _dust_nf * 4 + _dust_nn;
 }
 # One entry: owner `o` has [at, end). Returns `end`, or `at` when the part is empty.
-fn _dust_piece(S, D, o, fnc, at, end, top): i64 {
+fn _dust_piece(S, o, fnc, at, end, top): i64 {
     if (end <= at) { return at; }
     if (o >= fnc && o < fnc + _fnr_n) { return end; }       # a losing body
-    var e = D + 64 + _dust_n * 24;
+    var e = _dust_t + 64 + _dust_n * 24;
     _dust_n = _dust_n + 1;
     store32(e, at);
     store32(e + 4, end - at);
@@ -148,10 +151,22 @@ fn _dust_piece(S, D, o, fnc, at, end, top): i64 {
     if (fr != 2) { store8(e + 19, _dust_saved(S, o)); }
     return end;
 }
+# Room for `n` more bytes of names.
+fn _dust_room(n): i64 {
+    if (_dust_nn + n <= _dust_nc) { return 0; }
+    var c = (_dust_nn + n) * 2 + 65536;
+    var p = _mem_block(c, "the names in the program's DUST");
+    _wcopy(p, _dust_nb, _dust_nn);
+    _mem_drop(_dust_nb, _dust_nc);
+    _dust_nb = p;
+    _dust_nc = c;
+    return 0;
+}
 # A string into the names; its offset. The names are UTF-8: a byte of a path that is none is written as U+FFFD.
 # ⛔ EQUAL STRINGS ARE NEVER MADE ONE. The offset is what says "the same fn" to a reader: the parts of a fn share it
 # (_dust_nm), and two closures, or the private `_helper` of two files, are two fns with one text.
 fn _dust_str(p): i64 {
+    _dust_room(_cstr_len(p) * 3 + 1);
     var at = _dust_nn;
     var d = _dust_nb + at;
     while (load8(p) != 0) {
@@ -174,8 +189,9 @@ fn _dust_str(p): i64 {
     _dust_nn = d + 1 - _dust_nb;
     return at;
 }
-# The files and the names behind the entries; the whole size.
-fn _dust_close(S, D): i64 {
+# What _dust_make gathered, at D: the header, the entries, the files and the names.
+fn _dust_put(D): i64 {
+    _wcopy(D, _dust_t, 64 + _dust_n * 24);
     var f = D + 64 + _dust_n * 24;
     var i = 0;
     while (i < _dust_nf) {
@@ -190,7 +206,7 @@ fn _dust_close(S, D): i64 {
     store32(D + 12, _dust_nf);
     store32(D + 16, 0);              # line data: none yet
     store32(D + 20, _dust_nn);
-    return f + _dust_nn - D;
+    return 0;
 }
 
 # Where fn fi ends. The parser records it (GFNE) but for a closure and an enum's constructor: the jump over a closure

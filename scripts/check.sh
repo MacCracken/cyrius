@@ -2463,6 +2463,11 @@ _chk_gate "$ROOT/tests/gates/memory/freelist_large_block_maps_once.sh"
 # `ulimit -v`, x86 under `ulimit -d`, the native aarch64 fork under qemu across a limit sweep.
 _chk_gate "$ROOT/tests/gates/memory/compiler_arena_refused.sh"
 
+# 6.8.9 — a buffer of the compiler's that has its own mapping (util.cyr `_mem_block`) is as large as its user says: a
+# compiler whose blocks end at a page that is not there writes every format's bytes, the output is mapped with the
+# file's size (it was 1 GiB for every compile), and a program of one line compiles in 560,000 KiB of address space.
+_chk_gate "$ROOT/tests/gates/memory/blocks_of_their_own.sh"
+
 # 6.6.7 (bite 9) — the lint and doc walkers FAIL CLOSED. A cyrlint/cyrdoc that crashed, hung,
 # refused the file or did not exist scored "0 findings" in `cyrius audit`, the driver's lint
 # suite and CI (live in rekha: a 1.65 MB file cyrlint refuses read "ok: lint clean"). Drives

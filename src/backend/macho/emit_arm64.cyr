@@ -218,9 +218,7 @@ fn EMITMACHO_ARM64(S): i64 {
 
     # the output_buf cap bug parity (v6.1.41): cap on the TRUE max on-disk offset (code + the
     # globals with a value + strings + __LINKEDIT), before the first output_buf store below.
-    _check_output_cap(S, FILE_END, _gv_isz);
-
-    var O = _output_base;
+    var O = _output_open(S, FILE_END, _gv_isz);
     var o = 0;
 
     # ================================================================

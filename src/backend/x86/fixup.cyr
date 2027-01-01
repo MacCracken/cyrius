@@ -391,9 +391,8 @@ fn FIXUP(S): i64 {
     if (_wx_active(S) == 1) { acp = _wx_data_vaddr(S, entry, cp) - entry; }
     var dbase = entry + acp;
     _wx_dbase_frozen = dbase;   # v6.6.3: EMITELF_USER must use THIS, not a post-DCE re-derive
-    # The prefix sums live in a scratch area (output_buf tail, safe — the ELF is not written yet),
-    # the hot reader for the patch walk; _vgoff_base holds the same offsets for the EMIT_* paths.
-    var pfx = _output_base + 131072;
+    # The prefix sums, the hot reader for the patch walk; _vgoff_base holds the same offsets for the EMIT_* paths.
+    var pfx = _fx_pfx(S);
     var totvar = _fx_var_layout(S, dbase, pfx);
     # 6.7.20: a zero global is memory only, so the output cap no longer bounds the data area (runtime.cyr).
     # PE's _pe_layout_caps checked its SizeOfImage against Windows' limit above.
@@ -447,6 +446,7 @@ fn _fx_code_pad(S): i64 {
 # dbase misaligned them on Win64 and let the last array overrun the strings (the DXGI GetDesc1 bug).
 # _pe_layout lays them out through the same fns. A shared object's zero globals follow its dynamic
 # tables, the end of its file (_so_file_end). CHANGELOG [6.7.20]
+fn _fx_pfx(S): i64 { return _mem_block(GVCNT(S) * 8, "the globals' places"); }   # a word for each global
 fn _fx_var_layout(S, dbase, pfx): i64 {
     var va0 = dbase;
     if (_TARGET_PE == 1) { va0 = 0x140000000 + _pe_rdata_rva; }
@@ -545,7 +545,7 @@ fn _fx_relay(S, kmode): i64 {
     var entry = _entry_base(S);
     var dbase = _wx_dbase_frozen;
     if (_wx_active(S) == 0) { dbase = entry + GCP(S); }
-    var pfx = _output_base + 131072;
+    var pfx = _fx_pfx(S);
     if (_TARGET_PE == 1) { _pe_layout(S); _pe_reloc_layout(S); _pe_layout_caps(S); }
     S64(S + 0x18FCD0, _fx_var_layout(S, dbase, pfx));
     _check_mem_cap(S, dbase - entry + _gv_zend, 0);
@@ -1159,12 +1159,8 @@ fn EMITELF_KERNEL(S): i64 {
     var shnum = 6;
     var shentsize = 40;
     var shstrndx = 5;
-    # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size incl. the
-    # shnum×shentsize (6×40) ELF32 section-header table past filesz. Mirror
-    # EMITELF_OBJ — a filesz-only check left a ~240 B overrun window. See CHANGELOG.
-    _check_output_cap(S, shdr_off + shnum * shentsize, _gv_isz);
-
-    var O = _output_base;
+    # The true on-disk size: the section headers past filesz too, and the pad to 8 behind them.
+    var O = _output_open(S, (shdr_off + shnum * shentsize + 7) & (0 - 8), _gv_isz);
     var op = 0;
 
     # ---- ELF32 header (52 bytes) ----
@@ -1292,9 +1288,7 @@ fn EMITELF64_KERNEL(S): i64 {
     var shdr_off = shstrtab_foff + 40;   # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
     # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size incl. the
     # 6×64 ELF64 section-header table past filesz. Mirror EMITELF_OBJ. See CHANGELOG.
-    _check_output_cap(S, shdr_off + 6 * 64, _gv_isz);
-
-    var O = _output_base;
+    var O = _output_open(S, shdr_off + 6 * 64, _gv_isz);
     var op = 0;
 
     # ---- ELF64 header (64 bytes) ----
@@ -1388,7 +1382,7 @@ fn EMITELF_USER(S, etype): i64 {
     # below), so a filesz-only check left a ~370 B overrun window just under
     # 16 MB on this (the most-exercised) user-binary path too. Mirror EMITELF_OBJ.
     var final_sz = filesz + 40 + 6 * 64;
-    _check_output_cap(S, final_sz, _gv_isz);   # runtime.cyr — this writer carried its own copy until 6.7.20
+    var O = _output_open(S, final_sz, _gv_isz);
     # 6.6.9: the advisory is shared with every other executable backend. CHANGELOG [6.6.9]
     _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));
     var memsz = memend + 4096;
@@ -1406,7 +1400,6 @@ fn EMITELF_USER(S, etype): i64 {
     var shstrtab_foff = filesz;
     var shdr_off = shstrtab_foff + 40;   # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
 
-    var O = _output_base;
     var op = 0;
     # ELF header (64 bytes) — e_type from parameter
     S64(O + op, 0x00010102464C457F); op = op + 8;
@@ -1648,8 +1641,6 @@ fn EMITELF_SHARED(S): i64 {
     # and executes every `var x = EXPR;` top-level initializer.
     var init_cp_off = L64(S + 0x1903F8);
 
-    var O = _output_base;
-
     # ---- Collect exported symbols (global fns with a real body) ----
     # Skip underscore-prefixed internal names. Store fi indices in a
     # scratch area above the output buffer — we only iterate fn table
@@ -1687,7 +1678,7 @@ fn EMITELF_SHARED(S): i64 {
     var filesz = dynamic_off + dynamic_size;
     filesz = (filesz + 7) & (0 - 8);
     var memsz = ((var_off + _gv_zend + 7) & (0 - 8)) + 4096;
-    _check_output_cap(S, filesz, _gv_isz);   # runtime.cyr: the split and the largest vars, as every writer (6.7.20)
+    var O = _output_open(S, filesz, _gv_isz);
     # The zero globals were laid out from the file's end FIXUP computed (_so_file_end); a different end here
     # would put them over the dynamic tables.
     if (filesz != var_off + _gv_fend) {
@@ -1963,7 +1954,6 @@ fn EMITELF_OBJ(S): i64 {
     var fcnt = GFCNT(S);
     var fnc = GFNC(S);
 
-    var O = _output_base;
     var op = 0;
 
     # --- Allocate scratch (alloc since 6.6.10; a raw brk extension before) ---
@@ -2277,7 +2267,7 @@ fn EMITELF_OBJ(S): i64 {
     var num_shdrs = 8;  # null + .text + .data + .rodata + .symtab + .strtab + .rela.text + .bss
     var total_size = shdr_off + num_shdrs * 64;
 
-    _check_output_cap(S, total_size, _gv_isz);   # runtime.cyr: the split and the largest vars, as every writer (6.7.20)
+    var O = _output_open(S, total_size, _gv_isz);
 
     # --- Write ELF header (64 bytes) ---
     # e_ident (16 bytes)
