@@ -177,7 +177,7 @@ build it again after a change.
   kernel refuses those without a `binfmt_misc` entry, so the script gives each of its jobs one of its own, with no root and
   nothing installed (Linux 6.7 or later). Where the system refuses a user namespace it uses the host's own entry (package
   `qemu-user-binfmt`), as CI's `riscv64` job does. On anshan with qemu 11.2 it takes
-  two minutes for either target: 1,053 files, 1,042 pass, 8 skip and 3 fail as listed.
+  two minutes for either target: 1,060 files, 1,048 pass, 9 skip and 3 fail as listed.
 - ⚠ **When a test fails here, run it on the board before you look for a bug.** What qemu-user cannot do is the list in that script,
   with the reasons: `ns_rootfs_syscalls`, `path_failure_errno` and `thread_detach` in `tests/tcyr/crossos/`, and two more under an
   older qemu (Ubuntu 26.04 has 10.2.1).
