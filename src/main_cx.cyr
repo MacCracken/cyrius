@@ -285,6 +285,7 @@ if (_cx_code_base == 0 || _codebuf_base == 0) {
     syscall(SYS_WRITE, 2, "error: cannot allocate the cx code region\n", 42);
     syscall(SYS_EXIT, 1);
 }
+_tok_room(S, 1);     # a message asks for the place of a token, and there may be none yet: zeros. CHANGELOG [6.8.9]
 _varn_base = S + 0x11A000;
 _vars_base = S + 0x12A000;
 _vart_base = S + 0x13A000;

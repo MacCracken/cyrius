@@ -135,7 +135,7 @@ fn _eu_fold(S): i64 {
         i = i + 1;
     }
     if (c == 0) { return 0; }
-    _tok_need(n + x);
+    _tok_need(S, n + x);
     _eu_ne = _dyn_word(S, "the value", 9);
     _eu_np = _dyn_word(S, "the payload", 11);
     _eu_ni = _dyn_word(S, "the offset", 10);

@@ -232,7 +232,7 @@ fn _gk_parse(S, base, b, c, c1): i64 {
     var i = 0;
     var m = n + 1;   # a `}` for each block: recovery that steps over one still ends in the copy, not in `_wd_eof_tick`
     while (i < n) { if (_gk_bt(b, i) == 13) { m = m + 1; } i = i + 1; }
-    if (_tok_room(c0 + m + 1) == 0) { return 0; }
+    if (_tok_room(S, c0 + m + 1) == 0) { return 0; }
     i = 0;
     while (i <= m) {
         var p = load64(b) + (n - 1) * 24;
@@ -639,7 +639,7 @@ fn _gk_sig(S, fi, ft, mn): i64 {
     while (a < c0 && TOKTYP(S, a) != 13 && TOKTYP(S, a) != 12) { a = a + 1; }
     if (a >= c0) { return 0 - 1; }   # its list has no `)` (refused where it stands): there is no head to copy
     var n = a - ft;
-    if (_tok_room(c0 + n + 3) == 0) { return 0 - 1; }
+    if (_tok_room(S, c0 + n + 3) == 0) { return 0 - 1; }
     var i = 0;
     while (i < n + 3) {
         var k = ft + i;

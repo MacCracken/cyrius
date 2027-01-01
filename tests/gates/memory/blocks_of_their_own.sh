@@ -32,12 +32,12 @@
 # mutant: a_gib_again src/backend/common/runtime.cyr _output_open "_mem_block(filesz, " => "_mem_block(_output_cap, " -> "M main"
 # mutant: whole_rest_named src/frontend/lex/readfile.cyr READFILE "if (want > 262144) { want = 262144; }" => "if (want > 67108864) { want = 262144; }" -> "K"
 # mutant: js_moves src/backend/js/emit.cyr _js_grow "    _js_buf = p;\n" => "    if (_js_buf == 0) { _js_buf = p; }\n" -> "J"
-# mutant: no_room_for_payload src/frontend/parse/types/enum_union.cyr _eu_fold "    _tok_need(n + x);\n" => "" -> "T"
-# mutant: no_room_for_check src/frontend/parse/fn/stub_check.cyr _gk_parse "if (_tok_room(c0 + m + 1) == 0) { return 0; }" => "" -> "T"
+# mutant: no_room_for_payload src/frontend/parse/types/enum_union.cyr _eu_fold "    _tok_need(S, n + x);\n" => "" -> "T"
+# mutant: no_room_for_check src/frontend/parse/fn/stub_check.cyr _gk_parse "if (_tok_room(S, c0 + m + 1) == 0) { return 0; }" => "" -> "T"
 # mutant: no_zeros_behind src/common/util.cyr - "var _TOK_PAST = 65536;" => "var _TOK_PAST = 0;" -> "D"
 # mutant: steps_past_the_zeros src/common/util.cyr _wd_eof_tick "if (_wd_eof > 20000) {" => "if (_wd_eof > 200000) {" -> "D"
-# mutant: lines_left_behind src/common/util.cyr _tok_room "_tkl = _tok_grow(_tkl, c);" => "_tkl = _mem_block((c + _TOK_PAST) * 8, 0);" -> "G"
-# mutant: values_left_behind src/common/util.cyr _tok_room "_tkv = _tok_grow(_tkv, c);" => "_tkv = _mem_block((c + _TOK_PAST) * 8, 0);" -> "G"
+# mutant: lines_left_behind src/common/util.cyr _tok_room "_tkl = _tok_grow(S, _tkl, c);" => "_tkl = _mem_block((c + _TOK_PAST) * 8, 0) - S;" -> "G"
+# mutant: values_left_behind src/common/util.cyr _tok_room "_tkv = _tok_grow(S, _tkv, c);" => "_tkv = _mem_block((c + _TOK_PAST) * 8, 0) - S;" -> "G"
 # CHANGELOG [6.8.9]
 set -u
 G=blocks_of_their_own
@@ -73,11 +73,11 @@ cat >> "$U" <<'X'
 fn _tok_cut(S): i64 {
     var n = GTCNT(S);
     var v = _mem_block((n + _TOK_PAST) * 8, "x");
-    _wcopy(v, _tkv, n * 8);
-    _tkv = v;
+    _wcopy(v, S + _tkv, n * 8);
+    _tkv = v - S;
     v = _mem_block((n + _TOK_PAST) * 8, "x");
-    _wcopy(v, _tkl, n * 8);
-    _tkl = v;
+    _wcopy(v, S + _tkl, n * 8);
+    _tkl = v - S;
     _tok_cap = n;
     return 0;
 }

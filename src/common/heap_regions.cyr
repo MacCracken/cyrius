@@ -44,6 +44,7 @@ _fnt_cap = 2048;        # v6.5.51: HALF the fixed 4096-slot hash regions, so loa
 # off-heap, backend/cx/emit.cyr _cx_code_base).
 _codebuf_base = alloc(8388608);
 _output_cap = 1073741824;   # the largest file; its buffer is mapped with the file's size (runtime.cyr `_output_open`, 6.8.9)
+_tok_room(S, 1);     # a message asks for the place of a token, and there may be none yet: zeros. CHANGELOG [6.8.9]
 _varn_base = S + 0x11A000;
 _vars_base = S + 0x12A000;
 _vart_base = S + 0x13A000;

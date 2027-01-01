@@ -62,14 +62,14 @@ fn _cx_token_offsets_gate(): i64 {
     fail = fail + _tok_cell("PEEKT's cursor read", tok_buf, tn, "var ti = load64(S + ", 1, gti, "GTI");
     fail = fail + _tok_cell("PEEKT's count read", tok_buf, tn, "if (ti >= load64(S + ", 1, gtcnt, "GTCNT");
     fail = fail + _tok_cell("PEEKT's type read", tok_buf, tn, "+ ti);", 0, toktyp, "TOKTYP");
-    fail = fail + _tok_cell("PEEKV's cursor read", tok_buf, tn, "(_tkv + load64(S + ", 1, gti, "GTI");
-    fail = fail + _tok_text("TOKVAL", tok_buf, tn, "fn TOKVAL(S, i): i64 { return load64(_tkv + i * 8); }");
-    fail = fail + _tok_text("STOKVAL", tok_buf, tn, "fn STOKVAL(S, i, v): i64 { store64(_tkv + i * 8, v);");
-    fail = fail + _tok_text("GTLINE", util_buf, un, "fn GTLINE(S, ti): i64 { return load64(_tkl + ti * 8) & 0xFFFFFFFF; }");
-    fail = fail + _tok_text("GTOFF", util_buf, un, "fn GTOFF(S, ti): i64 { return load64(_tkl + ti * 8) >> 32; }");
-    fail = fail + _tok_text("STLINE", util_buf, un, "fn STLINE(S, ti, v): i64 { store64(_tkl + ti * 8, v);");
-    fail = fail + _tok_text("ADDTOK's value write", lex_buf, ln, "store64(_tkv + tc * 8, val);");
-    fail = fail + _tok_text("ADDTOK's line write", lex_buf, ln, "store64(_tkl + tc * 8, (_tok_start << 32)");
+    fail = fail + _tok_cell("PEEKV's cursor read", tok_buf, tn, "_tkv + load64(S + ", 1, gti, "GTI");
+    fail = fail + _tok_text("TOKVAL", tok_buf, tn, "fn TOKVAL(S, i): i64 { return load64(S + _tkv + i * 8); }");
+    fail = fail + _tok_text("STOKVAL", tok_buf, tn, "fn STOKVAL(S, i, v): i64 { store64(S + _tkv + i * 8, v);");
+    fail = fail + _tok_text("GTLINE", util_buf, un, "fn GTLINE(S, ti): i64 { return load64(S + _tkl + ti * 8) & 0xFFFFFFFF; }");
+    fail = fail + _tok_text("GTOFF", util_buf, un, "fn GTOFF(S, ti): i64 { return load64(S + _tkl + ti * 8) >> 32; }");
+    fail = fail + _tok_text("STLINE", util_buf, un, "fn STLINE(S, ti, v): i64 { store64(S + _tkl + ti * 8, v);");
+    fail = fail + _tok_text("ADDTOK's value write", lex_buf, ln, "store64(S + _tkv + tc * 8, val);");
+    fail = fail + _tok_text("ADDTOK's line write", lex_buf, ln, "store64(S + _tkl + tc * 8, (_tok_start << 32)");
 
     if (fail == 0) {
         _p("  ");
