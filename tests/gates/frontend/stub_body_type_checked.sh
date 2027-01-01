@@ -59,7 +59,7 @@
 # mutant: M-GK42b src/frontend/parse/fn/stub_check.cyr _gk_cargs "    while (k < 2) {" => "    while (k < 1) {" -> "V14b "
 # mutant: M-GK42c src/frontend/parse/fn/stub_check.cyr _gk_cargs "            if (_sinst_base(a) > 0) { _gk_cargs(S, a, v); }\n" => "" -> "V14b "
 # mutant: M-GK42 src/frontend/parse/fn/stub_check.cyr _gk_check "    if (_gk_cu == 1) { _gk_cand(S, fi, b); }" => "" -> "V14 "
-# mutant: M-GK85 src/frontend/parse/fn/stub_check.cyr _gk_sig "while (a < c0 && TOKTYP" => "while (TOKTYP" -> "E12 "
+# mutant: M-GK85 src/frontend/parse/fn/stub_check.cyr _gk_sig "    while (a < c0 && TOKTYP(S, a) != 13 && TOKTYP(S, a) != 12) { a = a + 1; }\n    if (a >= c0) { return 0 - 1; }   # its list has no `)` (refused where it stands): there is no head to copy\n    var n = a - ft;\n    if (_tok_room(S, c0 + n + 3) == 0) { return 0 - 1; }\n" => "    while (TOKTYP(S, a) != 13 && TOKTYP(S, a) != 12) { a = a + 1; }\n    var n = a - ft;\n" -> "E12 "
 # mutant: M-GK43 src/frontend/parse/fn/stub_check.cyr _gk_sig "    if (w == 2) { return 0 - 1; }" => "" -> "TT19 "
 # mutant: M-GK45 src/frontend/parse/fn/stub_copy.cyr _gk_wlist "if (lb != 0) {" => "if (1 == 0) {" -> "TT20 "
 # mutant: M-GK44 src/frontend/parse/fn/stub_copy.cyr _gk_c0k "    if (_gk_uk == 1) { return _gk_c2(S, b, n0, k); }" => "" -> "V14 "

@@ -436,8 +436,8 @@ fn _fx_code_pad(S): i64 {
 
 # The executable layout of the globals (util.cyr _gv_lay_*: the ones the image holds bytes of, the
 # strings, then the zero ones past the file): each one's offset into pfx (the patch walk's reader) and
-# _vgoff_base (v5.11.64: the stable gvar_byte_off mirror the EMIT_* paths read after output writing
-# passes 128 KB into output_buf, where pfx is overwritten); returns the globals' bytes.
+# _vgoff_base (v5.11.64: the stable gvar_byte_off mirror that the EMIT_* paths read; pfx lay in the output's own
+# buffer until 6.8.9 and has a block now); returns the globals' bytes.
 # Natural alignment first (6.6.13, _GV_ALIGN), then the m128 pad: v5.5.21 — arrays (size > 8) are SSE
 # m128 memory operands (PXOR xmm, m128 / MOVDQA / MOVAPS / AESENC m128), which #GP on an address that is
 # not 16-aligned (sigil 2.9.0's aes256_encrypt_block_ni `pxor xmm0, [rdi]` over `var round_keys[240]`),

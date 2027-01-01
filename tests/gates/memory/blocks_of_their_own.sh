@@ -13,7 +13,8 @@
 # an outgrown block is gone. A byte too far ends it with a signal.
 #
 #   W <writer>   each writer of a file, with 8 lengths of one string so that every pad has its turn: the same bytes as
-#                the real compiler
+#                the real compiler. The judge's block for the output is full of 0xAA, so a byte that the writer leaves
+#                out shows too: a pad is written, and not taken for zero because the block is new
 #   J            JavaScript, whose buffer doubles as the text grows
 #   T            the tokens' values and places (util.cyr `_tok_room`), cut to the last token: no right program is read past
 #                it, and the parser asks for room before it writes behind it (an enum's payload, a generic's check)
@@ -28,6 +29,7 @@
 # mutant: kernel32_pad src/backend/x86/fixup.cyr EMITELF_KERNEL "(shdr_off + shnum * shentsize + 7) & (0 - 8)" => "shdr_off + shnum * shentsize" -> "W kernel, 32 bits"
 # mutant: macos_page src/backend/macho/emit_x86.cyr EMITMACHO_EXEC "_output_open(S, seg_filepg, _gv_isz)" => "_output_open(S, seg_filesz, _gv_isz)" -> "W Intel macOS"
 # mutant: dust_not_counted src/backend/fae/emit.cyr EMITFAE "        end = dat + du;\n" => "" -> "W agnos, FAE"
+# mutant: padding_left src/backend/fae/emit.cyr EMITFAE "_wzero_to(O, 4096 + cp, dfoff);" => "" -> "W agnos, FAE"
 # mutant: shared_symbols src/backend/x86/fixup.cyr EMITELF_SHARED "_output_open(S, filesz, _gv_isz)" => "_output_open(S, dynsym_off, _gv_isz)" -> "W shared object"
 # mutant: a_gib_again src/backend/common/runtime.cyr _output_open "_mem_block(filesz, " => "_mem_block(_output_cap, " -> "M main"
 # mutant: whole_rest_named src/frontend/lex/readfile.cyr READFILE "if (want > 262144) { want = 262144; }" => "if (want > 67108864) { want = 262144; }" -> "K"
@@ -61,6 +63,10 @@ a=$(grep -c '^    return p + 4096;$' "$U"); b=$(grep -c '^    if (p != 0) { _mem
 [ "$a$b" = 11 ] || { echo "FAIL: $G: util.cyr's _mem_block and _mem_drop are not as this gate knows them ($a, $b lines)"; exit 1; }
 sed -i -e 's/^    return p + 4096;$/    var r = p + 4096 + ((n + 4095) \& (0 - 4096)); _mem_unmap(r, 4096); _mem_unmap(p, 4096); return r - n;/' \
     -e 's/^    if (p != 0) { _mem_unmap(p - 4096, n + 8192); }$/    if (p != 0) { _mem_unmap(p \& (0 - 4096), n); }/' "$U"
+R="$T/t/src/backend/common/runtime.cyr"
+a=$(grep -c '^    return _output_base;$' "$R")
+[ "$a" = 1 ] || { echo "FAIL: $G: runtime.cyr's _output_open is not as this gate knows it ($a lines)"; exit 1; }
+sed -i 's/^    return _output_base;$/    var fi = 0; while (fi < filesz) { store8(_output_base + fi, 170); fi = fi + 1; }\n    return _output_base;/' "$R"
 for d in $(drivers here=direct); do
     drv_cc "$d" "$T/r" || { echo "FAIL: $G: $DRV_WHY"; exit 1; }
     ( cd "$T/t" && "$CC" < "src/$d.cyr" > "$T/g/$d" 2> "$T/err" ) && [ -s "$T/g/$d" ] || { echo "FAIL: $G: src/$d.cyr with the missing pages does not build: $(grep -a -m1 error "$T/err")"; exit 1; }
