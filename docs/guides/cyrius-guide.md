@@ -3538,7 +3538,9 @@ hold, as long as it is JSON. Everything else is 0. That is what serde's derive d
   name or refuses.) A plain type may hold a strict one. Its own fields read as ever, and where the strict type's value stands it is
   read strictly: one that does not fit refuses the whole document.
 - **A strict type reads what its own writer wrote,** but for four values that have no JSON form: an `f64` or an `f32` that is NaN or
-  infinite, an enum's value or a tag that no variant has (each is written `null`), and a text that is no UTF-8.
+  infinite, an enum's value or a tag that no variant has (each is written `null`), and a text that is no UTF-8. And it refuses two
+  that the plain reader refuses too: a value of more than 128 levels, and a matrix whose block is 0 beside one that has a block and
+  shares its counts.
 - **There is no default for a field.** A program that reads older files too, which lack a newer field, keeps a plain type for them.
 - **The fns:** `T_from_json_str(text)`, `T_from_json_why(text, w)`, and with `validate` `T_try_from_json_str(text)`, whose `Err` is the
   check's answer or -1. There is **no `T_from_json(pairs)`**: `bayan_json_parse`'s pairs have lost what stood around the object, so

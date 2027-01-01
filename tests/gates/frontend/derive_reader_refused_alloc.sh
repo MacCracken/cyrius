@@ -325,7 +325,7 @@ WFLOOR=96
 WWANT=""
 # V (6.7.23): an inline enum's decode and writer, each allocation refused alone, on a leg; S (6.8.9) a strict type's decode.
 v_leg() { vs_leg "$1" V tests/tcyr/crossos/derive_tagged_variants.tcyr 95; }
-s_leg() { vs_leg "$1" S tests/tcyr/crossos/derive_strict.tcyr 159; }
+s_leg() { vs_leg "$1" S tests/tcyr/crossos/derive_strict.tcyr 160; }
 vs_leg() {
     vb="$D/$2.$(echo "$1" | tr ':=' '__')"
     if ! build "$1" "$3" "$vb"; then bad "$2 $1: $3 did not build: $(grep '^error' "$vb.err" | head -1)"; return 0; fi

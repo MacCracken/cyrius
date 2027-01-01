@@ -440,6 +440,7 @@ fn rows(): i64 {
     assert_eq(m2(two, two), 1, "M: two that share both counts, one of structs");
     assert_eq(m2(cat3("{\"p\":[[1,2]],\"q\":[[", s1, "]]}"), "M2.q: an array of another length, at byte 17") &
       m2("{\"p\":[[1]],\"q\":[[{\"tick\":1}]]}", "Step.x: missing, at byte 17"), 1, "M: ... that disagree; an element refused");
+    assert_eq(m2("{\"p\":[[1,2]],\"q\":[]}", "M2.q: an array of another length, at byte 17"), 1, "M: ... one with no block, as its writer has it (the plain one refuses)");
     return 0;
 }
 
