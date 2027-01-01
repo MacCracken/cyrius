@@ -7885,7 +7885,7 @@ is fine. The installed compiler builds the checkout's own compiler for that mach
 again as a whole: values stay in registers over calls and loops, a loop tests once a round, and a function has the stack
 frame that it needs, or none. On eleven small programs that took 0.79 of 6.8.7's cycles (geometric mean; the best 0.57,
 none more than 1.00). The compiler, built so, is 29 % smaller and does the same work in 24 % less time. Compiling takes
-about 9 % longer.
+about 10 % longer.
 
 What a program prints, its exit code and its traps are those of the plain build. Four spellings, one precedence, highest
 first:
