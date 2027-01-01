@@ -1500,6 +1500,7 @@ fn _fz_tloc(np, d): i64 {
 # goes to a value of some weight, or when the fn has taken it already.
 fn _fz_alloc(): i64 {
     store64(_fzs + Z_USED, 0);
+    store64(_fzs + Z_XUSED, 0);
     store64(_fzs + Z_XS, 0);
     var i = 0;
     while (i < 6) {      # the parameters arrive in their registers

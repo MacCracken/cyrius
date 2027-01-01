@@ -64,6 +64,8 @@
 # mutant: a_large_struct_in_registers src/backend/x86/fn_read.cyr _fz_retcopy "        _fz_taint(src, n);\n" => "" -> "B plain"
 # mutant: a_table_of_old_places src/backend/x86/fn_write.cyr _fz_pltab "load64(_zb(b) + B_NEW) - to);" => "load64(_zb(b) + B_OLD) - was);" -> "B plain"
 # mutant: a_place_nobody_goes_to src/backend/x86/fn_read.cyr _fz_switch "        if (k != last) {" => "        if (k != last && i != 3) {" -> "B plain"
+# mutant: xmm_registers_of_the_fn_before src/common/fn_nodes.cyr _fz_alloc "    store64(_fzs + Z_XUSED, 0);\n" => "" -> "V xmm registers cleared"
+# mutant: xmm_registers_keep_a_key src/backend/x86/fn_write.cyr _fe_zxmm "    while (x < 16) {" => "    while (x < 0) {" -> "V xmm registers cleared"
 # mutant: no_xmm_registers src/backend/x86/fn_write.cyr _fz_xkind "    if ((f & 3) != 2 " => "    if ((f & 3) != 3 " -> "V v_f64"
 # mutant: vectors_stay_in_memory src/backend/x86/fn_read.cyr _fz_ins "{ n = _fz_vecslot(w, _z(Z_G_DP)); }" => "{ n = 0; }" -> "V v_two"
 # mutant: xmm_over_a_call src/backend/x86/fn_write.cyr _fz_xplace "_z(Z_NCL), s, e) == 1) { k = 10; }" => "_z(Z_NCL), s, e) == 1) { }" -> "B plain"
@@ -576,6 +578,23 @@ v_f32 3
 v_two 3
 v_four 6
 ROWS
+# A fn that wipes clears the xmm registers that its locals had at its return, and no others: z_float has one, z_word none.
+cat > "$T/z.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+var g = 0;
+fn z_float(x: f64): i64 { var k: f64 = x * 3.0; var s: f64 = 0.0; for i in 0..4 { s = s + k; } var w = f64_to(s); g = w; w = 0; return 1; }
+fn z_word(a): i64 { var k = a * 77; g = k; k = 0; return a; }
+fn z_end(a): i64 { return a; }
+syscall(60, z_float(1.5) + z_word(2) + z_end(3));
+CYR
+CYRIUS_FZ=1 CYRIUS_SYMS="$T/z.syms" "$CC" < "$T/z.cyr" 2> /dev/null | od -An -v -tx1 | tr -d ' \n' > "$T/z.hex"
+# cleared <fn>: how often its code has `xorps xmm<n>, xmm<n>` for n 6 and 7
+cleared() {
+  _a=$(awk -v f="$1" '$2 == f { print $1 }' "$T/z.syms"); _e=$(sort "$T/z.syms" | awk -v f="$1" 'on { print $1; exit } $2 == f { on = 1 }')
+  cut -c$((0x${_a:-400000} * 2 - 0x800000 + 1))-$((0x${_e:-400000} * 2 - 0x800000)) "$T/z.hex" | awk '{ print gsub(/0f57f6|0f57ff/, "") }'
+}
+f=$(cleared z_float); w=$(cleared z_word); e=$(awk '$2 == "z_end"' "$T/z.syms" | wc -l)
+if [ "$f" -ge 2 ] && [ "$w" -eq 0 ] && [ "$e" -eq 1 ]; then ok "V a fn that wipes clears its locals' xmm registers, and no others"; else bad "V xmm registers cleared: $f times in z_float, $w in z_word, not two or more and none"; fi
 
 # ── E: declared again ─────────────────────────────────────────────────────────────────────────
 # The first five bytes of a fn that is declared again become a jump to the last one. Here they hold what waits to be

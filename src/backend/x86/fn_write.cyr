@@ -91,6 +91,7 @@ fn _fz_clobr(r, s, e): i64 {
 # with something in its upper 32 bits, 32 a move to another place reads all of it; 64 it is a vector.
 fn _fz_xsay(v, f): i64 {
     var p = _zv(v) + V_LOC;
+    if (load64(p) >= 0) { return 0; }      # a parameter as it arrives, and A in rax, have their place
     store64(p, 0 - 1 - ((0 - 1 - load64(p)) | f));
     return 0;
 }
@@ -146,7 +147,6 @@ fn _fz_xkind(f): i64 {
 }
 fn _fz_xplace(): i64 {
     _fz_xflags();
-    store64(_fzs + Z_XUSED, 0);
     var i = 0;
     while (i < 10) { store64(_fzs + Z_XHEAD + i * 8, 0 - 1); i = i + 1; }
     i = 0;
