@@ -433,7 +433,8 @@ unset CYRIUS_LOCAL CYRIUS_LOCKED CYRIUS_LIB_OVERLAY
 # CYRIUS_COVERAGE_FILE, refuse) every compile below. CHANGELOG [6.7.10]
 # 6.7.20 — CYRIUS_DCE and CYRIUS_PIE too, the two other compile() modes that change what cycc
 # emits: an inherited one built a compacted / position-independent compiler. CHANGELOG [6.7.20]
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
+# 6.8.8 — CYRIUS_RELEASE too: an inherited 0 builds src/main.cyr plain, over its `#release`. CHANGELOG [6.8.8]
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE CYRIUS_RELEASE
 # 6.7.8 — the allocator poison mode is the other way round: an inherited CYRIUS_POISON STAYS for
 # the suite (`CYRIUS_POISON=1 sh scripts/check.sh` compiles every test in the poison mode; a gate that
 # measures the normal build — the compiler's bytes, the block cache — unsets it itself, 6.7.22), but
@@ -2384,7 +2385,7 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_syscall_a4_defined.sh"
 # 6.7.20: the agnos build of src/main.cyr — the native agnos cycc — run whole (axis 14, C7):
 # every flag the Linux cycc reads, its refusals named, the agnos self-host fixpoint.
 _chk_gate "$ROOT/tests/gates/platform/agnos_peer_fake_kernel.sh"
-# 6.8.8 — ... and the same rows with CYRIUS_FZ=1, for the pass that writes whole fns again writes the system calls too.
+# 6.8.8 — ... and the same rows with CYRIUS_RELEASE=1: the pass that writes whole fns again writes the system calls too.
 _chk_gate "$ROOT/tests/gates/platform/agnos_written_fns.sh"
 
 # 6.8.6 — an agnos program as FAE, AGNOS's own format, with DUST: the format's rules applied by a second reader, the
@@ -3550,6 +3551,10 @@ _chk_gate "$ROOT/tests/gates/frontend/slice_signed_read.sh"
 # environment beats the line; the CYRIUS_BOUNDS predefine; kernel / EFI / shared / object refused
 # under the mode; the five self-build scripts unset it. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/bounds_mode_checked.sh"
+# 6.8.8 — an optimized build is asked for by CYRIUS_RELEASE=1 or a line `#release` in the entry file's leading block:
+# every compiler takes both, cycc alone writes another image (Linux, Intel macOS, agnos), a bad value and a line elsewhere
+# are refused by name, and nothing is written behind an error.
+_chk_gate "$ROOT/tests/gates/frontend/release_switch.sh"
 # 6.7.10 (P5-B) — the execution-coverage mode. Group S (P5B-1), its switch: CYRIUS_COVERAGE (1 / 0 /
 # empty / other refused by name) and the required CYRIUS_COVERAGE_FILE (no default; the 255 B edge);
 # the CYRIUS_COVERAGE predefine; kernel / EFI / shared / object refused under the mode; no source
@@ -3571,7 +3576,7 @@ _chk_gate "$ROOT/tests/gates/memory/coverage_mode_corpus.sh"
 # target, no agnos / cx arm), every way a floor goes RED, and tests/data/coverage_floors.txt against the real lib/.
 _chk_gate "$ROOT/tests/gates/memory/coverage_floors_reader.sh"
 # 6.8.8 — a fn that sets a key to 0, or burns the stack behind one, leaves no word of it in dead stack or in a register,
-# with whole fns written again too (CYRIUS_FZ=1): 36 shapes, 240 programs of programs/dev/wiped_keys.cyr and 40 new ones.
+# with CYRIUS_RELEASE=1 too: 36 shapes, 240 programs of programs/dev/wiped_keys.cyr and 40 new ones.
 _chk_gate "$ROOT/tests/gates/memory/wiped_keys.sh"
 # 6.8.8 (6.7.15) — the corpus runs clean under CYRIUS_RELEASE=1 + CYRIUS_DCE=1 together, what a shipped program is built with:
 # every .tcyr compiles and exits 0 in the driver's .tcyr environment, a pinned expected-failure list
@@ -3581,7 +3586,7 @@ _chk_gate "$ROOT/tests/gates/codegen/release_dce_corpus.sh"
 # 6.8.7 — generated programs give what their model says, in the default build and under CYRIUS_RELEASE=1 + CYRIUS_DCE=1, and
 # on aarch64, riscv64 (qemu) and cx: 3,100 seeds of programs/dev/oracle.cyr (1,000 on those), 1,100 pinned by a digest. The
 # corpus above has the shapes somebody thought of. `# check: serial` (its own workers, alone after the pool).
-# 6.8.8: and 720 seeds that nobody has run, new each time, with whole fns written again (CYRIUS_FZ=1).
+# 6.8.8: and 720 seeds that nobody has run, new each time, with whole fns written again (CYRIUS_RELEASE=1).
 _chk_gate "$ROOT/tests/gates/codegen/generated_programs.sh"
 # 6.7.8 — an inherited CYRIUS_POISON never reaches a self-build (the compiler includes
 # lib/alloc.cyr, which reads it; seed-derive went RED under it): seed-derive, release-gate,
@@ -3847,7 +3852,7 @@ _chk_gate "$ROOT/tests/gates/codegen/aarch64_short_addresses.sh"
 # 6.8.7 — x86_64: an operator's operands are in registers or in its own address, not on the stack (src/backend/x86/opnd.cyr).
 # What is gone is counted in the bytes of small fns and of the compiler; the values are crossos/operand_shapes.tcyr's.
 _chk_gate "$ROOT/tests/gates/codegen/operands_without_the_stack.sh"
-# 6.8.8 — x86_64: with CYRIUS_FZ=1 every fn is read back from its own code as nodes. One that is left alone keeps its code:
+# 6.8.8 — x86_64: with CYRIUS_RELEASE=1 every fn is read back from its own code as nodes. One left alone keeps its code:
 # the same bytes for the compiler and seven tests when there is no room to write a fn again, and for Windows, a kernel, an
 # object; that it does read, where each node was read, and the layout of its state.
 _chk_gate "$ROOT/tests/gates/codegen/fn_nodes.sh"
@@ -4141,9 +4146,9 @@ _chk_gate "$ROOT/tests/gates/platform/native_region_literal_warns.sh"
 # carries at most one chain per class (733 inline at the slot open).
 _chk_gate "$ROOT/tests/gates/platform/emacho_sysxlat_fold.sh"
 
-# 6.6.18 (XLAT-4) — the pre-commit hook refuses an un-folded build/cycc-native-aarch64: a COPY of
-# scripts/hooks/pre-commit in a throwaway `git init` (6.7.11: the bound is 1.10x build/cycc, under 700K–3M).
-_chk_gate "$ROOT/tests/gates/toolchain/precommit_arm_size_band.sh"
+# 6.6.20 (RS-05) — the pre-commit hook refuses a foreign, cut-short or wrong-architecture compiler, and judges the staged
+# blob: a COPY of scripts/hooks/pre-commit in a throwaway `git init`. (6.8.8: no size is held against another one.)
+_chk_gate "$ROOT/tests/gates/toolchain/precommit_staged_artifact.sh"
 
 # 6.7.17 — the native TLS 1.3 server's key_share loop is O(shares) (CYRIUS-2026-0037): a 16 KB
 # ClientHello of 1,610 shares on the last of 4,025 groups costs at most 5x the CPU of one share

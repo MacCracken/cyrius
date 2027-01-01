@@ -29,7 +29,8 @@
 #   D4  `#bounds` in compiled entry files (valid cyrius: the preprocessor honours or refuses every
 #       `#bounds` line, never reads one as a comment): `# doc` / `#bounds` / fn renders "doc for f";
 #       `#bounds` alone above a fn leaves it undocumented; `#bounds# a note` (its word ends at any
-#       non-identifier byte, preprocess.cyr `_bnd_word`) is the directive too
+#       non-identifier byte, preprocess.cyr `_bnd_word`) is the directive too. 6.8.8: `#release` the same, alone or with a
+#       comment behind it; with a text behind it (`#release 1.4`) it is a comment, and documents the fn
 #   T1  a tab-indented doc (`<TAB># tab doc`, and `<SP><TAB><SP># mixed doc`) renders without its
 #       indentation and `#`: only spaces were stripped, so the line printed whole, `#` and all
 #   B0  the filed repro: `cyrdoc lib/chrono.cyr | grep -A1 'fn iso8601_parse_ok'` prints the doc's
@@ -60,6 +61,8 @@
 #   M10 the climb stops only at an empty line (a code line is taken)            RED D2, D3, T1, B2-B5b
 #   M11 `_doc_dir_at` without the `#bounds` test                                RED D3, D4
 #   M12 `_doc_bounds_at` ending the word at a blank only (`_lex_attr_is`'s rule)  RED D4
+# mutant: release_line_is_a_doc programs/cyrdoc.cyr _doc_dir_at "    if (_doc_release_at(line, si, len) > 0) { return 1; }\n" => "" -> "D4"
+# mutant: release_with_a_text programs/cyrdoc.cyr _doc_release_at "        if (c != 32 && c != 9) { return 0; }" => "        if (c != 32 && c != 9) { return 1; }" -> "D4"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=cyrdoc_doc_block
@@ -126,7 +129,10 @@ printf '# doc for f\n#bounds\npub fn f(): i64 { var a: i64[2]; a[0] = 7; return 
 printf '#bounds\npub fn g(): i64 { return 3; }\nsyscall(60, g());\n' > "$W/bd2.cyr"
 printf '# doc for f\n#bounds# a note\npub fn f(): i64 { var a: i64[2]; a[0] = 7; return a[0]; }\nsyscall(60, f());\n' > "$W/bd3.cyr"
 printf '#bounds# a note\npub fn g(): i64 { return 3; }\nsyscall(60, g());\n' > "$W/bd4.cyr"
-for bd in bd1:7:f:doc bd2:3:g:none bd3:7:f:doc bd4:3:g:none; do
+sed 's/#bounds/#release/' "$W/bd1.cyr" > "$W/rl1.cyr"; sed 's/#bounds/#release/' "$W/bd2.cyr" > "$W/rl2.cyr"
+sed 's/#bounds/#release  /' "$W/bd3.cyr" > "$W/rl3.cyr"; sed 's/#bounds/#release/' "$W/bd4.cyr" > "$W/rl4.cyr"
+printf '#release 1.4\npub fn g(): i64 { return 3; }\nsyscall(60, g());\n' > "$W/rl5.cyr"
+for bd in bd1:7:f:doc bd2:3:g:none bd3:7:f:doc bd4:3:g:none rl1:7:f:doc rl2:3:g:none rl3:7:f:doc rl4:3:g:none; do
     bf=${bd%%:*}; br=${bd#*:}; bx=${br%%:*}; br=${br#*:}; bn=${br%%:*}; bk=${br#*:}
     if premise "$W/$bf.cyr" "$bx"; then
         gen "$bf.cyr"; chk "$bf.cyr"
@@ -137,7 +143,8 @@ for bd in bd1:7:f:doc bd2:3:g:none bd3:7:f:doc bd4:3:g:none; do
         fi
     else D4BAD="$D4BAD [$bf premise: compile rc $prc, exit $xrc (want 0, $bx)]"; fi
 done
-if [ -z "$D4BAD" ]; then echo "  ok D4: \`#bounds\` (and \`#bounds# a note\`) is no doc — stepped over below a doc, alone it documents nothing"
+gen rl5.cyr; [ "$(entry g)" = "release 1.4" ] || D4BAD="$D4BAD [rl5: doc '$(entry g)' (want 'release 1.4')]"
+if [ -z "$D4BAD" ]; then echo "  ok D4: \`#bounds\` (and \`#bounds# a note\`), and \`#release\`, is no doc — stepped over below a doc, alone it documents nothing"
 else fail "D4:$D4BAD"; fi
 
 # ── T1: a tab-indented doc ──

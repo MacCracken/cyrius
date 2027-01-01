@@ -53,15 +53,15 @@
 # mutant: mode_stack_runs_over src/frontend/ts/lex.cyr TS_LEX "if (TS_TEMPLATE_DEPTH(ts_base) >= 8190 || _ts_jsx_deep == 1) {" => "if (_ts_jsx_deep == 1) {" -> "R7 elements at 9000"
 # mutant: walk_has_no_end src/frontend/ts/lex.cyr TS_JSX_END "    if (TS_IS_DEEP() == 1) { _ts_jsx_deep = 1; return 0 - 1; }\n" => "" -> "R7 elements at 200000"
 # mutant: braces_have_no_end src/frontend/ts/lex.cyr TS_JSX_CODE "    if (TS_IS_DEEP() == 1) { _ts_jsx_deep = 1; return 0 - 1; }\n" => "" -> "R7 braces-in-markup at 80000"
-# mutant: prefixes_have_no_end src/frontend/ts/parse.cyr TS_PARSE_UNARY "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 prefixes at 80000"
-# mutant: new_has_no_end src/frontend/ts/parse.cyr TS_PARSE_NEW "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 new at 80000"
+# mutant: prefixes_have_no_end src/frontend/ts/parse.cyr TS_PARSE_UNARY "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 prefixes at 200000"
+# mutant: new_has_no_end src/frontend/ts/parse.cyr TS_PARSE_NEW "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 new at 250000"
 # mutant: types_have_no_end src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 types at 80000"
 # mutant: type_arguments_tried_again src/frontend/ts/parse.cyr TS_TRY_TYPE_ARGS "    if (TS_PARSE_GETERR(ts_base) == 20) { return 0 - 1; }\n" => "" -> "R7 type-arguments at 40000"
 # mutant: patterns_have_no_end src/frontend/ts/parse.cyr TS_PARSE_BINDING_PATTERN "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 patterns at 80000"
-# mutant: blocks_have_no_end src/frontend/ts/parse.cyr TS_PARSE_STMT "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 blocks at 80000"
+# mutant: blocks_have_no_end src/frontend/ts/parse.cyr TS_PARSE_STMT "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 labelled blocks at 60000"
 # mutant: elements_have_no_end src/frontend/ts/parse.cyr TS_PARSE_JSX_ELEMENT "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 elements in brackets"
 # mutant: chain_has_no_end src/backend/js/emit.cyr _TS_JS "    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, \"syntax nested this deep\"); }\n" => "" -> "R7 members at 80000"
-# mutant: calls_have_no_end src/backend/js/emit.cyr _ej_jsx "    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, \"syntax nested this deep\"); }\n" => "" -> "R7 elements in a chain"
+# mutant: calls_have_no_end src/backend/js/emit.cyr _ej_jsx "    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, \"syntax nested this deep\"); }\n" => "" -> "R7 elements in chain"
 # MUTATION LEDGER (6.7.20, each a scratch copy of src/ + this gate, build/cycc rebuilt from it):
 #   M1  `_ej` back to `if (_js_len >= 2097152) { return 0; }`            -> RED R1, R2a
 #   M2  TS_JS_EMIT's `if (_js_full == 1)` refusal deleted                -> RED R2b (rc 0, 4 MiB out)
@@ -291,6 +291,7 @@ rm -f "$T"/r6.*
 # ── R7 — what is nested too deep is refused; no input ends the compiler by a signal ─────────
 _rep() { awk -v n="$1" -v t="$2" 'BEGIN { while (n-- > 0) printf "%s", t }'; }      # _rep N TEXT, on one line
 ulimit -c 0 2> /dev/null || :
+# (6.8.8: the compiler is an optimized build and takes half the stack for a level, so bare blocks fill the tables first)
 # label | in front | what opens a level | the innermost | what closes it | behind | how many levels | the refusal
 while IFS='|' read -r l a o m c z n w; do
     [ -n "$l" ] || continue
@@ -310,22 +311,35 @@ braces-in-markup|x = <a>{|{a:|1|}|}</a>|80000|ts lex error, code 21
 templates|x = |`${|1|}`||9000|ts lex error, code 21
 brackets|x = |(|a|)||80000|syntax nested this deep is not supported
 objects|x = |{a:|1|}||60000|syntax nested this deep is not supported
-prefixes|x = |!|a|||80000|syntax nested this deep is not supported
-new|x = |new |a|||80000|syntax nested this deep is not supported
+prefixes|x = |!|a|||200000|syntax nested this deep is not supported
+new|x = |new |a|||250000|syntax nested this deep is not supported
 types|let x: |[|a|]||80000|syntax nested this deep is not supported
 type-arguments|f|<A||>|()|40000|syntax nested this deep is not supported
 patterns|let |[|a|]| = b|80000|syntax nested this deep is not supported
-blocks||{||}||80000|syntax nested this deep is not supported
+blocks||{||}||80000|a file with more syntax than the front end's tables hold is not supported
+labelled blocks||a:{||}||60000|syntax nested this deep is not supported
 members|x = a|.b||||80000|syntax nested this deep is not supported
 ROWS
-# Two kinds of nesting that fit alone. How much of the stack they take together is the target's: written or
-# refused, and no signal.
-{ printf 'x = '; _rep 7900 '('; _rep 8180 '<a>'; _rep 8180 '</a>'; _rep 7900 ')'; printf ';\n'; } > "$T/r7a.ts"
-{ printf 'x = '; _rep 8000 '<a>'; _rep 8000 '</a>'; _rep 30000 '.b'; printf ';\n'; } > "$T/r7b.ts"
-for row in a:brackets 'b:a chain'; do
-    _rc=0; timeout 60 "$CC" --emit-js "$T/r7${row%%:*}.ts" > "$T/r7.js" 2> "$T/r7.err" || _rc=$?
-    if [ "$_rc" -le 1 ]; then _ok "R7 elements in ${row#*:} — rc $_rc"
-    else _bad "R7 elements in ${row#*:} — rc $_rc (want 0 or 1)"; fi
+# Two kinds of nesting that fit alone and not together: elements inside as many brackets, and under as long a chain, as the
+# compiler's stack holds by itself. That number is looked for, since it is the frames' (6.8.8: 19,940 and 38,221, twice what
+# a plain build of the compiler holds): with the elements too it is refused, and no signal.
+# _deep <brackets | chain> <how many> <elements>: the exit in _rc
+_deep() {
+    { printf 'x = '
+      if [ "$1" = brackets ]; then _rep "$2" '('; _rep "$3" '<a>'; printf 'b'; _rep "$3" '</a>'; _rep "$2" ')'
+      else _rep "$3" '<a>'; [ "$3" -gt 0 ] || printf 'a'; _rep "$3" '</a>'; _rep "$2" '.b'; fi
+      printf ';\n'; } > "$T/r7a.ts"
+    _rc=0; timeout 60 "$CC" --emit-js "$T/r7a.ts" > "$T/r7.js" 2> "$T/r7.err" || _rc=$?
+}
+for k in brackets chain; do
+    lo=2000; hi=60000      # the first is written, the second refused
+    while [ $((hi - lo)) -gt 20 ]; do
+        mid=$(((lo + hi) / 2)); _deep "$k" "$mid" 0
+        if [ "$_rc" = 0 ]; then lo=$mid; else hi=$mid; fi
+    done
+    _deep "$k" "$lo" 8180
+    if [ "$lo" -gt 2000 ] && [ "$_rc" = 1 ] && [ ! -s "$T/r7.js" ] && grep -q 'syntax nested this deep is not supported' "$T/r7.err"; then _ok "R7 elements in $k — $lo of them alone are written, 8180 elements too are refused by name"
+    else _bad "R7 elements in $k — $lo of them alone are written, and 8180 elements too end with rc $_rc, $(wc -c < "$T/r7.js") bytes, '$(head -c 160 "$T/r7.err")' (want rc 1, refused by name)"; fi
 done
 rm -f "$T"/r7*
 

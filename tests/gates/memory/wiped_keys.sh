@@ -1,37 +1,38 @@
 #!/bin/sh
 # wiped_keys.sh — 6.8.8: a fn that sets a key to 0 leaves no word of it behind, with whole fns written again too.
 #
-# WHY. `k = 0;` as the last use of a key is a store that nobody reads. The pass that writes a whole fn again (CYRIUS_FZ=1,
+# WHY. `k = 0;` as the last use of a key is a store that nobody reads. The pass that writes a whole fn again (CYRIUS_RELEASE=1,
 # src/common/fn_nodes.cyr) drops such stores, keeps values in registers that callees save in frames of their own, gives
 # values new places in the frame, and has frames of another shape than the ones a burn was written for. Its first form
 # left a key word behind in five ways, and every test of the corpus was green: only programs that scan the dead stack see
-# it. programs/dev/wiped_keys.cyr writes them. What the pass does about it: `_fz_wipes`, `_fz_wcross` (fn_nodes.cyr),
+# it. programs/dev/wiped_keys.cyr writes them. What the pass does about it: `_fz_wipe`, `_fz_wcross` (fn_nodes.cyr),
 # `_fe_pad8`, `_fe_hole`, `_fe_clear` (src/backend/x86/fn_write.cyr).
 #
-# ROWS (each program is built twice, plain and with CYRIUS_FZ=1, and both give the same answers)
+# ROWS (each program is built twice, plain and with CYRIUS_RELEASE=1, and both give the same answers)
 #   T          the tool builds
-#   shapes     38 wipes and burns written by hand; `left` clears nothing, and the scan has to see it
+#   shapes     39 wipes and burns written by hand; `left` clears nothing, and the scan has to see it
 #   returns    460 fns that wipe, hold 2 KB, or both, and hand back every kind of result
-#   seeds      240 generated programs, 1,920 fns
+#   seeds      240 generated programs, 2,880 fns; the default build leaves no word there either
 #   new        40 more, their first seed is the clock's
 #   burns      a fn that is there to clear dead stack clears the words above its array too, where another fn's saved
 #              registers may have been: with an array, a struct, two arrays, one behind a generic, and memset, which are
-#              written again, and with a `secret var` and a third result, which are left alone (`_fz_tail`)
+#              written again (a word there that the fn's own prologue pushes to is cleared too), and with a `secret var`,
+#              which is left alone (`_fz_tail`)
 #
 # mutant: padding_is_pushed src/backend/x86/fn_write.cyr _fe_pad8 "return _o4(0x08EC8348);" => "return _o1(0x50);" -> "shapes"
 # mutant: hole_not_cleared src/backend/x86/fn_write.cyr _fe_hole "    if (a < 0) { return 0; }" => "    if (a < 99999) { return 0; }" -> "burns"
 # mutant: burn_left_alone src/backend/x86/fn_write.cyr _fz_tail "    if (set == 0 || " => "    if (set != 0 || " -> "burns b_secret"
 # mutant: burn_leaves_registers src/backend/x86/fn_write.cyr _fz_tail "    _fe_zregs(set, 0);\n" => "" -> "shapes"
-# mutant: burn_loses_a_result src/backend/x86/fn_write.cyr _fz_burnt "        elif (v == 0 - 1 || v == 0 - 2) { set = 0xEC2; }\n" => "" -> "burns results"
+# mutant: burn_loses_a_result src/backend/x86/fn_write.cyr _fz_burnt "        elif (v == 0 - 1) { set = 0xEC2; }\n        elif (v == 0 - 2) { if (_fz_third(i) == 1) { set = 0xEC2; } }\n" => "" -> "burns results"
 # mutant: only_large_burns src/common/fn_nodes.cyr _fz_big "if (w > 127) {" => "if (w > 255) {" -> "burns b_struct"
 # mutant: registers_kept_at_the_return src/backend/x86/fn_write.cyr _fe_clear "    return _fe_zregs(set, 0);" => "    return 0;" -> "shapes"
-# mutant: registers_kept_at_a_tail_call src/backend/x86/fn_write.cyr _fe_node "_fe_homes(); _fe_zregs(0xFC6, x); }" => "_fe_homes(); }" -> "shapes"
+# mutant: registers_kept_at_a_tail_call src/backend/x86/fn_write.cyr _fe_node "        if (_fz_clears() == 1) { _fe_zxmm(); _fe_zregs(0xFC6, x); }\n" => "" -> "shapes"
 # mutant: registers_kept_at_the_last_call src/backend/x86/fn_write.cyr _fe_call "    if (_fz_clears() == 1) { _fe_zregs(0x104, load64(p + N_X)); }" => "" -> "shapes"
 # mutant: results_cleared_too src/backend/x86/fn_write.cyr _fe_clear "    if (_fz_handson(k, v) == 1) { set = 0xEC2; }\n" => "" -> "returns"
-# mutant: wipe_dropped src/common/fn_nodes.cyr _fz_dst "if (load64(p + N_OP) != FZ_MOV || load64(p + N_X) != 1) {" => "if (load64(p + N_OP) != FZ_BLOB) {" -> "shapes"
-# mutant: wipe_at_a_loop_s_top src/common/fn_nodes.cyr _fz_wipes "if (dp > 0 && was == 0) {" => "if (dp > 99 && was == 0) {" -> "shapes"
-# mutant: xor_with_itself src/common/fn_nodes.cyr _fz_alu "    if (bk == 1 && bv == av) { if (op == FZ_XOR || op == FZ_SUB) { return _rset(2, 0); } }\n" => "" -> "shapes"
-# mutant: new_places_kept src/backend/x86/fn_write.cyr _fe_homes "if (_z(Z_BARE) == 1 || _z(Z_WK) == 0) { return 0; }" => "return 0;" -> "shapes"
+# mutant: wipe_dropped src/common/fn_nodes.cyr _fz_dst "if (_fz_wipe(i, p, b, d, 0, load64(q + V_TO) < 0) == 0) {" => "if (d >= 0) {" -> "shapes"
+# mutant: wipe_at_a_loop_s_top src/common/fn_nodes.cyr _fz_held "    if (f <= load64(_zb(b) + B_END)) { return 1; }\n" => "" -> "shapes"
+# mutant: registers_kept_by_a_wipe src/common/fn_nodes.cyr _fz_wipe "(3 - read * 2)" => "1" -> "shapes"
+# mutant: new_places_kept src/backend/x86/fn_write.cyr _fe_homes "if (_z(Z_BARE) != 0 || _z(Z_WK) == 0) { return 0; }" => "return 0;" -> "shapes"
 # mutant: wiped_local_saved_by_callees src/common/fn_nodes.cyr _fz_wcross "        return _fz_clob(_fzs + Z_CLL, _z(Z_NCL), s, e);" => "        return 0;" -> "shapes"
 # mutant: temporary_saved_by_callees src/common/fn_nodes.cyr _fz_wcross "    if (_z(Z_NCL) > 0) { return 1; }\n" => "" -> "shapes"
 # CHANGELOG [6.8.8]
@@ -55,14 +56,15 @@ left() {
   CYRIUS_REPO="$ROOT" "$T/tool" --cc "$CC" --out "$T/w" --jobs 4 "$@" > "$T/o" 2>&1 || _rc=$?
   _l=$(tail -n 1 "$T/o")
   _n=$(echo "$_l" | sed -n 's/^RAN .*: fns \([0-9]*\) stack 0 registers 0 wrong 0; .*/\1/p')
+  case $_r:$_l in seeds:*"default: stack 0 "*|new:*"default: stack 0 "*|shapes:*|returns:*) ;; *) _n= ;; esac
   if [ "$_rc" -eq 0 ] && [ "${_n:-0}" -ge "$_f" ] && [ -n "$_n" ]; then ok "$_r: $_l"
   else bad "$_r: exit $_rc, $_l"; sed '$d' "$T/o" | sed -n 's/^/      /; 1,5p'; fi
 }
-left shapes 38 --shapes
+left shapes 39 --shapes
 left returns 0 --returns
-left seeds 1920 1 240
+left seeds 2880 1 240
 s=$(($(date +%s) * 1000))
-left new 320 "$s" $((s + 39))
+left new 480 "$s" $((s + 39))
 
 # ── burns ────────────────────────────────────────────────────────────────────────────────────
 # Each is written again (no line names it as left alone), and its prologue writes 0 to the five words under rbp, where
@@ -82,12 +84,14 @@ fn b_three(x): i64 { var w[1024]; memset(&w, 0, 1024); return (x + load8(&w), x 
 fn two_of(x): (i64, i64) { return (x + 4, x + 5); }
 fn b_handed(x): (i64, i64) { secret var w[64]; store64(&w, x); return two_of(x); }
 fn b_made(x): (i64, i64) { secret var w[64]; store64(&w, x); return (x + 4, x + 5); }
+fn b_thirds(x): i64 { secret var w[64]; store64(&w, x); return (x + 4, x + 5, x + 6); }
 fn main(): i64 {
     same<i64>(1);
     var a, b, c = b_three(1);
     var d, e = b_handed(6);
     var h, i = b_made(2);
-    if (a * 1000000 + b * 10000 + c * 100 + d * 10 + e != 1240211 || h * 10 + i != 67) { return 9; }
+    var j, k, l = b_thirds(1);
+    if (a * 1000000 + b * 10000 + c * 100 + d * 10 + e != 1240211 || h * 10 + i != 67 || j * 100 + k * 10 + l != 567) { return 9; }
     return b_array() + b_struct() + b_two() + b_generic() + b_memset() + b_secret();
 }
 syscall(60, main());
@@ -97,7 +101,7 @@ od -An -v -tx1 "$T/b" | tr -d ' \n' > "$T/b.hex"
 chmod +x "$T/b" 2> /dev/null; r=0; "$T/b" || r=$?
 if [ "$rc" -eq 0 ] && [ "$r" -eq 0 ]; then ok "burns results: three, two, and two of a call's come through"; else bad "burns results: compile exit $rc, the program's $r"; fi
 for f in b_array b_struct b_two b_generic b_memset b_secret b_three; do
-  alone=""; case $f in b_secret|b_three) alone=yes ;; esac
+  alone=""; case $f in b_secret) alone=yes ;; esac
   a=$(awk -v f="$f" '$2 == f { print $1 }' "$T/b.syms" 2> /dev/null)
   why=$(sed -n "s/^fz: left alone: $f at .* bytes: //p" "$T/b.e")
   # the image is mapped at 0x400000, code first
@@ -107,6 +111,7 @@ for f in b_array b_struct b_two b_generic b_memset b_secret b_three; do
   fi
   z=0
   for d in f8 f0 e8 e0 d8; do case $h in *"48c745${d}00000000"*) z=$((z + 1)) ;; esac; done
+  p=${h#554889e5}; [ "$p" != "$h" ] && for d in 53 4154 4155 4156 4157; do case $p in "$d"*) z=$((z + 1)); p=${p#"$d"} ;; esac; done
   if [ "$rc" -eq 0 ] && [ -n "$a" ] && [ -n "$alone" ] && [ -n "$why" ] && [ "$z" -eq 5 ]; then ok "burns $f: left alone for $why, five words above its array cleared"
   elif [ "$rc" -eq 0 ] && [ -n "$a" ] && [ -z "$alone$why" ] && [ "$z" -eq 5 ]; then ok "burns $f: written again, five words above its array cleared"
   else bad "burns $f: compile exit $rc, ${why:-written again}, $z of 5 words above its array cleared"; fi

@@ -559,8 +559,8 @@ done
 # (every fork's argv walks: as many `_pie_mode = 1` arms as `_strict_mode = 1` arms, the strict rows'
 # count). Not in it: the `_env_var_is_0` reads, default-on opt-outs of one backend's passes
 # (CYRIUS_MONOMORPH, CYRIUS_FRAMETRIM, CYRIUS_RELOADELIM — x86knobs holds the x86 forks'), and the knobs
-# the shared PREPROCESS reads (CYRIUS_BOUNDS, CYRIUS_COVERAGE, CYRIUS_POISON — every fork's by
-# construction: the bounds / coverage rows, poison_env_rung.sh). Every fork reads every knob, exempt only
+# the shared PREPROCESS reads (CYRIUS_BOUNDS, CYRIUS_RELEASE, CYRIUS_COVERAGE, CYRIUS_POISON — every fork's by
+# construction: the bounds / coverage rows, release_switch.sh, poison_env_rung.sh). Every fork reads every knob, exempt only
 # by a CENSUS_EXEMPT row, each with its kind and reason: `-` a name read for no byte of any image (out of
 # the union for every fork), `selector` the knob selecting the fork's own fixed format, `honoured` a knob
 # the fork answers as cycc does without reading it. A row that exempts nothing — its fork reads the knob,

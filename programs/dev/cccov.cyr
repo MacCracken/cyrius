@@ -81,6 +81,7 @@ fn _cc_env(): i64 {
     hc_env_unset(all, "CYRIUS_COVERAGE");
     hc_env_unset(all, "CYRIUS_DCE");
     hc_env_unset(all, "CYRIUS_PIE");
+    hc_env_unset(all, "CYRIUS_RELEASE");   # 6.8.8: a 0 builds src/main.cyr plain
     var out = vec_new();
     var i = 0;
     while (i < vec_len(all)) {

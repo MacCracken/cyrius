@@ -1,5 +1,5 @@
 #!/bin/sh
-# fn_nodes.sh — 6.8.8: a fn read as nodes (src/common/fn_nodes.cyr) with CYRIUS_FZ=1, and what is left alone.
+# fn_nodes.sh — 6.8.8: a fn read as nodes (src/common/fn_nodes.cyr) in a build with CYRIUS_RELEASE=1, and what is left alone.
 #
 # WHY. At a fn's end the x86-64 compiler can read the fn's own code back into nodes over virtual registers, and write it
 # again from them (what that does to a program: fn_written.sh). A fn that it leaves alone, for any reason and at any
@@ -16,7 +16,7 @@
 #       product's, the call's. A remainder and the high word of a product are made where they are read first, and have the
 #       position of the instruction that worked them out.
 #   K   CYRIUS_FZ=0 is off; CYRIUS_FZ_CAP=N names the N-th fn, and CYRIUS_FZ_FROM=N leaves the first N out.
-#   S <program> <mode>   the same bytes and the same messages with CYRIUS_FZ=1 and no room for new code (CYRIUS_FZ_ROOM=1),
+#   S <program> <mode>   the same bytes and messages with CYRIUS_RELEASE=1 and no room for new code (CYRIUS_FZ_ROOM=1) as with 0,
 #       so that every fn is read, gets its registers and is left alone: the compiler itself and seven tests, as a plain
 #       build, with CYRIUS_DCE=1, CYRIUS_PIE=1 and for Intel macOS. For Windows, a kernel and an object, with all the room.
 #       (CYRIUS_FZ_OFF=16 leaves out the one thing that a fn which is left alone gets: a burn clears a few words more at its
@@ -25,10 +25,10 @@
 # mutant: two_words_are_one src/common/fn_nodes.cyr - "Z_WI = 0x150;" => "Z_WI = 0x148;" -> "L words"
 # mutant: table_into_the_next src/common/fn_nodes.cyr - "Z_VREGS = 0x603000;" => "Z_VREGS = 0x503000;" -> "L tables"
 # mutant: switch_not_read src/backend/x86/fixup.cyr _fz_knobs "    store64(_fzs + Z_ON, 1);" => "    store64(_fzs + Z_ON, 0);" -> "R f"
-# mutant: position_not_kept src/common/fn_nodes.cyr _fz_nd "store64(p + N_CP, _z(Z_P));" => "store64(p + N_CP, _z(Z_LO));" -> "C "
+# mutant: position_not_kept src/common/fn_nodes.cyr _fz_nd "store64(p + N_CP, load64(z + Z_P));" => "store64(p + N_CP, load64(z + Z_LO));" -> "C "
 # mutant: remainder_where_read src/backend/x86/fn_read.cyr _pd_get "    store64(_fzs + Z_P, _z(Z_PD_P));\n" => "" -> "C "
 # mutant: remainder_at_a_block_s_end src/backend/x86/fn_read.cyr _fz_bendr "    var k = load64(_fzs + Z_REGS + r * 16);" => "    var k = _sk(r);" -> "R f_quot"
-# mutant: room_not_asked src/backend/x86/fn_write.cyr _fe_room "    return _fz_bail(50);" => "    return 1;" -> "S src/main.cyr"
+# mutant: room_not_asked src/backend/x86/fn_write.cyr _fe_room "    return 0;" => "    return 1;" -> "S src/main.cyr"
 # mutant: old_passes_left_out src/frontend/parse/fn/def.cyr - "    if (_gk_on == 0 && nodes == 0) {" => "    if (_gk_on == 0 && _z(Z_ON) == 0) {" -> "S "
 # mutant: a_kernel_is_written src/backend/x86/fixup.cyr _fz_here "L64(S + 0x18FCA0) != 0" => "L64(S + 0x18FCA0) > 9" -> "S a kernel"
 # CHANGELOG [6.8.8]
@@ -58,6 +58,7 @@ Z_PUSHED 1920
 Z_WIPES 2048
 Z_ORDER 4208
 Z_WHYS 1536
+Z_XHEAD 80
 Z_NODES 6291456
 Z_VREGS 4194304
 Z_BLOCKS 1048576
@@ -106,7 +107,8 @@ fn f_ten(a): i64 { return a / 10 + syscall(39); }
 fn f_quot(a, b): i64 { var x = f_ten(a); x = x / b; if (x == 0) { return 1; } return x; }
 syscall(60, f_call(40) + f_ten(1));
 CYR
-CYRIUS_FZ=3 "$CC" < "$T/f.cyr" > "$T/f.on" 2> "$T/f.err" || bad "R f: CYRIUS_FZ=3 does not compile"
+# (64 and the bits behind it: the nodes as they were read, before one of them does another one's work)
+CYRIUS_FZ=3 CYRIUS_FZ_OFF=448 "$CC" < "$T/f.cyr" > "$T/f.on" 2> "$T/f.err" || bad "R f: CYRIUS_FZ=3 does not compile"
 # nodes <fn>: its nodes
 nodes() { awk -v f="$1" '/^fz: fn /{ on = ($5 == f); next } on' "$T/f.err"; }
 for w in "f_sum 14" "f_sum 17" "f_sum 21" "f_rem 12" "f_rem 13" "f_call 19" "f_call 21"; do
@@ -129,7 +131,7 @@ done
 l=$(awk '$2 != 0' "$T/nodes" | wc -l); n=$(wc -l < "$T/nodes")
 if [ "$n" -gt 2000 ] && [ $((l * 4)) -gt $((n * 3)) ]; then ok "C $l of $n nodes are past their fn's start"; else bad "C only $l of $n nodes are past their fn's start"; fi
 k=$(CYRIUS_FZ=0 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep -c '^fz' || true)
-k="$k $(CYRIUS_FZ=1 CYRIUS_FZ_CAP=2 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep '^fz' || true)"
+k="$k $(CYRIUS_RELEASE=1 CYRIUS_FZ_CAP=2 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep '^fz' || true)"
 k="$k $(CYRIUS_FZ=3 CYRIUS_FZ_FROM=3 "$CC" < "$T/f.cyr" 2>&1 > /dev/null | grep '^fz: fn' || true)"
 if [ "$k" = "0 fz: fn 2 is f_rem fz: fn 4 is f_ten
 fz: fn 5 is f_quot" ]; then ok "K the switches"; else bad "K the switches say: $k"; fi
@@ -139,12 +141,12 @@ printf 'kernel;\nfn k(a): i64 { return a * 3; }\nvar x = k(4);\n' > "$T/kernel.c
 printf 'object;\nfn o(a, b): i64 { return a %% b; }\n' > "$T/object.cyr"
 same() {      # <label> <source> <env> <more env for the second build...>
   _l=$1; _s=$2; _m=$3; shift 3
-  env "$_m" "$CC" < "$_s" > "$T/a" 2> "$T/ae"; _ra=$?
-  env "$_m" CYRIUS_FZ=1 "$@" "$CC" < "$_s" > "$T/b" 2> "$T/be"; _rb=$?
-  if [ "$_ra" -ne 0 ] || [ ! -s "$T/a" ]; then bad "S $_l: the default build gives rc $_ra"
-  elif [ "$_rb" -ne 0 ]; then bad "S $_l: rc $_rb with CYRIUS_FZ=1: $(sed -n 1p "$T/be")"
-  elif ! cmp -s "$T/a" "$T/b"; then bad "S $_l: another program with CYRIUS_FZ=1 ($(wc -c < "$T/a") and $(wc -c < "$T/b") bytes)"
-  elif ! cmp -s "$T/ae" "$T/be"; then bad "S $_l: other messages with CYRIUS_FZ=1: $(sed -n 1p "$T/be")"
+  env "$_m" CYRIUS_RELEASE=0 "$CC" < "$_s" > "$T/a" 2> "$T/ae"; _ra=$?      # (0: src/main.cyr asks for the pass itself)
+  env "$_m" CYRIUS_RELEASE=1 "$@" "$CC" < "$_s" > "$T/b" 2> "$T/be"; _rb=$?
+  if [ "$_ra" -ne 0 ] || [ ! -s "$T/a" ]; then bad "S $_l: the plain build gives rc $_ra"
+  elif [ "$_rb" -ne 0 ]; then bad "S $_l: rc $_rb with CYRIUS_RELEASE=1: $(sed -n 1p "$T/be")"
+  elif ! cmp -s "$T/a" "$T/b"; then bad "S $_l: another program with CYRIUS_RELEASE=1 ($(wc -c < "$T/a") and $(wc -c < "$T/b") bytes)"
+  elif ! cmp -s "$T/ae" "$T/be"; then bad "S $_l: other messages with CYRIUS_RELEASE=1: $(sed -n 1p "$T/be")"
   else ok "S $_l"; fi
 }
 for m in A=0 CYRIUS_DCE=1 CYRIUS_PIE=1; do same "src/main.cyr $m" src/main.cyr $m CYRIUS_FZ_ROOM=1 CYRIUS_FZ_OFF=16; done

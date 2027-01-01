@@ -1,0 +1,160 @@
+# programs/dev/two_builds.cyr — what wiped_keys.cyr and edges.cyr share, and no program of its own: a generated
+# program is built by the default build and by the one that is judged, both are run, and what they print is compared.
+# The seeds go round between workers, each a process with files of its own.
+#
+# Includes programs/dev/helper_common.cyr. CHANGELOG [6.8.8]
+
+include "programs/dev/helper_common.cyr"
+
+var b_prog: cstring = "";
+var b_cc = 0;          # the compiler, where the programs' includes resolve, the scratch directory
+var b_tree = 0;
+var b_out = 0;
+var b_log = 0;         # this worker's lines
+var b_c: i64[8];       # its counts, and behind `b_all` those of all of them
+var b_rc = 0;          # how the last program ended: its exit, or the signal, below 0
+
+fn b_die(why): i64 { return hc_die(b_prog, why, 2); }
+fn b_num(s): i64 {
+    var v: i64[1];
+    v[0] = 0;
+    if (hc_pyint(s, &v) == 0) { b_die(hc_ccat("not a number: ", s)); }
+    return v[0];
+}
+fn b_note(a: cstring): i64 { return hc_sbc(b_log, a); }
+
+# --cc, --tree, --out and their defaults.
+fn b_setup(): i64 {
+    var root = hc_repo_root(0);
+    b_out = hc_optv("out");
+    if (b_out == 0) { b_out = hc_joinc(hc_scratch(), b_prog); }
+    b_out = hc_abspath(b_out);
+    hc_mkdirs(hc_cstr(b_out));
+    b_cc = hc_optv("cc");
+    if (b_cc == 0) { var e = hc_getenv_ne("CYCC"); if (e != 0) { b_cc = e; } }
+    if (b_cc == 0) { b_cc = hc_joinc(root, "build/cycc"); }
+    b_cc = hc_abspath(b_cc);
+    b_tree = hc_optv("tree");
+    if (b_tree == 0) { b_tree = root; }
+    b_tree = hc_abspath(b_tree);
+    return 0;
+}
+# This environment without the compiler's variables.
+fn b_env0(): i64 {
+    var env = hc_env_list();
+    var keep = vec_new();
+    for i in 0..vec_len(env) { if (hc_pre(hc_s(vec_get(env, i)), "CYRIUS") == 0) { vec_push(keep, vec_get(env, i)); } }
+    return keep;
+}
+fn b_copy(v): i64 {
+    var c = vec_new();
+    for i in 0..vec_len(v) { vec_push(c, vec_get(v, i)); }
+    return c;
+}
+# env with the settings `NAME=VALUE` of the vec `more`.
+fn b_env_add(env, more): i64 {
+    for i in 0..vec_len(more) {
+        var x = vec_get(more, i);
+        var eq = hc_findb(x, '=', 0);
+        if (eq < 1) { b_die(hc_ccat("--env takes NAME=VALUE, not ", x)); }
+        hc_env_set(env, hc_cstr(hc_sub(x, 0, eq)), hc_sub(x, eq + 1, hc_n(x)));
+    }
+    return env;
+}
+# The program in `base`.cyr built with `env`: 1, or 0 and a line of the log.
+fn b_build(id, base, env): i64 {
+    var bin = hc_cstr(hc_catc(base, ".bin"));
+    var err = hc_cstr(hc_catc(base, ".err"));
+    sys_unlink(bin);
+    var rc = hc_run(hc_argv(hc_cstr(b_cc), 0, 0, 0, 0, 0), env, hc_cstr(b_tree), hc_cstr(hc_catc(base, ".cyr")), bin, err, 120000);
+    if (rc == 0) { sys_chmod(bin, 0x1ED); return 1; }
+    hc_sba(b_log, id);
+    b_note(" BUILD rc ");
+    hc_sbi(b_log, rc);
+    var b = hc_split(hc_read(err), 10);
+    for i in 0..vec_len(b) {
+        if (hc_pre(vec_get(b, i), "error")) { b_note(" "); hc_sba(b_log, vec_get(b, i)); break; }
+    }
+    b_note("\n");
+    return 0;
+}
+# ... and run (by `runner` when that is not 0): what it printed. How it ended is in b_rc.
+fn b_run(base, runner): i64 {
+    var out = hc_cstr(hc_catc(base, ".out"));
+    var bin = hc_cstr(hc_catc(base, ".bin"));
+    var a = hc_argv(bin, 0, 0, 0, 0, 0);
+    if (runner != 0) { a = hc_argv(runner, bin, 0, 0, 0, 0); }
+    b_rc = hc_run(a, 0, hc_cstr(b_out), "/dev/null", out, "/dev/null", 20000);
+    if (hc_last_signal != 0) { b_rc = 0 - hc_last_signal; }
+    var s = hc_read(out);
+    if (s == 0) { return hc_s(""); }
+    return s;
+}
+fn b_write(base, text): i64 {
+    var f = hc_cstr(hc_catc(base, ".cyr"));
+    if (hc_write_new(f, text) != 0) { b_die(hc_ccat("cannot write ", hc_s(f))); }
+    return 0;
+}
+fn b_base(k): i64 { return hc_join2(b_out, hc_ccat("job", hc_itoa(k))); }
+
+# Worker k of `jobs`: `one` gets each of its seeds and the path that its files begin with.
+fn _b_worker(one, k, jobs, first, last): i64 {
+    b_log = hc_sb();
+    for i in 0..8 { b_c[i] = 0; }
+    var base = b_base(k);
+    var s = first + k;
+    while (s <= last) { fncall2(one, s, base); s += jobs; }
+    for i in 0..8 { hc_sbi(b_log, b_c[i]); b_note(" "); }
+    hc_write_new(hc_cstr(hc_catc(base, ".log")), hc_sbend(b_log));
+    sys_unlink(hc_cstr(hc_catc(base, ".cyr")));
+    sys_unlink(hc_cstr(hc_catc(base, ".bin")));
+    sys_unlink(hc_cstr(hc_catc(base, ".out")));
+    sys_unlink(hc_cstr(hc_catc(base, ".err")));
+    return 0;
+}
+# The seeds first to last by `jobs` workers; their lines are printed and their counts added up.
+fn b_all(one, jobs, first, last): i64 {
+    if (jobs < 1) { jobs = 1; }
+    if (jobs > last - first + 1) { jobs = last - first + 1; }
+    var pids = vec_new();
+    for k in 0..jobs {
+        sys_unlink(hc_cstr(hc_catc(b_base(k), ".log")));
+        var pid = sys_fork();
+        if (pid == 0) { sys_exit(_b_worker(one, k, jobs, first, last)); }
+        if (pid < 0) { b_die(hc_s("fork failed")); }
+        vec_push(pids, pid);
+    }
+    for k in 0..jobs {
+        var st[16];
+        store64(&st, 0);
+        var q = sys_waitpid(vec_get(pids, k), &st, 0);
+        while (q == 0 - 4) { q = sys_waitpid(vec_get(pids, k), &st, 0); }
+    }
+    for i in 0..8 { b_c[i] = 0; }
+    for k in 0..jobs {
+        var s = hc_read(hc_cstr(hc_catc(b_base(k), ".log")));
+        if (s == 0) { b_die(hc_s("a worker did not finish")); }
+        var ls = hc_split(s, 10);
+        var n = vec_len(ls) - 1;
+        for i in 0..n { hc_outln(vec_get(ls, i)); }
+        var c = hc_split(vec_get(ls, n), 32);
+        if (vec_len(c) != 9) { b_die(hc_s("a worker's count is not readable")); }
+        for i in 0..8 { b_c[i] = b_c[i] + b_num(vec_get(c, i)); }
+    }
+    return 0;
+}
+# The seeds of the command line: the first in b_first, the last in b_last.
+var b_first = 1;
+var b_last = 1;
+fn b_seeds(usage): i64 {
+    if (hc_npos() < 1) { _hc_usage_err(b_prog, usage, hc_s("the first and the last seed are required")); }
+    b_first = b_num(hc_pos(0));
+    b_last = b_first;
+    if (hc_npos() > 1) { b_last = b_num(hc_pos(1)); }
+    if (b_last < b_first) { b_die(hc_s("the last seed is before the first")); }
+    return 0;
+}
+fn b_jobs(): i64 {
+    if (hc_optv("jobs") != 0) { return b_num(hc_optv("jobs")); }
+    return 2;
+}

@@ -617,16 +617,26 @@ fn _fx_rip(coff): i64 {
     if ((load8(_codebuf_base + coff - 1) & 0xC7) == 0x05) { return 1; }
     return 0;
 }
+# The bytes behind the displacement at coff, up to the end of its instruction: a [rip+disp32] counts from there. The
+# byte before the ModR/M is the opcode, and only the pass on whole fns (x86/fn_write.cyr) writes one with a constant
+# behind a [rip+disp32]: 80, 83 and 81 (cmp), F7 (test), C6 and C7 (mov). 0F C6, shufps, has one byte there too, and no
+# other instruction whose last opcode byte is one of these has a memory operand.
+fn _fx_behind(coff): i64 {
+    var o = load8(_codebuf_base + coff - 2);
+    if (o == 0xC7 || o == 0x81 || o == 0xF7) { return 4; }
+    if (o == 0xC6 || o == 0x80 || o == 0x83) { return 1; }
+    return 0;
+}
 # An address operand at coff gets tgt: `shared;` and --pie code reach it through a rip-relative
-# disp32 (next_instr = coff + 4, since coff points at the disp32), everything else through a MOV
+# disp32 (next_instr = coff + 4 + `_fx_behind`, since coff points at the disp32), everything else through a MOV
 # imm64 (the 8-byte absolute). The fn, string and global arms shared this tail as three copies.
 # 6.8.7: and a global that is the operand of its own load or store is [rip+disp32] in every image (`_fx_rip`). A PE's code
 # begins at _pe_text_rva, not at `entry`.
 fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
-    if (kmode == 2 || _pie_mode == 1) { return _fx_rel32(coff, tgt - (entry + coff + 4)); }
+    if (kmode == 2 || _pie_mode == 1) { return _fx_rel32(coff, tgt - (entry + coff + 4 + _fx_behind(coff))); }
     if (_fx_rip(coff) == 1) {
         if (_TARGET_PE == 1) { entry = 0x140000000 + _pe_text_rva; }
-        return _fx_rel32(coff, tgt - (entry + coff + 4));
+        return _fx_rel32(coff, tgt - (entry + coff + 4 + _fx_behind(coff)));
     }
     S64(_codebuf_base + coff, tgt);
     return 0;
@@ -977,6 +987,9 @@ fn _fx_dce_fill(S, fnc, rmb): i64 {
 #       byte-scan reachability already confirming nothing CALLs this fn, no byte of the body can
 #       execute. EFNEPI always emits C9 C3, so (c) catches every normally-emitted fn even when (a)
 #       and (b) miss.
+#   (d) 6.8.8, in an output whose fns the pass on whole fns wrote (common/fn_nodes.cyr): the last instruction of the
+#       body leaves, a `ret` or a jump. Such a fn ends in `pop rbx; ret` or a tail call's `jmp`, and `leave` only
+#       where it has room in its frame; some of the dead ones stayed in the image for it.
 # 6.7.14: a live fn inside the range (an inline generic instance) keeps the whole body, like one the
 # decoder cannot size (runtime.cyr _dce_holds_live).
 fn _fx_dead_safe(dfoff, dfend): i64 {
@@ -996,8 +1009,27 @@ fn _fx_dead_safe(dfoff, dfend): i64 {
             if (load8(_codebuf_base + dfend - 1) == 0xC3) { safe = 1; }
         }
     }
+    if (safe == 0 && _z(Z_RN) > 0) { safe = _fx_leaves(dfoff, dfend); }
     if (safe == 1) { safe = 1 - _dce_holds_live(dfoff, dfend); }
     return safe;
+}
+# 1 when the code [p, end) can be read and its last instruction, but for NOPs, is a `ret`, a jump that is always taken, or
+# the `ud2` that stands where a fn is called that is defined nowhere (`_fx_patch_fn`).
+fn _fx_leaves(p, end): i64 {
+    var o = 0;
+    while (p < end) {
+        var n = DECODE_LEN(_codebuf_base, p);
+        if (n <= 0) { return 0; }
+        var b = load8(_codebuf_base + p);
+        if (b == 0x0F) { b = load16(_codebuf_base + p); }
+        if (b != 0x90) { o = b; }
+        p = p + n;
+    }
+    if (p != end) { return 0; }
+    if (o == 0xC3) { return 1; }
+    if (o == 0xE9) { return 1; }
+    if (o == 0x0B0F) { return 1; }
+    return 0;
 }
 
 # CYRIUS_DCE=1's elimination (v6.5.72): the swept bodies are removed (wp_compact, compact.cyr) and the pad past the moved
@@ -2528,25 +2560,30 @@ fn _x86_pe_pie_refused(pe, win, efi, pie, pie_env): i64 {
 fn _x86_regalloc_knobs(): i64 {
     _ra_knobs();
     _ra_auto_cap = _env_decimal("CYRIUS_REGALLOC_AUTO_CAP", _ra_auto_cap);
-    _fz_knobs();
     return 0;
 }
 
 # ⭐ 6.8.8 — A FN AS NODES, the hook: parse/fn/def.cyr calls `_fz_hook` when a fn's code is complete, before the passes
 # over its bytes. 0: the fn has the code that the emitters wrote, and those passes run; 1: the fn is written again, with
 # its prologue, and they do not. What this is, and its three files: src/common/fn_nodes.cyr.
-#   CYRIUS_FZ=1       writes every fn again that it can read
+# An optimized build asks for it (`rel` 1: CYRIUS_RELEASE=1, or a line `#release`, which src/main.cyr has; read by
+# `_bnd_setup`, lex/pp/preprocess.cyr). The knobs here are for gates and for who looks for a defect, and CYRIUS_FZ beats
+# the switch:
+#   CYRIUS_FZ=0       no fn is written again, whatever asks for it
+#   CYRIUS_FZ=1       writes every fn again that it can read, as the switch does
 #   CYRIUS_FZ=2       ... and says which fns it left alone and why, with the counts at the end (`_fz_report`)
 #   CYRIUS_FZ=3       ... and prints the nodes of the others
-#   CYRIUS_FZ_OFF=N   without a part of it (FzOff), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named),
-#                     CYRIUS_FZ_FROM=N not the first N: to find the fn, and the part, that a wrong program comes from
+#   CYRIUS_FZ_OFF=N   without a part of it (a sum: 1 a loop's test a second time at its end, 2 sums looked through for an
+#                     address, 4 caller-saved registers for globals, 8 division by 2^k as shifts, 16 `_fz_tail`, 32 xmm
+#                     registers for locals, 64 a load as an operand, 128 a sum as one `lea`, 256 a slot that is one
+#                     constant), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named), CYRIUS_FZ_FROM=N not
+#                     the first N: to find the fn, and the part, that a wrong program comes from
 #   CYRIUS_FZ_ROOM=N  a fn may have no more than about N bytes of new code (the table holds 4 MB)
-enum FzOff { FZO_ROT = 1; FZO_ADDR = 2; FZO_CALLER = 4; FZO_POW2 = 8; FZO_TAIL = 16; }
-fn _fz_knobs(): i64 {
+fn _fz_knobs(rel): i64 {
     var e = _read_env("CYRIUS_FZ");
-    if (e == 0) { return 0; }
-    e = load8(e);
-    if (e == 0 || e == 48) { return 0; }
+    if (e != 0) { e = load8(e); }
+    if (e == 0) { e = 48 + rel; }
+    if (e == 48) { return 0; }
     store64(_fzs + Z_ON, 1);
     if (e == 50 || e == 51) { store64(_fzs + Z_REP, 1); }
     if (e == 51) { store64(_fzs + Z_DUMP, 1); }
@@ -2558,9 +2595,11 @@ fn _fz_knobs(): i64 {
     store64(_fzs + Z_ROOM, e);
     return 0;
 }
-# 1 when the fns of this output are written again: not for Windows, `kernel;`, `object;`, `shared;`.
+# 1 when the fns of this output are written again: not for Windows, `kernel;`, `object;`, `shared;`, and not where no
+# program comes out: after an error, and for `--syntax-only`, where a name that is not known is a 0.
 fn _fz_here(S): i64 {
     if (_TARGET_PE == 1 || L64(S + 0x18FCA0) != 0) { return 0; }
+    if (_had_error != 0 || _syntax_only != 0) { return 0; }
     return 1;
 }
 # The reason why a fn like this one is left alone whatever its code is, 0 for none. n: the bytes of its code.
@@ -2573,8 +2612,7 @@ fn _fz_unlike(S, n, save_cp): i64 {
     if (_cur_fn_has_closure != 0) { return 83; }
     if (_cur_fn_has_defer != 0) { return 84; }
     if (_cur_fn_regalloc <= 0) { return 60; }
-    if (_cur_fn_ret_stash > 0) { return 61; }
-    if (L64(S + 0x1AC800) != 0) { return 63; }
+    if (L64(S + 0x1AC800) > 256) { return 63; }
     if (n > 262000) { return 64; }
     if (_z(Z_LOST) != 0) { return 68; }
     # push rbp; mov rbp, rsp; sub rsp, imm32: the pass writes a prologue of its own over this one
@@ -2610,13 +2648,47 @@ fn _fz_past(S): i64 {
     }
     return 1;
 }
+# The parser's own rule for aggregates over the slots that were found to stay in memory: with one word all of them stay.
+# A vector that is moved whole is no reason for it; but with one of its slots in memory all of it is. 1 when the fn has such vectors.
+fn _fz_aggs(S): i64 {
+    var a = _fzs + Z_MEMNOW;
+    var i = 0;
+    var any = 0;
+    while (i < 256) {
+        any = any | load8(a + i);
+        store8(_fzs + Z_OUT + i, load8(a + i) & 6);
+        store8(a + i, load8(a + i) & 1);
+        i = i + 1;
+    }
+    _agg_bar(S, _z(Z_NS), a, a);
+    if ((any & 6) == 0) { return 0; }
+    any = 0;
+    var ch = 1;
+    while (ch != 0) {
+        ch = 0;
+        any = 0;
+        i = 1;
+        while (i < 256) {
+            if ((load8(_fzs + Z_OUT + i) & 2) != 0) {
+                if (load16(a + i - 1) == 0) { any = 1; }
+                elif (load16(a + i - 1) != 0x101) { store16(a + i - 1, 0x101); ch = 1; }
+            }
+            i = i + 1;
+        }
+    }
+    i = 1;
+    while (i < 256) {
+        if ((load8(_fzs + Z_OUT + i) & 2) != 0 && (load16(a + i - 1) & 0x101) == 0) { store16(a + i - 1, load16(a + i - 1) | 0x204); }
+        i = i + 1;
+    }
+    return any;
+}
 # The fn read until the slots that stay in memory are the ones it was read with: 1, or 0 with a reason.
 fn _fz_settle(S): i64 {
-    _wzero(_fzs + Z_MEMWAS, 256);
-    var go = 4;
+    var go = 5;
     while (go > 0) {
         if (_fz_lift(S) == 0) { return 0; }
-        _agg_bar(S, _z(Z_NS), _fzs + Z_MEMNOW, _fzs + Z_MEMNOW);
+        store64(_fzs + Z_VECS, _fz_aggs(S));
         if (_fz_past(S) == 0) { return 0; }
         var ch = 0;
         var i = 0;
@@ -2630,9 +2702,22 @@ fn _fz_settle(S): i64 {
     }
     return _fz_bail(67);
 }
+# The fn read, and what each block wants: 1, or 0 with a reason. Two locals have one slot at different times where a replay gave
+# its slots back, a vector and two words too: each is a value of its own, as long as none is written while another one that
+# lies there is wanted. Where that is so all of them stay in memory, and the fn is read again.
+fn _fz_whole(S): i64 {
+    store64(_fzs + Z_VECS, 0);
+    while (_fz_settle(S) == 1) {
+        if (_fz_blocks() == 0) { return 0; }
+        if (_fz_live() == 0) { return 0; }
+        if (_z(Z_VECS) == 0) { return 1; }
+        if (_fz_vfight() == 0) { return 1; }
+    }
+    return 0;
+}
 # The fn: its prologue ends at save_cp, where it saves the callee-saved registers, and what is read begins at
 # fn_start, behind them. Its vregs get registers, and it is written again. The answer is `_fz_hook`'s.
-fn _fz_run(S, save_cp, fn_start): i64 {
+fn _fz_run(S, fi, save_cp, fn_start): i64 {
     store64(_fzs + Z_LO, fn_start);
     store64(_fzs + Z_P, fn_start);
     store64(_fzs + Z_HI, GCP(S));
@@ -2644,20 +2729,33 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     if (n > 240) { n = 240; }
     store64(_fzs + Z_NS, n);
     store64(_fzs + Z_A, n);
-    store64(_fzs + Z_NG, n + 23);
     store64(_fzs + Z_BIG, _fz_big(S));
-    if (_fz_settle(S) == 0) { return 0; }
-    if (_fz_blocks() == 0) { return 0; }
-    if (_fz_live() == 0) { return 0; }
+    store64(_fzs + Z_SB, _cur_fn_regalloc + _cur_fn_ret_stash / 8);
+    store64(_fzs + Z_GET8, 0);
+    _wzero(_fzs + Z_MEMWAS, 256);
+    _wzero(_fzs + Z_NOW + 64, 64);
+    while (_fz_whole(S) == 0) {      # r8 read behind a call that gave it no value: once more, with one at each call
+        if (_z(Z_GET8) != 0) { return 0; }
+        if (_z(Z_WHY) != 80 && _z(Z_WHY) != 88) { return 0; }
+        store64(_fzs + Z_GET8, 1);
+        store64(_fzs + Z_WHY, 0);
+        _wzero(_fzs + Z_MEMWAS, 256);
+    }
+    if (_fz_consts() == 1) {
+        if (_fz_whole(S) == 0) {      # (none is known) then without them
+            store64(_fzs + Z_WHY, 0);
+            _wzero(_fzs + Z_NOW + 64, 64);
+            _wzero(_fzs + Z_MEMWAS, 256);
+            if (_fz_whole(S) == 0) { return 0; }
+        }
+    }
     _fz_back();
-    store64(_fzs + Z_XB, _fn_frame_bytes(S));
     _fz_alloc();
     if (_z(Z_WHY) != 0) { return 0; }
     if (_z(Z_DUMP) == 1) { _fz_dump(); }
-    store64(_fzs + Z_BARE, 1 - _fz_memuse());
-    store64(_fzs + Z_FSZ, (_z(Z_XB) + _z(Z_XS) * 8 + 15) & (0 - 16));
+    _fz_frame(S);
     if (_fz_emit() == 0) { return 0; }
-    _fz_place(S, save_cp - 11);
+    _fz_place(S, fi, save_cp - 11);
     return 1;
 }
 fn _fz_hook(S, fi, save_cp, fn_start): i64 {
@@ -2674,8 +2772,8 @@ fn _fz_hook(S, fi, save_cp, fn_start): i64 {
         }
         var size = GCP(S) - fn_start;
         store64(_fzs + Z_WHY, 0);
-        r = _fz_run(S, save_cp, fn_start);
-        if (r == 0 && (_z(Z_OFF) & FZO_TAIL) == 0) { store64(_fzs + Z_TAIL, _fz_burnt(S, fn_start)); }
+        r = _fz_run(S, fi, save_cp, fn_start);
+        if (r == 0 && (_z(Z_OFF) & 16) == 0) { store64(_fzs + Z_TAIL, _fz_burnt(S, fn_start)); }
         _fz_count(size);
         if (_z(Z_WHY) != 0 && _z(Z_REP) == 1) {
             _ew("fz: left alone: ", 16); PRSTR(name);

@@ -91,7 +91,7 @@ if build "$row" "$src"; then
     if [ "$1" = 0 ] && [ "$2" = 0 ] && [ "$3" -ge 200 ]; then ok "(1) $row: no constant shuttle, no mov ecx, K; OP rax, rcx, $3 OP rax, imm"
     else bad "(1) $row: $1 constant shuttles, $2 mov ecx, K; OP rax, rcx (want 0 0), $3 OP rax, imm (want >= 200)"; fi
 fi
-if "$T/cc" < src/main.cyr > "$T/cc2" 2> /dev/null && [ -s "$T/cc2" ]; then
+if CYRIUS_RELEASE=0 "$T/cc" < src/main.cyr > "$T/cc2" 2> /dev/null && [ -s "$T/cc2" ]; then   # the plain build: what the emitters wrote (6.8.8)
     set -- $(shapes "$T/cc2")
     if [ "$1" = 0 ] && [ "$2" = 0 ]; then ok "(1) the compiler: no constant shuttle, no mov ecx, K; OP rax, rcx ($3 OP rax, imm)"
     else bad "(1) the compiler holds $1 constant shuttles and $2 mov ecx, K; OP rax, rcx (want 0 0)"; fi

@@ -107,11 +107,9 @@ for bin in build/cycc build/cc5 build/cycc-native-aarch64 bootstrap/asm; do
             # 6.7.8: 2M -> 3M. The language minor grows the compiler ~110-135 KB a release
             # (6.7.6 1,806,240 -> 6.7.7 1,920,400 -> the 6.7.8 integration 2,053,536, the C2 and
             # dyn lanes merged); raised after `sh scripts/seed-derive-cycc.sh` was GREEN on that
-            # tree, as above. 3 MB stays far below a runaway emit. build/cycc-native-aarch64
-            # keeps its own band below (the lost-fold backstop; relative to this one since 6.7.11).
-            # CHANGELOG [6.7.8]
+            # tree, as above. 3 MB stays far below a runaway emit. CHANGELOG [6.7.8]
             # 6.7.16: 3M -> 4M. The wave-4 integration put x86 cycc at 2,822,280 B and the ARM build,
-            # which shares this ceiling, at 3,084,584 B (1.093x; the relative arm below still holds);
+            # which shares this ceiling, at 3,084,584 B;
             # raised after `sh scripts/seed-derive-cycc.sh` was GREEN on that tree. CHANGELOG [6.7.16]
             if [ "$size" -lt 700000 ] || [ "$size" -gt 4000000 ]; then
                 _fail "build/cycc size ${size}B outside the expected 700K–4M range — likely contaminated/truncated; refusing commit"
@@ -134,50 +132,16 @@ for bin in build/cycc build/cc5 build/cycc-native-aarch64 bootstrap/asm; do
             fi
             ;;
         build/cycc-native-aarch64)
-            # ⚠ This one TRACKS the current compiler — it is cycc built for ARM, so its
-            # size follows build/cycc's, and its band must too. It was 100K–1.5M, a band
-            # set while the binary sat frozen at 940,536 B from 2026-07-02 (v6.3.35): the
-            # bound stopped being a corruption check and became a staleness lock-in, and it
-            # blocked the 6.6.5 regeneration that a release gate should have forced long
-            # before. Same 700K–2M reasoning as build/cycc above; aarch64 runs ~15% larger
-            # than x86 (1,505,480 vs 1,293,880 at 6.6.5), which the upper bound allows for.
-            # CHANGELOG [6.6.5]
-            # 6.6.18: 3M → 2M, build/cycc's band again. 6.6.17 raised it because ESYSXLAT
-            # copied its whole translation chain into every aarch64 syscall site (2,042,184 B,
-            # +29 % over x86). The 6.6.18 compile-time fold (XLAT-1/2) put the ARM compiler at
-            # 1,323,392 B — ~16 % SMALLER than x86 cycc's 1,582,088 — so it no longer runs
-            # larger than x86. 2M leaves ~680 KB of headroom (~170 releases at ~4 KB each), and
-            # an UN-folded build (2,042,184 B and growing with every row) now sits OUTSIDE the
-            # band, so the hook trips on a lost fold as well as on gross corruption. The real
-            # check of the fold is tests/gates/platform/esysxlat_fold.sh axis 1; this band is
-            # the backstop. Pinned by tests/gates/toolchain/precommit_arm_size_band.sh.
-            # CHANGELOG [6.6.18]
-            # 6.7.11: the 2M ceiling is RELATIVE now. The language minor grew both compilers past it
-            # (the wave-1 merge: x86 2,168,800 B, ARM 2,016,960 B), so a fixed band blocked a good,
-            # seed-derived regeneration — and a fixed band has to keep moving with the compiler, which
-            # is the staleness trap above. What separates a folded ARM build from an un-folded one is
-            # its size AGAINST x86 cycc: folded it runs ~0.84-0.93x (6.6.18 1,323,072 / 1,582,088;
-            # 6.7.11 2,016,960 / 2,168,800), un-folded it ran 1.29x (6.6.17 2,042,184 / 1,582,088).
-            # So: at most 1.10x (1.25x since 6.7.20, below) the build/cycc this commit records (the index's blob), under
-            # build/cycc's own 700K-4M band (700K-3M through 6.7.15); with no build/cycc in the index, the old fixed 2M.
-            # Pinned by tests/gates/toolchain/precommit_arm_size_band.sh. CHANGELOG [6.7.11]
-            # 6.7.16: under build/cycc's band, 700K-4M since the wave-4 integration. CHANGELOG [6.7.16]
-            # 6.7.20: 1.10x -> 1.25x. The x86-only codegen work (frame trim, cmp-branch fusion, immediate
-            # forms) took x86 cycc 24.8 % down and the ARM build 22 %, so the folded ratio rose to 1.126x
-            # (2,509,504 / 2,227,808). The un-folded build ran 1.54x a folded one (2,042,184 / 1,323,392),
-            # so it would sit near 1.7x now: 1.25x still refuses it, with room for more x86-only work.
-            # CHANGELOG [6.7.20]
-            # 6.8.2: 1.220x (3,538,256 / 2,899,712), folded: `#inline` on the compiler's hot accessors adds a copy of
-            # the body at each call, and aarch64's copies are the longer ones. The ceiling stays. CHANGELOG [6.8.2]
-            ref=$(git cat-file -s ":build/cycc" 2>/dev/null || echo 0)
+            # ⚠ This one TRACKS the current compiler: it is cycc built for ARM, so it has build/cycc's band and no other.
+            # It was 100K-1.5M, set while the binary sat frozen at 940,536 B from 6.3.35 on: a bound that blocked the
+            # regeneration which a release needed. CHANGELOG [6.6.5] [6.7.16]
+            # 6.8.8: its size AGAINST build/cycc is asked for no more (1.10x from 6.7.11, 1.25x from 6.7.20, there to
+            # refuse a build that had lost the fold of its system-call numbers). build/cycc is an optimized build since
+            # 6.8.8 and this one is not, for no other backend has the pass: 1.23x, and the next step of the pass would
+            # have blocked a good commit. That the fold is there holds tests/gates/platform/esysxlat_fold.sh, and step 1b
+            # of scripts/release-gate.sh compares the bytes with what the tree builds. CHANGELOG [6.8.8]
             if [ "$size" -lt 700000 ] || [ "$size" -gt 4000000 ]; then
                 _fail "$bin size ${size}B outside the expected 700K–4M range — likely contaminated/truncated; refusing commit"
-                status=1
-            elif [ "$ref" -gt 0 ] && [ "$size" -gt $((ref * 5 / 4)) ]; then
-                _fail "$bin size ${size}B is over 1.25x build/cycc (${ref}B) — a folded ARM compiler runs at most ~1.22x x86 cycc, an un-folded ESYSXLAT build ~1.5x a folded one; refusing commit"
-                status=1
-            elif [ "$ref" -le 0 ] && [ "$size" -gt 2000000 ]; then
-                _fail "$bin size ${size}B over 2M with no build/cycc in the index to compare against — refusing commit"
                 status=1
             fi
             ;;

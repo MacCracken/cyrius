@@ -677,10 +677,11 @@ fn _dce_t3_idx(i): i64 {
     return 0 - 1;
 }
 # Where entry i's address load sits: the innermost fn holding it (an edge from it), -1 a root (outside every fn, or
-# no site), -2 nothing (no address-of, or a redefined fn's losing body).
+# no site), -2 nothing (no address-of, a redefined fn's losing body, or code that is gone, below -1).
 fn _dce_t3_host(i): i64 {
     if (_dce_t3_idx(i) < 0) { return 0 - 2; }
     var coff = L64(_fixup_base + i * 16);
+    if (coff < 0 - 1) { return 0 - 2; }
     if (coff < 0) { return 0 - 1; }
     var h = _dce_inner_host(coff);
     if (h >= 0) { return h; }
@@ -910,7 +911,8 @@ fn _dce_undef_check(S, live, fcnt, fnc): i64 {
         # does not exist any more — and without this the host lookup below fails to place it,
         # counts it as reachable, and turns a warning into a hard error. Measured: 186 of 301
         # corpus programs stopped compiling under `CYRIUS_DCE=1` for exactly this reason.
-        if (coff >= 0) {
+        # 6.8.8: below -1 it is a site that an optimized build has no code for, in fn -2 - coff: judged as in a plain build.
+        if (coff != 0 - 1) {
             if (_backend_ft_fn(ft) == 1) {
                 if (L64(_fnt_offsets + idx * 8) == 0 - 1) { n = n + _dce_undef_site(S, live, coff, idx, fnc); }
             }
@@ -935,7 +937,8 @@ fn _dce_undef_check(S, live, fcnt, fnc): i64 {
 # was judged by the dead outer fn, so `return nope(s)` there built rc 0, the call left as the ud2 sentinel.
 # CHANGELOG [6.7.21]
 fn _dce_undef_site(S, live, coff, idx, fnc): i64 {
-    var host = _dce_inner_host(coff);
+    var host = 0 - 2 - coff;
+    if (coff >= 0) { host = _dce_inner_host(coff); }
     if (host >= 0) {
         if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }
     }
@@ -995,7 +998,7 @@ fn _bm_set(b, i): i64 {
 # fixup names OUTSIDE the bodies the sweep removes — the dead fns it fills (`sw`, its bitmap). A dead fn the sweep keeps
 # (the decoder cannot size it, or it holds a live generic instance) keeps its data, in step with its kept code. No host
 # is asked: a site in top-level code, in a live fn or in a kept body counts alike, and so does a site with no offset
-# (-1). `_dce_data_drops` returns the drop table (util.cyr _gv_drop's shape: a byte per global, 1 = dropped) — every
+# (-1). One below -1 does not: an optimized build has no code for it (x86/fn_write.cyr `_fz_place`, 6.8.8). `_dce_data_drops` returns the drop table (util.cyr _gv_drop's shape: a byte per global, 1 = dropped) — every
 # global no counted fixup names, a never-named one included — or 0 when none drops or it cannot be built (an alloc
 # failed, a body past 2 GiB): then every global stays. Both FIXUPs ask it after their sweep, with CYRIUS_DCE=1 to lay
 # out only the rest, unset for the advisory's hint (_dce_data_stash). Until 6.7.21 every global was laid out and
@@ -1017,7 +1020,7 @@ fn _dce_data_drops(S, sw, fnc): i64 {
         var idx = raw & 0x00FFFFFFFFFFFFFF;
         if (idx < vcnt) {
             if (_backend_ft_var(raw >> 56) == 1) {
-                if (_dce_in_swept(L64(_fixup_base + i * 16)) == 0) { store8(t + idx, 0); }
+                if (_dce_no_site(i) == 0) { store8(t + idx, 0); }
             }
         }
         i = i + 1;
@@ -1064,6 +1067,13 @@ fn _dce_swept_bytes(S, sw, fnc): i64 {
         k = k + 1;
     }
     return n;
+}
+# 1 when fixup i's site is in no code of the program: in a removed body, or dropped by an optimized build, whose record of
+# it is below -1 (x86/fn_write.cyr `_fz_place`). A fn's start below -1 is another thing: an undefined fn that was named.
+fn _dce_no_site(i): i64 {
+    var coff = L64(_fixup_base + i * 16);
+    if (coff < 0 - 1) { return 1; }
+    return _dce_in_swept(coff);
 }
 # 1 when code offset coff lies in a removed body (`_dce_swept_build` must have succeeded); a negative one never does.
 fn _dce_in_swept(coff): i64 {
@@ -1141,7 +1151,7 @@ fn _dce_sx_owners(S): i64 {
             var idx = raw & 0x00FFFFFFFFFFFFFF;
             if (idx < vcnt) {
                 if (_backend_ft_var(raw >> 56) == 1) {
-                    if (_dce_in_swept(L64(_fixup_base + i * 16)) == 0) { store8(o + idx, 1); }
+                    if (_dce_no_site(i) == 0) { store8(o + idx, 1); }
                 }
             }
         }
@@ -1162,7 +1172,7 @@ fn _dce_sx_starts(S, lv, sp, oref): i64 {
             var idx = raw & 0x00FFFFFFFFFFFFFF;
             if (idx >= sp) { return 0; }
             var cnt = 1;
-            if (_dce_in_swept(L64(_fixup_base + i * 16)) == 1) { cnt = 0; }
+            if (_dce_no_site(i) == 1) { cnt = 0; }
             if (own >= 0) { if (load8(oref + own) == 0) { cnt = 0; } }
             if (cnt == 1) { store8(lv + idx, 1); }
         }

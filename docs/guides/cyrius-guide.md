@@ -4500,6 +4500,9 @@ and `include "…"` lines may precede it) — switches the
 [bounds-checked mode](#the-bounds-checked-mode-678) on for the whole program, and the compiler then
 predefines `CYRIUS_BOUNDS` for `#ifdef`. Anywhere else, and with an argument, it is refused by name.
 
+`#release` (6.8.8), a line of its own in the same place, asks for an [optimized build](#an-optimized-build). Nothing is
+predefined for it. Anywhere else the line is refused by name. With a text behind it, `#release 1.4`, it is a comment.
+
 ### Macros: what is expanded
 
 A `#define NAME(a) …` macro is expanded where an identifier starts, outside a string literal and outside a comment: a name
@@ -4840,6 +4843,7 @@ a `---` line is prose, never configuration. A mistyped value (`dce = "yes"`) is 
 | `[build]` | `test_standalone` | read | — | — | — | cyrius test: each test compiles standalone, its own includes only (no [deps] stdlib prepend; bool) |
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
 | `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool, true by default) |
+| `[build]` | `release` | read | — | `CYRIUS_RELEASE` | `--release/--no-release` | every compile but those of distlib, lint, lsp, package, publish, pulsar and self: an optimized build, for x86_64 Linux, Intel macOS and agnos; every other target builds as without it (bool); an entry file's #release line is the lowest rung |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error, and some warnings are errors, such as a case with no body or a field declared twice (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define each (NAME, or NAME, a space and a number) |
@@ -4889,6 +4893,7 @@ a `---` line is prose, never configuration. A mistyped value (`dce = "yes"`) is 
   defines = ["SAKSHI_SMOKE"]   # one `#define NAME` each; -D NAME / CYRIUS_DEFINES=A,B replace the list
                                # a value follows a space: "LEVEL 3", -D 'LEVEL 3'; a bare NAME is 0 in `#if`
   dce = false                  # keep what nothing uses, as --no-dce and CYRIUS_DCE=0 do. True by default
+  release = true               # an optimized build; --release / CYRIUS_RELEASE=1; see An optimized build (6.8.8)
   bounds = true                # the bounds-checked mode; --bounds / CYRIUS_BOUNDS=1; see The bounds-checked mode
   fae = true                   # `cyrius build --agnos` writes a FAE file, agnos's own format, and not an ELF (6.8.6)
   ```
@@ -4900,6 +4905,9 @@ a `---` line is prose, never configuration. A mistyped value (`dce = "yes"`) is 
   `CYRIUS_DCE` (`1` or `0`; any other value is refused), which beats the key. `distlib`, `publish`, `package`, `lint` and
   `lsp` do not read the key: their compiler sees what the shell has. `self` and `pulsar` build the toolchain itself, and
   take neither. `capacity` always compiles with it off: it measures the whole program.
+- **`release`** is read by the same verbs, and by `capacity` too, whose figures are then those of the code that a build
+  writes. `--release` and `--no-release` are `cyrius build`'s alone. For the others there is the variable:
+  `CYRIUS_RELEASE=1 cyrius bench`.
 - **`defines`** — from `-D`, `CYRIUS_DEFINES` and `[test] defines` alike — are one `#define` line each, so each must be a
   name (`[A-Za-z_][A-Za-z0-9_]*`), alone or followed by a space and a value, or a macro (`-D 'SQ(x) ((x)*(x))'`). An empty
   one, one holding a control character and one that is no name (`AA;`, `9X`, `-D AA,BB`) are refused by name. ⚠ `-D
@@ -5278,8 +5286,10 @@ the file too, for an unsigned program is killed there). `self` and `soak` refuse
 
 **The CLI's self-builds ignore the compile-mode switches.** `pulsar`, `self`, each `soak` iteration and the on-demand
 `build/cycc_cx` / `build/cxvm` builds run without `CYRIUS_POISON`, `CYRIUS_BOUNDS`, `CYRIUS_COVERAGE`,
-`CYRIUS_COVERAGE_FILE`, `CYRIUS_DCE` and `CYRIUS_PIE`, so an exported one never ends up in a toolchain binary. Your own
-compiles still see them. The `cyrius` CLI itself is built with `CYRIUS_DCE=1` on every system; the other tools are not.
+`CYRIUS_COVERAGE_FILE`, `CYRIUS_DCE`, `CYRIUS_PIE` and `CYRIUS_RELEASE`, so an exported one never ends up in a toolchain
+binary. Your own compiles still see them. The `cyrius` CLI itself is built with `CYRIUS_DCE=1` on every system; the
+other tools are not. `cycc` is an [optimized build](#an-optimized-build) of itself: `src/main.cyr` has a line
+`#release`.
 
 **`fmt`: a continuation line is canonical at 2, accepted at 4.**
 Inside an open `(`, a wrapped line's indent is 2 spaces per open paren level beyond the
@@ -7895,6 +7905,9 @@ cyrius build src/main.cyr build/myapp
 cyrius build --aarch64 src/main.cyr build/myapp_arm
 cyrius build --riscv64 src/main.cyr build/myapp_riscv
 
+# Optimized, for x86_64 Linux, Intel macOS and AGNOS
+cyrius build --release src/main.cyr build/myapp
+
 # In a checkout of cyrius: the toolchain from the seed, and all its tests
 sh bootstrap/bootstrap.sh
 sh scripts/check.sh
@@ -7911,6 +7924,43 @@ is fine. The installed compiler builds the checkout's own compiler for that mach
 ~/.cyrius/bin/cycc < src/main_riscv64.cyr > cycc.new      # on riscv64 Linux; which source is whose: see `self` and `soak` above
 ```
 
+### An optimized build
+
+`cyrius build --release` (6.8.8) lets the compiler read each function back from the code that it wrote and write it
+again as a whole: values stay in registers over calls and loops, a loop tests once a round, and a function has the stack
+frame that it needs, or none. On eleven small programs that took 0.79 of 6.8.7's cycles (geometric mean; the best 0.57,
+none more than 1.00). The compiler, built so, is 29 % smaller and does the same work in 24 % less time. Compiling takes
+about 9 % longer.
+
+What a program prints, its exit code and its traps are those of the plain build. Four spellings, one precedence, highest
+first:
+
+| Rung | Spelling | Off |
+|---|---|---|
+| argument | `--release` on `cyrius build` | `--no-release` |
+| environment | `CYRIUS_RELEASE=1`, read by every compile, `cycc` included | `CYRIUS_RELEASE=0` |
+| manifest | `release = true` under `[build]`; `run`, `test`, `bench`, `fuzz` and `check` build so too | `release = false` |
+| source | a line `#release` in the entry file's leading block, where `#bounds` may stand | |
+
+Unset or empty is no rung, and any other value is refused by name: *CYRIUS_RELEASE must be 0 or 1 (or unset): yes*.
+`cyrius build --print-config` shows `build.release` and the rung that it came from.
+
+**Where it acts.** A program for x86_64 Linux, Intel macOS or AGNOS, with `--pie` too. Every other output takes the
+switch and is the plain build, without a message: aarch64, riscv64, Windows, UEFI, cx, and what has `kernel;`, `object;`
+or `shared;`. So one manifest serves all targets of a project. A function keeps its plain code, in an optimized build
+too, when it has an `asm` block, a `defer`, a `secret var`, a closure or an `await` in it, or is `#naked`.
+
+**What changes for who looks at the machine code:**
+
+- *An `asm` block that changes `rbx` or `r12` to `r15` has to give them back*, as it always had to: a caller keeps
+  values in them more often now, so a block that forgets shows.
+- *A walk of the stack by `rbp`* (gdb without symbols, a crash handler) does not see a function without a frame. On
+  AGNOS every function has one, for its crash reports walk so.
+- *What the language does not define* may come out otherwise: a local that is read before it is set, the address that a
+  local has, and the order of the locals in the frame.
+
+[A wiped key](#wiping-a-key) is gone by the same rules in both builds.
+
 ### Switches for finding a compiler bug
 
 A program that behaves in another way than its source says may be the compiler's fault. These variables of its environment
@@ -7921,6 +7971,10 @@ turn a part of it off. If one of them repairs the program, name it in the bug re
 | `CYRIUS_REGALLOC_PICKER_CAP=0` | every local stays in memory. A number N lets the first N fns have registers: halve it to find the fn. x86_64, and floats on aarch64 |
 | `CYRIUS_REGALLOC_AUTO_CAP=0` | registers only in a fn with `#regalloc`; N as above. x86_64 |
 | `CYRIUS_FRAMETRIM=0`, `CYRIUS_RELOADELIM=0` | one small optimisation each. x86_64 |
+| `CYRIUS_RELEASE=0` | the plain build, whatever the manifest or the entry file says |
+| `CYRIUS_FZ_CAP=N`, `CYRIUS_FZ_FROM=N` | in an optimized build, only the first N functions are written again (the last of them is named), or all but the first N: halve it to find the function. x86_64 |
+| `CYRIUS_FZ_OFF=N` | in an optimized build, without a part of it; the parts are numbered at `_fz_knobs` in `src/backend/x86/fixup.cyr` |
+| `CYRIUS_FZ=0`, `1`, `2`, `3` | the same pass, for tests, over `CYRIUS_RELEASE`: off; on; on, and says which functions kept their plain code and why; on, and prints the others as it reads them |
 | `CYRIUS_REGALLOC_DUMP=1` | prints which local got a register |
 | `CYRIUS_SYMS=<file>` | writes the address of each fn: [Crash localization](../development/crash-localization.md) |
 
