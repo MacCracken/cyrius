@@ -1823,14 +1823,14 @@ sn() { p="$p    $1
 for x in 'x - @@s' '100 - @@s' 'x * @@s' '@@s * 2' '@@s / 2' '@@s % 8' '@@s >> 4' '@@s << 1' '@@s >>> 1' '1 << @@s' '-@@s' '~@@s' 'x - (@@s)' '(@@s) * 2' 'x + @@s * 2' 'num() - @@s' \
     '(x) - @@s' 'x + 8 - @@s' 'a[0] - @@s' 'w.n - @@s' 's - s - @@s' 'x -% @@s' 'p - @@s' 'p + 1 - @@s' 'x - (if (c) { @@s } else { mks() })'; do sn "r = $x;" s header s; done
 for x in '-' '*' '/' '%' '<<' '>>' '>>>'; do sn "r $x= @@s;" s header s; done
-sn 'r = x - @@w.s;' w.s header w.s; sn 'r = x - @@w.nm();' 'w.nm()' header 'w.nm()'; sn 'r = 100 - @@mks();' 'mks()' header 'mks()'; sn 'r = @@mks() * 2;' 'mks()' header 'mks()'
+sn 'w.n -= @@s;' s header s; sn 'r = x - @@w.s;' w.s header w.s; sn 'r = x - @@w.nm();' 'w.nm()' header 'w.nm()'; sn 'r = 100 - @@mks();' 'mks()' header 'mks()'; sn 'r = @@mks() * 2;' 'mks()' header 'mks()'
 sn 'r = 100 - @@callptr(&mks);' 'callptr(&mks)' header 'callptr(&mks)'; sn 'r = x - @@s.clone();' 's.clone()' header 's.clone()'; sn 'r = x - @@GS;' GS header GS
 sn 'r = x - @@u;' u bytes u; sn 'r = x - @@U;' U bytes U; sn 'r = @@U * 2;' U bytes U
 sn 'r = x - @@*p;' '*p' bytes p; sn 'r = @@*p * 2;' '*p' bytes p; sn 'r = x - @@**pp;' '**pp' bytes '(*pp)'; sn 'r = x - @@*wp.p;' '*wp.p' bytes wp.p
 each SN "every operator, every spelling of a Str" "${w%?}" "fn Str_mul(x: Str, n: i64): i64 { return n; }
 struct WP { p: *Str; }
 fn m(s: Str, x, c): i64 {
-    var r = 0; var w = W { 1, s }; var u = Str { \"abc\", 3 }; var p: *Str = s; var pp: **Str = &p; var a: i64[2]; var wp = WP { p };
+    var r = 0; var w = W { 1, s }; var u = Str { \"abc\", 3 }; var p: *Str = s; var pp: **Str = &p; var a: i64[2]; var wp = WP { p }; var n: *u8 = 0;
 $p    return r; }
 syscall(60, m(GS, 1, 1));"
 with SNt "in the declaration zone, at top level, in a generic, in a closure" "$(SNE GS header GS)" 'var z = 100 - @@GS;

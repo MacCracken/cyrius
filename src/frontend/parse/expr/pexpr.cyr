@@ -222,7 +222,7 @@ fn _strh_rchk(S, ti0): i64 {
     } elif (t == 4) {   # `r -= s;`
         if (n != 0) { return 0; }
         t = TOKTYP(S, ti0 - 2);
-        if (t == 7) { if (TOKTYP(S, ti0 - 3) == 2) { if (_strh_adr(S, ti0 - 3, ti0 - 2) == 1) { return 0; } } }
+        if (t == 7) { if (TOKTYP(S, ti0 - 3) == 2 && TOKTYP(S, ti0 - 4) != 41) { if (_strh_adr(S, ti0 - 3, ti0 - 2) == 1) { return 0; } } }
         elif (_gz_bin(t) != 2) { return 0; }
     } elif (t == 7) { if (un == 0) { return 0; } }
     elif (t != 37) { if (un == 1 || _gz_bin(t) != 2) { return 0; } }
