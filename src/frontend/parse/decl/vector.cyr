@@ -2069,6 +2069,10 @@ fn _arr_parg(S, fi, ord, t): i64 {
     var ps = _dps_ts;
     var pe = _dps_te;
     if (_arr_elem_ptr_eq(S, a, ps, pe, fi) == 1) { return 0; }   # 6.7.17: D109 narrowed — element 0 is the pointer
+    if (_arr_elem_toks(S, a) == 1) {   # 6.8.9: ... and at the call's own types: a `*Bx<S>` for a generic's `*Bx<T>` at S
+        var es = _pa_ael(S);
+        if (es > 0) { if (_pps_param(S, fi, ord) == es && _pps_d + 1 == _pa_d) { return 0; } }
+    }
     _arr_parg_err(S, a, _bx_pname(S, fi, ord), _fn_src_name(S, fi, L64(_fnt_names + fi * 8)), ord);
     return 0;
 }

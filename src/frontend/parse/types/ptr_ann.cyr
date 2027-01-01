@@ -1156,7 +1156,9 @@ fn _ic_pp_arg(S, a, d): i64 {
     if (_gen_arg_whole(S, a) == 0) { return 0 - 8; }
     var nt = TOKTYP(S, a + 1);
     if (nt == 10 || nt == 19) { return _ic_pp_deep(S, _fn_ret_ps(_gen_call_inst(S, a)), d); }
-    return _ic_pp_deep(S, _ic_pp_name(S, TOKVAL(S, a)), d);
+    var aw = _amp_aw(S, a);   # 6.8.9: an array of `**S`, by its name
+    if (aw == 0) { aw = _ic_pp_name(S, TOKVAL(S, a)); }
+    return _ic_pp_deep(S, aw, d);
 }
 # What a `*..*T` parameter of `d` stars binds from its argument's step word `w`: `d - 2` pointees down (`_pp_inner`,
 # one per star past two: a `***S`'s pin names a `**S`), the struct or scalar that pin names (`_ic_pp_sid`).

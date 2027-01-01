@@ -52,6 +52,9 @@
 #       a `p: *S` does: the element went into the first field, for the field with no message
 #   PN+ ... each destination, `return pa;` among them (refused before); a struct of 8 bytes by value, whose address was read as the struct; what
 #       the name meant before it still means: `var h: S = pa;` a second name of the struct, `pa + n` n bytes
+#   GN  ... and a generic's T from it, `hs(pa)`: an i64 before, and `var o: S = hh(pa);` SIGSEGV
+#   GN+ ... `rd(pi)` of a `*i32[2]` read 8 bytes, `tw(pf)` of a `*f64[2]` added the bits as integers; through a `**T`, a `*Bx<T>` (refused, with the
+#       advice to pass `&pa`), a `Bx<T>`, in a method, a closure, a generic, and a forwarder of a pair below its caller
 #   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
 #       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
 #   GA  ... by the address of an array of structs, `width(&az)`: an i64 before (`sizeof(T)` 8), and refused through a `p: *Bx<T>`
@@ -163,6 +166,11 @@
 # mutant: arrays_name_is_no_source src/frontend/parse/decl/handle.cyr _hl_psrc_asg "if (e == a + 1 && _anm_pw(S, a, e) != 0) {" => "if (e < a) {" -> "PN (x86"
 # mutant: arrays_name_by_value_is_an_address src/frontend/parse/decl/handle.cyr _hl_parg "return _anm_pw(S, b, e) != 0;" => "return 0;" -> "PN+b (x86"
 # mutant: returned_arrays_name_is_no_struct src/frontend/parse/fn/ret_agg.cyr _ret_ptr_src " && _anm_pw(S, a, pe) == 0" => "" -> "PN+a (x86"
+# mutant: arrays_name_binds_an_i64 src/frontend/parse/fn/generic.cyr _ic_arg "if (aw != 0) { return _ic_pp_aw(S, a, aw, 2); }" => "" -> "GN (x86"
+# mutant: arrays_name_is_no_carrier src/frontend/parse/fn/generic.cyr _gsc_arg "    if (_amp_aw(S, a) != 0) {" => "    if (a < 0) {" -> "GN+b (x86"
+# mutant: double_pointer_arrays_name_binds_an_i64 src/frontend/parse/types/ptr_ann.cyr _ic_pp_arg "    var aw = _amp_aw(S, a);" => "    var aw = 0;" -> "GN+b (x86"
+# mutant: carriers_element_is_no_pointer src/frontend/parse/decl/vector.cyr _arr_parg "    if (_arr_elem_toks(S, a) == 1) {" => "    if (a < 0) {" -> "GN+b (x86"
+# mutant: global_carrier_array_unread src/frontend/parse/pair_scan.cyr _tok_sc_name "if (TOKTYP(S, d + 2) != 8 || TOKTYP(S, d + 3) == 8) { d = 0 - 1; }" => "d = 0 - 1;" -> "GN+b (x86"
 set -u
 G=spelling_twins
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -1064,6 +1072,49 @@ syscall(60, m());
 P
 ap PN+c 91 "control: var h: S = pa; is a second name of the struct, as = &x; is; pa + 8 is 8 bytes further" 'fn m(): i64 { var pa: *S[2]; store64(&pa, &g); var h: S = pa; h.a = 9; return g.a * 10 + (pa + 8 == &g + 8); }
 syscall(60, m());'
+# ── GN ── ... and a generic's T from it, as from a `p: *S` (6.8.9; D109 again)
+ap GN 24 "hs(pa) is sizeof(S), as hs(p): 8 before; *i32[2]" 'fn hs<T>(x: *T): i64 { return sizeof(T); }
+var i: i32 = 7;
+fn m(): i64 { var pa: *S[2]; store64(&pa, &g); var p: *S = &g; var pi: *i32[2]; store64(&pi, &i); return (hs(pa) == hs(p)) * 4 + hs(pa) + hs(pi); }
+syscall(60, m());'
+ap GN+a 56 "var o: S = hh(pa); SIGSEGV before" 'fn hh<T>(x: *T): T { return *x; }
+fn m(): i64 { var pa: *S[2]; store64(&pa, &g); var o: S = hh(pa); return o.a * 10 + o.b; }
+syscall(60, m());'
+ap GN+b 99 "... a **T, a Bx<T>, a *Bx<T>, a method's list, a captured one, a generic's own, and a forwarder below its caller" 'include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+enum R: stack { OK(v); ER(e); }
+struct Bx<T> { v: T; n: i64; }
+struct O { k: i64; }
+impl O { fn id<T>(self, p: *T): *T { return p; } }
+impl S { fn rg(self, x: i64): i64 { if (x == 0) { return ER(9); } return OK(x + self.a); } }
+var b: Bx<S> = Bx<S> { 5, 6, 8 };
+var gp: *S = &g;
+var GB: *Bx<S>[2];
+fn hs<T>(x: *T): i64 { return sizeof(T); }
+fn pp<T>(x: **T): i64 { return sizeof(T); }
+fn bp<T>(x: *Bx<T>): i64 { return sizeof(T); }
+fn bv<T>(x: Bx<T>): i64 { return sizeof(T); }
+fn vb<T>(x: *Bx<T>): T { return x.v; }
+fn k<Q>(q: *Q): i64 { var a: *Q[2]; store64(&a, q); return hs(a); }
+fn q() { var v = f()?; return OK(v); }
+fn f() { return vb(GB).rg(3); }
+fn m(): i64 { var pa: *S[2]; var pb: *Bx<S>[2]; var pq: **S[2]; var o = O { 1 }; store64(&pa, &g); store64(&pb, &b); store64(&pq, &gp); store64(&GB, &b);
+    var c = |z| hs(pa); var t, v = q();
+    return pp(pq) + bp(pb) + bv(pb) + fncall1(c, 0) + k(&g) + o.id(pa).b + v + t * 100 + 5; }
+alloc_init();
+syscall(60, m());'
+
+ap GN+c 75 "... the scalar it points at: an i32 is read at 4 bytes, an f64 and an f32 added as floats; x: T is the word, a number, as with p" 'include "lib/syscalls.cyr"
+var i: i32 = 0 - 7;
+var f: f64 = 1.5;
+var h: f32 = 2.5;
+fn rd<T>(x: *T): T { return *x; }
+fn tw<T>(x: *T): T { var v: T = *x; return v + v; }
+fn sz<T>(x: T): i64 { return sizeof(T); }
+fn m(): i64 { var j: i32 = 9; var pi: *i32[2]; var pf: *f64[2]; var ph: *f32[2]; var pa: *S[2]; store64(&pi, &i); store64(&pf, &f); store64(&ph, &h); store64(&pa, &g);
+    return rd(pi) * 10 + 70 + f64_to(tw(pf) * 10.0) + f64_to(f32_to(tw(ph)) * 7.0) + sz(pa) + 2; }
+syscall(60, m());'
 # ── N ── the compiler's own work: $CC alone, for the readers are the front end's. The enum is there for the pass over the tokens, which reads
 # no call since 6.8.8 in a program without a `: stack` constructor.
 NMAX=180000000   # 300 million until 6.8.8: the compiler is an optimized build since
@@ -1141,7 +1192,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=1025   # 145 programs on 7 targets, 5 compiles in seconds
+floor=1053   # 149 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

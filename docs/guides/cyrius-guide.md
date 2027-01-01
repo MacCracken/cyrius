@@ -1074,7 +1074,8 @@ An array's name read as a word is its first bytes, not its address, so passing i
 refused (6.7.17): *cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name is its first element; pass
 &a for its address*. It is so for a fn's, a method's and a generic's `*T` and a known `&f` through `callptr` /
 `fncallN`, and for a bare `var b[N]`. An array whose ELEMENT is that pointer type passes its element 0:
-`var ap: *i64[4]; tp(ap)`. An untyped parameter takes the word. `&pa` of an array of `*Pt` is a `**Pt`.
+`var ap: *i64[4]; tp(ap)`. An untyped parameter takes the word. `&pa` of an array of `*Pt` is a `**Pt`. A generic's `*T` takes
+`T` from that element (6.8.9).
 
 ## Memory
 
@@ -7176,7 +7177,9 @@ binds what `f(..)` does.
 - a `*i8` .. `*i32`, `*f64` or `*f32`, and `&x` of a variable of such a type: that type, so `p + 1` steps by it. A pointer to
   an unsigned type or a `bool` binds `i64`;
 - a pointer plus or minus `n` is still that pointer. `&s + n` is a byte pointer and binds `i64`;
-- `*pp` of a `**S`: `S`.
+- `*pp` of a `**S`: `S`;
+- the name of an array of pointers, which is its first element: with `var pa: *S[2]` and `p: *S`, `hs(pa)` binds `S` as `hs(p)`
+  does, and the name of an array of `**S` or of `*Box<Pt>` what such a pointer binds (6.8.9; it bound `i64`).
 
 **Through `pp: **T`** a `**S` or `&p` of a `*S` binds `S`, and `***T` reads one star more. A pointer with fewer stars than
 the parameter binds `i64`.

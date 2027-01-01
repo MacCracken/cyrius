@@ -260,6 +260,15 @@ fn p15(): i64 {   # by the name, where a struct is taken: an assignment, a field
 fn p16(): TwS { var a: *TwS[2]; store64(&a, &tw_g); return a; }
 fn tw_qv(q: TwQ): i64 { return q.v; }
 fn p17(): i64 { var k = TwQ { 7 }; var a: *TwQ[2]; store64(&a, &k); return tw_qv(a) * 100 + tw_of(p16()); }
+fn p18(): i64 {   # ... and a generic's T from it
+    var a: *TwS[2];
+    var ai: *i32[2];
+    var i: i32 = 0 - 7;
+    store64(&a, &tw_g);
+    store64(&ai, &i);
+    var o: TwS = p13(a);
+    return tw_w(a) * 10000 + tw_w(ai) * 1000 + p13(ai) * 100 + 700 + tw_of(o);
+}
 
 # ── G ── a destructure
 fn tw_if(): (i64, f64) { return (3, 1.5); }
@@ -542,6 +551,7 @@ assert_eq(p17(), 712, "P18 ... a struct of 8 bytes by value (its address was rea
 zq.a = 9;
 zq = tw_pa;
 assert_eq(tw_of(zq), 12, "P19 ... a global one, at top level");
+assert_eq(p18(), 164012, "P20 the name for a generic's *T: tw_w(a), var o: TwS = p13(a); (6.8.9: an i64, and a crash)");
 
 test_group("G a destructure of a call through &f takes the types of f's values");
 assert_eq(g1(), 33, "G1 var a, b = callptr(&tw_if), b an f64");
