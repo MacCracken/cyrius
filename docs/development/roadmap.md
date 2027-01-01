@@ -92,9 +92,10 @@ that would be the next limit with it, and a warning before a limit is reached](i
 meant](issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md), [questions on what a few spellings mean](issues/2026-12-31-questions-on-what-a-few-spellings-mean.md), which
 are the user's, in one round at the open, and [a TLS 1.2 server's warning that ends our handshake](issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md).
 The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of
-the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and with `cyrius build --release`, so the pass is proven on every
-library, and drops what it worked around in older compilers. On 6.8.8's tree an optimized build makes each library 7 to 39 % smaller than 6.8.7 did, niyama with its tables the
-least, and writes nearly every function of each again, ganita's float code too: what it leaves has an `asm` block, a `defer` or a `secret var` in it.
+the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and as an optimized build (`CYRIUS_RELEASE=1`, for `test` and `bench`
+take no `--release`), so the pass is proven on every library, and drops what it worked around in older compilers. sigil's constant-time census counts conditional branches, and an
+optimized build has the test of a loop twice: it needs a table of its own there. On 6.8.8's tree an optimized build makes each library 7 to 39 % smaller than 6.8.7 did,
+niyama with its tables the least, and writes nearly every function of each again, ganita's float code too: what it leaves has an `asm` block, a `defer` or a `secret var` in it.
 sandhi's release is a minor, 1.15.0 (the user, 2026-12-31: "flip to 1.15 line
 and take care of the cookie jar task"): a cookie jar with rules by setting and by domain, as browsers have, and voyager's three filings of that day: a followed redirect that says where it ended, names on agnos, and
 TLS 1.2 where the caller allows it, with the reason when a TLS connection fails. Three questions wait for the open: whose
