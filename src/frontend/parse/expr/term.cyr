@@ -687,7 +687,8 @@ fn _op_lhs_check(S, fi, stype, beg): i64 {
     return r;
 }
 fn _op_lhs_word(S, fi, beg): i64 {
-    if (fi < 0 || L64(_fnt_params + fi * 8) != 2) { return 0; }   # the operator's own error
+    if (fi < 0) { return 0; }
+    if (L64(_fnt_params + fi * 8) != 2 || _pd_row(fi) != 0) { return 0; }   # the operator's own error
     if (_pbool_get(fi, 0) == 1) {
         return _bx_refuse(S, beg, "cannot pass a value that is not a bool to bool parameter ", _bx_pname(S, fi, 0), " of ",
           _fn_src_name(S, fi, _bx_fname(S, fi)));

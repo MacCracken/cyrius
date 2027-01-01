@@ -174,6 +174,7 @@
 # mutant: struct_pointers_array_loses_its_words src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_anm_pw(S, st, GTI(S)) == 0 || _pa_ael(S) == 0) {" => "if (1 == 1) {" -> "AQe (x86"
 # mutant: left_operand_is_an_address src/frontend/parse/expr/term.cyr _op_lhs_word "    var r = _ssc_arg(S, fi, 0, beg);" => "    var r = 0;" -> "OL (x86"
 # mutant: left_operand_is_any_bool src/frontend/parse/expr/term.cyr _op_lhs_word "if (_pbool_get(fi, 0) == 1) {" => "if (fi < 0) {" -> "OLb (x86"
+# mutant: left_operand_hides_the_default src/frontend/parse/expr/term.cyr _op_lhs_word " || _pd_row(fi) != 0) {" => ") {" -> "OLp (x86"
 # mutant: left_operand_has_no_way_out src/frontend/parse/expr/term.cyr _op_lhs_word "    _ssc_ol = 1;" => "" -> "OL (x86"
 # mutant: an_if_of_handles_is_an_address src/frontend/parse/types/ptr_ann.cyr _ppd_say "            if (_ie_sval(S, ti, e, ds) == 1) { return 1; }\n" => "" -> "IV (x86"
 # mutant: an_if_of_handles_is_an_argument src/frontend/parse/types/ptr_ann.cyr _pa_chk "if (_ie_sval(S, a, e, sp) == 1) { return 1; }" => "" -> "IVa (x86"
@@ -1796,6 +1797,14 @@ syscall(60, m(g));'
 with OLd "... of 8 bytes" "cannot pass a value that is not a bool to bool parameter 'x' of 'Q_mul'" 'fn m(q: Q): i64 { return Q_mul(@@q, q) + @@q * q; }
 var gq: Q = Q { 1 };
 syscall(60, m(gq));'
+row OLp no "an operator fn with a default keeps its own error" "4:26: operator fn 'P3_sub' declares a parameter default: an operator passes exactly its two operands" <<'P'
+include "lib/syscalls.cyr"
+struct P3 { a: i64; b: i64; c: i64; }
+var g: P3 = P3 { 1, 2, 3 };
+fn P3_sub(x: i64, y: i64 = 3): i64 { return x; }
+fn m(p: P3): i64 { return p - 2; }
+syscall(60, m(g));
+P
 with K30 "control: a struct of 8 bytes is its word; a handle on the left is its address" 15 'fn m(q: Q): i64 { var h: P3 = &g; return (q - q) + (h + 8 == &g + 8) * 4; }
 var gq: Q = Q { 1 };
 syscall(60, m(gq));'
@@ -1842,7 +1851,7 @@ fn m(c): i64 { var h: S = &g; var k: S = &g2; var t = S { 1 }; var q: *S = &t; v
 syscall(60, m(1));'
 
 echo
-floor=2919   # 417 programs on 7 targets
+floor=2926   # 418 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
