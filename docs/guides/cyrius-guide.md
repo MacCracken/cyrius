@@ -2867,7 +2867,7 @@ fn rest(s: Str, x: i64): i64 { return x - s.len; }   # `x - s` is refused
 - **Refused**: behind `* / % << >> >>>` and in front of them, `r -= s;`, `r *= s;`, `s *= 2;` and the other compound forms, `-s`,
   `~s`, and behind a `-` whose left side is a number, a value without a type, or a pointer that steps more than a byte.
 - **What an address is good for stays**: `s + 8`, `s & 7`, a comparison, `!s`, an argument, and the distance `t - s` from another
-  `Str`, a `cstring`, a `*u8`, `&x`, a struct's handle, or a sum with one of these (`s + 8 - t`);
+  `Str`, a `cstring`, a `*u8`, `&x`, a struct's handle, an `impl Str`'s `self`, or a sum with one of these (`s + 8 - t`);
   `w.end -= s;` is such a distance where the field `end` is a `*u8`.
 - **The distance from an address in a name without a type** is the one shape that was right: write `x - (s + 0)`.
 - The operand of an operator fn is its argument: `o * s` with `fn O_mul(x: O, y: Str)` passes the `Str`, and `u * 3` with an

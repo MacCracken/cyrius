@@ -187,7 +187,9 @@
 # mutant: inline_str_for_a_number_is_its_address src/frontend/parse/fn/call_agg.cyr _op_rhs "{ if (_op_str_word(S, fi, 1, rb) == 1) { ev = 0 - 1; } }" => "{ }" -> "UOw (x86"
 # mutant: generic_distance_is_refused src/frontend/parse/expr/pexpr.cyr _strh_dist "_strh_say(S, _gth_dep(S, b, k))" => "_strh_say(S, 0)" -> "SNk (x86"
 # mutant: distance_of_two_strs_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "    if (_strh_at(S, b, e) != 0) { return 1; }" => "" -> "SNk (x86"
-# mutant: distance_from_a_handle_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "{ if (_hl_name_ty(S, TOKVAL(S, b)) != 0) { return 1; } }" => "{ }" -> "SNk (x86"
+# mutant: distance_from_a_handle_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "            if (_hl_name_ty(S, TOKVAL(S, b)) != 0) { return 1; }\n" => "" -> "SNk (x86"
+# mutant: distance_from_an_impls_self_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "{ if (GFMETH(S, _cur_fn_ix) != 0) { return 1; } }" => "{ }" -> "SNc (x86"
+# mutant: any_self_is_an_address src/frontend/parse/expr/pexpr.cyr _strh_adr "{ if (GFMETH(S, _cur_fn_ix) != 0) { return 1; } }" => "{ return 1; }" -> "SNs (x86"
 # mutant: distance_from_a_sum_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "        if (r == 1) { return 1; }\n        return _strh_adr(S, b, p);" => "        return 0;" -> "SNk (x86"
 # mutant: pointers_step_is_a_byte src/frontend/parse/expr/pexpr.cyr _strh_adr "return _ps_step(w) <= 1;" => "return 1;" -> "SN (x86"
 # mutant: distance_from_a_cstring_is_refused src/frontend/parse/expr/pexpr.cyr _strh_adr "    return _csv_at(S, b, e) >= 0;" => "    return 0;" -> "SNk (x86"
@@ -2192,10 +2194,14 @@ with SNk "control: what an address is good for, the distance of two addresses, a
 fn go(): i64 { return m(GS, str_from("xyz"), 100, 1); }
 alloc_init();
 syscall(60, go());'
-with SNc "control: the distance into a place that is an address by its type, a name, a field and *p, and in a generic" 31 'fn d3<T>(x: T, s: Str): i64 { x -= s; return x; }
+with SNs "a self that is no method's, and a number behind a method's" "$(SNE t header t)" 'fn of(self, t: Str): i64 { return self - @@t; }
+impl Str { fn of2(self, t: Str): i64 { return 100 - @@t; } }
+syscall(60, of(1, GS) + GS.of2(GS));'
+with SNc "control: the distance into a place that is an address by its type, a name, a field and *p, in a generic, and from an impl Str's self" 31 'fn d3<T>(x: T, s: Str): i64 { x -= s; return x; }
+impl Str { fn of(self, t: Str): i64 { return self - t; } fn og<T>(self, t: Str, x: T): i64 { return (self) + 8 - t; } }
 fn m(s: Str): i64 { var w = W { 1, s, 0, s + 8 }; var d: *u8 = s + 8; var p: **u8 = &d; var t: Str = s; w.e -= s; w.s -= s; *p -= s; t -= s;
     var v: Str = s; v += 8; v -= 8; v &= 0 - 1; v |= 0; v ^= 0;
-    return (w.e == 8) + (w.s == 0) * 2 + (d == 8) * 4 + (t == 0 && d3(s, s) == 0) * 8 + (v == s) * 16; }
+    return (w.e == 8) + (w.s == 0) * 2 + (d == 8) * 4 + (t == 0 && d3(s, s) == 0) * 8 + (v == s && s.of(s) == 0 && s.og(s, 1) == 8) * 16; }
 syscall(60, m(GS));'
 with SNf "control: an inline Str in front of its own Str_mul and Str_div, that fn's argument as any struct is" 95 'fn Str_mul(x: Str, n: i64): i64 { return x.len * n; }
 fn Str_div(x: *Str, y: Str): i64 { return x.len * 10 + y.len; }
@@ -2207,7 +2213,7 @@ a = U * 2;
 syscall(60, m(GS) + z + a);'
 
 echo
-floor=3185   # 455 programs on 7 targets
+floor=3192   # 456 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

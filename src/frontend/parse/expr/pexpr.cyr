@@ -331,7 +331,10 @@ fn _strh_adr(S, b, e): i64 {
     if (t == 27 || t == 30) { return 1; }
     var w = _hl_pw(S, b, e);
     if (w != 0) { return _ps_step(w) <= 1; }
-    if (e == b + 1) { if (t == 2) { if (_hl_name_ty(S, TOKVAL(S, b)) != 0) { return 1; } } }
+    if (e == b + 1) { if (t == 2) {
+            if (_hl_name_ty(S, TOKVAL(S, b)) != 0) { return 1; }
+            if (_noff_is(S, TOKVAL(S, b), "self", 4) == 1) { if (GFMETH(S, _cur_fn_ix) != 0) { return 1; } }   # an `impl Str`'s, which no struct types
+        } }
     if (_strh_at(S, b, e) != 0) { return 1; }
     return _csv_at(S, b, e) >= 0;
 }
