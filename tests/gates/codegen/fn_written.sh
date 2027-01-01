@@ -21,7 +21,7 @@
 #               whole vectors in xmm registers, more than there are, over a call, at one place at different times;
 #               structs that go to the caller's result pointer; the tables of `switch`es; loads that the operation which
 #               reads the value does itself, of each width; sums as one instruction; locals that
-#               are one constant.
+#               are one constant; a vector that is copied into, and the eight bytes of an f32.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
@@ -74,6 +74,8 @@
 # mutant: xmm_registers_keep_a_key src/backend/x86/fn_write.cyr _fe_zxmm "    while (x < 16) {" => "    while (x < 0) {" -> "V xmm registers cleared"
 # mutant: no_xmm_registers src/backend/x86/fn_write.cyr _fz_xkind "    if ((f & 3) != 2 " => "    if ((f & 3) != 3 " -> "V v_f64"
 # mutant: vectors_stay_in_memory src/backend/x86/fn_read.cyr _fz_ins "{ n = _fz_vecslot(w, _z(Z_G_DP)); }" => "{ n = 0; }" -> "V v_two"
+# mutant: vector_copied_into src/backend/x86/fn_read.cyr _fz_vecslot " && _fz_vover(s, d) == 0) {" => ") {" -> "B plain"
+# mutant: all_bytes_of_an_f32 src/backend/x86/fn_write.cyr _fe_st "if (l < 32 || w == 4) { if (l > 15" => "if (w > 3) { if (l > 15" -> "B plain"
 # mutant: xmm_over_a_call src/backend/x86/fn_write.cyr _fz_xplace "_z(Z_NCL), s, e) == 1) { k = 10; }" => "_z(Z_NCL), s, e) == 1) { }" -> "B plain"
 # mutant: upper_half_of_an_f32 src/backend/x86/fn_write.cyr _fe_gx "        if (w == 0x1997E && d < 32) { return _fe_low32(d & 15, x); }\n" => "" -> "B plain"
 # mutant: vectors_that_share_a_place src/backend/x86/fixup.cyr _fz_whole "if (_fz_vfight() == 0) { return 1; }" => "return 1;" -> "B plain"
@@ -455,6 +457,16 @@ fn c_chain(x): i64 { var a = 6; var t = 0; while (t < 90) { var b = a; for i in 
 fn c_late(x): i64 { var t = 0; var i = 0; var c = 0; while (i < 9) { if (i > 2) { t = t + c * x; } c = 11; i = i + 1; if (i == 7) { c = 0 - 2; } } return t; }
 fn c_mix(x): i64 { var h = 7; for i in 0..5 { h = h ^ (x + i * 9); } return h; }
 fn b_const(x): i64 { return c_loop(x, 1) * 100 + c_late(x) + c_chain(x - 36) * 1000 + c_mix(x); }
+# a vector that is stored whole and then copied into, a word at a time
+fn w_into(p: f64v2, q: f64v2): f64v2 { var a: f64v2; f64v_add(&a, &p, &q, 2); a = p; f64v_add(&a, &a, &q, 2); return a; }
+fn w_last(p: f64v2, q: f64v2): f64v2 { var a: f64v2; f64v_add(&a, &p, &q, 2); a = q; return a; }
+fn b_copied(): i64 {
+    var p: f64v2 = f64v2_make(1.0, 2.0); var q: f64v2 = f64v2_make(4.0, 8.0); var a: f64v2 = w_into(p, q); var b: f64v2 = w_last(p, q);
+    var al: f64 = f64v2_lo(a); var ah: f64 = f64v2_hi(a); var bl: f64 = f64v2_lo(b); var bh: f64 = f64v2_hi(b);
+    return f64_to(al * 10000.0 + ah * 1000.0 + bl * 10.0 + bh);
+}
+# all eight bytes of an f32 local that has an xmm register
+fn b_eight(d: f64, n): i64 { var x: f32 = f32_from(d); for i in 0..n { x = x + x; } store64(&g_w + 16, x); return load64(&g_w + 16); }
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -462,7 +474,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("loads ", 6, b_loads(21)); say("sums ", 5, b_sums(9)); say("const ", 6, b_const(37)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("loads ", 6, b_loads(21)); say("sums ", 5, b_sums(9)); say("const ", 6, b_const(37)); say("copied ", 7, b_copied()); say("eight ", 6, b_eight(0.125, 2)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -509,6 +521,8 @@ meet 12351611160510
 loads 1548292987
 sums 4702989642270
 const 457839053011
+copied 60048
+eight 1056964608
 calls 33
 WANT
 values() {      # <row> <out> <program...>
