@@ -17,9 +17,9 @@
 # name, that nobody reads), and none goes past another one or a call: a loop may wait for a word that another thread
 # writes. What a load may go past to the operation that reads it is moves and plain operations (`_fz_late`).
 #
-# An optimized build runs it: `cyrius build --release`, CYRIUS_RELEASE=1, a line `#release` in the entry file (`_fz_knobs`
-# in x86/fixup.cyr, which has the knobs of the tests too). Else nothing here runs and no byte of the output is another.
-# x86_64 System V only: Linux, Intel macOS and agnos.
+# An optimized build runs it: `cyrius build --release`, CYRIUS_RELEASE=1, a line `#release` in the entry file.
+# (`_fz_knobs` in x86/fixup.cyr has the knobs of the tests too.) Else nothing here runs, and no byte of the output is
+# another. x86_64 System V only: Linux, Intel macOS and agnos.
 #
 # A NODE is one operation. Its operands are a kind and a value each:
 #   0 nothing, or not known   1 a vreg   2 a constant   3 the address that fixup `value` is for   4 rbp + value

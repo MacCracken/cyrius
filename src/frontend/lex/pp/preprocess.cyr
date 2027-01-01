@@ -91,8 +91,8 @@ fn PP_SCAN_INCDIR(S): i64 {
 # (its newline kept, so line numbers stay exact). CHANGELOG [6.7.8]
 #
 # 6.8.8 (b17): `CYRIUS_RELEASE` AND `#release` ask for an optimized build in the same way: the same places, the same
-# walk, the same rungs. Which fork has something to do for it is `_fz_knobs`'s answer (x86/fixup.cyr; a stub for the other
-# backends): a target without the pass takes the switch and builds as without it. Two things differ. The line is
+# walk, the same rungs. Which fork has something to do for it is `_fz_knobs`'s answer (x86/fixup.cyr, and a stub for the
+# other backends): a target without the pass takes the switch and builds as without it. Two things differ. The line is
 # `#release` with nothing but blanks or a `#` comment behind it: `#release 1.4`, `#release notes` are the comments that
 # they were. And nothing is predefined: a program that reads the switch would be another program.
 var _bnd_mode = 0;   # 1 when the mode is on for this compile

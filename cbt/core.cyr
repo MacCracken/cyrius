@@ -870,7 +870,7 @@ fn _envp_set_empty(): i64 {
 # CYRIUS_DCE (`--dce`, `[build] dce`) and CYRIUS_PIE (`--pie`): an inherited one built a compacted
 # (2,219,616 B) or position-independent (2,174,560 B) cycc whose two stages agreed, so pulsar
 # installed it over the tracked build/cycc. CHANGELOG [6.7.20]
-# 6.8.8 — CYRIUS_RELEASE too: src/main.cyr asks for an optimized build itself (`#release`), which an inherited `0` beats.
+# 6.8.8 — CYRIUS_RELEASE too: an inherited `0` beats the line `#release`, and src/main.cyr has one.
 fn _env_mode_switch(i): i64 {
     if (i == 0) { return "CYRIUS_POISON"; }
     if (i == 1) { return "CYRIUS_BOUNDS"; }
