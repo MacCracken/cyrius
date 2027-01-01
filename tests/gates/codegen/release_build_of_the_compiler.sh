@@ -7,14 +7,16 @@
 # strongest thing that can be said of an optimized build. (The rows held the build with CYRIUS_IR=3 before: through 6.5.1
 # it refused its own source, 6.5.54's took 21 times as long and kept 19,067 NOPs.)
 #
-#   A   src/main.cyr asks for it: its build with no variable set is the one with CYRIUS_RELEASE=1, and not the one with 0
+#   A   src/main.cyr asks for it: its build with no variable set is the one with CYRIUS_RELEASE=1, and not the one with 0.
+#       So does src/main_x86_macho.cyr, which is cycc on an Intel Mac
 #   W   the optimized compiler writes the plain compiler, byte for byte, as the plain one does
 #   F   ... and itself
 #   N   neither build keeps the NOPs that the passes over a fn's bytes leave: NOP_CEIL at most (the per-fn compactor, parse/fn/def.cyr)
 #   S   the release build is no larger than the plain one
 #   T   it takes at most three times as long to make (the best of three each, taken in turns)
 #
-# mutant: the_line_is_gone src/main.cyr - "\n#release\n" => "\n# release\n" -> "A "
+# mutant: the_line_is_gone src/main.cyr - "\n#release\n" => "\n# release\n" -> "A src/main.cyr"
+# mutant: the_line_is_gone_macos src/main_x86_macho.cyr - "\n#release\n" => "\n# release\n" -> "A src/main_x86_macho.cyr"
 # mutant: harvest_off src/frontend/parse/fn/def.cyr - "if (_nrn > 0 && _nrn < 1024 && _jsn < 1024 && _swn <= 256) {" => "if (_nrn > 1024 && _jsn < 1024 && _swn <= 256) {" -> "N plain"
 # CHANGELOG [6.8.8], [6.5.2], [6.5.54]
 set -u
@@ -43,6 +45,12 @@ CYRIUS_RELEASE=0 "$T/plain" < src/main.cyr > "$T/plain2" 2> /dev/null || true
 "$T/plain" < src/main.cyr > "$T/asked" 2> /dev/null || true
 if cmp -s "$T/asked" "$T/rel" && ! cmp -s "$T/asked" "$T/plain2"; then ok "A src/main.cyr asks for an optimized build"
 else bad "A src/main.cyr does not ask for an optimized build: $(wc -c < "$T/asked") bytes, $(wc -c < "$T/rel") with CYRIUS_RELEASE=1, $(wc -c < "$T/plain2") with 0"; fi
+export CYRIUS_MACHO=1
+"$T/plain" < src/main_x86_macho.cyr > "$T/m" 2> /dev/null || true
+for v in 0 1; do CYRIUS_RELEASE=$v "$T/plain" < src/main_x86_macho.cyr > "$T/m$v" 2> /dev/null || true; done
+unset CYRIUS_MACHO
+if [ -s "$T/m" ] && cmp -s "$T/m" "$T/m1" && ! cmp -s "$T/m" "$T/m0"; then ok "A src/main_x86_macho.cyr asks for an optimized build"
+else bad "A src/main_x86_macho.cyr does not ask for an optimized build: $(wc -c < "$T/m") bytes, $(wc -c < "$T/m1") with CYRIUS_RELEASE=1, $(wc -c < "$T/m0") with 0"; fi
 
 rc=0; CYRIUS_RELEASE=0 "$T/rel" < src/main.cyr > "$T/o" 2> "$T/err" || rc=$?
 if [ "$rc" = 0 ] && [ -s "$T/o" ] && cmp -s "$T/o" "$T/plain2"; then ok "W it writes the plain compiler"

@@ -4,6 +4,8 @@
 # Build: cat src/main_x86_macho.cyr | CYRIUS_MACHO=1 ./build/cycc > cycc_macho_x86
 # Mac (Intel) self-host target: produces x86_64 Mach-O that runs on
 # Intel Macs.
+# It is cycc there, so it asks for an optimized build of itself, as src/main.cyr does; CYRIUS_RELEASE=0 beats the line.
+#release
 #
 # Peer of main_aarch64_macho.cyr (arm64). Created v6.0.42 for the
 # x86-macOS runtime arc: main.cyr's shared x86 driver reads /proc and
