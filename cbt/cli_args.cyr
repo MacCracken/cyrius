@@ -199,7 +199,8 @@ fn _cli_verb_compiles(verb): i64 {
 
 fn _cli_spec_a(verb): i64 {
     if (streq(verb, "build") == 1) {
-        return "--no-deps|--strict|--strict-pin|--pie|--dry-run|--print-config|--dce|--no-dce|--bounds|--fae|--no-fae";
+        return "--no-deps|--strict|--strict-pin|--pie|--dry-run|--print-config|--dce|--no-dce|--release|--no-release|" +
+            "--bounds|--fae|--no-fae";
     }
     # 6.7.6 (part T): run / test / bench / fuzz take --no-deps (no [deps] prepend — the test scope's
     # too) and --no-lock (the resolve writes no cyrius.lock), as build has; --local / --no-local /
@@ -400,6 +401,10 @@ fn _cli_help_extra(verb): i64 {
         println("  --no-dce           keep the functions, globals and literals nothing uses (dce = false;");
         println("                     CYRIUS_DCE=0): by default a build leaves them out. --dce leaves them out");
         println("                     over either");
+        println("  --release          an optimized build (release = true; CYRIUS_RELEASE=1): faster and smaller");
+        println("                     code for x86_64 Linux, Intel macOS and agnos, a little more time to");
+        println("                     compile; any other target builds as without it. --no-release: a plain");
+        println("                     build over either, and over a #release line in the entry file");
         println("  --bounds           the bounds-checked mode (CYRIUS_BOUNDS=1; [build] bounds; a #bounds");
         println("                     line in the entry file's leading block is the lowest rung)");
         println("  --fae              with --agnos: write a FAE file, agnos's own format, and not an ELF");

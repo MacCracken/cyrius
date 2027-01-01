@@ -43,10 +43,11 @@
 # 6.7.20 — SIX switches: CYRIUS_DCE and CYRIUS_PIE, the other two modes compile() hands the compiler
 # that change what it emits, joined the list (`_env_mode_switch`): an inherited one built a compacted
 # (2,219,616 B) or position-independent (2,174,560 B) cycc whose two stages agreed, and pulsar
-# installed it over build/cycc. Every row reads all six (the stubs log them; `inherit` sets them).
+# installed it over build/cycc. Every row reads all of them (the stubs log them; `inherit` sets them).
+# 6.8.8 — and CYRIUS_RELEASE, the seventh: src/main.cyr asks for an optimized build itself, and an inherited `0` beats it.
 #
 # 6.8.6 — a switch that is set and EMPTY is put back as that on Windows (it came back unset): W's second W2 row.
-# mutant: win_empty_switch_lost cbt/build.cyr _win_mode_switches_clear "getenv(_env_mode_switch(i))" => "_win_getenv_alloc(_env_mode_switch(i))" -> "W2 the six set and empty"
+# mutant: win_empty_switch_lost cbt/build.cyr _win_mode_switches_clear "getenv(_env_mode_switch(i))" => "_win_getenv_alloc(_env_mode_switch(i))" -> "W2 all set and empty"
 #
 # MUTATION PROOF (scratch copies of the tree with cbt/ mutated, run through THIS gate; GREEN 17/17
 # on the real tree):
@@ -68,6 +69,7 @@
 #   M11 `_env_mode_switch` without CYRIUS_DCE / CYRIUS_PIE                     RED 14: P1-P4 (x6),
 #                                                                             C1, C3, S1, S3, W1, W3,
 #                                                                             W5, W7
+#   6.8.8: `_env_mode_switch` without CYRIUS_RELEASE: build_config_precedence.sh's mutant release_inherited_by_soak
 #   M12 pulsar's CLI compile without `_cfg_dce_inject = 1` (cbt-ship-cli-dce) RED 1: P3 (the CLI)
 set -u
 G=cbt_self_builds_scrub_env
@@ -88,8 +90,8 @@ check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1 ($3)"
     else echo "  FAIL: $1 — expected [$2], got [$3]"; fails=$((fails + 1)); fi
 }
-UNSET="POISON=unset BOUNDS=unset COVERAGE=unset COVFILE=unset DCE=unset PIE=unset"
-SET="POISON=1 BOUNDS=1 COVERAGE=1 COVFILE=cov.out DCE=1 PIE=1"
+UNSET="POISON=unset BOUNDS=unset COVERAGE=unset COVFILE=unset DCE=unset PIE=unset RELEASE=unset"
+SET="POISON=1 BOUNDS=1 COVERAGE=1 COVFILE=cov.out DCE=1 PIE=1 RELEASE=1"
 # logged LOG MARK -> the variables every line tagged MARK saw, one distinct reading per line
 logged() { { grep "^MARK_$2 " "$1" 2> /dev/null || :; } | sed "s/^MARK_$2 //" | sort -u | paste -sd'|' -; }
 nlines() { { grep -c "^MARK_$2 " "$1" 2> /dev/null || :; } | head -n 1; }
@@ -106,13 +108,13 @@ mkstub() {
     cat > "$1/build/cycc" <<'EOF'
 #!/bin/sh
 m=$(grep -o 'MARK_[a-z0-9]*' | head -n 1)
-echo "${m:-MARK_none} POISON=${CYRIUS_POISON-unset} BOUNDS=${CYRIUS_BOUNDS-unset} COVERAGE=${CYRIUS_COVERAGE-unset} COVFILE=${CYRIUS_COVERAGE_FILE-unset} DCE=${CYRIUS_DCE-unset} PIE=${CYRIUS_PIE-unset}" >> "$STUBLOG"
+echo "${m:-MARK_none} POISON=${CYRIUS_POISON-unset} BOUNDS=${CYRIUS_BOUNDS-unset} COVERAGE=${CYRIUS_COVERAGE-unset} COVFILE=${CYRIUS_COVERAGE_FILE-unset} DCE=${CYRIUS_DCE-unset} PIE=${CYRIUS_PIE-unset} RELEASE=${CYRIUS_RELEASE-unset}" >> "$STUBLOG"
 cat "$0"
 EOF
     chmod +x "$1/build/cycc"
 }
-# the six switches, inherited from the caller's shell
-inherit() { env CYRIUS_POISON=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE=cov.out CYRIUS_DCE=1 CYRIUS_PIE=1 "$@"; }
+# the seven switches, inherited from the caller's shell
+inherit() { env CYRIUS_POISON=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE=cov.out CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_RELEASE=1 "$@"; }
 
 echo "== P: cyrius pulsar =="
 # driver-names: the made-up sources of a scratch project (one MARK line each), not the drivers
@@ -124,7 +126,7 @@ echo '# MARK_cyrfmt' > "$P/programs/cyrfmt.cyr"
 echo '# MARK_cli' > "$P/cbt/cyrius.cyr"
 echo 6.7.11 > "$P/VERSION"
 cat > "$P/scripts/install.sh" <<'EOF'
-echo "MARK_install POISON=${CYRIUS_POISON-unset} BOUNDS=${CYRIUS_BOUNDS-unset} COVERAGE=${CYRIUS_COVERAGE-unset} COVFILE=${CYRIUS_COVERAGE_FILE-unset} DCE=${CYRIUS_DCE-unset} PIE=${CYRIUS_PIE-unset}" >> "$STUBLOG"
+echo "MARK_install POISON=${CYRIUS_POISON-unset} BOUNDS=${CYRIUS_BOUNDS-unset} COVERAGE=${CYRIUS_COVERAGE-unset} COVFILE=${CYRIUS_COVERAGE_FILE-unset} DCE=${CYRIUS_DCE-unset} PIE=${CYRIUS_PIE-unset} RELEASE=${CYRIUS_RELEASE-unset}" >> "$STUBLOG"
 EOF
 ino0=$(ls -i "$P/build/cycc" | awk '{print $1}')
 rc=0
@@ -139,7 +141,7 @@ check "P3 a tool through compile() (programs/cyrfmt.cyr)" "$UNSET" "$(logged "$T
 # 6.7.20: the CLI is the one compile pulsar hands CYRIUS_DCE=1 — it ships DCE-compacted (install.sh's
 # `_tool_cc`) — and only that one; the inherited =1 is dropped from every other build above.
 check "P3 the CLI through compile() (cbt/cyrius.cyr): CYRIUS_DCE=1, every other switch unset" \
-    "POISON=unset BOUNDS=unset COVERAGE=unset COVFILE=unset DCE=1 PIE=unset" "$(logged "$T/p.log" cli)"
+    "POISON=unset BOUNDS=unset COVERAGE=unset COVFILE=unset DCE=1 PIE=unset RELEASE=unset" "$(logged "$T/p.log" cli)"
 check "P4 the install step" "$UNSET" "$(logged "$T/p.log" install)"
 ino1=$(ls -i "$P/build/cycc" | awk '{print $1}')
 [ "$ino1" != "$ino0" ] && ino1=replaced
@@ -215,7 +217,7 @@ else
     LOGC=$(printf '%s' "$LOGW" | sed 's/\\/\\\\/g')
     SELFC=$(printf '%s' "$SELFW" | sed 's/\\/\\\\/g')
     # The PE stub compiler: reads the source on stdin for its MARK_ word, writes
-    # `<log>\<word>.log` with the six variables, and emits a copy of
+    # `<log>\<word>.log` with the seven variables, and emits a copy of
     # itself (so the cycc_cx it "builds" is the stub again, for the user's compile).
     cat > "$T/wstub.cyr" <<CYR
 include "lib/io.cyr"
@@ -270,6 +272,7 @@ fn main(): i64 {
     o = _wv(out, o, " COVFILE=", "CYRIUS_COVERAGE_FILE");
     o = _wv(out, o, " DCE=", "CYRIUS_DCE");
     o = _wv(out, o, " PIE=", "CYRIUS_PIE");
+    o = _wv(out, o, " RELEASE=", "CYRIUS_RELEASE");
     store8(out + o, 10);
     o = o + 1;
     file_write_all(lp, out, o);
@@ -292,13 +295,13 @@ CYR
     (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" build --target=cx x.cyr out.cyx) > "$T/w.out" 2>&1 || rc=$?
     check "W0 cyrius.exe build --target=cx exits 0" 0 "$rc"
     check "W1 the cycc_cx self-build reads every switch unset" "$UNSET" "$(wlog cx)"
-    check "W2 the user's x.cyr next, in the same process, sees all six again (restored)" "$SET" "$(wlog user)"
+    check "W2 the user's x.cyr next, in the same process, sees all seven again (restored)" "$SET" "$(wlog user)"
     # 6.8.6: one that is set and empty comes back as that, not unset; DCE is the resolved value, so the CLI's own
     rm -f "$T/w/log/user.log" "$T/w/log/cx.log" "$T/w/c/build/cycc_cx" "$T/w/c/build/cycc_cx.exe"
-    (cd "$T/w/c" && env CYRIUS_POISON= CYRIUS_BOUNDS= CYRIUS_COVERAGE= CYRIUS_COVERAGE_FILE= CYRIUS_DCE= CYRIUS_PIE= CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 \
+    (cd "$T/w/c" && env CYRIUS_POISON= CYRIUS_BOUNDS= CYRIUS_COVERAGE= CYRIUS_COVERAGE_FILE= CYRIUS_DCE= CYRIUS_PIE= CYRIUS_RELEASE= CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 \
         timeout 300 wine "$T/w/home/bin/cyrius.exe" build --target=cx x.cyr out.cyx) > "$T/we.out" 2>&1 || :
-    check "W2 the six set and empty: unset for the cycc_cx self-build, empty again for the user's x.cyr" \
-        "$UNSET / POISON= BOUNDS= COVERAGE= COVFILE= DCE=1 PIE=" "$(wlog cx) / $(wlog user)"
+    check "W2 all set and empty: unset for the cycc_cx self-build, empty again for the user's x.cyr" \
+        "$UNSET / POISON= BOUNDS= COVERAGE= COVFILE= DCE=1 PIE= RELEASE=" "$(wlog cx) / $(wlog user)"
     (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" run out.cyx) < /dev/null > "$T/wr.out" 2>&1 || :
     check "W3 the cxvm self-build reads every switch unset" "$UNSET" "$(wlog cxvm)"
     # 6.7.12 — the PE self-host verifiers (src/main_win.cyr is the PE self-host source).
@@ -314,7 +317,7 @@ CYR
     (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" soak 1 < /dev/null) > "$T/wk.out" 2>&1 || rc=$?
     check "W6 cyrius.exe soak 1 exits 0, its one iteration passed" "0 1" "$rc $(tr -d '\r' < "$T/wk.out" | grep -c 'soak complete: 1/1 passed')"
     check "W7 cyrius.exe soak 1: both steps read every switch unset" "2 $UNSET" "$(wlines wself) $(wlog wself)"
-    check "W8 cyrius.exe soak 1: its test leg (the user's .tcyr) keeps all six" "$SET" "$(wlog wutest)"
+    check "W8 cyrius.exe soak 1: its test leg (the user's .tcyr) keeps all seven" "$SET" "$(wlog wutest)"
     _wine_down "$WP"
 fi
 

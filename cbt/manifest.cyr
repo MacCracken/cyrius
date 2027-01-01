@@ -83,6 +83,8 @@ fn _mf_vocab_b(i): i64 {
     if (i == 48) { return "lsp|skip|read|-|-|-|cyrius-lsp: files it never compiles (paths from the project root)"; }
     # 6.8.6 (the user's D5): agnos's own program format, cbt/fae.cyr
     if (i == 49) { return "build|fae|read|-|CYRIUS_FAE|--fae/--no-fae|cyrius build --agnos: the program is a FAE file, agnos's own format, and not an ELF (bool)"; }
+    # 6.8.8 (the user's E5): an optimized build is asked for
+    if (i == 50) { return "build|release|read|-|CYRIUS_RELEASE|--release/--no-release|every compile but those of distlib, lint, lsp, package, publish, pulsar and self: an optimized build, for x86_64 Linux, Intel macOS and agnos; every other target builds as without it (bool); an entry file's #release line is the lowest rung"; }
     return 0;
 }
 
@@ -1496,7 +1498,7 @@ var _CFG_DEFAULT = 0;
 var _CFG_MANIFEST = 1;
 var _CFG_ENV = 2;
 var _CFG_ARG = 3;
-var _CFG_N = 24;           # `_cfg_v` / `_cfg_o` / `_cfg_w` below have as many: a new key grows them
+var _CFG_N = 25;           # `_cfg_v` / `_cfg_o` / `_cfg_w` below have as many: a new key grows them
 var _CK_ENTRY = 0;
 var _CK_OUTPUT = 1;
 var _CK_DCE = 2;
@@ -1523,6 +1525,7 @@ var _CK_BOUNDS = 20;       # 6.7.8 (C2-7): the bounds-checked mode (bool; build 
 var _CK_COV_EXEC = 21;     # 6.7.10 (P5-B): [coverage] exec, the execution-coverage programs (globs)
 var _CK_LSP_SKIP = 22;     # 6.7.16: [lsp] skip, the files cyrius-lsp never compiles (its --print-config read)
 var _CK_FAE = 23;          # 6.8.6: an agnos program is a FAE file (bool; cbt/fae.cyr)
+var _CK_RELEASE = 24;      # 6.8.8: an optimized build (bool)
 # What compile() hands cycc for `dce`: 1 = CYRIUS_DCE=1, 2 = CYRIUS_DCE=0, 0 = nothing (a verb that
 # resolves no `dce`: the compiler inherits what the shell has). Always the resolved value, whatever
 # rung gave it. CHANGELOG [6.8.6]
@@ -1531,10 +1534,13 @@ var _cfg_dce_inject = 0;
 # CYRIUS_BOUNDS=0 (a manifest `false` must beat the entry file's `#bounds` line, cycc's lowest
 # rung), 0 = nothing — an environment-origin value is inherited as it is.
 var _cfg_bounds_inject = 0;
+# What compile() hands cycc for `release`: 1 = CYRIUS_RELEASE=1, 2 = CYRIUS_RELEASE=0 (so that a manifest `false` beats
+# the entry file's `#release` line), 0 = nothing: what the shell has goes on as it is. CHANGELOG [6.8.8]
+var _cfg_release_inject = 0;
 var _cfg_warned = 0;
-var _cfg_v[24];   # the value: a cstr (0 = unset), a bool, an int, or a vec of cstrs (0 = empty)
-var _cfg_o[24];   # the origin rung
-var _cfg_w[24];   # where on that rung: "[build] src", "CYRIUS_DCE", "--dce", "<source>"
+var _cfg_v[25];   # the value: a cstr (0 = unset), a bool, an int, or a vec of cstrs (0 = empty)
+var _cfg_o[25];   # the origin rung
+var _cfg_w[25];   # where on that rung: "[build] src", "CYRIUS_DCE", "--dce", "<source>"
 
 fn _cfg_name(i): i64 {
     if (i == _CK_ENTRY) { return "build.entry"; }
@@ -1560,6 +1566,7 @@ fn _cfg_name(i): i64 {
     if (i == _CK_COV_EXEC) { return "coverage.exec"; }
     if (i == _CK_LSP_SKIP) { return "lsp.skip"; }
     if (i == _CK_FAE) { return "build.fae"; }
+    if (i == _CK_RELEASE) { return "build.release"; }
     return "embed";
 }
 
@@ -1567,6 +1574,7 @@ fn _cfg_name(i): i64 {
 fn _cfg_kind(i): i64 {
     if (i == _CK_TEST_TIMEOUT) { return 3; }
     if (i == _CK_DCE || i == _CK_STRICT || i == _CK_TEST_STANDALONE || i == _CK_BOUNDS || i == _CK_FAE) { return 1; }
+    if (i == _CK_RELEASE) { return 1; }
     if (i == _CK_DEFINES || i == _CK_TEST || i == _CK_MODULES || i == _CK_PROGRAMS || i == _CK_EMBED) { return 2; }
     if (i == _CK_TEST_FILES || i == _CK_TEST_MODULES || i == _CK_TEST_DEFINES || i == _CK_TEST_STDLIB) { return 2; }
     if (i == _CK_TEST_EMBED || i == _CK_COV_EXEC || i == _CK_LSP_SKIP) { return 2; }
@@ -1900,6 +1908,7 @@ fn _cfg_resolve_build(src_arg, out_arg): i64 {
     if (_cfg_mf_embed() != 0) { return 1; }
     if (_cfg_bounds_rungs() != 0) { return 1; }
     if (_cfg_dce_rungs() != 0) { return 1; }
+    if (_cfg_release_rungs() != 0) { return 1; }
     if (_cfg_fae_rungs() != 0) { return 1; }
     _cfg_env_csv(_CK_DEFINES, "CYRIUS_DEFINES");
     if (_cfg_org(_CK_DEFINES) == _CFG_ENV) {
@@ -2909,10 +2918,44 @@ fn _cfg_apply_dce(v): i64 {
     return _cfg_dce_inject_set();
 }
 
+# An optimized build is asked for (6.8.8; the user's E5): `[build] release`, then CYRIUS_RELEASE (1 / 0), then --release
+# or --no-release. The default row names the rung below them all, which cycc alone reads: the entry file's `#release`
+# line. A target without the pass takes the switch and builds as without it: that is cycc's to know. 0, or 1 after
+# naming a bad value.
+fn _cfg_release_rungs(): i64 {
+    _cfg_put(_CK_RELEASE, 0, _CFG_DEFAULT, "off unless the entry file's leading block has a #release line");
+    if (_cfg_mf_bool(_CK_RELEASE, "build", "release") != 0) { return 1; }
+    if (_cfg_env_bool(_CK_RELEASE, "CYRIUS_RELEASE") != 0) { return 1; }
+    var on = _cli_has("--release");
+    var off = _cli_has("--no-release");
+    if (on == 1 && off == 1) { _err("--release and --no-release contradict each other"); return 1; }
+    if (on == 1) { _cfg_put(_CK_RELEASE, 1, _CFG_ARG, "--release"); }
+    if (off == 1) { _cfg_put(_CK_RELEASE, 0, _CFG_ARG, "--no-release"); }
+    return 0;
+}
+
+fn _cfg_release_inject_set(): i64 {
+    _cfg_release_inject = 0;
+    var o = _cfg_org(_CK_RELEASE);
+    if (o == _CFG_MANIFEST || o == _CFG_ARG) { _cfg_release_inject = 2 - _cfg_val(_CK_RELEASE); }
+    return 0;
+}
+
+# Resolve `release` for verb `v`, as `_cfg_apply_dce` does: the same verbs, and capacity too, whose figures are then
+# those of the code that `cyrius build` writes. 0, or 1 after naming a bad value. CHANGELOG [6.8.8]
+fn _cfg_apply_release(v): i64 {
+    _cfg_release_inject = 0;
+    if (_cfg_dce_verb(v) == 0) { return 0; }
+    if (_mf_load() < 0) { return 1; }
+    if (_cfg_release_rungs() != 0) { return 1; }
+    return _cfg_release_inject_set();
+}
+
 # Hand the resolved values to the compile.
 fn _cfg_apply_build(): i64 {
     _strict = _cfg_val(_CK_STRICT);
     _cfg_dce_inject_set();
+    _cfg_release_inject_set();
     _cfg_bounds_inject_set();
     _defines = 0;
     var d = _cfg_val(_CK_DEFINES);

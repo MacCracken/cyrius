@@ -170,7 +170,7 @@ fn _help_row(syn, desc): i64 {
 
 fn _help_build(): i64 {
     println("Build & run:");
-    _help_row("build [--aarch64|--riscv64|--win|--agnos|--target=<v>] [--no-deps] [--strict] [--pie] [--bounds] [--fae] [--features <list>] [-D NAME]... [<src> [<out>]]",
+    _help_row("build [--aarch64|--riscv64|--win|--agnos|--target=<v>] [--release] [--no-deps] [--strict] [--pie] [--bounds] [--fae] [--features <list>] [-D NAME]... [<src> [<out>]]",
       "compile (default: [build] entry/output), resolving [deps] first");
     _help_row("run [--aarch64|--riscv64|--target=cx] [--bounds] <src.cyr> [args...]",
       "compile + run (args go to the program)");
@@ -842,6 +842,7 @@ fn main(): i64 {
         if (_cfg_apply_bounds(cmd) != 0) { return 1; }
         # 6.8.6: dead-code elimination, one value for every verb that compiles a program (`_cfg_dce_verb`)
         if (_cfg_apply_dce(cmd) != 0) { return 1; }
+        if (_cfg_apply_release(cmd) != 0) { return 1; }   # 6.8.8: an optimized build, for the same verbs
         # 6.7.6 (part T): test / bench / fuzz compile in the TEST SCOPE — [test], cbt/manifest.cyr
         if (_tc_scope_verb(cmd) == 1) {
             if (_tc_setup(cmd) != 0) { return 1; }

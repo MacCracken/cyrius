@@ -4839,6 +4839,7 @@ a `---` line is prose, never configuration. A mistyped value (`dce = "yes"`) is 
 | `[build]` | `test_standalone` | read | — | — | — | cyrius test: each test compiles standalone, its own includes only (no [deps] stdlib prepend; bool) |
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
 | `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool, true by default) |
+| `[build]` | `release` | read | — | `CYRIUS_RELEASE` | `--release/--no-release` | every compile but those of distlib, lint, lsp, package, publish, pulsar and self: an optimized build, for x86_64 Linux, Intel macOS and agnos; every other target builds as without it (bool); an entry file's #release line is the lowest rung |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error, and some warnings are errors, such as a case with no body or a field declared twice (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define each (NAME, or NAME, a space and a number) |
