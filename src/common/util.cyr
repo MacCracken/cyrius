@@ -224,8 +224,7 @@ fn SVCNT(S, v): i64 {
 # patra/mabda compose to >250 in realistic multi-dep programs;
 # the prior 256 cap had a 1-2 release runway before tripping.
 # enum_variant_count[] grew 256×8B=2KB → 1024×8B=8KB; enum_name[]
-# same. +12KB total in the metadata band. Layout shifts:
-# enum_name[] moved 0x214808 → 0xDD50000. var_enum_id[8192] stays
+# same. +12KB total in the metadata band (both are at 0xDD48000 since 6.8.9). var_enum_id[8192] stays
 # at 0x204000 (variant-keyed; the 8192 cap is the variant cap,
 # not the enum cap — different bucket).
 fn GVENUMID(S, vi): i64 { return load64(_venid_base + vi * 8); }
@@ -271,8 +270,6 @@ fn SENUMVCNT(S, eid, v): i64 { store64(S + 0xDD48000 + eid * 8, v); return 0; }
 # v5.8.22 bite #2 — per-enum name (offset into the tok_names ident
 # pool, S+0xEC00000) for diagnostic messages at exhaustive-match check time.
 # Written by PARSE_ENUM_DEF in pass 1 alongside variant tagging.
-# v5.8.24 — moved 0x214808 → 0xDD50000 to accommodate
-# enum_variant_count[] growing from 256 to 1024 slots.
 fn GENUMNM(S, eid): i64 { return load64(S + 0xDD50000 + eid * 8); }
 fn SENUMNM(S, eid, v): i64 { store64(S + 0xDD50000 + eid * 8, v); return 0; }
 #inline

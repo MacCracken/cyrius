@@ -683,7 +683,7 @@ fn _fx_patch_fn(coff, idx, entry, kmode): i64 {
 # Building blocks already in place:
 #   0x1C4000: fn_start   [fnc]  start offset of each defined fn
 #   0x1E0000: fn_end     [fnc]  end offset (GFNE) — recorded by PARSE_FN_DEF
-#   0xDD58000: fixup_tbl [fcnt] (coff, type|idx) — all calls + addr-of refs
+#   fixup_tbl [fcnt] (coff, type|idx) — all calls + addr-of refs
 #
 # Algorithm:
 # 1. For each call and each type-3 fixup (an address-of: `&f`, a closure, a dyn's vtable fill, an

@@ -380,8 +380,8 @@ fn _pp_eol_hash(b, p, n): i64 {
 #   - a `#` in a string that goes over several lines, for the walk knows it is in one;
 #   - a comment behind code: a message shows the line;
 #   - the last line that is not blank, whatever it is: "got end of file" is placed on it.
-# So where a file ends inside an `#ifdef` arm that is out and a `}` is missing too, the message names the line of code above
-# the comments and not the last of them.
+# So where a `}` is missing and that last line is one the preprocessor takes (an `#endif`, a `#define`, a line of an `#ifdef`
+# arm that is out), the message names the line of code above the comments and not the last of them.
 # `n` bytes at `b`; the bytes that are left. CHANGELOG [6.8.9]
 fn PP_TAKE_IN(b, n): i64 {
     var lim = n;       # where the last line that is not blank begins
