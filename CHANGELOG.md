@@ -344,8 +344,8 @@ The plain build and the release build, in instructions; the eight loops of `benc
 - **aarch64: a global read or written whole is two instructions**, not three. **riscv64: a comparison with a constant,
   as a value,** is one or two shorter.
 - **The compiler needs fewer instructions for 6.8.7's own source**, no switch set and on each machine its own
-  compiler's: 7 % on x86_64 (4,475 M → 4,144 M), 12 % on aarch64 (4,416 M → 3,905 M) and 13 % on riscv64 (4,875 M →
-  4,259 M); on x86_64 10 % for a program with sigil or sandhi. <<FIG: these three again, with the compiler that is
+  compiler's: 8 % on x86_64 (4,475 M → 4,127 M), 12 % on aarch64 (4,416 M → 3,898 M) and 13 % on riscv64 (4,875 M →
+  4,251 M); on x86_64 10 % for a program with sigil or sandhi. <<FIG: these three again, with the compiler that is
   shipped, and the times on the five machines.>>
 
 ### Removed
@@ -376,7 +376,7 @@ The plain build and the release build, in instructions; the eight loops of `benc
   `lsp_answers_every_request.sh` (5).
 - **New tests:** `store_shapes`, `constant_operands`, `option_propagation`, `int_value_routes_int_overload`,
   `generic_short_type_list` and `tls_native_fallback` in `crossos/`, run on every host, and `crypto/tls_libssl_reasons`.
-  `operands_without_the_stack.sh` has 141 rows (105) and `operands_off_the_stack.sh` 174 (122).
+  `operands_without_the_stack.sh` has 140 rows (105) and `operands_off_the_stack.sh` 174 (122).
 - `aarch64_short_addresses.sh` looks for the instruction sequence of the Cortex-A53 fault 843419 in what the compiler
   writes: there is none.
 - **Four declared defects that no row caught any more, after other changes of this release, are caught again.** Each
