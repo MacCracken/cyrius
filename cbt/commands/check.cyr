@@ -4,9 +4,12 @@
 
 # ⛔ 6.8.8 — A FILE THAT WAS NOT COMPILED IS NOT "ok". `cyrius check --with-deps src/x.cyr` compiled src/main.cyr in place of
 # every file with no `include`, and said `ok: src/x.cyr` for one that src/main.cyr never takes in: a syntax error in it was
-# not seen. The entry's includes are read now. The file is checked through the entry that includes it; by itself when none
-# does; and it is named as not checked when that include is in an arm which is off for this target. Where the arm is not judged,
-# the file is parsed by itself beside the entry. CHANGELOG [6.8.8]
+# not seen. The entry's includes are read now. The file is checked through the entry that includes it; by itself when
+# none does. Where the include stands in an arm that is not judged, the file is parsed by itself beside the entry.
+# CHANGELOG [6.8.8]
+# 6.8.9: one whose arm is off for this target is read by itself too, as one under a condition of the program's own is, and
+# the last line says `parsed:`, not `ok:`: no name in it was looked up. It was exit 1, *was not checked*, so a loop over
+# the files of a project for two systems was red. CHANGELOG [6.8.9]
 enum CkReach {
     CK_NO = 0;
     CK_SURE = 1;        # the entry includes it
@@ -181,7 +184,7 @@ fn _ck_includes(source): i64 {
 }
 
 # What `check --with-deps` compiles for `source`: itself when it has an include, or is the entry, or no entry takes it in;
-# else the entry ([build] entry, src/main.cyr). It says so when that is another file. 0 when `source` was not checked.
+# else the entry ([build] entry, src/main.cyr). It says so when that is another file.
 fn _ck_unit(source): i64 {
     if (_ck_includes(source) == 1) { return source; }
     var want = _ck_path(source);
@@ -201,8 +204,13 @@ fn _ck_unit(source): i64 {
         i = i + 1;
     }
     if (best == CK_OFF) {
-        _err(_cat2(_cat2(_cat2(source, " was not checked: "), by), " includes it only under an `#if` that is off for this target (--no-redirect checks it by itself)"));
-        return 0;
+        _ck_parse = 2;
+        _ow("check ");
+        _ow(source);
+        _ow(": parsed alone (");
+        _ow(by);
+        _ow(" includes it only under an `#if` that is off for this target)\n");
+        return source;
     }
     if (best == CK_NO) {
         _ow("check ");
@@ -225,7 +233,7 @@ fn _ck_unit(source): i64 {
 }
 
 # 1 when the entry may not have taken in the file it was compiled for: it is parsed by itself then (as `cyrius lint` does:
-# a name that it does not define is no error), so that `ok` stands for no file that nobody read.
+# a name that it does not define is no error), so that `ok` stands for no file that nobody read. 2: that alone is done.
 var _ck_parse = 0;
 fn _ck_alone(source, out): i64 {
     var skip = _skip_deps;
@@ -260,7 +268,6 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
         # The module redirect: a FILE with no include of its own is checked through the entry
         # that takes it in, so transitive symbols resolve.
         actual = _ck_unit(source);
-        if (actual == 0) { return 1; }
     } else {
         # Default: parse standalone — skip the manifest auto-prepend.
         if (was_skip == 0) { _check_alone = 1; }
@@ -282,13 +289,14 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
     var r = 0;
     # --target=js: cycc's own TypeScript front end judges it. CHANGELOG [6.8.2]
     if (_js_target == 1) { r = _emit_js(actual, ck_out); }
+    elif (_ck_parse == 2) { r = _ck_alone(source, ck_out); }
     else { r = compile(actual, ck_out); }
     if (r == 0 && _ck_parse == 1) { r = _ck_alone(source, ck_out); }
     _cbt_scratch_drop(ck_out);
     _skip_deps = was_skip;   # the next file of one command line is checked as this one was
     _check_alone = 0;
     if (r == 0) {
-        _ow("ok: ");
+        if (_ck_parse == 2) { _ow("parsed: "); } else { _ow("ok: "); }
         println(source);
     } else {
         # 6.6.9 bite 10 — ONE verdict, whole on stderr. This printed `error: ` to stderr
