@@ -4,13 +4,14 @@
 # `cyrius check --with-deps <file>` SAYS ok ONLY FOR A FILE THAT IT COMPILED. A file with no `include` of its own is checked through the
 # project's entry, so that the names it takes from other modules resolve. Through 6.8.7 that was src/main.cyr whatever src/main.cyr
 # includes: `ok: src/bad.cyr` for a file with a syntax error that nothing takes in. The entry's includes are read now (`_ck_reach`,
-# cbt/commands/check.cyr): the file is checked through the entry that includes it, by itself when none does, and named as not checked when
-# the include stands in an arm that is off for this target.
+# cbt/commands/check.cyr): the file is checked through the entry that includes it, by itself when none does, and parsed by itself when the
+# include stands in an arm that is off for this target: the last line is `parsed:` then, not `ok:` (6.8.9; exit 1 in 6.8.8).
 #
 # ROWS: exit code, the line that says what was compiled, and what the compiler said.
 #   1  a module of a module goes through src/main.cyr: a name of another module resolves, and an error in it is said
 #   2  a file that no entry includes is compiled by itself: its syntax error is an error (the filed case), and a sound one is ok
-#   3  under an `#ifdef` of this system: through the entry; of another system: not checked, exit 1; `--no-redirect` checks it
+#   3  under an `#ifdef` of this system: through the entry; of another system: parsed alone, where a name that it does not define is no
+#      error and a syntax error is one; `--no-redirect` compiles it by itself
 #   4  under a condition of the program's own: through the entry, the line says that an `#if` is there, and the file is parsed by itself
 #      too: a syntax error in it is an error, whether the entry took it in or not
 #   5  the word `include ` in a comment is no include, and a file over 4 KB is read whole
@@ -27,6 +28,8 @@
 # mutant: end_closes_nothing cbt/commands/check.cyr _ck_incs "vec_len(arms) > 0 && c != SRC_COND_NONE" => "vec_len(arms) > 0 && c == SRC_COND_ELSE" -> "3: "
 # mutant: a_condition_is_not_said cbt/commands/check.cyr _ck_unit "if (best == CK_PERHAPS)" => "if (best == CK_OFF)" -> "4: "
 # mutant: not_parsed_by_itself cbt/commands/check.cyr cmd_check "    if (r == 0 && _ck_parse == 1) { r = _ck_alone(source, ck_out); }\n" => "" -> "4: "
+# mutant: another_systems_file_is_ok cbt/commands/check.cyr cmd_check "if (_ck_parse == 2) { _ow(\"parsed: \"); } else { _ow(\"ok: \"); }" => "_ow(\"ok: \");" -> "3: "
+# mutant: another_systems_file_unread cbt/commands/check.cyr cmd_check "    elif (_ck_parse == 2) { r = _ck_alone(source, ck_out); }\n" => "    elif (_ck_parse == 2) { r = 0; }\n" -> "3: "
 # mutant: one_entry_alone cbt/commands/check.cyr _ck_unit "        if (r != CK_NO) {" => "        if (r != CK_NO && i == 0) {" -> "6: "
 # mutant: entrys_folder_unread cbt/commands/check.cyr _ck_push "    if (file_exists(f) == 0) { f = make_path(dir, f); }\n" => "" -> "7: "
 # mutant: lib_is_defined_twice cbt/commands/check.cyr _ck_unit "{ _skip_deps = 1; }" => "{ _skip_deps = 0; }" -> "8: "
@@ -68,7 +71,7 @@ f lib/own.cyr 'const OWN = 1;\nfn own(): i64 { return OWN; }\n'
 
 ck() { RC=0; ( cd "$P" && HOME="$W/h" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 60 "$W/cyrius" check --with-deps "$@" ) > "$W/out" 2>&1 < /dev/null || RC=$?; }
 # said: the exit code, then the lines that say what was compiled and the verdict, joined by `|`
-said() { echo "$RC|$(grep -aE '^(check |ok: |error: )' "$W/out" | tr '\n' '|')"; }
+said() { echo "$RC|$(grep -aE '^(check |ok: |parsed: |error: )' "$W/out" | tr '\n' '|')"; }
 n() { grep -ac "$1" "$W/out" || true; }
 row() {
     if [ "$3" = "$4" ]; then rows=$((rows + 1)); echo "  ok $1: $2"
@@ -90,10 +93,15 @@ row 2 "a file that nothing includes is compiled by itself" "1|check src/bad.cyr 
 ck src/unix.cyr; a=$(said)
 ck src/after.cyr; a="$a $(said)"
 ck src/win.cyr; a="$a $(said)"
-ck src/notlin.cyr; a="$a $RC $(n 'was not checked')"
+ck src/notlin.cyr; a="$a $RC $(n ': parsed alone (')"
+cp "$P/src/win.cyr" "$W/win"; f src/win.cyr 'fn win(): i64 { return WIN_NAME ( ; }\n'
+ck src/win.cyr; a="$a $(said)"
+f src/win.cyr 'fn win(): i64 { return WIN_NAME + 1; }\n'
+ck src/win.cyr; a="$a $(said)"
+cp "$W/win" "$P/src/win.cyr"
 ck --no-redirect src/win.cyr
-NOT="was not checked: src/main.cyr includes it only under an \`#if\` that is off for this target (--no-redirect checks it by itself)"
-row 3 "the arms of this system and of another" "0|$VIA (src/unix.cyr is a module)|ok: src/unix.cyr| 0|$VIA (src/after.cyr is a module)|ok: src/after.cyr| 1|error: src/win.cyr $NOT| 1 1 0|ok: src/win.cyr|" "$a $(said)" 
+OFF="check src/win.cyr: parsed alone (src/main.cyr includes it only under an \`#if\` that is off for this target)"
+row 3 "the arms of this system and of another" "0|$VIA (src/unix.cyr is a module)|ok: src/unix.cyr| 0|$VIA (src/after.cyr is a module)|ok: src/after.cyr| 0|$OFF|parsed: src/win.cyr| 0 1 1|$OFF|error: src/win.cyr (compiler exit 1)| 0|$OFF|parsed: src/win.cyr| 0|ok: src/win.cyr|" "$a $(said)"
 
 ck src/mine.cyr; a=$(said)
 f src/mine.cyr 'fn mine(): i64 { return ( ; }\n'
@@ -141,12 +149,12 @@ f cyrius.cyml '[package]\nname = "p"\nversion = "0.1.0"\n'
 
 f src/main.cyr '#ifdef CYRIUS_TARGET_LINUX\ninclude "src/unix.cyr"\n#elif MINE == 1\ninclude "src/mine.cyr"\n#else\ninclude "src/win.cyr"\n#endif\n#ifdef CYRIUS_TARGET_WIN\n#elif MINE == 1\ninclude "src/notlin.cyr"\n#else\ninclude "src/good.cyr"\n#endif\n#ifplat riscv64\ninclude "src/mod.cyr"\n#endplat\n#ifplat x86\ninclude "src/after.cyr"\n#endplat\n#ifplat aarch64\ninclude "src/after.cyr"\n#endplat\n#ifplat nosuch\ninclude "src/bad.cyr"\n#endplat\nfn deep(): i64 { return 0; }\nsyscall(60, 0);\n'
 got=""
-for m in unix mine win notlin good after bad; do ck "src/$m.cyr"; got="$got$m:$RC:$(grep -acF 'is a module)' "$W/out" || true)$(grep -acF 'under an `#if`;' "$W/out" || true)$(n 'was not checked') "; done
-WANT="unix:0:100 mine:1:001 win:1:001 notlin:0:010 good:0:010 after:0:100 bad:1:001 "
-case $(uname -m) in x86_64|aarch64) ;; *) WANT=$(echo "$WANT" | sed 's/after:0:100/after:1:001/') ;; esac
+for m in unix mine win notlin good after bad; do ck "src/$m.cyr"; got="$got$m:$RC:$(grep -acF 'is a module)' "$W/out" || true)$(grep -acF 'under an `#if`;' "$W/out" || true)$(n ': parsed alone (') "; done
+WANT="unix:0:100 mine:0:001 win:0:001 notlin:0:010 good:0:010 after:0:100 bad:1:001 "
+case $(uname -m) in x86_64|aarch64) ;; *) WANT=$(echo "$WANT" | sed 's/after:0:100/after:0:001/') ;; esac
 row 11 "an #elif, the #else behind it, an #ifplat" "$WANT" "$got"
 
 echo
 if [ "$fails" != 0 ]; then echo "FAIL: $G — $fails of $((rows + fails)) rows"; exit 1; fi
 if [ "$rows" -lt 11 ]; then echo "FAIL: $G — $rows rows, fewer than 11"; exit 1; fi
-echo "PASS: $G — $rows rows: check --with-deps says ok for what it compiled"
+echo "PASS: $G — $rows rows: check --with-deps says ok for what it compiled, and parsed for what it read alone"

@@ -471,6 +471,8 @@ fn cmd_distlib(profile): i64 {
         qa = _distlib_quiet_begin();
     }
     var e0 = _err_count;
+    _dl_own_pkg = pkg_name;   # 6.8.9: its own fold in the snapshot owns no name of its bundles
+    if (_dl_own_nms == 0) { _dl_own_nms = vec_new(); }
     var _verified_added = _distlib_verify_leaves(req_leaves, out_path, named_deps);
     var qan = 0;
     var qab = _distlib_quiet_take(qa, &qan);

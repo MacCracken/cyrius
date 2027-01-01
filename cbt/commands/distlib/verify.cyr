@@ -106,6 +106,27 @@ fn _distlib_snap_fold(root, i): i64 {
     return f;
 }
 
+# ⛔ 6.8.9 — THE PACKAGE'S OWN FOLD IS NO LEAF OF ITS BUNDLES. A package that is a folded stdlib is in the snapshot itself:
+# `lib/<pkg>.cyr`, `lib/<pkg>-<profile>.cyr`, as its last release. A profile that left one of the package's own names open had that
+# fold for the name's only declarer, so its sidecar named the whole package, or the next round's unit defined the
+# profile's functions twice and ended `... does not compile (above), and no symbol is missing`: the open name was never said.
+# It is a name that nobody defines there, and is warned of as one (`_distlib_report_unowned`). `_dl_own_pkg` is the
+# package (0: a modular bundle, whose files are a family), `_dl_own_nms` the names met so. CHANGELOG [6.8.9]
+var _dl_own_pkg = 0;
+var _dl_own_nms = 0;
+fn _distlib_own_bundle(root, i): i64 {
+    if (_dl_own_pkg == 0) { return 0; }
+    var raw = vec_get(_dl_snap_names, i);
+    var n = strlen(_dl_own_pkg);
+    if (strlen(raw) < n) { return 0; }
+    if (memeq(raw, _dl_own_pkg, n) == 0) { return 0; }
+    if (load8(raw + n) != 0) {
+        if (load8(raw + n) != 45) { return 0; }
+        if (_mf_strs(_cat2("lib.", raw + n + 1), "modules") == 0) { return 0; }   # another package's: `box-tools` beside `box`
+    }
+    return _distlib_snap_fold(root, i);   # a stdlib leaf of the package's name is a leaf
+}
+
 fn _distlib_symbol_owner(root, nm, mask, all_mask, leaves, named_deps, scope, unit_n, scope0): i64 {
     _dl_own_raw = 0;
     _dl_own_owner = 0;
@@ -122,6 +143,10 @@ fn _distlib_symbol_owner(root, nm, mask, all_mask, leaves, named_deps, scope, un
         var si = i;
         i = i + 1;
         if (_distlib_snap_has(si, nm, nlen) == 0) { continue; }
+        if (_distlib_own_bundle(root, si) == 1) {
+            if (_distlib_vec_has(_dl_own_nms, nm) == 0) { vec_push(_dl_own_nms, nm); }
+            continue;
+        }
         var fold = _distlib_snap_fold(root, si);
         if (fold == 0) { nonfold = 1; }
         var owner = _distlib_snap_owner(root, si);
@@ -440,9 +465,13 @@ fn _distlib_report_unowned(out_path, names, masks): i64 {
     str_builder_add_int(sb, n);
     str_builder_add_cstr(sb, " name(s) still undefined after the sidecar verify converged — the bundle, its leaves and its named deps' modules use them, and no stdlib leaf defines them there (a consumer must supply them, or something is short):\n");
     var i = 0;
+    var mine = 0;
+    while (i < n) { mine = mine + _distlib_vec_has(_dl_own_nms, vec_get(names, i)); i = i + 1; }
+    i = 0;
     while (i < n && i < 40) {
         str_builder_add_cstr(sb, "  ");
         str_builder_add_cstr(sb, vec_get(names, i));
+        if (_distlib_vec_has(_dl_own_nms, vec_get(names, i)) == 1) { str_builder_add_cstr(sb, ", a name of this package"); }
         str_builder_add_cstr(sb, " (");
         var mk = vec_get(masks, i);
         if (mk == all_mask) { str_builder_add_cstr(sb, "every target"); }
@@ -454,6 +483,11 @@ fn _distlib_report_unowned(out_path, names, masks): i64 {
         str_builder_add_cstr(sb, "  ... and ");
         str_builder_add_int(sb, n - 40);
         str_builder_add_cstr(sb, " more\n");
+    }
+    if (mine > 0) {   # 6.8.9
+        str_builder_add_cstr(sb, "  a name of this package: list the module that defines it in the same `modules`, or a consumer includes dist/");
+        str_builder_add_cstr(sb, _dl_own_pkg);
+        str_builder_add_cstr(sb, ".cyr first\n");
     }
     var msg = str_data(str_builder_build(sb));
     sys_write(STDERR_FD, msg, strlen(msg));

@@ -13,6 +13,9 @@
 # LEGS
 #   C  the native client against s_server
 #   S  the native server against s_client: the mark is read out of the ServerHello that s_client -msg prints
+#   N  6.8.9: a client through lib/tls.cyr, set to TLS 1.2, against an s_server that warns that it does not know the name
+#      (unrecognized_name, 112) and goes on. ⛔ Ours took the warning for a refusal, where s_client connects
+#      (docs/development/issues/archived/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md, whose program N1 is)
 # What OpenSSL 4.1.1 sends, measured: a TLS 1.2 server says protocol_version (70) to a hello with TLS 1.3 alone. Older
 # ones, which do not know supported_versions, say handshake_failure (40), as every server of badssl.com did.
 # SKIP (exit 77, named): openssl(1) missing. The rows run are counted against a floor.
@@ -22,7 +25,8 @@
 # mutant: second_try_served lib/tls_native_conn.cyr _tn_accept_hs "        if (load64(ctx + TLS_CTX_OFF_MAX_VER) == TLS_VERSION_1_3) { store64(ctx + TLS_CTX_OFF_LOWERED, 1); }\n" => "" -> "S2 "
 # mutant: version_unasked lib/tls_native_hs12.cyr _tn_12_parse_client_hello "    if (v12 == 0) { return _tn_hs_fail(ctx, TLS_AD_PROTOCOL_VERSION, TLS_ERR_VERSION); }\n" => "" -> "S7 "
 # mutant: alert_after lib/tls_native_hs13.cyr _tn_open_alert "    if (d == TLS_ERR_ALERT) { _tn_keep_alert(ctx, out, n); }\n" => "" -> "C7 "
-# CHANGELOG [6.8.8]
+# mutant: name_warning_is_a_refusal lib/tls_native_hs12.cyr tls_native_connect_12 "            warned = 1;\n            continue;\n" => "" -> "N1 "
+# CHANGELOG [6.8.8] [6.8.9]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1
@@ -40,7 +44,7 @@ TO=""
 command -v timeout > /dev/null 2>&1 && TO="timeout 30"
 
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$T/k.pem" -out "$T/c.pem" -days 2 \
-    -subj /CN=localhost > "$T/req.out" 2>&1 &&
+    -subj /CN=localhost -addext subjectAltName=DNS:localhost > "$T/req.out" 2>&1 &&
     openssl x509 -in "$T/c.pem" -outform DER -out "$T/c.der" && openssl pkey -in "$T/k.pem" -outform DER -out "$T/k.der" ||
     { echo "FAIL: $G: setup: no certificate"; exit 1; }
 
@@ -141,7 +145,56 @@ fn main(): i64 {
 var r = main();
 sys_exit(r);
 EOS
-for p in srv cli; do
+# named <port> <root.der> <host>: one connection through lib/tls.cyr that trusts that root, asks for that host and is set to TLS 1.2
+# in its hook; prints `ok=<1|0> err=<n> alert=<n> ver=<n> echo=<1|0>`.
+cat > "$T/named.cyr" << 'EON'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/args.cyr"
+include "lib/tls.cyr"
+
+var g_root = 0;
+var g_rootn = 0;
+fn _kv(k, v): i64 { sys_write(1, k, strlen(k)); print_num(v); return 0; }
+fn _hook(hctx, handle): i64 {
+    tls_native_set_ca_bundle(handle, g_root, g_rootn, 1);
+    return tls_native_set_version_range(handle, TLS_VERSION_1_2, TLS_VERSION_1_2);
+}
+fn main(): i64 {
+    alloc_init();
+    args_init();
+    g_root = alloc(4096);
+    g_rootn = file_read_all(argv(2), g_root, 4096);
+    var ct, fd = tcp_socket();
+    var kt, kv = sock_connect(fd, INADDR_LOOPBACK(), atoi(argv(1)));
+    if (is_err_result(kt) == 1) { return 41; }
+    sock_set_recv_timeout(fd, 10, 0);
+    var c = tls_connect_alloc(fd, argv(3), &_hook, 0);
+    if (c == 0) { return 42; }
+    var ok = tls_connect_complete(c);
+    var echo = 0;
+    if (ok == 1) {
+        var b[16];
+        tls_write(c, "ping\n", 5);
+        if (tls_read(c, &b, 16) >= 4) { echo = memeq(&b, "gnip", 4); }
+    }
+    _kv("ok=", ok);
+    _kv(" err=", tls_get_last_error(c));
+    _kv(" alert=", tls_get_peer_alert(c));
+    _kv(" ver=", tls_get_version(c));
+    _kv(" echo=", echo);
+    println(" ");
+    tls_close(c);
+    sock_close(fd);
+    return 0;
+}
+var r = main();
+sys_exit(r);
+EON
+for p in srv cli named; do
     "$CC" < "$T/$p.cyr" > "$T/$p" 2> "$T/$p.err" && chmod +x "$T/$p" || {
         echo "FAIL: $G: the $p probe did not compile"; tail -3 "$T/$p.err"; exit 1; }
     [ "$(head -c 4 "$T/$p" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || {
@@ -158,7 +211,7 @@ row() {
     echo "  ok: $_l"
 }
 
-# client <cli's mode> <s_server's flags>...: one connection to an s_server of its own; what cli printed.
+# client <cli's mode, or n: named, for $HOST> <s_server's flags>...: one connection to an s_server of its own; what it printed.
 client() {
     _m=$1; shift
     : > "$T/ss.out"
@@ -174,7 +227,8 @@ client() {
         _port=$(sed -n 's/^ACCEPT .*:\([0-9][0-9]*\)$/\1/p' "$T/ss.out" | head -1)
     done
     if [ -z "$_port" ]; then GOT="s_server did not start: $(head -2 "$T/ss.out" | tr '\n' ' ')"; return 0; fi
-    GOT=$($TO "$T/cli" "$_port" "$_m" 2>&1) || true
+    if [ "$_m" = n ]; then GOT=$($TO "$T/named" "$_port" "$T/c.der" "$HOST" 2>&1) || true
+    else GOT=$($TO "$T/cli" "$_port" "$_m" 2>&1) || true; fi
     kill "$_sp" 2> /dev/null || true
     wait "$_sp" 2> /dev/null || true
 }
@@ -234,7 +288,22 @@ row "S6 the client's word on a certificate it does not trust, under the handshak
 server 2 -tls1_3
 row "S7 TLS 1.2 alone, a client with TLS 1.3 alone: protocol_version (it was handshake_failure)" "$GOT" "ok=0 " "told=70 "
 
-FLOOR=15
+echo "== N: a client through lib/tls.cyr, an s_server that does not know the name =="
+cp "$T/c.pem" "$T/c2.pem"
+KNOWS="-servername foo.example -cert2 $T/c2.pem -key2 $T/k.pem"
+HOST=localhost
+# shellcheck disable=SC2086
+client n -tls1_2 $KNOWS
+row "N1 the server warns with unrecognized_name and goes on: connected" "$GOT" "ok=1 " "err=0 " "alert=0 " "ver=771 " "echo=1 "
+# shellcheck disable=SC2086
+client n -tls1_2 -servername_fatal $KNOWS
+row "N2 one that refuses the name, 112 at the fatal level: no connection" "$GOT" "ok=0 " "err=-17 " "alert=112 " "ver=0 "
+HOST=other.example
+# shellcheck disable=SC2086
+client n -tls1_2 $KNOWS
+row "N3 the warning, and a certificate for another host: refused" "$GOT" "ok=0 " "err=-7 " "alert=0 " "ver=0 "
+
+FLOOR=18
 if [ "$NROWS" -lt "$FLOOR" ]; then echo "  FAIL: $G: only $NROWS rows ran (floor $FLOOR)"; FAILS=$((FAILS + 1)); fi
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS failure(s) in $NROWS rows"; exit 1; fi
 echo "PASS: $G: $NROWS rows"

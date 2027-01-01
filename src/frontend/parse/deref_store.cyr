@@ -845,7 +845,7 @@ fn _ssc_err(S, kind, x, y): i64 {
         _sn_pr(S, _dsr_sid);   # 6.8.0: a generic struct's instance as written, `Bx<P3>` (it said `Bx$P3`)
         PRSTR("'");
         if (kind == 1 || kind == 6) { _vsc_pof(S, x, y); }
-        if (kind == 6) { _ssc_otail(S, x, y); }
+        if (kind == 6 || _ssc_ol == 1) { _ssc_otail(S, x, y); }
         if (kind == 2) { _vsc_bname(S, x); }
         if (kind == 4) { _ssc_ptail(S, x); }
         if (kind == 5) { _ssc_gtail(x); }
@@ -872,16 +872,18 @@ fn _ssc_unty(S, fi, ord, t): i64 {
     if (ord == 0 && _dsr_isv == 0) { if (GINFN(S) != 1) { return 0; } }   # a call's result on the left at top level: refused already, for it needs a frame
     return _ssc_err(S, 6, fi, ord);
 }
-# Kind 6's tail: ": declare it 'x: P3' or 'x: *P3', and read its fields". A `load64(x + 8)` of a body written for the address steps whole structs
-# once x is a `*P3`: its fields are what the cure is.
+# 1 while an operator's left operand is judged as argument 0 of its fn (`_op_lhs_check`): the line ends in what to write,
+# ": declare it 'x: P3' or 'x: *P3', and read its fields" (`ord` the parameter of the operator fn `fi`). CHANGELOG [6.8.9]
+var _ssc_ol = 0;
 fn _ssc_otail(S, fi, ord): i64 {
-    var k = S + 0xEC00000 + TOKVAL(S, _bx_ptok(S, fi, ord));
+    var k = _bx_pname(S, fi, ord);
+    if (k < 0) { return 0; }
     PRSTR(": declare it '");
-    PRSTR(k);
+    PRSTR(S + 0xEC00000 + k);
     PRSTR(": ");
     _sn_pr(S, _dsr_sid);
     PRSTR("' or '");
-    PRSTR(k);
+    PRSTR(S + 0xEC00000 + k);
     PRSTR(": *");
     _sn_pr(S, _dsr_sid);
     PRSTR("', and read its fields");

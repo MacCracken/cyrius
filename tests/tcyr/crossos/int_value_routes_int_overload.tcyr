@@ -224,6 +224,26 @@ fn literals(u): i64 {
     return 0;
 }
 fn tail0(): i64 { return which(0); }
+# 6.8.9: a parameter declared T, at the T of the call. At an i8 .. i32 it holds a number; `println(x)` read it as a text's
+# address, and crashed
+fn pt<T>(x: T): i64 { return which(x); }
+fn pts<T>(x: T): i64 { var f = || which(x); x = x + 1; return which(x) * 1000 + which(x + 1) * 100 + which((x)) * 10 + fncall0(f); }
+fn ptw<T>(x: T): i64 { return pt<T>(x); }
+fn ptu<T, U>(x: T, y: U): i64 { return which(x) * 10 + which(y); }
+impl In { fn pm<T>(self, x: T): i64 { return which(x); } }
+fn at_t(): i64 {
+    var q = In { 1, 2 };
+    var w: Rec;
+    w.w = 7;
+    assert_eq(pt<i32>(7) * 100 + pt<i16>(7) * 10 + pt<i8>(0 - 7), 222, "G1: a parameter of T at i32, i16 and i8");
+    assert_eq(pt(w.w) * 10 + pt(mk32()), 22, "G2: ... its T found from an i32 field and call");
+    assert_eq(pts<i32>(7), 2222, "G3: ... in a sum, in parentheses, in a closure, written to");
+    assert_eq(ptw<i32>(7), 2, "G4: ... handed on with its T");
+    assert_eq(q.pm<i32>(7), 2, "G5: a method's");
+    assert_eq(ptu<i32, i64>(7, "b") * 100 + ptu<i64, i32>("a", 7), 2112, "G6: of two, each its own");
+    assert_eq(pt<i64>("a") * 10 + pt("b"), 11, "G7: at i64 it may be anything");
+    return 0;
+}
 
 fn prints(x: i64): i64 {
     var s: Rec;
@@ -242,6 +262,7 @@ calls();
 literals(1);
 assert_eq(tail0(), 2, "L9: a literal in a returned call");
 assert_eq(which(0), 2, "T2: a literal at top level");
+at_t();
 for k in 7..8 {
     assert_eq(which(k), 2, "T1: a range's variable at top level");
 }

@@ -2093,6 +2093,8 @@ fn _sarg_byval_small(S, fi, argc): i64 {
     STI(S, en);
     if (_hl_byval(S, fi, argc) == 1) { _hl_byval_arg(S, fi, argc, st, ps); }
     else { _istr_arg(S, fi, argc, st); }   # 6.7.13 (D7 (1)): an inline `Str` into `s: Str` passes its header
+    # 6.8.9: an array by its name into a `*Str`: its first element, a number, was taken for the address (D109; `_pa_chk` has an array of `*S`)
+    if (_anm_pw(S, st, GTI(S)) == 0 || _pa_ael(S) == 0) { _arr_parg(S, fi, argc, st); }
     EPUSHR(S);
     return 1;
 }

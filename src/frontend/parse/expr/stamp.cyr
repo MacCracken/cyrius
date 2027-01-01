@@ -717,13 +717,22 @@ fn _bx_tkind(S, tnoff): i64 {
 }
 # A type parameter's argument kind `b` (`_bx_ptype` of the name `T`) under the binding `c`: f64 (-9) is 4 and f32
 # (-10) is 3, as `x: f64` / `x: f32` are; any other binding keeps `b`. CHANGELOG [6.7.21]
+# ⛔ 6.8.9 — AND AN INTEGER NARROWER THAN 8 BYTES (-7 .. -1) is 6: x holds a number there. `println(x)` in a generic at T = i32 read 7 as the
+# address of a text (SIGSEGV, no message), though a local, a field and a call declared T print there since 6.8.8 (b57). At an i64 x may hold
+# anything, a text's address too, and prints as a text. CHANGELOG [6.8.9]
 fn _bx_tp_kind(c, b): i64 {
     if (c == 0 - 9) { return 4; }
     if (c == 0 - 10) { return 3; }
+    if (c < 0 && c > 0 - 8) { return 6; }
     return b;
 }
-# The parameter table keeps 2 for an integer parameter (its readers test `== 1` for a bool).
+# The parameter table keeps 2 for an integer parameter (its readers test `== 1` for a bool), and 0 for a `: T` at a narrow one
+# (6): its arguments are judged as T's, its slot alone is a number's.
 fn _bx_param(S, fi, pc, li, b): i64 {
+    if (b == 6) {
+        SLINTD(S, li);
+        b = 0;
+    }
     if (fi != _bx_ldef_fi) { _pbool_set(fi, pc, b); }   # 6.7.16: an earlier definition keeps its kinds to its slots
     if (b == 2) {
         SLINTD(S, li);

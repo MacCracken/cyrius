@@ -476,6 +476,7 @@ Hash table with i64 values. `map_new()` makes one keyed by C strings, `map_new_s
 | `map_has` | `map_has(m, key) → 0/1` | Check if key exists |
 | `map_get_key` | `map_get_key(m, key) → key/0` | The key the map stores for `key` — the pointer the latest `map_set` of an equal key stored, which need not be `key` — or 0 when absent (Rust's `get_key_value`): look up with any equal key, store again under the answer. cstr and Str maps; a u64 map answers 0 (6.7.21) |
 | `map_delete` | `map_delete(m, key) → 0/1` | Remove key (leaves a counted tombstone; never moves an entry, so a `map_entries`/`map_cap` walk may delete as it goes) |
+| `map_free_a` | `map_free_a(a, m) → 0` | Give the table, then the header, back to `a`, the Allocator that made the map (a no-op on bump / arena memory): a map of any kind of key. Keys and values are the caller's; 0 does nothing (6.8.9) |
 | `map_count` | `map_count(m) → n` | Number of entries |
 | `map_keys` / `map_values` | `map_keys(m) → vec/0` | All keys / all values as a vec, both in one order; 0 when it is refused (6.8.3) |
 | `map_iter` / `map_iter_ctx` | `map_iter(m, fp)` / `map_iter_ctx(m, fp, ctx) → 0` | Call `fp(key, value)` / `fp(ctx, key, value)` once for each live entry (a deleted one is skipped). cstr and Str maps; `map_iter_ctx` walks a u64 map over nothing (6.7.21). The layout behind `map_entries` may change: walk with `map_iter_ctx`, read a stored key with `map_get_key` |
@@ -2052,6 +2053,7 @@ TLS for a client and a server, over one of two backends: cyrius's own stack in `
 | `tls_set_fallback` | `tls_set_fallback(handle) → 0/other` | Make this connection a second try with TLS 1.2, for a server that refused TLS 1.3 on the first one; call it in the hook, and return its answer from there. It offers TLS 1.2 alone and says that it is a second try, so a server that has TLS 1.3 refuses it, and nobody can force the older version by breaking the first one (6.8.8). [How to use it](development/lib-tls-contract.md#a-server-with-tls-12-only) |
 | `tls_get_alpn_selected` | `tls_get_alpn_selected(ctx, buf, bufmax) → len` | Negotiated ALPN protocol |
 | `tls_get_peer_spki_der` | `tls_get_peer_spki_der(ctx, buf, bufmax) → len/err` | Peer SubjectPublicKeyInfo DER (what a pin hashes) |
+| `tls_get_version` | `tls_get_version(ctx) → version/0` | The version of TLS that was agreed on: 0x0304 for TLS 1.3, 0x0303 for TLS 1.2. 0 until the handshake is over, and for one that failed; it stays when the connection ends. The same on both backends (6.8.9) |
 | `tls_get_last_error` | `tls_get_last_error(ctx) → TLS_ERR_*/0` | Why a connection failed, asked before `tls_close`: the certificate's chain (`TLS_ERR_CERT_INVALID`), its name (`TLS_ERR_CERT_HOSTNAME_MISMATCH`), the peer's alert (`TLS_ERR_ALERT`), the clock, the socket and so on; 0 for one that has not failed (6.8.8) |
 | `tls_get_peer_alert` | `tls_get_peer_alert(ctx) → number/0` | Which alert it was: 70 the version is refused, 40 nothing in common, 48 the certificate's CA is not known, and so on; 0 for none (6.8.8) |
 

@@ -537,6 +537,7 @@ fn _pk_rand(buf, n, fl): i64 {
 # (TLS_OK, the ctx's last error, or -999 when tls_accept_alloc_in refused), [3] the server's read
 # (-99), [4] global-heap bytes of the server runs after the first, [5] rounds to the fixed point.
 var _pk_obs: i64[6];
+var _pk_ver = 0;             # the server's tls_get_version: before the handshake << 16 | after it (6.8.9)
 
 fn _pk_client_run(v12): i64 {
     reset_via(_pk_ca);
@@ -594,8 +595,10 @@ fn _pk_server_run(cert, cert_n, key, key_n): i64 {
     _pk_obs[3] = 0 - 99;
     if (sh != 0) {
         var nctx = load64(sh);
+        _pk_ver = tls_get_version(sh) << 16;
         if (tls_accept_complete(sh) == 1) {
             _pk_obs[2] = TLS_OK;
+            _pk_ver = _pk_ver | tls_get_version(sh);
             var b[64];
             store64(&b, 0);
             var n = tls_read(sh, &b, 64);
@@ -660,6 +663,7 @@ fn _pk_hs(label, v12, cert, cert_n, key, key_n): i64 {
     _pk_accept(cert, cert_n, key, key_n);               # a warm cache, as in a running server
     _pk_row(v12, cert, cert_n, key, key_n);
     assert_eq(_pk_obs[2], TLS_OK, "  the server's handshake completes");
+    assert_eq(_pk_ver, TLS_VERSION_1_3 - v12, "  tls_get_version: 0 before it, and the version after it");
     assert_eq(_pk_obs[0], TLS_OK, "  the client's handshake completes (it checked the CertificateVerify)");
     assert_eq(_pk_obs[3], 4, "  the server reads the client's \"ping\"");
     assert_eq(_pk_obs[1], 4, "  the client reads the server's \"pong\"");

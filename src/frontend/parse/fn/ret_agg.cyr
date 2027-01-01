@@ -297,7 +297,7 @@ fn _ret_ptr_src(S): i64 {
     var kind = 1 + 2 * _hl_damp;
     if (ps <= 0) { return _ret_sval(S, a, pe, e); }   # 6.8.0 (a35): a global's or a struct-typed field's value
     if (_dx_plain(S, ps) == 0) { return 0 - 1; }
-    if (ps == _cur_fn_ret_sid) { if (pe == a + 1) { if (FINDLOCAL(S, TOKVAL(S, a)) >= 0) { return 0 - 1; } } }
+    if (ps == _cur_fn_ret_sid && pe == a + 1) { if (FINDLOCAL(S, TOKVAL(S, a)) >= 0 && _anm_pw(S, a, pe) == 0) { return 0 - 1; } }   # 6.8.9: but an array of `*S`
     if (ps != _cur_fn_ret_sid) { _ret_ptr_refuse(S, st, a, pe, ps, kind); }
     return _ret_park_copy(S);
 }

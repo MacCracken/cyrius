@@ -139,6 +139,7 @@ assert_eq(TLS_ERR_CERT_HOSTNAME_MISMATCH, 0 - 7, "TLS_ERR_CERT_HOSTNAME_MISMATCH
 assert_eq(TLS_ERR_VERSION, 0 - 14, "TLS_ERR_VERSION is -14");
 assert_eq(tls_get_last_error(0), TLS_ERR_INVALID_PARAM, "tls_get_last_error(0)");
 assert_eq(tls_get_peer_alert(0), TLS_ERR_INVALID_PARAM, "tls_get_peer_alert(0)");
+assert_eq(tls_get_version(0), TLS_ERR_INVALID_PARAM, "tls_get_version(0)");
 assert_eq(tls_set_fallback(0), 0 - 1, "tls_set_fallback(0)");
 
 # ── negative: unknown symbol ──
