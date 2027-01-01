@@ -173,9 +173,10 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
 - **On agnos a lookup by name can succeed, and one that nobody answers takes 4 s** where it was -1 at once.
   `net_resolve_ipv4_ms` bounds it. `async_resolve` gives a task there, not 0.
 - **Error codes of TLS.** On libssl a failed handshake is `TLS_ERR_CERT_INVALID`, `TLS_ERR_CERT_HOSTNAME_MISMATCH` or
-  `TLS_ERR_VERSION` where it was `TLS_ERR_PROTOCOL` (b68). On both backends no version in common is `TLS_ERR_VERSION`:
-  native said `TLS_ERR_PROTOCOL` on a server set to TLS 1.3 alone and for a server that answers a TLS 1.2 client with an
-  older version, and `TLS_ERR_HANDSHAKE_FAILED` on a server set to TLS 1.2 (b69). A program built with
+  `TLS_ERR_VERSION` where it was `TLS_ERR_PROTOCOL` (b68). On both backends a side that itself finds no version in
+  common ends in `TLS_ERR_VERSION`: native said `TLS_ERR_PROTOCOL` on a server set to TLS 1.3 alone and for a server
+  that answers a TLS 1.2 client with an older version, and `TLS_ERR_HANDSHAKE_FAILED` on a server set to TLS 1.2 (b69).
+  A client that the server refuses with an alert is told `TLS_ERR_ALERT`, as before. A program built with
   `-D CYRIUS_TLS_LIBSSL` that declares one of the three names itself, as a `const`, is refused: take yours away.
 - **A native server that has TLS 1.3 refuses a TLS 1.2 client that says it is a second try**, with the alert
   inappropriate_fallback (RFC 7507). It served it.

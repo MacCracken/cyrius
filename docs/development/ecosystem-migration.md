@@ -334,6 +334,8 @@ as well, and `scripts/seed-derive-cycc.sh` does not say why (it was so for each 
 | a native server set to TLS 1.2, a client without TLS 1.2 | `TLS_ERR_HANDSHAKE_FAILED` (-2), the alert 40 | -14, the alert 70 |
 | a native server with both versions, a TLS 1.2 client that says it is a second try | served | -14, the alert 86 |
 
+- A client that the server refuses with an alert is still told `TLS_ERR_ALERT` (-17), and most servers that do not have
+  its version send one.
 - On libssl the code comes from `tls_read(ctx, ..)` after `tls_connect_complete` gave 0, as before.
   `tls_get_last_error(ctx)` gives it on both backends from 6.8.8. Code that asked for -19 alone to say "the certificate
   is refused" asks for -6 and -7 now.
