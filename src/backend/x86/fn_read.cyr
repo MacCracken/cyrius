@@ -690,6 +690,14 @@ fn _fz_copy(p, n, rd, wr): i64 {
     if (ak == 1 && av >= _z(Z_NG)) { store64(_zv(av) + V_HINT, 0); }
     return 0;
 }
+# 1 when something was written behind node d over the vector at slot s that d stored: one of its two words (`a = b;`
+# copies a vector so), or another vector that lies in one of its slots.
+fn _fz_vover(s, d): i64 {
+    if (load64(_zv(s) + V_DEF) > d || load64(_zv(s - 1) + V_DEF) > d) { return 1; }
+    if (load64(_zv(_fz_vv(s - 1)) + V_DEF) > d) { return 1; }
+    if (s + 1 < _z(Z_NS)) { if (load64(_zv(_fz_vv(s + 1)) + V_DEF) > d) { return 1; } }
+    return 0;
+}
 # A move with word w of a whole vector of 16 bytes between an xmm register and the frame at rbp + d. While both of its
 # slots are ones that the pass follows the vector is a value, of a vreg of its own (`_fz_vv`), and goes from there and
 # to it as an f64 does, by FZ_XG and FZ_GX with that word. 1: it has its node, or needs none: the register has it
@@ -702,13 +710,15 @@ fn _fz_vecslot(w, d): i64 {
     store16(a, load16(a) | 0x204);
     if ((load16(_fzs + Z_MEMWAS + s - 1) & 0x305) != 0x204) { return 1; }
     store64(_fzs + Z_FLT, _z(Z_FLT) | 1);
-    s = _fz_vv(s);
+    var v = _fz_vv(s);
     if ((w & 1) == 0) {
-        d = load64(_zv(s) + V_DEF);
-        if (d >= _z(Z_BF)) { if (load64(_zn(d) + N_X) == _z(Z_G_RG)) { if (_fz_xclean(d) == 1) { return 1; } } }
-        d = _fz_nd(FZ_XG, 0 - 1, 1, s, 0, 0);
+        d = load64(_zv(v) + V_DEF);
+        if (d >= _z(Z_BF) && load64(_zn(d) + N_X) == _z(Z_G_RG)) {
+            if (_fz_xclean(d) == 1 && _fz_vover(s, d) == 0) { return 1; }
+        }
+        d = _fz_nd(FZ_XG, 0 - 1, 1, v, 0, 0);
     }
-    else { d = _fz_nd(FZ_GX, s, 0, 0, 0, 0); }
+    else { d = _fz_nd(FZ_GX, v, 0, 0, 0, 0); }
     store64(_zn(d) + N_X, _z(Z_G_RG));
     store64(_zn(d) + N_Y, w);
     return 1;
