@@ -7,7 +7,8 @@
 # ctx, where it ends at a page no access is allowed to: a length test that is gone is a signal 11 there, or an answer
 # fuzz/fz_tls.cyr's checks do not allow. A server that refuses its client says why: one alert record. CHANGELOG [6.8.3]
 # Half of the clients are on a second try (tls_native_set_fallback), and one ServerHello in four has RFC 8446 §4.1.3's
-# mark in its random: the two together are never taken, and TLS_ERR_VERSION means nothing else. CHANGELOG [6.8.8]
+# mark in its random: the two together are never taken, and TLS_ERR_VERSION means that, or a version in the message that
+# is not TLS 1.2. CHANGELOG [6.8.8]
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -189,7 +190,9 @@ fn _t12_parse(s): i64 {
         took = ft_answer("a ServerHello", c1, r, framed, FT_FAILS | FT_ALERTS);
         if (again == 1 && marked == 1) {
             if (took == 1) { ft_fail("a ServerHello", "taken on a second try, and its random says TLS 1.3"); }
-        } elif (r == TLS_ERR_VERSION) { ft_fail("a ServerHello", "refused as a lowered version, and it is none"); }
+        } elif (r == TLS_ERR_VERSION && _tn_be16_r(ft_w + 4) == TLS_VERSION_1_2) {
+            ft_fail("a ServerHello", "refused for its version, which is TLS 1.2 and not lowered");
+        }
         fz_mix(load64(c1 + TLS_CTX_OFF_CIPHER));
         fz_mix(load64(c1 + TLS_CTX_OFF_USE_EMS));
         return took;

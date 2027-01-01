@@ -230,7 +230,7 @@ assert_eq(_sh12(0, "001000060003026832ff", 1), TLS_ERR_BAD_HANDSHAKE,
 assert_eq(_alert(), TLS_AD_DECODE_ERROR, "A4: decode_error");
 
 test_group("V: the parse's other refusals record their alert");
-assert_eq(_sh12x(TLS_HS_SERVER_HELLO, 0x0302, 0xC02C, 0, ""), TLS_ERR_PROTOCOL, "V1: legacy_version 0x0302 refused");
+assert_eq(_sh12x(TLS_HS_SERVER_HELLO, 0x0302, 0xC02C, 0, ""), TLS_ERR_VERSION, "V1: legacy_version 0x0302 refused");
 assert_eq(_alert(), TLS_AD_PROTOCOL_VERSION, "V1: protocol_version");
 assert_eq(_sh12x(TLS_HS_SERVER_HELLO, 0x0303, 0xC02C, 1, ""), TLS_ERR_PROTOCOL, "V2: compression 1 refused");
 assert_eq(_alert(), TLS_AD_ILLEGAL_PARAMETER, "V2: illegal_parameter");

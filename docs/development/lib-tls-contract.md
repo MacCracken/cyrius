@@ -96,6 +96,8 @@ fn hook_again(hctx, handle): i64 { return tls_set_fallback(handle); }
   that has TLS 1.3 refuses the second try: `TLS_ERR_ALERT` with 86 (inappropriate_fallback), because the hello says that
   it is one (RFC 7507), or `TLS_ERR_VERSION`, because the server's signed random says that it has TLS 1.3 (RFC 8446
   §4.1.3). Either means that something broke the first try. Go back to TLS 1.3, never to a second try without the call.
+  (`TLS_ERR_VERSION` is also what a server older than TLS 1.2 ends in: it answers with its own version, and there is
+  none in common.)
 
 ### Server identity
 
@@ -303,7 +305,7 @@ A server's hook asks for one with `tls_set_verify(handle, mode, 0)`, and install
 | `TLS_ERR_INVALID_PARAM` | -10 | `maxlen <= 0`, or `len < 0`. The connection goes on (6.8.3) | both |
 | `TLS_ERR_CERT_INVALID` | -6 | The peer's certificate does not chain to a trusted root, or is not in its dates. From the handshake only | both; libssl since 6.8.8, it was -19 |
 | `TLS_ERR_CERT_HOSTNAME_MISMATCH` | -7 | The server's certificate is another host's. From the handshake only | both; libssl since 6.8.8, it was -19 |
-| `TLS_ERR_VERSION` | -14 | No version of TLS in common, or a second try with TLS 1.2 at a server that has TLS 1.3 ([above](#a-server-with-tls-12-only)). From the handshake only | both; libssl since 6.8.8, it was -19 |
+| `TLS_ERR_VERSION` | -14 | No version of TLS in common, or a second try with TLS 1.2 at a server that has TLS 1.3 ([above](#a-server-with-tls-12-only)). From the handshake only | both; since 6.8.8 on libssl, and on native for a server set to TLS 1.3 alone and for a ServerHello before TLS 1.2: it was -19 |
 | `TLS_ERR_WOULD_BLOCK` | -9 | A non-blocking socket has nothing ready, and there is no deadline or idle timeout: call again, a write with the same `buf` and `len`, of which part may be out | libssl |
 | `TLS_ERR_WRONG_THREAD` | -23 | The call was not made on the main thread. Nothing was done: make it there | libssl |
 | `TLS_ERR_HANDSHAKE_FAILED` | -2 | The handshake had failed and libssl gave no reason, one that would have blocked among them | libssl |
@@ -518,7 +520,7 @@ themselves, so a program that asks uses the two halves. On a bare native ctx the
 | The certificate is from nobody it trusts, or out of its dates | `TLS_ERR_CERT_INVALID` | the same |
 | It is another host's | `TLS_ERR_CERT_HOSTNAME_MISMATCH` | the same |
 | `host` names nobody | the same | `tls_connect_alloc` answers 0: there is no ctx to ask |
-| The server refuses the version | `TLS_ERR_ALERT`, the alert 70 or 40 | the same, or `TLS_ERR_VERSION`; not for a server with TLS 1.2, which it connects to |
+| The server refuses the version | `TLS_ERR_ALERT`, the alert 70 or 40, or `TLS_ERR_VERSION` when it answers a TLS 1.2 hello with an older one | the same; not for a server with TLS 1.2, which it connects to |
 | A second try, and the server has TLS 1.3 | `TLS_ERR_ALERT` with 86, or `TLS_ERR_VERSION` | the same |
 | The clock cannot be read | `TLS_ERR_CLOCK` | not told: OpenSSL reads the clock itself, and to a wrong one a certificate is out of its dates |
 | The socket, or the time | `TLS_ERR_IO`, `TLS_ERR_TIMEOUT` | the same |

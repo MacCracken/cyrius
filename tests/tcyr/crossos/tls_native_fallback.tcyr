@@ -187,8 +187,8 @@ assert_eq(_fb_ask(_FB_12, 1, 1), TLS_ERR_IO, "S6 one set to TLS 1.2 takes it: it
 assert_neq(_fb_tail(), 0, "S6 a ServerHello");
 assert_eq(_fb_ask(_FB_DOOR12, 1, 1), TLS_ERR_IO, "S7 so does tls_native_accept_12");
 assert_neq(_fb_tail(), 0, "S7 a ServerHello");
-_fb_ask(_FB_13, 1, 1);
-assert_eq(_fb_alert(), TLS_AD_PROTOCOL_VERSION, "S8 one set to TLS 1.3 has no TLS 1.2 at all: protocol_version");
+assert_eq(_fb_ask(_FB_13, 1, 1), TLS_ERR_VERSION, "S8 one set to TLS 1.3 has no TLS 1.2 at all: refused");
+assert_eq(_fb_alert(), TLS_AD_PROTOCOL_VERSION, "S8 with protocol_version");
 assert_eq(_fb_ask(_FB_BOTH, 0, 1), TLS_ERR_IO, "S9 0x5600 in a hello that offers TLS 1.3 means nothing");
 assert_neq(_fb_tail(), 0, "S9 a ServerHello");
 # A hello that is malformed is told that, whatever it announces.
@@ -383,6 +383,22 @@ assert_eq(_t_talk(TLS_VERSION_1_2, 0, _FB_12, "DOWNGRD\x01"), TLS_OK, "T8 withou
 assert_eq(_t_talk(TLS_VERSION_1_2, 0, _FB_12, "DOWNGRD\x00"), TLS_OK, "T8 nor the older one");
 assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_12, "DOWNGRE\x01"), TLS_OK, "T9 a random that nearly ends so is a random");
 assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_12, "\x01DOWNGRD"), TLS_OK, "T9 so is one with the mark a byte too late");
+
+# One record from the server, `n` bytes of it written by hand, and a client of `ver` on it: what its handshake answers.
+fn _t_hears(ver, rec, n): i64 {
+    memcpy(_t_log[1], rec, n);
+    _t_logn[1] = n;
+    return _t_side(0, ver, ver == TLS_VERSION_1_2, 0, 0);
+}
+# A server older than TLS 1.2 answers with what it has: a ServerHello of TLS 1.1 (no session id, suite 0xC00A), and a
+# ServerHelloDone, with which its flight is whole.
+var _old = alloc(64);
+memset(_old, 0x5A, 64);
+memcpy(_old, "\x16\x03\x02\x00\x2e\x02\x00\x00\x26\x03\x02", 11);
+memcpy(_old + 43, "\x00\xc0\x0a\x00\x0e\x00\x00\x00", 8);
+assert_eq(_t_hears(TLS_VERSION_1_2, _old, 51), TLS_ERR_VERSION,
+  "T14 a server with TLS 1.1 alone: no version in common");
+assert_eq(_t_alert(0), TLS_AD_PROTOCOL_VERSION, "T14 and it is told protocol_version");
 
 # ================================================================
 test_group("T: whoever stands between them cannot take the marks out");

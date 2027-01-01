@@ -1465,7 +1465,8 @@ fn tls_pending(ctx): i64 {
 #   the certificate is another name's      TLS_ERR_CERT_HOSTNAME_MISMATCH    TLS_ERR_CERT_HOSTNAME_MISMATCH
 #   the server refuses TLS 1.3             TLS_ERR_ALERT, and the alert's    does not happen: it offers TLS 1.2 too
 #                                          number (tls_get_peer_alert)
-#   no version in common                   the same                          TLS_ERR_ALERT or TLS_ERR_VERSION
+#   no version in common                   the same, or TLS_ERR_VERSION: a   the same
+#                                          TLS 1.2 hello, an older answer
 #   a second try, and it has TLS 1.3       TLS_ERR_ALERT with 86, or         the same
 #                                          TLS_ERR_VERSION
 #   no clock to judge the dates by         TLS_ERR_CLOCK                     not known: OpenSSL reads the clock itself,
@@ -1817,8 +1818,9 @@ fn _tls_libssl_sticky(ctx, r): i64 {
 #   SSL_ERROR_SSL (1), a received alert (lib SSL, reason 1000 + description) -> TLS_ERR_ALERT
 #   SSL_ERROR_SSL, unexpected EOF (reason 294: the stream ended with no close_notify) -> TLS_ERR_IO
 #   SSL_ERROR_SSL, the peer's certificate did not verify (reason 134)        -> _tls_ssl_cert_err (6.8.8)
-#   SSL_ERROR_SSL, no version in common (258), or a lowered one (373: a second try, tls_set_fallback, at a
-#                  server that says it has TLS 1.3; and any client that offered it)  -> TLS_ERR_VERSION (6.8.8)
+#   SSL_ERROR_SSL, no version in common (258, or 396 for a client older than every version this OpenSSL was built
+#                  with), or a lowered one (373: a second try, tls_set_fallback, at a server that says it has TLS
+#                  1.3; and any client that offered it)                      -> TLS_ERR_VERSION (6.8.8)
 #   SSL_ERROR_SSL, anything else (a bad record MAC, a protocol violation)    -> TLS_ERR_PROTOCOL
 #   anything else, or no SSL_get_error -> TLS_ERR_IO (never 0: fail closed)
 # Issue 2026-09-30-tls-client-memory-and-alert-gaps (c); CHANGELOG [6.6.13].
@@ -1847,7 +1849,8 @@ fn _tls_ssl_io_ret(ssl, r): i64 {
     }
     if (reason == 294) { return TLS_ERR_IO; }                          # SSL_R_UNEXPECTED_EOF_WHILE_READING
     if (reason == 134) { return _tls_ssl_cert_err(ssl); }              # SSL_R_CERTIFICATE_VERIFY_FAILED
-    if (reason == 258 || reason == 373) { return TLS_ERR_VERSION; }    # _UNSUPPORTED_PROTOCOL, _INAPPROPRIATE_FALLBACK
+    # SSL_R_UNSUPPORTED_PROTOCOL, _VERSION_TOO_LOW, _INAPPROPRIATE_FALLBACK
+    if (reason == 258 || reason == 396 || reason == 373) { return TLS_ERR_VERSION; }
     return TLS_ERR_PROTOCOL;
 }
 

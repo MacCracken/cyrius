@@ -11,9 +11,9 @@
 # libssl is a Linux x86_64 fdlopen bridge: a named SKIP elsewhere, or without libssl.so.3 / the helper.
 # MUTATIONS measured RED (not in tests/data/mutants: its driver runs a test without the helper): _tls_ssl_cert_err
 # answering TLS_ERR_PROTOCOL (R2, R3, R4), or without its two names (R3, R4); reason 373 left to TLS_ERR_PROTOCOL (F3),
-# reason 258 (R6); _tls_ssl_alert_number 0 (R5, A1, A2, F2), not kept by _tls_libssl_sticky (A1, A2), nor by
-# _tls_libssl_complete_fail (R5, F2); tls_set_fallback without the mode (F2, F3), or without the highest version (R5,
-# F2).
+# reason 258 (R6, R7), 396 (R8); _tls_ssl_alert_number 0 (R5, A1, A2, F2), not kept by _tls_libssl_sticky (A1, A2),
+# nor by _tls_libssl_complete_fail (R5, F2); tls_set_fallback without the mode (F2, F3), or without the highest version
+# (R5, F2).
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -152,6 +152,33 @@ fn _lw_row(ok, err, alert, name): i64 {
     return assert_eq(_lw_alert, alert, "  tls_get_peer_alert");
 }
 
+# A libssl server and a hello of `ver` with no extensions: no version in common.
+fn _lw_version_row(ver, name): i64 {
+    var fds[8];
+    if (sys_socketpair(1, 1, 0, &fds) != 0) { return assert_eq(0, 1, name); }
+    var a = load32(&fds) & 0xFFFFFFFF;
+    var b = load32(&fds + 4) & 0xFFFFFFFF;
+    var h[50];
+    memset(&h, 0x5A, 50);
+    memcpy(&h, "\x16\x03\x01\x00\x2d\x01\x00\x00\x29\x03\x00", 11);
+    store8(&h + 10, ver & 0xFF);
+    memcpy(&h + 43, "\x00\x00\x02\xc0\x2c\x01\x00", 7);     # no session id, one suite, no compression
+    sys_write(b, &h, 50);
+    var creds: i64[4];
+    creds[0] = _lw_cert;
+    creds[1] = 406;
+    creds[2] = _lw_key;
+    creds[3] = 138;
+    var s = tls_accept_alloc(a, &creds, 0, 0);
+    _lw_ok = tls_accept_complete(s);
+    _lw_err = tls_get_last_error(s);
+    _lw_alert = tls_get_peer_alert(s);
+    tls_close(s);
+    sys_close(a);
+    sys_close(b);
+    return _lw_row(0, TLS_ERR_VERSION, 0, name);
+}
+
 fn _lw_rows(): i64 {
     _lw_ran = 1;
     _lw_creds();
@@ -180,6 +207,9 @@ fn _lw_rows(): i64 {
     _lw_again = 0;
     _lw_connect(TLS_VERSION_1_1, TLS_VERSION_1_1, "localhost", 0, 0);
     _lw_row(0, TLS_ERR_VERSION, 0, "R6 a server that answers with TLS 1.1");
+
+    _lw_version_row(0x0302, "R7 our server, a client with TLS 1.1 alone: reason 258");
+    _lw_version_row(0x0300, "R8 and one with SSL 3.0, which this OpenSSL was built without: reason 396");
 
     test_group("A: the peer's alert behind the handshake");
     _lw_again = 0;
