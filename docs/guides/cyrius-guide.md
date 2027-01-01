@@ -5948,7 +5948,8 @@ the same line closes (`} fn next(..) {`) is nobody's, and a signature that wraps
 
 A `#ref` works in an included file as in the entry file: its
 keys become that file's top-level variables, and its file name resolves as the same file's
-`include` names do. A `#ref` inside a skipped `#ifdef` arm is not read.
+`include` names do. A `#ref` inside a skipped `#ifdef` arm is not read. The file may have any length (6.8.9; only its
+first 16 KB were read before, and the rest was left out without a word).
 
 The quoted filename is required, and it must follow `#ref ` immediately. A line that merely
 *begins* `#ref ` and has no quote is an ordinary comment.

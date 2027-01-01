@@ -35,7 +35,7 @@ fn PP_ALREADY_INCLUDED(S, fname): i64 {
 }
 
 # v6.4.81 (the include filename-capture overflow bug) — bound for the include / `#ref` filename scratch at
-# S+0x190400. The scratch runs to the `#ref` read buffer at S+0x191800, so 4096 B
+# S+0x190400. The scratch runs to 0x191800, so 4096 B
 # (0x190400..0x191400) fits with slack and is well past any real path.
 #
 # All THREE filename-capture loops (`include`, post-macro-expansion `include`,

@@ -18,10 +18,10 @@ fn ISREF(S, pos, bl): i64 {
 # (PP_IFDEF_PASS — the user's D100, 2026-10-22: that pass had no #ref arm, so a #ref in an included file was a comment
 # and its keys "undefined variable"). `ip` is just past `#ref "` in `base` (`bl` bytes): the file name is read to its
 # closing quote, the rest of the line judged (PP_REF_TAIL, D92) and stepped, and the file's keys emitted at `out` +
-# `_pp_ref_op` through `buf` (PP_REF_EMIT). The name resolves as an include's does (READFILE: the entry's directory,
+# `_pp_ref_op` (PP_REF_EMIT). The name resolves as an include's does (READFILE: the entry's directory,
 # the path guards). The offset past the line; `_pp_ref_op` the new output offset. CHANGELOG [6.7.17]
 var _pp_ref_op = 0;
-fn PP_REF_LINE(S, base, ip, bl, buf, out): i64 {
+fn PP_REF_LINE(S, base, ip, bl): i64 {
     var rfn = S + 0x190400;
     var rfi = 0;
     while (ip < bl) {
@@ -35,15 +35,30 @@ fn PP_REF_LINE(S, base, ip, bl, buf, out): i64 {
     while (ip < bl) { if (load8(base + ip) == 10) { ip = ip + 1; break; } ip = ip + 1; }
     var nl = 0;
     if (load8(base + ip - 1) == 10) { nl = 1; }
-    _pp_ref_op = PP_REF_EMIT(rfn, rfi, buf, out, _pp_ref_op, nl);
+    _pp_ref_op = PP_REF_EMIT(S, rfn, rfi, _pp_ref_op, nl, bl - ip);
     return ip;
 }
-# The #ref file `rfn` (`rfi` bytes of name, read into `buf`, 16 KB) as declarations at `out + op`: `var LINE; ` for each
+# The #ref file `rfn` (`rfi` bytes of name) as declarations behind the `op` bytes written: `var LINE; ` for each
 # line that starts with a letter (`#` comments, `[section]` lines and blanks skipped), all on the #ref's own line, then
 # its line break when `nl` — each took a line of its own through 6.7.16, so every later line was numbered off by the key
-# count less one. A file that does not open exits (an unclosed name said so). The new `op`. CHANGELOG [6.7.17]
-fn PP_REF_EMIT(rfn, rfi, buf, out, op, nl): i64 {
-    var rnr = READFILE(rfn, buf, 16384);
+# count less one. A file that does not open exits (an unclosed name said so). `rest` bytes of the walk's input are left.
+# The new `op`. CHANGELOG [6.7.17]
+# ⛔ 6.8.9: the file is read whole. Its first 16,384 bytes were all that was read, without a word: the keys behind them were
+# undefined, and the value that the cut went through lost its end, so `k = 1234` was 12. CHANGELOG [6.8.9]
+fn PP_REF_EMIT(S, rfn, rfi, op, nl, rest): i64 {
+    if (_pp_refc == 0) {
+        _pp_refc = 65536;
+        _pp_refb = _mem_block(_pp_refc, "a #ref file");
+    }
+    var rnr = READFILE(rfn, _pp_refb, _pp_refc);
+    while (rnr == _pp_refc) {
+        _mem_drop(_pp_refb, _pp_refc);
+        _pp_refc = _pp_refc * 4;
+        _pp_refb = _mem_block(_pp_refc, "a #ref file");
+        rnr = READFILE(rfn, _pp_refb, _pp_refc);
+    }
+    var buf = _pp_refb;
+    var out = _ppo_room(S, op, rnr * 4 + rest + _PP_ROOM);   # `a`, a line break: 2 bytes become 7
     if (rnr < 0) {
         PP_FNAME_UNCLOSED(rfn, rfi, "#ref");
         _ew("error: cannot open #ref file: ", 30);
@@ -75,13 +90,8 @@ fn PP_REF_EMIT(rfn, rfi, buf, out, op, nl): i64 {
     if (nl == 1) { store8(out + op, 10); op = op + 1; }
     return op;
 }
-# PP_IFDEF_PASS's #ref read buffer: alloc'd at the first included #ref (0x191800, PP_REF_PASS's, is the macro tables'
-# by then — main.cyr's heap map). CHANGELOG [6.7.17]
-var _pp_refb = 0;
-fn _pp_ref_buf(): i64 {
-    if (_pp_refb == 0) { _pp_refb = alloc(16384 + 8); }
-    return _pp_refb;
-}
+var _pp_refb = 0;    # a #ref file's text, and the room that it has
+var _pp_refc = 0;
 
 fn ISINCLUDE(S, pos, bl): i64 {
     if (pos + 8 >= bl) { return 0; }

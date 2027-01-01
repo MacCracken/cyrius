@@ -155,12 +155,8 @@
 #   0x190880  pp_flag_values [128]        the 16 flags' #define values, 8 B each (PP_DEFINE writes,
 #                                        PP_GETVAL reads). Ends 0x190900; 0x190900-0x191000 is free.
 #   0x191000  (FREED v6.1.40)             was fn_local_names → relocated+grown to 0x5D9D000 (the locals-cap bug)
-#   0x191800  lex_pp file-scratch [16KB]  the `#ref` file read buffer (PP_REF_PASS's READFILE, 16384 B;
-#                                        was ALSO local_depths, which moved to 0x5DBD000 @ v6.1.40)
-#   0x192000  macro_tables  [20480]       (nested — time-shared with the #ref read buffer above: PREPROCESS
-#                                        runs PP_REF_PASS to completion before PP_PASS records the first
-#                                        #define, so the 14 KB they share never holds both. Reorder those
-#                                        passes and the #ref read lands on the macro table.)
+#   (0x191800-0x192000 is FREE since 6.8.9: a #ref file is read into a block of its own, `_pp_refb`.)
+#   0x192000  macro_tables  [20480]
 #                                        16 function-like macros: hashes 0x192000, offsets 0x192080,
 #                                        lengths 0x192100 (128 B each), bodies 0x193000 (16 KB pool,
 #                                        bounded v6.5.45 the define-body copy overflow bug) → ends 0x197000.

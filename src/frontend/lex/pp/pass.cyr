@@ -1058,7 +1058,7 @@ fn PP_IFDEF_PASS(S): i64 {
                 # the quote right after `#ref ` (PP_REF_PASS's test), outside a skipped #ifdef arm.
                 if (handled == 0) { if (skip_depth == 0) { if (ISREF(tmp, ip, bl) == 1) { if (load8(tmp + ip + 5) == 34) {
                                 _pp_ref_op = op;
-                                ip = PP_REF_LINE(S, tmp, ip + 6, bl, _pp_ref_buf(), out);
+                                ip = PP_REF_LINE(S, tmp, ip + 6, bl);
                                 op = _pp_ref_op;
                                 bol = 1; handled = 1;
                             } } } }
@@ -1154,7 +1154,7 @@ fn PP_REF_PASS(S): i64 {
                 if (load8(S + _SRCB + ip + 5) == 34) {
                     _rhandled = 1;
                     _pp_ref_op = op;
-                    ip = PP_REF_LINE(S, S + _SRCB, ip + 6, bl, S + 0x191800, out);   # 6.7.17: one reader, both sites
+                    ip = PP_REF_LINE(S, S + _SRCB, ip + 6, bl);   # 6.7.17: one reader, both sites
                     op = _pp_ref_op;
                     out = _ppo_room(S, op, bl - ip + _PP_ROOM);
                     found = 1;
