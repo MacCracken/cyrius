@@ -198,6 +198,7 @@
 #   `*` after a letter: that datagram again and again, one at every #53.
 # A small letter is what the kernel is like:
 #   n  no nameserver (#61 field 3 answers 0) · o  a kernel that does not know the field (-1)
+#   v  the nameserver is 192.168.1.1 (0xC0A80101: bit 31 is set) · k  #51 answers listener 0, a fresh table's first
 #   c  /etc/resolv.conf is there and names 10.0.2.9 · h  /etc/hosts is there: 10.4.4.4 svc.example
 #   f  every #51 is -1 (the table of 8 is full) · t  the first #51 is -1 (the port is taken)
 #   d  #52 answers -1 (the network is down) · u  #53 answers -1
@@ -1051,6 +1052,12 @@ fn _st_dn_has(mode, c): i64 {
     return 0;
 }
 
+# The listener #51 hands out.
+fn _st_dn_lid(mode): i64 {
+    if (_st_dn_has(mode, 107) == 1) { return 0; }
+    return 2;
+}
+
 # The datagram letter in hand: small letters are passed over; 0 at the end of the list.
 fn _st_dn_letter(mode): i64 {
     while (load8(mode + _dn_next) >= 97) { _dn_next = _dn_next + 1; }
@@ -1098,7 +1105,7 @@ fn _st_dn_a(r, name, a, b, c, d): i64 {
 
 # udp_recv#53(listener, buf, maxlen, addr_out): the datagram in hand, or 0 while there is none.
 fn _st_dn_recv(pid, mode, regs): i64 {
-    if (load64(regs + 112) != 2 || _st_dn_has(mode, 117) == 1) { return 0 - 1; }
+    if (load64(regs + 112) != _st_dn_lid(mode) || _st_dn_has(mode, 117) == 1) { return 0 - 1; }
     var c = _st_dn_letter(mode);
     if (_dn_sends == 0 || c == 0 || c == 76 || _ep_us < _dn_at) { return 0; }
     if (load8(mode + _dn_next + 1) != 42) { _dn_next = _dn_next + 1; _dn_at = _ep_us + 5000; }
@@ -1173,6 +1180,7 @@ fn _st_dn_answer(pid, mode, nr, k, regs): i64 {
     if (nr == 61 && a1 == 3) {
         if (_st_dn_has(mode, 110) == 1) { return 0; }
         if (_st_dn_has(mode, 111) == 1) { return 0 - 1; }
+        if (_st_dn_has(mode, 118) == 1) { return 0xC0A80101; }
         return 0x0A000203;
     }
     if (nr == 7) {
@@ -1197,7 +1205,7 @@ fn _st_dn_answer(pid, mode, nr, k, regs): i64 {
     if (nr == 47) { return 0 - 1; }
     if (nr == 51) {
         if (_st_dn_has(mode, 102) == 1 || (k == 0 && _st_dn_has(mode, 116) == 1)) { return 0 - 1; }
-        return 2;
+        return _st_dn_lid(mode);
     }
     if (nr == 52) { return _st_dn_send(pid, mode, regs); }
     if (nr == 53) { return _st_dn_recv(pid, mode, regs); }

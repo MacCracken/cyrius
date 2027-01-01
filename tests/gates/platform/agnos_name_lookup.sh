@@ -36,6 +36,7 @@
 # mutant: random_file lib/net.cyr _net_dns_id "#ifndef CYRIUS_TARGET_AGNOS" => "#ifndef CYRIUS_NOT_HERE" -> "4 no random id to be had"
 # mutant: port_low lib/net.cyr _net_agnos_udp_open "if (p >= 1024) {" => "if (p >= 0) {" -> "4 a port below 1024 is drawn again"
 # mutant: port_once lib/net.cyr _net_agnos_udp_open "k < 8" => "k < 1" -> "4 a port that is taken"
+# mutant: listener_0 lib/net.cyr _net_agnos_udp_open "if (lid >= 0) {" => "if (lid > 0) {" -> "4 listener 0"
 # mutant: port_kept lib/net.cyr _net_agnos_dns_ask "sys_udp_unbind(load64(&h));" => "" -> "4 the listener is given back"
 # mutant: send_failed lib/net.cyr _net_dns_send "sys_udp_send(load64(h + 8), load64(h + 24), q, qlen) > 0" => "sys_udp_send(load64(h + 8), load64(h + 24), q, qlen) != 0" -> "4 the network is down"
 # mutant: loopback lib/net.cyr _net_resolve_files "if (ns == 0 - 1) { return 0 - 1; }" => "if (ns == 0 - 1) { ns = INADDR_LOOPBACK(); }" -> "5 no nameserver at all"
@@ -43,6 +44,7 @@
 # mutant: file_never lib/net.cyr _net_resolve_files "if (ns == 0 - 1) { ns = net_nameserver_ipv4(conf); }" => "" -> "5 the kernel has none: the file's is asked"
 # mutant: unset_is_one lib/net.cyr _net_agnos_dns_server "if (ns <= 0)" => "if (ns < 0)" -> "5 no nameserver at all"
 # mutant: port_ignored lib/net.cyr _net_agnos_dns_ask "store64(&h + 16, port & 0xFFFF);" => "store64(&h + 16, 53);" -> "6 net_dns_query_ipv4 asks the server and the port it is given"
+# mutant: async_port lib/async_agnos.cyr _async_resolve_task "load64(ctx + _AAR_PORT)" => "53" -> "6 async_resolve gives a task"
 # mutant: async_host_kept lib/async_agnos.cyr async_resolve "memcpy(ctx + _AAR_HOST, host, n);" => "store64(ctx + _AAR_NS, ns_addr);" -> "6 async_resolve gives a task"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -75,7 +77,8 @@ run() {
     timeout 60 "$T/sct" "$T/$1" "dns:$2" > "$T/log" 2>&1 || true
     b=$(awk '$1 == "sc" && $2 == 51 { n++ } $1 == "sc" && $2 == 52 && !s { s = 1 } END { print n + 0 }' "$T/log")
     case "$2" in *f*) b=0;; *t*) b=$((b - 1));; esac
-    u=$(awk '$1 == "sc" && $2 == 54 && $3 == 2 { n++ } END { print n + 0 }' "$T/log")
+    case "$2" in *k*) l=0;; *) l=2;; esac
+    u=$(awk -v l=$l '$1 == "sc" && $2 == 54 && $3 == l { n++ } END { print n + 0 }' "$T/log")
     [ "$b" = "$u" ] || leaks="$leaks $1/$2:$b/$u"
     grep -q '^exit 0' "$T/log" || lost="$lost $1/$2"
 }
@@ -147,6 +150,9 @@ run res tA
 check "4 a port that is taken: another one is drawn" "$IP 2 23125" "$(said | cut -d' ' -f1) $(n 51) $(awk '$2 == 52 { print int($4 / 65536) }' "$T/log")"
 run res lA
 check "4 a port below 1024 is drawn again" "$IP 23125" "$(said | cut -d' ' -f1) $(awk '$2 == 51 { print $3 }' "$T/log")"
+run res kA
+check "4 listener 0, the first of a table that nobody uses, is one like the others" "$IP 1 1" \
+    "$(said | cut -d' ' -f1) $(n 51) $(n 54)"
 run res fA
 check "4 a full table: -1 after eight tries, nothing sent, nothing given back" "-1 8 0 0" "$(said | cut -d' ' -f1) $(n 51) $(n 52) $(n 54)"
 run res gA
@@ -162,6 +168,9 @@ check "4 a listener that the kernel refuses to read: -1, each send over at once"
 echo "5 — the nameserver:"
 run res cA
 check "5 the kernel's nameserver goes before the file's" "$IP $NS:53" "$(said | cut -d' ' -f1) $(sends)"
+run res vSA
+check "5 a nameserver of 192.168.1.1: asked there, and its answer is known from another's" "$IP 3232235777:53" \
+    "$(said | cut -d' ' -f1) $(sends)"
 run res ncA
 check "5 the kernel has none: the file's is asked, 10.0.2.9 in the same byte order" "$IP 167772681:53" "$(said | cut -d' ' -f1) $(sends)"
 run res nA
@@ -177,11 +186,11 @@ run qry A
 check "6 net_dns_query_ipv4 asks the server and the port it is given" "$IP 167772749:5353" "$(said | cut -d' ' -f1) $(sends)"
 prog asy 'include "lib/net.cyr"
 var name[16]; memcpy(&name, "svc.example", 12);
-var rt = async_new(); var h = async_resolve(rt, net_parse_ipv4("10.0.2.77"), 53, &name);
+var rt = async_new(); var h = async_resolve(rt, net_parse_ipv4("10.0.2.77"), 5353, &name);
 store8(&name, 0);
 var r = 0; if (h != 0) { r = task_join(rt, h); } syscall(999, r, 0);' async
 run asy A
-check "6 async_resolve gives a task, which asks for the name it was given" "$IP 167772749:53 29" \
+check "6 async_resolve gives a task, which asks for the name it was given, at the port it was given" "$IP 167772749:5353 29" \
     "$(said | cut -d' ' -f1) $(sends) $(awk '$1 == "dq" { print $6 }' "$T/log")"
 run asy N
 check "6 async_resolve: no such name is -1" "-1" "$(said | cut -d' ' -f1)"
@@ -197,7 +206,7 @@ check "6 http_get dials the address that was found: 10.1.2.3 in the kernel's for
 
 check "4 the listener is given back on every way out of every run above" "" "$leaks"
 check "every program above ran to its end" "" "$lost"
-[ "$rows" -ge 35 ] || { echo "  FAIL: $rows rows ran, 35 or more are here"; fails=$((fails + 1)); }
+[ "$rows" -ge 41 ] || { echo "  FAIL: $rows rows ran, 41 or more are here"; fails=$((fails + 1)); }
 
 echo ""
 if [ "$fails" -ne 0 ]; then echo "FAIL: agnos_name_lookup — $fails row(s) of $rows failed"; exit 1; fi
