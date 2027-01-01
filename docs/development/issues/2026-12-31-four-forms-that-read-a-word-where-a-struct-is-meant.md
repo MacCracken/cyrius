@@ -14,7 +14,8 @@ with a few lines, and each changes what a program gives or whether it compiles, 
 
 ## Reproduction
 
-The programs need `lib/syscalls.cyr`, `alloc`, `str`, `fnptr` and `tagged`.
+The programs need `lib/syscalls.cyr`, `alloc`, `str` and `fnptr`. Leave `lib/tagged.cyr` out of the fourth: it declares an
+`Option` and an `Either`, and with them 6.8.8 refuses the line.
 
 **1. An if-expression of two `Str` handles is one word.** Exits **0**, with the warning *assigning non-pointer to typed
 pointer*. With `if (c) { t = a; } else { t = b; }` it exits 3.
