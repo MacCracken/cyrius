@@ -21,7 +21,7 @@
 #   C  aarch64 and riscv64 (qemu) and cx (cxvm, which has no coroutines), built from src/: no wrong result. A target that
 #      cannot run is named, and the gate then exits 77
 #   F  fns that reach their `}` without a `return` hand back 0
-#   N  6.8.8: programs that nobody has seen, for the first seed is the clock's, with whole fns written again (CYRIUS_FZ=1,
+#   N  6.8.8: programs that nobody has seen, for the first seed is the clock's, with whole fns written again (CYRIUS_RELEASE=1,
 #      src/common/fn_nodes.cyr): plain, CYRIUS_DCE=1, CYRIUS_PIE=1 and as an Intel macOS program. Every defect of that pass
 #      which the corpus does not see was found by such programs, one in some thousand. A red row names the seed: --reduce it
 #   N edges   300 new programs of programs/dev/edges.cyr in the same modes: what crosses the edge of a fn, or of a replayed
@@ -168,7 +168,7 @@ if [ -n "$N" ]; then _part "C coro" 100 --prof coro --modes "$N"; fi
 P1=$(($(date +%s) * 1000))
 if "$CC" < tests/fixtures/darwin_x86_run.cyr > "$T/dxr" 2> /dev/null && [ -s "$T/dxr" ]; then chmod +x "$T/dxr"
 else bad "N tests/fixtures/darwin_x86_run.cyr does not build"; fi
-while read -r p n; do _part "N $p" "$n" --prof "$p" --modes x86.f,x86.df,pie.f,mx.f --dxr "$T/dxr"; done <<'EOF'
+while read -r p n; do _part "N $p" "$n" --prof "$p" --modes x86.r,x86.rd,pie.r,mx.r --dxr "$T/dxr"; done <<'EOF'
 norm 200
 loop 100
 trap 40
@@ -177,7 +177,7 @@ wide 200
 coro 20
 fall 60
 EOF
-prc=0; po=$(CYRIUS_REPO="$ROOT" "$T/edges" --cc "$T/bin/cycc" --out "$T/w" --jobs "$J" --modes x86.f,x86.df,pie.f,mx.f --dxr "$T/dxr" "$P1" $((P1 + 299)) 2>&1) || prc=$?
+prc=0; po=$(CYRIUS_REPO="$ROOT" "$T/edges" --cc "$T/bin/cycc" --out "$T/w" --jobs "$J" --modes x86.r,x86.rd,pie.r,mx.r --dxr "$T/dxr" "$P1" $((P1 + 299)) 2>&1) || prc=$?
 pl=$(echo "$po" | tail -n 1)
 case "$prc $pl" in
     "0 "*" programs 300 results 1200 stopped "[0-9]" WRONG 0" | "0 "*" programs 300 results 1200 stopped "[0-9][0-9]" WRONG 0") ok "N edges: $pl" ;;

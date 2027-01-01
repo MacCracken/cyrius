@@ -11,7 +11,7 @@
 #   --returns     460 fns that wipe, hold 2 KB, or both, and hand back one to three numbers, a struct, a Result or a float
 #                 that is made there or by a call: clearing a register at the wrong place loses a result
 #   --cc FILE     the compiler (default $CYCC, else <checkout>/build/cycc)
-#   --env N=V     the build that is judged, and repeats (default CYRIUS_FZ=1). CYRIUS_FZ=0 judges the default build
+#   --env N=V     the build that is judged, and repeats (default CYRIUS_RELEASE=1). CYRIUS_RELEASE=0 judges the plain one
 #   --tree DIR    where the programs' `include "lib/…"` resolve (default: the checkout)
 #   --jobs N      workers (default 2)
 #   --out DIR     scratch (default <scratch>/wiped_keys)
@@ -644,7 +644,7 @@ fn main(): i64 {
     j_env = b_env0();
     j_env1 = b_copy(j_env);
     var more = hc_optv("env");
-    if (vec_len(more) == 0) { hc_env_setc(j_env1, "CYRIUS_FZ", "1"); }
+    if (vec_len(more) == 0) { hc_env_setc(j_env1, "CYRIUS_RELEASE", "1"); }
     b_env_add(j_env1, more);
     b_all(&j_one, b_jobs(), b_first, b_last);
     return j_sum();

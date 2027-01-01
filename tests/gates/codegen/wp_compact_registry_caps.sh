@@ -74,8 +74,10 @@ fn dead_b(x): i64 { var y = x * 5; y = y - 9; return y + x; }'
     print "syscall(60, t);" }'; } > "$T/tables.cyr"
 [ "$(grep -c 'inc(r)' "$T/sources.cyr")" -gt 49152 ] && [ "$(grep -c '^    switch' "$T/tables.cyr")" -gt 4096 ] || bad "the programs are not past the old tables"
 
-while read -r p want least; do
+# <program> <exit> <the bytes that have to go at least, plain and with CYRIUS_RELEASE=1, whose fns have no frame>
+while read -r p want plain release; do
     for e in CYRIUS_DCE=1 "CYRIUS_RELEASE=1 CYRIUS_DCE=1"; do
+        least=$plain; [ "$e" = CYRIUS_DCE=1 ] || least=$release
         rc=0; env $e "$CC" < "$T/$p.cyr" > "$T/bin" 2> "$T/err" || rc=$?
         if [ "$rc" != 0 ] || [ ! -s "$T/bin" ]; then bad "$p: $e: does not compile (rc $rc): $(grep -m1 '^error' "$T/err")"; continue; fi
         n=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated.*/\1/p' "$T/err")
@@ -85,8 +87,8 @@ while read -r p want least; do
         if [ "$got" = "$want" ]; then ok "$p: $e: $n bytes went, exit $got"; else bad "$p: $e: $n bytes went and the program exits $got, want $want: a place past the old table was not repaired"; fi
     done
 done <<EOF
-sources 180 100
-tables 22 300
+sources 180 100 25
+tables 22 300 100
 EOF
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red"; exit 1; fi

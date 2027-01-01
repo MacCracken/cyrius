@@ -1,14 +1,14 @@
 #!/bin/sh
 # wiped_keys.sh — 6.8.8: a fn that sets a key to 0 leaves no word of it behind, with whole fns written again too.
 #
-# WHY. `k = 0;` as the last use of a key is a store that nobody reads. The pass that writes a whole fn again (CYRIUS_FZ=1,
+# WHY. `k = 0;` as the last use of a key is a store that nobody reads. The pass that writes a whole fn again (CYRIUS_RELEASE=1,
 # src/common/fn_nodes.cyr) drops such stores, keeps values in registers that callees save in frames of their own, gives
 # values new places in the frame, and has frames of another shape than the ones a burn was written for. Its first form
 # left a key word behind in five ways, and every test of the corpus was green: only programs that scan the dead stack see
 # it. programs/dev/wiped_keys.cyr writes them. What the pass does about it: `_fz_wipe`, `_fz_wcross` (fn_nodes.cyr),
 # `_fe_pad8`, `_fe_hole`, `_fe_clear` (src/backend/x86/fn_write.cyr).
 #
-# ROWS (each program is built twice, plain and with CYRIUS_FZ=1, and both give the same answers)
+# ROWS (each program is built twice, plain and with CYRIUS_RELEASE=1, and both give the same answers)
 #   T          the tool builds
 #   shapes     39 wipes and burns written by hand; `left` clears nothing, and the scan has to see it
 #   returns    460 fns that wipe, hold 2 KB, or both, and hand back every kind of result

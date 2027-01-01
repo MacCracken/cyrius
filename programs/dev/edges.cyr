@@ -8,9 +8,9 @@
 # them were right on a state that got half of these wrong, in five ways.
 #
 # Usage:  cyrius run programs/dev/edges.cyr [options] <first seed> <last seed>
-#   --modes L     the builds that are judged (default x86.f,x86.df,pie.f). Each is <target>.<flags>, as oracle.cyr has
-#                 them: x86, pie or mx (x86_64 Mach-O, by --dxr); f CYRIUS_FZ=1, r CYRIUS_RELEASE=1, d CYRIUS_DCE=1,
-#                 b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
+#   --modes L     the builds that are judged (default x86.r,x86.rd,pie.r). Each is <target>.<flags>, as oracle.cyr has
+#                 them: x86, pie or mx (x86_64 Mach-O, by --dxr); r CYRIUS_RELEASE=1, d CYRIUS_DCE=1, b CYRIUS_BOUNDS=1,
+#                 w CYRIUS_WX=0
 #   --env N=V     set for every build that is judged, and repeats
 #   --cc FILE     the compiler (default $CYCC, else <checkout>/build/cycc)
 #   --tree DIR    where the programs' `include "lib/…"` resolve (default: the checkout)
@@ -1038,8 +1038,7 @@ fn m_mode(name): i64 {
     } elif (hc_eqc(t, "x86") == 0) { b_die(hc_ccat("no such target: ", name)); }
     for i in dot + 1..hc_n(name) {
         var c = hc_at(name, i);
-        if (c == 'f') { hc_env_setc(env, "CYRIUS_FZ", "1"); }
-        elif (c == 'r') { hc_env_setc(env, "CYRIUS_RELEASE", "1"); }
+        if (c == 'r') { hc_env_setc(env, "CYRIUS_RELEASE", "1"); }
         elif (c == 'd') { hc_env_setc(env, "CYRIUS_DCE", "1"); }
         elif (c == 'b') { hc_env_setc(env, "CYRIUS_BOUNDS", "1"); }
         elif (c == 'w') { hc_env_setc(env, "CYRIUS_WX", "0"); }
@@ -1108,7 +1107,7 @@ fn main(): i64 {
     m_env = vec_new();
     m_run = vec_new();
     var modes = hc_optv("modes");
-    if (modes == 0) { modes = hc_s("x86.f,x86.df,pie.f"); }
+    if (modes == 0) { modes = hc_s("x86.r,x86.rd,pie.r"); }
     modes = hc_split(modes, ',');
     for i in 0..vec_len(modes) { m_mode(vec_get(modes, i)); }
     b_all(&m_one, b_jobs(), b_first, b_last);
