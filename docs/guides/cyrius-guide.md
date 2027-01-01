@@ -5276,9 +5276,31 @@ target (`cyrius soak --aarch64` on x86_64, `--target=cx` on every host) is refus
 
 **`capacity`** compiles the source it is given, or with no argument the host's compiler fork, or else `src/main.cyr` /
 `src/lib.cyr`, and prints the compiler's own meter: each table's use against the cap that refuses it, and code size against
-this target's code region. `--check` fails when one is near its cap. The meter, and the warning
-a compile gives when a table nears its cap (`warning: string_data at 86%`), count what the program filled, dead code
-included.
+this target's code region. `--check` fails when one is at 85 % of its cap or over it. The meter, and the warning
+a compile gives there too (`warning: string_data at 86% (7214202/8388608): a program that has more than that is refused`),
+count what the program filled, dead code included. What a program may have of each thing:
+
+| In the meter | At most | What it is |
+|---|--:|---|
+| `source` | 67,108,864 | bytes of source (64 MiB; 24 before 6.8.9): the program with every file taken in, and its entry file as it is read |
+| `tokens` | 33,554,432 | names, numbers, signs and words of the language |
+| `names`, `identifiers` | 262,144 and 8,388,608 | different names, and the bytes of all of them |
+| `fn_table` | 131,072 | functions and methods, a generic's instances among them |
+| `var_table` | 1,048,576 | globals, consts and enum members |
+| `string_data` | 8,388,608 | bytes of string literals, each with the zero behind it; equal ones count once |
+| `enums`, `structs` | 4,095 and 2,047 | enums; structs and unions, with each instance of a generic, tuple type, `dyn` type and `: stack` enum |
+| `struct_fields` | 32,768 | fields of all structs together; one struct has at most 256 |
+| `consts` | 65,536 | consts at top level |
+| `traits`, `trait_methods` | 1,024 and 8,192 | |
+| `impls`, `impl_methods` | 4,096 and 32,768 | |
+| `bounded_calls` | 4,096 | calls of a bound's method in generic functions |
+| `double_pointers` | 16,383 | different types behind a pointer to a pointer |
+| `fixup_table` | 67,108,864 | calls and addresses in the machine code (cx: 1,048,576) |
+| `code_size` | 67,108,864 | bytes of machine code (cx: 4,194,304) |
+
+Floating-point literals and the files that a program takes in have no limit of their own. A program over one of these is refused, and
+the message names the limit. For the source it names the program's size too:
+*the program is 68697288 bytes of source with its includes, and the limit is 67108864*.
 
 **`pulsar` is an x86-64-Linux-HOST verb.** It rebuilds the
 *tracked* x86-64 Linux `build/cycc` from `src/main.cyr` and then the x86-hosted cross

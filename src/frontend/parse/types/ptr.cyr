@@ -430,7 +430,7 @@ fn _pp_intern(S, v, ent, sid): i64 {
     var j = _pp_hslot(v, ent, sid);
     var i = L64(_pp_hix + j * 8);
     if (i != 0) { return i; }
-    if (_pp_n >= 16383) {
+    if (_pp_n >= _PP_MAX) {
         ERR_MSG(S, "too many pointer-to-pointer pointee types (max 16383)", 53);
         return 0;
     }

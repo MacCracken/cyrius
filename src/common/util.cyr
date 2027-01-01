@@ -241,6 +241,13 @@ var _ENUM_MAX = 4095;
 var _STRUCT_MAX = 2047;     # a type is one number: `0 - sid` is a struct, and from -2048 down it is a vector
 var _FIELD_MAX = 32768;     # fields of all structs and unions together
 var _CONST_MAX = 65536;     # consts at top level
+var _NAME_MAX = 262144;     # different names (lexid_entries)
+var _TRAIT_MAX = 1024;
+var _TRAIT_FN_MAX = 8192;   # methods of all traits together
+var _IMPL_MAX = 4096;
+var _IMPL_FN_MAX = 32768;   # methods of all impl blocks together
+var _BCALL_MAX = 4096;      # calls of a bound's method in generic fns
+var _PP_MAX = 16383;        # different types behind a pointer to a pointer: a step word holds the number in 14 bits
 fn _str_over(): i64 {
     _ew("error: string data overflow (", 29);
     PRNUM(_STR_MAX);
@@ -1145,105 +1152,95 @@ fn _codebuf_grow(S): i64 {
     return 0;
 }
 
-# The capacity meter (CYRIUS_STATS=1, what `cyrius capacity` reads): each table's use against
-# the cap that refuses it — every denominator is the ENFORCED cap
-# (tests/gates/memory/capacity_meter_denominators.sh), and code_size's is the caller's own
-# code-region ceiling. 6.7.20: one copy, printed for every driver from `_capacity_warnings`.
-# Through 6.7.19 it sat inline in the x86-Linux and Win64 drivers only, so on macOS, aarch64
-# Linux and cx CYRIUS_STATS=1 printed nothing at all (the warnings below stand down under it)
-# and `cyrius capacity` said "no stats output from compiler". CHANGELOG [6.7.20]
-fn _capacity_stats(S, codebuf_cap): i64 {
-    if (_env_var_is_1("CYRIUS_STATS") != 1) { return 0; }
-    _ew("cyrius stats:\n", 14);
-    _ew("  fn_table:    ", 15); PRNUM(GFNC(S));
-    _ew(" / 131072\n", 10);   # v6.4.75: the hard ceiling (_fnt_grow's max), was a stale 8192
-    _ew("  identifiers: ", 15); PRNUM(GNPOS(S));
-    _ew(" / 8388608\n", 11);   # v6.5.40: the 8 MB pool (was a stale 524288)
-    _ew("  var_table:   ", 15); PRNUM(GVCNT(S));
-    _ew(" / 1048576\n", 11);   # v6.5.40: `_var_grow`'s ceiling, not the initial 8192 _var_cap
-    _ew("  fixup_table: ", 15); PRNUM(GFCNT(S));
-    _ew(" / ", 3); PRNUM(_fixup_max());   # 6.8.8: was the table's first size
-    _ew("\n", 1);
-    _ew("  string_data: ", 15); PRNUM(GSPOS(S));
-    _ew(" / ", 3); PRNUM(_STR_MAX);
-    _ew("\n", 1);
-    _ew("  code_size:   ", 15); PRNUM(GCP(S));
-    _ew(" / ", 3); PRNUM(codebuf_cap);   # v6.4.73: the region's own cap (was a stale 1 MiB)
-    _ew("\n", 1);
-    _fnhash_health(S);
+# ================================================================
+# HOW FULL EACH TABLE IS: one list, `_cap_rows`, for the meter (CYRIUS_STATS=1, what `cyrius capacity` reads) and for the
+# warning that an ordinary compile gives from 85 % on. Every cap in it is the one that refuses the program, by its name or,
+# for the three that grow, by the number in their refusal (tests/gates/memory/capacity_meter_denominators.sh derives each and
+# compiles a program of 84 % and one of 86 %). Until 6.8.9 two lists by hand, and the source, the tokens, the enums, the
+# structs and seven more were in neither. Float literals and the files taken in have no limit and no row.
+# CHANGELOG [6.8.9], [6.7.20], [6.4.50]
+# ================================================================
+var _cap_stats = 0;     # 1 = the meter, every row; 0 = the warning
+var _src_entry = 0;     # the bytes of the entry as it was read (_src_read)
+fn _cap_row(name, used, cap): i64 {
+    if (_cap_stats == 1) {
+        _ew("  ", 2);
+        PRSTR(name);
+        _ew(":", 1);
+        var n = _cstr_len(name);
+        _ew(" ", 1);
+        while (n < 11) { _ew(" ", 1); n = n + 1; }
+        PRNUM(used);
+        _ew(" / ", 3);
+        PRNUM(cap);
+        _ew("\n", 1);
+        return 0;
+    }
+    if (used * 100 / cap < 85) { return 0; }
+    _ew("warning: ", 9);
+    PRSTR(name);
+    _ew(" at ", 4);
+    PRNUM(used * 100 / cap);
+    _ew("% (", 3);
+    PRNUM(used);
+    _ew("/", 1);
+    PRNUM(cap);
+    _ew("): a program that has more than that is refused\n", 48);
+    return 0;
+}
+fn _cap_rows(S): i64 {
+    _cap_row("fn_table", GFNC(S), 131072);
+    _cap_row("identifiers", GNPOS(S), 8388608);        # the bytes of all names
+    _cap_row("var_table", GVCNT(S), 1048576);
+    _cap_row("fixup_table", GFCNT(S), _fixup_max());
+    _cap_row("string_data", GSPOS(S), _STR_MAX);
+    # the larger of the two that the limit holds for: the entry as it was read, and the program with every file taken in
+    var n = GBL(S);
+    if (_src_entry > n) { n = _src_entry; }
+    _cap_row("source", n, _SRC_CAP);
+    _cap_row("tokens", GTCNT(S), _TOK_MAX);
+    _cap_row("names", load64(S + 0x457C000), _NAME_MAX);   # different ones
+    _cap_row("enums", GENUMC(S), _ENUM_MAX);
+    _cap_row("structs", GSTC(S), _STRUCT_MAX);
+    _cap_row("struct_fields", load64(S + 0x1AC018), _FIELD_MAX);
+    _cap_row("consts", _cst_n, _CONST_MAX);
+    _cap_row("traits", _tr_n, _TRAIT_MAX);
+    _cap_row("trait_methods", _trm_n, _TRAIT_FN_MAX);
+    _cap_row("impls", _ti_n, _IMPL_MAX);
+    _cap_row("impl_methods", _tim_n, _IMPL_FN_MAX);
+    _cap_row("bounded_calls", _bs_n, _BCALL_MAX);
+    _cap_row("double_pointers", _pp_n, _PP_MAX);       # different types behind a `**T`
     return 0;
 }
 
-# Soft capacity warnings (85% on the fixed tables, 75% on the code buffer), called once
-# the code is emitted and BEFORE FIXUP: with CYRIUS_DCE=1 it empties the tables
-# (CHANGELOG [6.8.6]). So a compile that FIXUP refuses, for a reachable undefined fn, has
-# printed them, or the meter, all the same. One copy for every driver since v6.4.50.
-# Under CYRIUS_STATS=1 the meter above prints instead (it already shows the numbers).
-# `codebuf_cap` is this target's code-region ceiling and `codebuf_growable` its message
-# form: the native forks pass (67108864, 1) — the 64 MiB growable off-heap buffer; cx passes
-# (_CX_CODE_CAP, 0) — its fixed 4 MiB off-heap code region (backend/cx/emit.cyr), which never grows.
-# Fork-agnostic by construction: every metric is read through its accessor
-# (GFNC/GNPOS/GVCNT/GFCNT/GSPOS/GCP), no hardcoded S+offset. CHANGELOG [6.4.50].
+# Called once the code is emitted and BEFORE FIXUP: with CYRIUS_DCE=1 it empties the tables (CHANGELOG [6.8.6]). So a
+# compile that FIXUP refuses, for a reachable undefined fn, has printed the meter or the warnings all the same. Every driver
+# calls it. `codebuf_cap` is this target's code-region ceiling and `codebuf_growable` its message form: the native forks pass
+# (67108864, 1), the 64 MiB growable off-heap buffer, and warn of it at 75 %; cx passes (_CX_CODE_CAP, 0), its fixed 4 MiB
+# off-heap code region (backend/cx/emit.cyr), which never grows.
 fn _capacity_warnings(S, codebuf_cap, codebuf_growable): i64 {
-    _capacity_stats(S, codebuf_cap);
-    if (_read_env("CYRIUS_STATS") == 0) {
-        # v6.4.75 — warn against the true hard ceiling (32768 = _fnt_grow's max),
-        # NOT the live _fnt_cap. Pre-.75 this divided by _fnt_cap, which DOUBLES as
-        # the table grows (8192→16384→32768): so the warning screamed "99%" at 8191
-        # fns and then went SILENT the instant the table grew (9000/16384 = 54%) —
-        # and back then 8192 was a real corruption cliff, so the silence coincided
-        # exactly with the danger. The six side tables that made 8192 a cliff are
-        # fixed (they now run to the ceiling too), so the honest signal is distance to the
-        # hard error, which no longer moves. v6.5.40 raised that ceiling 32768 -> 131072.
-        # ⚠ EVERY denominator below must equal the LIVE cap. Three have been stale here at
-        # different times (code_size until v6.4.73 reported 269 %, identifiers and var_table
-        # until v6.5.40), so `tests/gates/memory/capacity_meter_denominators.sh` derives all
-        # six from the caps rather than trusting these literals.
-        if (GFNC(S) * 100 / 131072 >= 85) {
-            _ew("warning: fn_table at ", 21);
-            PRNUM(GFNC(S) * 100 / 131072);
-            _ew("% (", 3); PRNUM(GFNC(S));
-            _ew("/131072) — approaching the hard fn limit; split into compilation units\n", 73);
-        }
-        if (GNPOS(S) * 100 / 8388608 >= 85) {
-            _ew("warning: identifier buffer at ", 30);
-            PRNUM(GNPOS(S) * 100 / 8388608);
-            _ew("% (", 3); PRNUM(GNPOS(S));
-            _ew("/8388608 bytes) — reduce includes or split soon\n", 50);
-        }
-        if (GVCNT(S) * 100 / 1048576 >= 85) {
-            _ew("warning: var_table at ", 22);
-            PRNUM(GVCNT(S) * 100 / 1048576);
-            _ew("% (", 3); PRNUM(GVCNT(S));
-            _ew("/1048576) — too many globals + locals\n", 40);
-        }
-        if (GFCNT(S) * 100 / _fixup_max() >= 85) {
-            _ew("warning: fixup_table at ", 24);
-            PRNUM(GFCNT(S) * 100 / _fixup_max());
-            _ew("% (", 3); PRNUM(GFCNT(S));
-            _ew("/", 1); PRNUM(_fixup_max());
-            _ew(") — too many cross-fn refs\n", 29);
-        }
-        if (GSPOS(S) * 100 / _STR_MAX >= 85) {
-            _ew("warning: string_data at ", 24);
-            PRNUM(GSPOS(S) * 100 / _STR_MAX);
-            _ew("% (", 3); PRNUM(GSPOS(S));
-            _ew("/", 1); PRNUM(_STR_MAX);
+    _cap_stats = _env_var_is_1("CYRIUS_STATS");
+    if (_cap_stats == 1) {
+        _ew("cyrius stats:\n", 14);
+        _cap_rows(S);
+        _cap_row("code_size", GCP(S), codebuf_cap);
+        _fnhash_health(S);
+        return 0;
+    }
+    if (_read_env("CYRIUS_STATS") != 0) { return 0; }
+    _cap_rows(S);
+    if (GCP(S) * 100 / codebuf_cap >= 75) {
+        _ew("warning: code buffer at ", 24);
+        PRNUM(GCP(S) * 100 / codebuf_cap);
+        if (codebuf_growable != 0) {
+            _ew("% of 64 MiB ceiling (", 21); PRNUM(GCP(S));
+            _ew(" bytes, +8 MiB/grow)\n", 21);
+        } else {
+            # The fixed cx code region: the cap is main_cx.cyr's, never a size named here
+            # (this read "512 KiB" after the region moved). CHANGELOG [6.7.12]
+            _ew("% of the cx code region (", 25); PRNUM(GCP(S));
+            _ew("/", 1); PRNUM(codebuf_cap);
             _ew(" bytes)\n", 8);
-        }
-        if (GCP(S) * 100 / codebuf_cap >= 75) {
-            _ew("warning: code buffer at ", 24);
-            PRNUM(GCP(S) * 100 / codebuf_cap);
-            if (codebuf_growable != 0) {
-                _ew("% of 64 MiB ceiling (", 21); PRNUM(GCP(S));
-                _ew(" bytes, +8 MiB/grow)\n", 21);
-            } else {
-                # The fixed cx code region: the cap is main_cx.cyr's, never a size named here
-                # (this read "512 KiB" after the region moved). CHANGELOG [6.7.12]
-                _ew("% of the cx code region (", 25); PRNUM(GCP(S));
-                _ew("/", 1); PRNUM(codebuf_cap);
-                _ew(" bytes)\n", 8);
-            }
         }
     }
     return 0;
@@ -4107,6 +4104,7 @@ fn _src_read(S, fd): i64 {
         var r = syscall(SYS_READ, fd, S + _SRCB + n, 65536);
         if (r <= 0) { break; }
         n = n + r;
+        _src_entry = n;
         if (n > _SRC_CAP) {
             while (r > 0) { r = syscall(SYS_READ, fd, S + _SRCB, 65536); if (r > 0) { n = n + r; } }
             _src_over(n);

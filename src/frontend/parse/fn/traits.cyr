@@ -33,11 +33,11 @@ var _cur_ii = 0 - 1;   # the impl whose body is being parsed (pass 1 / pass 2), 
 
 fn _tr_alloc(S): i64 {
     if (_tr_tab != 0) { return 0; }
-    _tr_tab = alloc(1024 * 32);
-    _trm_tab = alloc(8192 * 32);
-    _trm_ft = alloc(8192 * 8);
-    _ti_tab = alloc(4096 * 64);
-    _tim_tab = alloc(32768 * 24);
+    _tr_tab = alloc(_TRAIT_MAX * 32);
+    _trm_tab = alloc(_TRAIT_FN_MAX * 32);
+    _trm_ft = alloc(_TRAIT_FN_MAX * 8);
+    _ti_tab = alloc(_IMPL_MAX * 64);
+    _tim_tab = alloc(_IMPL_FN_MAX * 24);
     return 0;
 }
 fn _tr_cap(S, ti, what, n): i64 {
@@ -144,7 +144,7 @@ fn _tr_scan_trait(S, ti): i64 {
     if (TOKTYP(S, ti + 1) != 2) { return ti + 1; }
     if (TOKTYP(S, ti + 2) != 13) { return ti + 2; }
     var end = _tr_brace_end(S, ti + 2);
-    if (_tr_n >= 1024) { _tr_cap(S, ti, "too many traits (max 1024)", 26); return end; }
+    if (_tr_n >= _TRAIT_MAX) { _tr_cap(S, ti, "too many traits (max 1024)", 26); return end; }
     var tx = _tr_n;
     S64(_tr_tab + tx * 32, TOKVAL(S, ti + 1));
     S64(_tr_tab + tx * 32 + 8, _trm_n);
@@ -176,7 +176,7 @@ fn _tr_scan_tm(S, tx, p, end): i64 {
         dflt = p + 1;
         nx = _tr_brace_end(S, q);
     }
-    if (_trm_n >= 8192) { _tr_cap(S, p, "too many trait methods (max 8192)", 33); return nx; }
+    if (_trm_n >= _TRAIT_FN_MAX) { _tr_cap(S, p, "too many trait methods (max 8192)", 33); return nx; }
     S64(_trm_tab + _trm_n * 32, TOKVAL(S, p + 1));
     S64(_trm_tab + _trm_n * 32 + 8, ar);
     S64(_trm_tab + _trm_n * 32 + 16, dflt);
@@ -198,7 +198,7 @@ fn _tr_scan_impl(S, ti): i64 {
     } else { trn = 0; }
     if (TOKTYP(S, ob) != 13) { return ob; }
     var end = _tr_brace_end(S, ob);
-    if (_ti_n >= 4096) { _tr_cap(S, ti, "too many impl blocks (max 4096)", 31); return end; }
+    if (_ti_n >= _IMPL_MAX) { _tr_cap(S, ti, "too many impl blocks (max 4096)", 31); return end; }
     var ii = _ti_n;
     if (ii < _tix_n) { _tix_reset(); }   # 6.7.18: a slot the type-name index filed is written again
     S64(_ti_tab + ii * 64, trn);
@@ -220,7 +220,7 @@ fn _tr_scan_impl(S, ti): i64 {
 fn _tr_scan_im(S, p): i64 {
     var op = _tr_paren(S, p);
     if (op < 0) { return 0; }
-    if (_tim_n >= 32768) { _tr_cap(S, p, "too many impl methods (max 32768)", 33); return 0; }
+    if (_tim_n >= _IMPL_FN_MAX) { _tr_cap(S, p, "too many impl methods (max 32768)", 33); return 0; }
     S64(_tim_tab + _tim_n * 24, TOKVAL(S, p + 1));
     S64(_tim_tab + _tim_n * 24 + 8, p);
     S64(_tim_tab + _tim_n * 24 + 16, _tr_arity(S, op));
@@ -308,8 +308,8 @@ fn _tix_reset(): i64 {
 fn _tix_sync(S): i64 {
     if (_tix_head == 0) {
         _tix_head = alloc(1024 * 8);
-        _tix_next = alloc(4096 * 8);
-        _tix_cb = alloc(4096 * 8);
+        _tix_next = alloc(_IMPL_MAX * 8);
+        _tix_cb = alloc(_IMPL_MAX * 8);
         _tix_reset();
     }
     while (_tix_n < _ti_n) {
@@ -1564,9 +1564,9 @@ fn _bnr_decl(S, fi, tp, blk, i): i64 {
     return 0;
 }
 fn _bs_add(S, ti, tx, tpn, isptr): i64 {
-    if (_bs_tab == 0) { _bs_tab = alloc(4096 * 32); }
+    if (_bs_tab == 0) { _bs_tab = alloc(_BCALL_MAX * 32); }
     if (_bs_find(S, ti) >= 0) { return 0; }   # 6.7.16: the rescan's second walk (`_gen_rescan`) finds its sites again
-    if (_bs_n >= 4096) { _tr_cap(S, ti, "too many bounded method calls (max 4096)", 40); return 0; }
+    if (_bs_n >= _BCALL_MAX) { _tr_cap(S, ti, "too many bounded method calls (max 4096)", 40); return 0; }
     S64(_bs_tab + _bs_n * 32, ti);
     S64(_bs_tab + _bs_n * 32 + 8, tx);
     S64(_bs_tab + _bs_n * 32 + 16, tpn);

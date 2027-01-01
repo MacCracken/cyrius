@@ -30,7 +30,7 @@
 # mutant: a_limit_by_hand src/frontend/lex/pp/pass.cyr PP_PASS "    _srcb_drop(S);     # 6.8.9\n" => "    _srcb_drop(S);\n    if (op > 25165824) { _die(1); }\n" -> "axis 2"
 # mutant: pool_wall_back src/frontend/lex/lex.cyr LEXID "if (npos >= 8388336) {" => "if (npos >= 524016) {" -> "identifier buffer full"
 # mutant: token_wall_back src/common/util.cyr - "var _TOK_MAX = 33554432;" => "var _TOK_MAX = 1048576;" -> "token limit exceeded"
-# mutant: dedup_wall_back src/frontend/lex/lex.cyr - "if (ec >= 262144) {" => "if (ec >= 65536) {" -> "identifier dedup table full"
+# mutant: dedup_wall_back src/frontend/lex/lex.cyr - "if (ec >= _NAME_MAX) {" => "if (ec >= 65536) {" -> "identifier dedup table full"
 # mutant: function_wall_back src/frontend/parse/fn/table.cyr _fnt_grow "if (nc > 131072) {" => "if (nc > 32768) {" -> "axis 1"
 set -eu
 

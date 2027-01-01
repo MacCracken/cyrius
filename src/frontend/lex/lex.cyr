@@ -449,7 +449,7 @@ fn LEXID(S, p, npos): i64 {
         # thoth has 40,641 unique identifiers, agnostic 34,659. lexid_entries relocated
         # 0x7300000 -> 0xF400000 (arena top) and grown 512 KB -> 2 MiB.
         # ⚠ The 65536 in _LEX_EMIT_UTF8 is a UTF-8 codepoint WIDTH test, not this cap.
-        if (ec >= 262144) {
+        if (ec >= _NAME_MAX) {
             _ew("error: identifier dedup table full (262144 entries) - raise LEXID cap in lex.cyr\n", 81);
             _die(1);
         }
