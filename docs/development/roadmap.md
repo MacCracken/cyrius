@@ -118,7 +118,8 @@ vani learns to play where PipeWire has the sound card (the user: "vani learns it
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
 changes programs: each convention and each removal is the user's decision, in one round at the open.
 
-**6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and a second release of each fold that calls what 6.8.10 changed. A candidate that 6.8.8 measured: an `#inline` function may read a word of a struct argument in place more
+**6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and a second release of each fold that calls what 6.8.10 changed. sigil, sankoch and bayan get
+[the notices of the code they took over](issues/2027-01-01-three-folds-have-no-notices-in-their-source.md) with it. A candidate that 6.8.8 measured: an `#inline` function may read a word of a struct argument in place more
 often (today once for a global and on aarch64 and riscv64; up to 3 for a global on x86_64, 2 on the two others, and 4 there behind a `*S` local would pay). It widens 6.8.8's agent default b13: another thread can
 show two values of one word.
 
