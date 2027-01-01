@@ -233,7 +233,7 @@ enum TlsLibsslShim {
     _TLS_SHIM_OFF_ERR = 32;
     _TLS_SHIM_OFF_IDLE = 40;       # the idle timeout in ms, 0 = none (tls_set_idle_timeout, 6.7.22)
     _TLS_SHIM_OFF_ALERT = 48;      # the number of the peer's alert, 0 = none (tls_get_peer_alert, 6.8.8)
-    _TLS_SHIM_OFF_VERSION = 56;    # the version that was agreed on, 0 = not yet (tls_get_version, 6.8.9)
+    _TLS_SHIM_OFF_VERSION = 56;    # the version that was agreed on, 0 = none (tls_get_version, 6.8.9)
     _TLS_LIBSSL_SHIM_LEN = 64;
     _TLS_SHIM_OFF_NVERSION = 32;   # ... a native shim's, which has 40 bytes and no sticky error of its own
 }
