@@ -3539,6 +3539,10 @@ _chk_gate "$ROOT/tests/gates/frontend/slice_signed_read.sh"
 # environment beats the line; the CYRIUS_BOUNDS predefine; kernel / EFI / shared / object refused
 # under the mode; the five self-build scripts unset it. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/bounds_mode_checked.sh"
+# 6.8.8 — an optimized build is asked for by CYRIUS_RELEASE=1 or a line `#release` in the entry file's leading block:
+# every compiler takes both, cycc alone writes another image (Linux, Intel macOS, agnos), a bad value and a line elsewhere
+# are refused by name, and nothing is written behind an error.
+_chk_gate "$ROOT/tests/gates/frontend/release_switch.sh"
 # 6.7.10 (P5-B) — the execution-coverage mode. Group S (P5B-1), its switch: CYRIUS_COVERAGE (1 / 0 /
 # empty / other refused by name) and the required CYRIUS_COVERAGE_FILE (no default; the 255 B edge);
 # the CYRIUS_COVERAGE predefine; kernel / EFI / shared / object refused under the mode; no source

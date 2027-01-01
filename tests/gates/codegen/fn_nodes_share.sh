@@ -53,6 +53,7 @@
 # mutant: dead_arms_are_read src/backend/x86/fn_read.cyr _fz_land "    if (alive == 0 && (load32(a) | 0x8000) == 0x8000) { return 0; }\n" => "" -> "F r_dead"
 # mutant: way_out_keeps_its_pushes src/backend/x86/fn_read.cyr _fz_jmp "        store64(_fzs + Z_SD, 0);\n" => "" -> "P crossos/question_operand_precedence"
 # mutant: count_of_one_reason src/common/fn_nodes.cyr _fz_count "    store64(p + 8, load64(p + 8) + 1);" => "    store64(p + 8, 1);" -> "T "
+# mutant: windows_is_read src/backend/x86/fixup.cyr _fz_here "if (_TARGET_PE == 1 || " => "if (" -> "T plain"
 # CHANGELOG [6.8.8]
 set -u
 ulimit -c 0

@@ -2560,14 +2560,17 @@ fn _x86_pe_pie_refused(pe, win, efi, pie, pie_env): i64 {
 fn _x86_regalloc_knobs(): i64 {
     _ra_knobs();
     _ra_auto_cap = _env_decimal("CYRIUS_REGALLOC_AUTO_CAP", _ra_auto_cap);
-    _fz_knobs();
     return 0;
 }
 
 # ⭐ 6.8.8 — A FN AS NODES, the hook: parse/fn/def.cyr calls `_fz_hook` when a fn's code is complete, before the passes
 # over its bytes. 0: the fn has the code that the emitters wrote, and those passes run; 1: the fn is written again, with
 # its prologue, and they do not. What this is, and its three files: src/common/fn_nodes.cyr.
-#   CYRIUS_FZ=1       writes every fn again that it can read
+# An optimized build asks for it (`rel` 1: CYRIUS_RELEASE=1, or a line `#release`, which src/main.cyr has; read by
+# `_bnd_setup`, lex/pp/preprocess.cyr). The knobs here are for gates and for who looks for a defect, and CYRIUS_FZ beats
+# the switch:
+#   CYRIUS_FZ=0       no fn is written again, whatever asks for it
+#   CYRIUS_FZ=1       writes every fn again that it can read, as the switch does
 #   CYRIUS_FZ=2       ... and says which fns it left alone and why, with the counts at the end (`_fz_report`)
 #   CYRIUS_FZ=3       ... and prints the nodes of the others
 #   CYRIUS_FZ_OFF=N   without a part of it (a sum: 1 a loop's test a second time at its end, 2 sums looked through for an
@@ -2576,11 +2579,11 @@ fn _x86_regalloc_knobs(): i64 {
 #                     constant), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named), CYRIUS_FZ_FROM=N not
 #                     the first N: to find the fn, and the part, that a wrong program comes from
 #   CYRIUS_FZ_ROOM=N  a fn may have no more than about N bytes of new code (the table holds 4 MB)
-fn _fz_knobs(): i64 {
+fn _fz_knobs(rel): i64 {
     var e = _read_env("CYRIUS_FZ");
-    if (e == 0) { return 0; }
-    e = load8(e);
-    if (e == 0 || e == 48) { return 0; }
+    if (e != 0) { e = load8(e); }
+    if (e == 0) { e = 48 + rel; }
+    if (e == 48) { return 0; }
     store64(_fzs + Z_ON, 1);
     if (e == 50 || e == 51) { store64(_fzs + Z_REP, 1); }
     if (e == 51) { store64(_fzs + Z_DUMP, 1); }
@@ -2592,9 +2595,11 @@ fn _fz_knobs(): i64 {
     store64(_fzs + Z_ROOM, e);
     return 0;
 }
-# 1 when the fns of this output are written again: not for Windows, `kernel;`, `object;`, `shared;`.
+# 1 when the fns of this output are written again: not for Windows, `kernel;`, `object;`, `shared;`, and not where no
+# program comes out: after an error, and for `--syntax-only`, where a name that is not known is a 0.
 fn _fz_here(S): i64 {
     if (_TARGET_PE == 1 || L64(S + 0x18FCA0) != 0) { return 0; }
+    if (_had_error != 0 || _syntax_only != 0) { return 0; }
     return 1;
 }
 # The reason why a fn like this one is left alone whatever its code is, 0 for none. n: the bytes of its code.
