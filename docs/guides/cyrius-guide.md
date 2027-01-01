@@ -1651,7 +1651,8 @@ The name `pa` is that first element too, so `*pa` is the struct that it points a
 `(*pa).b`, `*pa = o;`, and `*pi` of a `*i32[2]` is an `i32`. `pa + n` is n bytes further, not n structs. Where a struct is
 taken, `pa` is that pointer as well (6.8.9): `o = pa;`, `w.s = pa;`, `return pa;` and `take(pa)` copy the struct that it points
 at, as with `p`. Through 6.8.8 the two assignments stored the address in the first field. `var h: S = pa;` declares a handle, a
-second name of that struct. An array that holds nothing yet is a null pointer there.
+second name of that struct. A local array is not zeroed, so store a pointer in it first; a global one starts with null
+pointers.
 
 ### Returning a struct by value (v6.6.6)
 
