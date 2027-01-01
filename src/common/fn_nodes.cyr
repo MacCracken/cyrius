@@ -13,8 +13,9 @@
 # the code it has, and the old passes run over it. Nothing is guessed: four facts that the bytes do not say are
 # written down by the emitters (THE NOTES, below).
 #
-# ⛔ No load and no store of memory is moved, merged or dropped here (but a load of the fn's own frame, or of a global
-# by its name, that nobody reads): a loop may wait for a word that another thread writes.
+# ⛔ No load and no store of memory is merged or dropped here (but a load of the fn's own frame, or of a global by its
+# name, that nobody reads), and none goes past another one or a call: a loop may wait for a word that another thread
+# writes. What a load may go past to the operation that reads it is moves and plain operations (`_fz_late`).
 #
 # THE SWITCH is CYRIUS_FZ=1. Without it nothing here runs and no byte of the output is another. x86_64 System V only:
 # Linux, Intel macOS and agnos.

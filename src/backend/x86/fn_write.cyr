@@ -2,7 +2,8 @@
 # x86-64: THE WRITER, nodes into a fn's code (6.8.8; the nodes, the state and the reasons: src/common/fn_nodes.cyr)
 # ================================================================
 # One node at a time, into Z_OUT (`_fz_emit`); then the bytes go over the fn's old code (`_fz_place`). An operand is
-# where its vreg is, a register or a word of the frame, and stands in the instruction itself. A vreg's place is one of:
+# where its vreg is, a register or a word of the frame, or the memory that a load would read (`_fz_ownld`), and stands
+# in the instruction itself. A vreg's place is one of:
 #   0 rax 1 rcx 2 rdx 6 rsi 7 rdi 8 r8 9 r9    where the value crosses nothing that spends them
 #   3 rbx, 12 - 15                              the callee-saved ones, that the prologue saves
 #   r10, r11                                    never: the writer works in them, for one node

@@ -617,10 +617,10 @@ fn _fx_rip(coff): i64 {
     if ((load8(_codebuf_base + coff - 1) & 0xC7) == 0x05) { return 1; }
     return 0;
 }
-# The bytes behind the displacement at coff, up to the end of its instruction: a [rip+disp32] counts from there. The byte
-# before the ModR/M is the opcode, and only the pass on whole fns (x86/fn_write.cyr) writes one with a constant behind a
-# [rip+disp32]: 80, 83 and 81 (cmp), F7 (test), C6 and C7 (mov). 0F C6, shufps, has one byte there too, and no other
-# instruction whose last opcode byte is one of these has a memory operand.
+# The bytes behind the displacement at coff, up to the end of its instruction: a [rip+disp32] counts from there. The
+# byte before the ModR/M is the opcode, and only the pass on whole fns (x86/fn_write.cyr) writes one with a constant
+# behind a [rip+disp32]: 80, 83 and 81 (cmp), F7 (test), C6 and C7 (mov). 0F C6, shufps, has one byte there too, and no
+# other instruction whose last opcode byte is one of these has a memory operand.
 fn _fx_behind(coff): i64 {
     var o = load8(_codebuf_base + coff - 2);
     if (o == 0xC7 || o == 0x81 || o == 0xF7) { return 4; }
