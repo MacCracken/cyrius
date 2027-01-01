@@ -1,4 +1,5 @@
 #!/bin/sh
+# check: serial — row C1 compares two times; the parallel check.sh runs it alone, after its pool (6.8.9)
 # derive_strict_refused.sh — 6.8.9: what `#derive(.., strict)` does not take, each refused once and by name; the filed program
 # with the option; and what a refusal costs. What the readers read and refuse: tests/tcyr/crossos/derive_strict.tcyr.
 #
