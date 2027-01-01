@@ -31,6 +31,8 @@
 #   3: one to three fns that give back a number, an f64, a struct of 24 or 80 bytes, a vector or three numbers: loops over
 #     float locals, arrays and slices, vectors of every shape as values, the vector kernels with a count that is known when
 #     they run, masks of 32 bits, switches with a table; with calls that spoil every register among them.
+# Both the first and the last one have words of every width that are loaded beside an #inline fn that stores there, sums
+# with shifts in them, and loops over locals that are one constant, or two.
 # One in two of the first two kinds has fns with a closure of their own, a third result or a slice, one in two has none. A
 # program has fuel, 400 calls for each one that main makes, so it ends.
 #
@@ -291,6 +293,14 @@ fn io(a, b): Option { if (a > b) { return opt(a, 3); } return opt(b, 5); }
 fn iff(p: *SM, i): f64 { if (i & 1) { return gd1(p); } return gd2(i); }
 #inline
 fn ii(a, b): i64 { if (a > b) { return o(a); } return spoil(b); }
+#inline
+fn wi(k, v): i64 { GI[k & 15] = v; GB[k & 63] = v; g1 = v ^ k; return k + v; }
+#inline
+fn rb(p): i64 { p = p + 8; return load64(p); }
+#inline
+fn rs(x): i64 { x = x ^ 1; return x << 3; }
+#inline
+fn pq(x): i64 { x = x ^ 5; return x + 3; }
 fn th(a: f32, b): (f32, i64) { return (a, b * 5); }
 fn td(a: f64, b): (f64, i64) { return th(1.25, b); }
 fn te(a: f64, b): (f64, i64) { return (th(-2.5, b)); }
@@ -457,6 +467,14 @@ fn vs(a: f32v4, k): f32v4 { var b = f32v4_splat(f32_from(0.5)); var s = f32v4_mu
 fn iv(a: f64v2, k): f64v2 { if (k & 1) { return f64v2_add(a, a); } return vp(a, a, k); }
 #inline
 fn i3(a, b): (i64, i64, i64) { if (a > b) { return t3(a, b); } return t3(b, a); }
+#inline
+fn wi(k, v): i64 { IA[k & 15] = v; BY[k & 63] = v; gc = v ^ k; return k + v; }
+#inline
+fn rb(p): i64 { p = p + 8; return load64(p); }
+#inline
+fn rs(x): i64 { x = x ^ 1; return x << 3; }
+#inline
+fn pq(x): i64 { x = x ^ 5; return x + 3; }
 fn t3(a, b): (i64, i64, i64) { return (a - b, b * 3, a ^ b); }
 fn vg(v: f64v2, i): f64 { if (i == 0) { return fl(f64v2_lo(v)); } return fl(f64v2_hi(v)); }
 fn tame(): i64 { for i in 0..16 { VA[i] = cl(VA[i]); VB[i] = cl(VB[i]); VC[i] = cl(VC[i]); var h: f64 = f32_to(FA[i]); FA[i] = f32_from(cl(h)); h = f32_to(FB[i]); FB[i] = f32_from(cl(h)); } return 0; }
@@ -478,6 +496,9 @@ var x_int1: cstring = "
 15 w8(%J, %J, %J, %J, %J, %J, %J, %J)
 15 w9(%J, %J, %J, %J, %J, %J, %J, %J, %J)
 10 w12(%J, %G, %J, %J, %J, %J, %J, %J, %J, %G, %J, %J)
+30 (@(GI[%4]@|g1@|load8(&GB + %4)@|load16(&GB + %4)@|load32(&GB + %4)@|$1.v@|$m.a@|$3.b@|p.a@) @(+@|-@|*@|&@|^@|<@|==@|>=@|>@) @(wi(%4, %I)@|wi(%I, %v)@|g1@|GI[%4]@|load8(&GB + %4)@|load32(&GB + %4)@|$m.a@|%K@))
+25 @((%v * @(3@|5@|9@) + %K)@|(%v + (%i << @(1@|2@|3@)) - %K)@|((%i + %K) * 8 + %v)@|((%v + %v) * 2 + (%v << 1) + 9)@)
+25 (@(rb(&GI + %4 * 8)@|rs(%v)@) @(+@|-@|^@|<@|!=@) @(pq(%v)@|rs(%v)@|(pq(%v) << 2)@))
 15 u2(@($2@|m2(%J, %J)@), %I)
 15 u3(%I, @($3@|gs@|m3(%J, %J, %J)@|*p@))
 10 um(@($m@|gm@|mm(%J, %G)@), %I)
@@ -531,6 +552,7 @@ var x_stm1: cstring = "
 115:3 if (%c) { %s @(%R@|%s@|%s@) } @(@|else { %s }@|elif (%C) { %s } else { %s }@|elif (%C) { %s } else { %R }@)
 60:2 for z%n in 0..%5 { %s @(l0 = l0 + z%n;@|if (%C) { break; }@|if (%C) { continue; }@|%s@) }
 60:2 { var z%n = %7; while (z%n > @(0@|1@|(l0 & 3)@)) { z%n = z%n - 1; %s @(if (%C) { %R }@|%s@) } }
+40:2 { var n%n = %K; var m%n = %K; for z%n in 0..%7 { l0 = l0 @(+@|^@|-@) ((z%n * n%n) @(&@|%%@|+@) (m%n | 1)); if (%C) { l1 = l1 + n%n; } @(@|m%n = %K;@|%s@) } }
 30:2 switch ((%I) & 3) { case 0: %s case 1: %s default: %s }
 50 @(l0@|l1@|l2@|l3@) = %i;
 ";
@@ -605,6 +627,9 @@ var x_int3: cstring = "
 60 @(r3.a@|r3.b@|r3.c@|r4.a@|r4.b@|rx.d@|rx.j@|gr.b@|p.a@|p.c@)
 60 @(sl[(%I) & 15]@|sb[(%I) & 63]@|IA[(%I) & 15]@|load32(&IA + ((%I) & 63))@|load16(&IB + ((%I) & 63))@)
 50 (%i) & @(0xFFFFFFFF@|0xFFFF@|0xFF@)
+25 (@(rb(&IA + %4 * 8)@|rs(%v)@) @(+@|-@|^@|<@|!=@) @(pq(%v)@|rs(%v)@|(pq(%v) << 2)@))
+30 (@(IA[%4]@|gc@|BY[%4]@|sl[%4]@|load16(&IA + %4)@|load32(&IA + %4)@|r3.b@|p.a@|rx.d@) @(+@|-@|*@|&@|^@|<@|==@|>=@|>@) @(wi(%4, %I)@|wi(%I, %v)@|gc@|IA[%4]@|BY[%4]@|load32(&IB + %4)@|%K@))
+25 @((%v * @(3@|5@|9@) + %K)@|(%v + (%i << @(1@|2@|3@)) - %K)@|((%i + %K) * 8 + %v)@)
 40 ((%i) @(*@|+@|^@) @(0x9E3779B1@|%i@)) & 0xFFFFFFFF
 40 @(o@|spoil@)(%i)
 30 @(s3(mk3(%I, %I))@|s3(r3)@|s3(hd3(%I, %I))@|s10(rx)@|s10(mk10(%I))@|s4(mk4(%F, %I))@|s4(r4)@)
@@ -639,6 +664,7 @@ var x_stm3: cstring = "
 40 @(f64v_add(&VC, &VA, &VB, (%I) & 15);@|f64v_mul(&VC, &VA, &VB, %8);@|f64v_fmadd(&VC, &VA, &VB, &VC, %8);@|f0 = fl(f64v_dot(&VA, &VB, (%I) & 15));@|f64v_scale(&VC, &VA, 0.5, %8);@|f64v_axpy(&VC, &VA, f1, (%I) & 15);@|f64v_sqrt(&VA, &VA, %8);@) tame();
 40 @(iv_add(&IC, &IA, &IB, (%I) & 15, 8);@|iv_mul(&IC, &IA, &IB, (%I) & 31, 4);@|iv_sub(&IC, &IA, &IB, (%I) & 63, 2);@|iv_xor(&IC, &IA, &IB, (%I) & 127, 1);@|iv_shl(&IC, &IA, (%I) ^ a, (%I) & 31, @(1@|2@|4@));@|iv_shr(&IC, &IB, (%I) ^ b, (%I) & 15, 8);@|f32v_mul(&FB, &FA, &FA, (%I) & 15); tame();@|f32v_add(&FB, &FA, &FB, %8); tame();@)
 50:2 for z%n in 0..%8 { @(f0 = f0 + VA[z%n & 15] * VB[z%n & 15];@|f1 = f1 * 0.5 + f0;@|x = x + y; y = y * 0.5;@|l0 = (l0 * 31 + sb[z%n]) & 0xFFFFFFFF;@|sl[z%n & 15] = sl[z%n & 15] + l1;@|v0 = f64v2_mul(f64v2_add(v0, v1), v1);@|w0 = f64v4_mul(w0, w0);@|k0 = i32v4_mul(k0, k0);@|h0 = h0 * f32_from(0.5) + f32_from(1.0);@) @(@|@|if (z%n == %4) { l1 = spoil(l1); }@|if (%C) { break; }@|%s@) } f0 = cl(f0); f1 = cl(f1); x = cl(x); y = cl(y);
+50:2 { var n%n = %K; var m%n = %K; for z%n in 0..%8 { l0 = l0 @(+@|^@|-@) ((z%n * n%n) @(&@|%%@|+@) (m%n | 1)); if (%C) { l1 = l1 + n%n; } @(@|m%n = %K;@|%s@) } }
 40:2 { var q%n = %7; var d%n: f64 = f0; while (q%n > 0) { q%n = q%n - 1; d%n = cl(d%n * 0.75 + f1); %s } f1 = d%n; }
 60:2 switch ((%I) & @(7@|15@)) { case 0: %s case 1: %s case 2: %s case 3: %s case 4: %s case 5: { %s } case 6: %s @(case 7: %s@|@) @(default: %s@|@) }
 90:3 if (%c) { %s @(%s@|@) } @(@|else { %s }@|elif (%C) { %s } else { %s }@)
