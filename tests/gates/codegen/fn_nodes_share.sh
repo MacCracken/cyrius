@@ -262,7 +262,8 @@ fn a_sys(fd, p, n): i64 { return syscall(1, fd, p, load64(p + n * 8)); }
 fn a_sys6(a, p): i64 { return syscall(9, a, 1, load64(p), 3, a, load64(p + a * 8)); }
 syscall(60, 0);
 CYR
-CYRIUS_FZ=3 "$CC" < "$T/a.cyr" 2>&1 > /dev/null | awk '
+# (64 and the bits behind it: the nodes as they were read, before one of them does another one's work)
+CYRIUS_FZ=3 CYRIUS_FZ_OFF=448 "$CC" < "$T/a.cyr" 2>&1 > /dev/null | awk '
   function out() { if (f == "a_slice") { m = 0; for (v in kept) m++; r = r "; " e " ends, " m " kept" }; if (f ~ /^a_/) print f " " r }
   /^fz: fn / { out(); f = $5; r = ""; e = 0; split("", kept); next }
   /^B[0-9]+ -> -1, -1 / { e++ }

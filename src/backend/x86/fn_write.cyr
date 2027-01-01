@@ -80,6 +80,76 @@ fn _fz_clobr(r, s, e): i64 {
     return _fz_clob(_fzs + Z_CLL, _z(Z_NCL), s, e);
 }
 
+# ---- a load as an operand ----
+# Node i, p, an `op`, takes one operand from memory itself, where that is one instruction for two: OP reg, [..], cmp and
+# test of [..] with a register or a constant, imul reg, [..], constant. f: the first node of its block.
+fn _fz_ownld(i, p, op, f): i64 {
+    if ((_z(Z_OFF) & 64) != 0) { return 0; }
+    var at = N_BK;
+    var d = 0;
+    if (load64(p + N_BK) == 2) {
+        if (op < FZ_MUL) { return 0; }
+        at = N_AK;
+        d = _fz_late(load64(p + N_AV), FZ_LD, i, f);
+        if (d != 0) { if (_fz_ownimm(p, op, _zn(d), load64(p + N_BV)) == 0) { return 0; } }
+    } else {
+        d = _fz_late(load64(p + N_BV), FZ_LD, i, f);
+        if (d != 0) { if (_fz_ownreg(p, op, _zn(d)) == 0) { d = 0; } }
+        if (d == 0 && op != FZ_SUB) {
+            d = _fz_late(load64(p + N_AV), FZ_LD, i, f);
+            if (d != 0) { if (load64(_zn(d) + N_X) != 8) { return 0; } }
+            if (op == FZ_SETC || op == FZ_CBR) { at = N_AK; }
+            elif (d != 0) { store64(p + N_AV, load64(p + N_BV)); }      # a + b is b + a
+        }
+    }
+    if (d == 0) { return 0; }
+    store64(p + at, 7);
+    store64(p + at + 8, d);
+    store64(_zn(d) + N_OP, FZ_LDO);
+    store64(_zn(d) + N_DST, 0 - 1);
+    return 0;
+}
+# 1 when p may take what load q loads as its first operand, beside the constant v.
+fn _fz_ownimm(p, op, q, v): i64 {
+    var w = load64(q + N_X);
+    if (op == FZ_MUL || op == FZ_TBR) {
+        # (a test with 0xFFFFFFFF is one of 32 bits: `_fe_cmp`; an imul of a [rip + d] is none of `_fx_behind`'s)
+        if (w != 8 || v == 0xFFFFFFFF || op == FZ_MUL && load64(q + N_AK) == 3) { return 0; }
+        return 1;
+    }
+    if (w == 8) { return 1; }
+    # a comparison of those bytes alone, with a constant that is a value of so many bytes. (Of two bytes one that fits
+    # in a byte: a prefix that changes the length of a constant behind it is slow to decode.)
+    var n = w * 8;
+    if (w < 0) {
+        n = 0 - n - 1;
+        if (w == 0 - 2) { n = 7; }
+        v = v + (1 << n);
+        n = n + 1;
+    }
+    elif (w == 2) { n = 7; }
+    if (v < 0 || v >= 1 << n) { return 0; }
+    return _fz_cclow(p, w);
+}
+# ... as its second operand, beside a register. Of less than eight bytes only a comparison with a value that a load of
+# the same kind made.
+fn _fz_ownreg(p, op, q): i64 {
+    var w = load64(q + N_X);
+    if (w == 8) { return 1; }
+    if (op != FZ_SETC && op != FZ_CBR) { return 0; }
+    var d = _fz_def(1, load64(p + N_AV), FZ_LD);
+    if (d < 0) { return 0; }
+    if (load64(_zn(d) + N_X) != w) { return 0; }
+    return _fz_cclow(p, w);
+}
+# The condition of p, for values of w bytes alone. A load without a sign gives none below 0, so their order is that of
+# the bytes without a sign. (A load with its sign keeps both orders.)
+fn _fz_cclow(p, w): i64 {
+    var c = load64(p + N_X);
+    if (w > 0 && c > 0x8B) { store64(p + N_X, c - 10 + (c & 2)); }
+    return 1;
+}
+
 # ---- locals in xmm registers ----
 # ⭐ A LOCAL THAT FLOAT CODE READS and that nothing but moves works on has one of xmm6 to xmm15, which no emitter works
 # in (but a seventh and an eighth vector argument, Z_FLT 2); so has a vector that is only moved whole. A call spends
@@ -298,7 +368,7 @@ fn _o_g1i(d3, l, v): i64 {
 
 # ---- memory ----
 # ModR/M, SIB and displacement of [base + ix << sc + dp] for `reg`; ix -1 is none. Base 16 is rip: what fixup dp names.
-# ⛔ The displacement counts from its own end, so no constant may stand behind it in the instruction.
+# ⛔ The displacement counts from the instruction's end: a constant behind it has to be one that `_fx_behind` knows.
 fn _o_ea(reg, base, ix, sc, dp): i64 {
     if (base == 16) { _o1(5 | ((reg & 7) << 3)); _o_fix(dp); return _o4(0); }
     var md = 0;
@@ -395,7 +465,7 @@ fn _fe_st(p): i64 {
         if (l > 15 && l < 256 && w > 3) { return _fe_xea(0x3C911 + (8 - w) * 0x100, l & 15); }
         if (l > 15) { _o_get(10, 1, bv); l = 10; }
     }
-    elif (_z(Z_EA_B) == 16) { _o_movi(10, bv); l = 10; }             # no constant behind a [rip + d]
+    elif (_z(Z_EA_B) == 16 && w == 2) { _o_movi(10, bv); l = 10; }   # no constant of two bytes: `_fx_behind`
     else { op = 0xC7; }
     if (w == 2) { _o1(0x66); }                                       # it stands right before the REX
     if (w == 1) { op = op - 1; }
@@ -420,6 +490,7 @@ fn _fe_alu(p, op): i64 {
     var a = _fl(load64(p + N_AV));
     var bv = load64(p + N_BV);
     var g = _fz_g1(op);
+    if (load64(p + N_BK) == 7) { return _fe_opmem(_zn(bv), g * 8 + 3, d, a, op != FZ_SUB); }
     var t = d;                  # a register to work in: the result's, or r11
     if (d > 15) { t = 11; }
     if (load64(p + N_BK) == 2) {
@@ -463,9 +534,67 @@ fn _fe_alu(p, op): i64 {
     return _o_put(d, t);
 }
 
+# Place d = place a OP the memory that q, an FZ_LDO, has the address of; oc: `OP reg, r/m`, 0xAF is imul. comm 1: a OP b
+# is b OP a. ⛔ d may be a register of the address: nothing is written there before the address is read.
+fn _fe_opmem(q, oc, d, a, comm): i64 {
+    var t = d;
+    if (d > 15) { t = 11; }
+    _fe_ea(q, 10);
+    if (a != t) {
+        if (d == a && oc != 0xAF) {                                  # OP [d], reg
+            _fe_eaop(1, 11, 0x8B, 1);
+            store64(_fzs + Z_LASTZ, d);
+            return _o_rm(oc - 2, 11, d);
+        }
+        if (comm == 1) {
+            _fe_eaop(1, t, 0x8B, 1);
+            if (oc == 0xAF) { _o_imul(t, a); return _o_put(d, t); }
+            _o_rl(oc, t, a);
+            store64(_fzs + Z_LASTZ, d);
+            return _o_put(d, t);
+        }
+        if (_z(Z_EA_B) == t || _z(Z_EA_I) == t) { t = 11; }
+        _o_rl(0x8B, t, a);
+    }
+    if (oc == 0xAF) { _fe_eaop(1, t, 0xAF0F, 2); return 0; }
+    _fe_eaop(1, t, oc, 1);
+    store64(_fzs + Z_LASTZ, d);
+    return _o_put(d, t);
+}
+
 # ---- compares, shifts, products, divisions ----
+# cmp or test (tst 1) with one operand in memory: [..] and a constant, [..] and a register, or a register and [..].
+fn _fe_cmpmem(p, tst): i64 {
+    var bv = load64(p + N_BV);
+    var q = bv;
+    var r = load64(p + N_AV);
+    var op = 0x3B;
+    var n = 0;                  # the bytes of the constant
+    if (load64(p + N_BK) != 7) { q = r; r = bv; op = 0x39; }
+    q = _zn(q);
+    var w = load64(q + N_X);
+    if (w < 0) { w = 0 - w; }
+    if (load64(p + N_BK) == 2) {
+        r = 7;
+        op = 0x83;
+        n = 1;
+        if (bv < 0 - 128 || bv > 127) { op = 0x81; n = 4; }
+        if (w == 1) { op = 0x81; n = 1; }
+        if (tst == 1) { r = 0; op = 0xF7; n = 4; }
+    } else {
+        r = _fl(r);
+        if (r > 15) { _o_rm(0x8B, 11, r); r = 11; }
+        if (tst == 1) { op = 0x85; }
+    }
+    _fe_ea(q, 10);
+    if (w == 2) { _o1(0x66); }
+    if (w == 1) { op = op - 1; }                                     # the same of a byte: 38, 3A, 80, 84
+    _fe_eaop(w >> 3, r, op, 1);
+    return _o_n(bv, n);
+}
 # cmp a, b, or test a, b (tst 1): for the flags.
 fn _fe_cmp(p, tst): i64 {
+    if (load64(p + N_AK) + load64(p + N_BK) > 7) { return _fe_cmpmem(p, tst); }
     var a = _fl(load64(p + N_AV));
     var bv = load64(p + N_BV);
     if (load64(p + N_BK) == 2) {
@@ -512,12 +641,25 @@ fn _fe_shift(p, op): i64 {
     _o4(0xC0C148 | (t >> 3) | (g << 19) | ((t & 7) << 16) | (c << 24));
     return _o_put(d, t);
 }
+# imul register t, place b.
+fn _o_imul(t, b): i64 {
+    if (b < 16) { return _o4(0xC0AF0F48 | ((t & 8) >> 1) | (b >> 3) | (((t & 7) << 27) | ((b & 7) << 24))); }
+    _o_n(0xAF0F48 | ((t & 8) >> 1), 3);
+    return _o_bp(t, _fz_disp(b));
+}
 fn _fe_mul(p): i64 {
     var d = _fl(load64(p + N_DST));
-    var a = _fl(load64(p + N_AV));
+    var a = 0;
+    if (load64(p + N_AK) == 1) { a = _fl(load64(p + N_AV)); }
     var v = load64(p + N_BV);
     var t = d;
     if (d > 15) { t = 11; }
+    if (load64(p + N_BK) == 7) { return _fe_opmem(_zn(v), 0xAF, d, a, 1); }
+    if (load64(p + N_AK) == 7) {
+        _fe_ea(_zn(load64(p + N_AV)), 10);
+        if (v >= 0 - 128 && v < 128) { _fe_eaop(1, t, 0x6B, 1); _o1(v); } else { _fe_eaop(1, t, 0x69, 1); _o4(v); }
+        return _o_put(d, t);
+    }
     if (load64(p + N_BK) == 2) {                                     # imul t, a, constant
         if (v >= 0 - 128 && v < 128) { _o_rl(0x6B, t, a); _o1(v); }
         else { _o_rl(0x69, t, a); _o4(v); }
@@ -526,8 +668,7 @@ fn _fe_mul(p): i64 {
     var b = _fl(v);
     if (b == t && a != t) { b = a; a = t; }
     if (a != t) { _o_rl(0x8B, t, a); }
-    if (b < 16) { _o4(0xC0AF0F48 | ((t & 8) >> 1) | (b >> 3) | (((t & 7) << 27) | ((b & 7) << 24))); }
-    else { _o_n(0xAF0F48 | ((t & 8) >> 1), 3); _o_bp(t, _fz_disp(b)); }
+    _o_imul(t, b);
     return _o_put(d, t);
 }
 # r11 is the divisor, for the dividend is in rdx:rax.
@@ -1078,7 +1219,7 @@ fn _fe_node(i): i64 {
     var p = _zn(i);
     var op = load64(p + N_OP);
     var x = load64(p + N_X);
-    if (op == FZ_NOP || op == FZ_ENTRY) { return 0; }
+    if (op == FZ_NOP || op == FZ_ENTRY || op == FZ_LDO) { return 0; }
     if (op <= FZ_NEG) { return _fe_plain(p, op); }
     if (op == FZ_LD) { return _fe_ld(p); }
     if (op == FZ_ST) { return _fe_st(p); }
@@ -1130,7 +1271,7 @@ fn _fe_br(i, tb, inv): i64 {
     var op = load64(p + N_OP);
     var skip = 0;
     if (op == FZ_CBR && (cc & 0xFE) == 0x84 && load64(p + N_BK) == 2 && load64(p + N_BV) == 0) {
-        if (_z(Z_LASTZ) == _fl(load64(p + N_AV))) { skip = 1; }
+        if (load64(p + N_AK) == 1) { if (_z(Z_LASTZ) == _fl(load64(p + N_AV))) { skip = 1; } }
     }
     if (skip == 0) { if (op == FZ_TBR) { _fe_cmp(p, 1); } else { _fe_cmp(p, 0); } }
     _o2(0x0F | ((cc ^ inv) << 8));

@@ -617,16 +617,26 @@ fn _fx_rip(coff): i64 {
     if ((load8(_codebuf_base + coff - 1) & 0xC7) == 0x05) { return 1; }
     return 0;
 }
+# The bytes behind the displacement at coff, up to the end of its instruction: a [rip+disp32] counts from there. The byte
+# before the ModR/M is the opcode, and only the pass on whole fns (x86/fn_write.cyr) writes one with a constant behind a
+# [rip+disp32]: 80, 83 and 81 (cmp), F7 (test), C6 and C7 (mov). 0F C6, shufps, has one byte there too, and no other
+# instruction whose last opcode byte is one of these has a memory operand.
+fn _fx_behind(coff): i64 {
+    var o = load8(_codebuf_base + coff - 2);
+    if (o == 0xC7 || o == 0x81 || o == 0xF7) { return 4; }
+    if (o == 0xC6 || o == 0x80 || o == 0x83) { return 1; }
+    return 0;
+}
 # An address operand at coff gets tgt: `shared;` and --pie code reach it through a rip-relative
-# disp32 (next_instr = coff + 4, since coff points at the disp32), everything else through a MOV
+# disp32 (next_instr = coff + 4 + `_fx_behind`, since coff points at the disp32), everything else through a MOV
 # imm64 (the 8-byte absolute). The fn, string and global arms shared this tail as three copies.
 # 6.8.7: and a global that is the operand of its own load or store is [rip+disp32] in every image (`_fx_rip`). A PE's code
 # begins at _pe_text_rva, not at `entry`.
 fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
-    if (kmode == 2 || _pie_mode == 1) { return _fx_rel32(coff, tgt - (entry + coff + 4)); }
+    if (kmode == 2 || _pie_mode == 1) { return _fx_rel32(coff, tgt - (entry + coff + 4 + _fx_behind(coff))); }
     if (_fx_rip(coff) == 1) {
         if (_TARGET_PE == 1) { entry = 0x140000000 + _pe_text_rva; }
-        return _fx_rel32(coff, tgt - (entry + coff + 4));
+        return _fx_rel32(coff, tgt - (entry + coff + 4 + _fx_behind(coff)));
     }
     S64(_codebuf_base + coff, tgt);
     return 0;
@@ -2562,8 +2572,9 @@ fn _x86_regalloc_knobs(): i64 {
 #   CYRIUS_FZ=3       ... and prints the nodes of the others
 #   CYRIUS_FZ_OFF=N   without a part of it (a sum: 1 a loop's test a second time at its end, 2 sums looked through for an
 #                     address, 4 caller-saved registers for globals, 8 division by 2^k as shifts, 16 `_fz_tail`, 32 xmm
-#                     registers for locals), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named),
-#                     CYRIUS_FZ_FROM=N not the first N: to find the fn, and the part, that a wrong program comes from
+#                     registers for locals, 64 a load as an operand),
+#                     CYRIUS_FZ_CAP=N the first N fns only (the last of them is named), CYRIUS_FZ_FROM=N not the first
+#                     N: to find the fn, and the part, that a wrong program comes from
 #   CYRIUS_FZ_ROOM=N  a fn may have no more than about N bytes of new code (the table holds 4 MB)
 fn _fz_knobs(): i64 {
     var e = _read_env("CYRIUS_FZ");

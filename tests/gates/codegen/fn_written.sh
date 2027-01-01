@@ -19,7 +19,8 @@
 #               three results loaded, handed on and taken; masks of 32 bits; vector loops over memory of each width, with lanes
 #               behind the last whole register; float operations and compares with memory; x87 code; locals and
 #               whole vectors in xmm registers, more than there are, over a call, at one place at different times;
-#               structs that go to the caller's result pointer; the tables of `switch`es.
+#               structs that go to the caller's result pointer; the tables of `switch`es; loads that the operation which
+#               reads the value does itself, of each width.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
@@ -39,7 +40,7 @@
 #
 # mutant: ring_not_seen src/backend/x86/fn_write.cyr _fe_wanted "== r) { return 1; }" => "== 99) { return 1; }" -> "B plain"
 # mutant: meeting_flags_of_nothing src/backend/x86/fn_read.cyr _fz_land "{ _rset(1, _z(Z_A)); _fz_fl(4, 0, p); }" => "{ _rset(2, 0); _fz_fl(4, 0, p); }" -> "B plain"
-# mutant: constant_behind_rip src/backend/x86/fn_write.cyr _fe_st "    elif (_z(Z_EA_B) == 16) { _o_movi(10, bv); l = 10; }" => "    elif (_z(Z_EA_B) == 17) { _o_movi(10, bv); l = 10; }" -> "B plain"
+# mutant: constant_behind_rip src/backend/x86/fn_write.cyr _fe_st "    elif (_z(Z_EA_B) == 16 && w == 2)" => "    elif (_z(Z_EA_B) == 17)" -> "B plain"
 # mutant: shift_count_not_spent src/backend/x86/fn_write.cyr _fz_clobn "if (load64(p + N_BK) == 1) { _fz_spend(i, 2); }" => "" -> "B plain"
 # mutant: restored_in_order src/backend/x86/fn_write.cyr _fe_epi "                _o_bp(r, 0 - (n + 1) * 8);" => "                _o_bp(r, 0 - (_fz_nused() - n) * 8);" -> "B plain"
 # mutant: naked_callee_unknown src/backend/x86/fn_read.cyr _fz_note "        if (v == 0 - 3) { nk = 4096; }" => "        if (v == 0 - 99) { nk = 4096; }" -> "A "
@@ -79,6 +80,16 @@
 # mutant: a_call_over_the_jump src/backend/x86/emit.cyr EFNREDIRECT "{ S64(_wpjs_base + i * 8, 0 - 1); }" => "{ }" -> "E "
 # mutant: dead_calls_of_nothing_stay src/backend/x86/fixup.cyr _fx_leaves "    if (o == 0x0B0F) { return 1; }\n" => "" -> "D tests/tcyr/crossos/cli_host_pie_refusal"
 # mutant: dead_fns_stay src/backend/x86/fixup.cyr _fx_dead_safe "    if (safe == 0 && _z(Z_RN) > 0) { safe = _fx_leaves(dfoff, dfend); }\n" => "" -> "D "
+# mutant: a_store_in_between src/common/fn_nodes.cyr _fz_late "((0x2019010FFF >> k) & 1)" => "((0x201901CFFF >> k) & 1)" -> "B plain"
+# mutant: an_address_of_another_time src/common/fn_nodes.cyr _fz_late "{ if (_fz_reads(q, v) == 1) { return 0; } }" => "{ }" -> "B plain"
+# mutant: bytes_below_zero src/backend/x86/fn_write.cyr _fz_cclow "    if (w > 0 && c > 0x8B) {" => "    if (w > 9 && c > 0x8B) {" -> "B plain"
+# mutant: constant_of_more_bytes src/backend/x86/fn_write.cyr _fz_ownimm "    if (v < 0 || v >= 1 << n) { return 0; }" => "    if (v < 0 || v >= 2 << n) { return 0; }" -> "B plain"
+# mutant: loads_of_two_widths src/backend/x86/fn_write.cyr _fz_ownreg "    if (load64(_zn(d) + N_X) != w) { return 0; }\n" => "" -> "B plain"
+# mutant: a_difference_turned_round src/backend/x86/fn_write.cyr _fz_ownld "if (d == 0 && op != FZ_SUB) {" => "if (d == 0) {" -> "B plain"
+# mutant: written_before_the_address_is_read src/backend/x86/fn_write.cyr _fe_opmem "{ t = 11; }\n        _o_rl" => "{ }\n        _o_rl" -> "C plain"
+# mutant: two_operands_in_r10 src/backend/x86/fn_write.cyr _fe_cmpmem "{ _o_rm(0x8B, 11, r); r = 11; }" => "{ _o_rm(0x8B, 10, r); r = 10; }" -> "B plain"
+# mutant: a_byte_behind_the_distance src/backend/x86/fixup.cyr _fx_behind "{ return 1; }" => "{ return 0; }" -> "B plain"
+# mutant: a_word_behind_the_distance src/backend/x86/fixup.cyr _fx_behind "if (o == 0xC7 || o == 0x81 || o == 0xF7)" => "if (o == 0xC7)" -> "B plain"
 # mutant: absolute_globals src/backend/x86/fn_write.cyr _fe_ea "{ b = 16; }" => "{ b = 5; }" -> "C size"
 # CHANGELOG [6.8.8]
 set -u
@@ -357,6 +368,61 @@ fn b_whole(x): i64 {
     var l: f64 = f64v2_lo(a); var h: f64 = f64v2_hi(a); var o0: f64 = f64v4_lane0(b); var o1: f64 = f64v4_lane1(b); var o2: f64 = f64v4_lane2(b); var o3: f64 = f64v4_lane3(b); var s: f64 = l * 16.0 + h * 64.0 + o0 + o1 * 2.0 + o2 * 4.0 + o3 * 8.0;
     return f64_to(s * 16.0) + w_many(x, 1.5) * 1000 + w_places(3.0) * 1000000 + (i32v4_lane0(c) + i32v4_lane1(c) * 3 + i32v4_lane2(c) * 5 + i32v4_lane3(c) * 7) * 10000000;
 }
+# a load that the operation does itself: of every operation, beside a register, a constant and one more load, of every width
+# and order, of a global by its name; a word that is stored between the load and who reads it, an address whose slot has
+# another value by then, and more values than registers
+struct Mix { a: i32; b: i32; c: i16; d: i8; e: u8; f: u16; h: u32; }
+var l_a: i64[8]; var l_m: Mix = Mix { 0 - 7, 90000, 0 - 300, 0 - 5, 200, 40000, 0xF0000000 };
+#inline
+fn l_put(k, v): i64 { l_a[k] = v; return v + k; }
+#inline
+fn l_at(p): i64 { p = p + 8; return load64(p); }
+#inline
+fn l_mix(x): i64 { x = x ^ 5; return x + 3; }
+#inline
+fn l_shl(x): i64 { x = x ^ 1; return x << 3; }
+fn l_ops(p, x): i64 {
+    var r = (x + load64(p)) * 3 + (x - load64(p + 8)) * 5 + (load64(p + 16) - x) * 7 + (x & load64(p + 24)) * 11;
+    return r + (load64(p) | x) + (x ^ load64(p + 8)) + x * load64(p + 16) + load64(p + 24) * 12 + load64(p + 24) * 1000 + (x - load64(load64(p + 32))) * 13;
+}
+fn l_sub(p, x): i64 { var r = x - load64(load64(p) - 16); return r * 5 + x; }
+fn l_below(x): i64 { return x - load64(load64(&l_a + 32) - 16); }
+fn l_bit(n, c): i64 { return n * 2 + c; }
+fn l_bytes(p, x): i64 {
+    var n = (load8(p) < 201) + (load8(p) >= 128) * 2 + (load8(p) == 456) * 4 + (load8(p) > 0 - 1) * 8 + (load8(p) < 300) * 16 + (load8(p) < load8(p + 1)) * 32 + (load8(p + 1) != load8(p + 2)) * 64 + (load16(p) > load8(p)) * 128;
+    if (load8(p) > 127) { n = l_bit(n, 1); } if (load8(p + 1) <= 5) { n = l_bit(n, 0); } if (load8(p) < x) { n = l_bit(n, 1); } if (load8(p + 2) >= load8(p)) { n = l_bit(n, 0); } if (load8(p + 1) == 0) { n = 0; }
+    return n;
+}
+fn l_mixed(m: *Mix): i64 {
+    var n = 1;
+    if (m.a < 0) { n = l_bit(n, 1); } if (m.a > 0 - 8) { n = l_bit(n, 0); } if (m.a < m.b) { n = l_bit(n, 1); } if (m.b < 100000) { n = l_bit(n, 1); } if (m.b == 90000) { n = l_bit(n, 0); } if (m.c < 0 - 299) { n = l_bit(n, 1); } if (m.c > 0) { n = 0; }
+    if (m.d < 0) { n = l_bit(n, 1); } if (m.d == 251) { n = 0; } if (m.d >= 0 - 5) { n = l_bit(n, 0); } if (m.e > 199) { n = l_bit(n, 1); } if (m.f > 100) { n = l_bit(n, 0); } if (m.f < 40001) { n = l_bit(n, 1); } if (m.f == 127) { n = 0; }
+    if (m.h > 5) { n = l_bit(n, 1); } if (m.h < 0xF0000001) { n = l_bit(n, 0); } if (m.h == 0xF0000000) { n = l_bit(n, 1); } if (m.h < 0) { n = 0; } if (m.a == 0xFFFFFFF9) { n = 0; }
+    return n;
+}
+fn l_tests(p, x): i64 { var n = 0; if ((load64(p) & 6) != 0) { n = 1; } if ((load64(p) & x) == 0) { n = n + 2; } if ((x & load64(p + 8)) != 0) { n = n + 4; } if ((load64(p + 8) & 0xFFFFFFFF) != 0) { n = n + 8; } if (x < load64(p)) { n = n + 16; } if (load64(p) <= x) { n = n + 32; } if (load64(p) > load64(p + 8)) { n = n + 64; } return n; }
+fn l_names(x): i64 {
+    var n = 0; g64 = 5; g8 = 201; g16 = 300; g32 = 0 - 70000;
+    if (g64 < 6) { n = 1; } if (g8 == 201) { n = n + 2; } if (g32 < 0 - 69999) { n = n + 4; } if (g16 == 300) { n = n + 8; } g64 = 100000; if (g64 == 100000) { n = n + 16; } if ((g64 & 32) != 0) { n = n + 32; } if (g64 > x) { n = n + 64; }
+    g64 = 0 - 3; n = n + g64 * 100 + (x - g64) * 1000 + (g64 - x) * 10000; g64 = x; while (g64 > 3) { g64 = g64 - 1; n = n + 100000; }
+    return n + g8 + g16 + g32;
+}
+fn l_order(p, k): i64 {
+    var a = load64(p + 16) + l_put(2, k); var b = load64(p + 16) * 2 - l_put(2, k + 5); var c = load64(p + 16) < l_put(2, 1); l_a[2] = 30;
+    return a * 10000 + b * 100 + c * 10 + (l_at(p) + l_mix(k)) * 1000000 + (l_at(p + 8) - l_mix(p - p + 9)) * 100000000 + (l_at(p) ^ l_mix(k)) * 7 + (l_at(p) < l_mix(k)) * 5 + (l_shl(k) + l_mix(k + 1)) * 3;
+}
+fn l_many(p, x): i64 {
+    var a = x; var b = a + 1; var c = b * 2; var d = c - 3; var e = d ^ a; var f = e + b; var h = f * 3; var i = h - c; var j = i + 9; var k = j ^ 5; var l = k + a; var m = l - 2; var n = 0; var q = p + 8; var u = 0; var z = x * 3 - 200;
+    while (n < 4) {
+        a = a + load64(p); b = b - load64(p + 8); c = load64(p + 16) + c; d = d ^ load64(p + 24); e = e * load64(p); f = f | load64(p + 8); h = h & load64(p + 24); i = load64(p + 8) - i; j = j + k; k = k + l; l = l + m * 3 + 7; m = m + (n << 3) + a;
+        if (load64(p) > h) { a = a + 1; } if (i < load64(p + 16)) { b = b + 1; } if ((load64(p + 24) & j) != 0) { c = c + 1; } if (load64(q) < i) { u = u + 1; } if (load64(q) < z) { u = u + 2; } if (z < load64(q)) { u = u + 9; } n = n + 1;
+    }
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + h * 7 + i * 8 + j * 9 + k * 10 + l * 11 + m * 12 + u;
+}
+fn b_loads(x): i64 {
+    l_a[0] = 12; l_a[1] = 0 - 40; l_a[2] = 30; l_a[3] = 0x7FFF; l_a[4] = &l_a + 24; g_w[0] = 0x05C805C8;
+    return l_ops(&l_a, x) + l_bytes(&g_w, 250) * 7 + l_mixed(&l_m) * 1001 + l_tests(&l_a, x) * 3 + l_names(x) + l_order(&l_a, x) + l_many(&l_a, x) + l_sub(&l_a + 32, x) + l_below(x) * 3;
+}
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -364,7 +430,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("loads ", 6, b_loads(21)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -408,6 +474,7 @@ table -474610217332735701
 whole 145482155638064
 results 92776252754229
 meet 12351611160510
+loads 1548292987
 calls 33
 WANT
 values() {      # <row> <out> <program...>

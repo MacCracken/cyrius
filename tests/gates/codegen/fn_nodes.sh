@@ -107,7 +107,8 @@ fn f_ten(a): i64 { return a / 10 + syscall(39); }
 fn f_quot(a, b): i64 { var x = f_ten(a); x = x / b; if (x == 0) { return 1; } return x; }
 syscall(60, f_call(40) + f_ten(1));
 CYR
-CYRIUS_FZ=3 "$CC" < "$T/f.cyr" > "$T/f.on" 2> "$T/f.err" || bad "R f: CYRIUS_FZ=3 does not compile"
+# (64 and the bits behind it: the nodes as they were read, before one of them does another one's work)
+CYRIUS_FZ=3 CYRIUS_FZ_OFF=448 "$CC" < "$T/f.cyr" > "$T/f.on" 2> "$T/f.err" || bad "R f: CYRIUS_FZ=3 does not compile"
 # nodes <fn>: its nodes
 nodes() { awk -v f="$1" '/^fz: fn /{ on = ($5 == f); next } on' "$T/f.err"; }
 for w in "f_sum 14" "f_sum 17" "f_sum 21" "f_rem 12" "f_rem 13" "f_call 19" "f_call 21"; do
