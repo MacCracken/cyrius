@@ -501,9 +501,13 @@ is left of it is loop work, which the roadmap has behind v6.9.x's compiler work.
 - **Whole programs beside `gcc -O2`,** in ms, 6.8.7 → 6.8.8 → with `--release`: the sieve 43.7 → 39.3 → 38.8 (gcc 31.1),
   Collatz 166.6 → 165.8 → 144.1 (71.8), `fib(38)` 114.0 → 114.4 → 112.6 (28.6), a matrix product 38.4 → 35.1 → 26.8
   (9.2). vidya's 80 examples run 1 % fewer instructions in the plain build and 8 % fewer in the optimized one.
-- **Generated programs before the tag:** <<FIG: at the close.>>
-- **`release-gate.sh`** <<FIG: at the close.>>
-- **Not run:** a boot of agnos. <<FIG: the rest at the close.>>
+- **Generated programs before the tag:** 29,000 of the seven kinds of `programs/dev/oracle.cyr` on x86_64, in three to five
+  builds each, 6,000 of `edges.cyr` in four, 400 of each kind on aarch64, riscv64 and cx, and 560 as Windows programs
+  under wine: none wrong. Of 18,000 functions that wipe a key (`wiped_keys.cyr`) none leaves a word of it.
+- **`release-gate.sh` is GREEN on `8b9e3e5d8`**: the fixpoint, the seed derivation, check.sh's 820 of 820 shell gates and the driver's 128
+  rows with 0 SKIPs, the stub sweep, and all 5,366 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
+  the compiler to the same bytes and pass the whole corpus.
+- **Not run:** a boot of agnos (its network calls ran against a fake kernel), and a kernel image on a board, for any target.
 
 ## [6.8.7] — 2026-12-30
 
