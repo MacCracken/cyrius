@@ -15,19 +15,20 @@ This page says where each kind of figure is, and how to take one.
 ## Beside other languages
 
 The same four programs in each language: the median of 11 rounds, the programs taking turns on one fast core of an idle Ryzen AI
-9 HX PRO 370, on 2026-12-30. A second run gave each figure again within 3 %. GCC 16.2 `-O2`, rustc 1.100 `opt-level=3`, Zig 0.17.1
-`-OReleaseFast -mcpu=baseline`, Go 1.27.5, Blood 0.0.25, and Cyrius with no switch.
+9 HX PRO 370, on 2027-01-01 (Blood's column on 2026-12-30, the same way; the other languages gave that day's figures again within
+4 %). GCC 16.2 `-O2`, rustc 1.100 `opt-level=3`, Zig 0.17.1 `-OReleaseFast -mcpu=baseline`, Go 1.27.5, Blood 0.0.25, and Cyrius
+6.8.8 with no switch and as an [optimized build](guides/cyrius-guide.md#an-optimized-build) (`cyrius build --release`).
 
-| Program, ms | C | Rust | Zig | Go | Blood | Cyrius 6.8.7 | Cyrius 6.8.5 |
-|---|--:|--:|--:|--:|--:|--:|--:|
-| Prime sieve to 20 million | 31.1 | 32.1 | 31.2 | 36.9 | 29.0 | **44.3** | 81.5 |
-| Collatz below 1 million | 72.0 | 82.3 | 81.9 | 137.1 | 131.8 | **157.7** | 463.4 |
-| Recursive Fibonacci of 38 | 28.5 | 64.1 | 65.9 | 115.0 | 111.6 | **113.5** | 120.7 |
-| 400 × 400 `f64` matrix product | 9.3 | 8.9 | 14.1 | 15.6 | 6.0 | **38.1** | 90.2 |
+| Program, ms | C | Rust | Zig | Go | Blood | Cyrius `--release` | Cyrius | Cyrius 6.8.7 |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| Prime sieve to 20 million | 31.1 | 32.0 | 31.2 | 37.1 | 29.0 | **38.8** | 39.3 | 43.7 |
+| Collatz below 1 million | 71.8 | 82.3 | 81.9 | 136.5 | 131.8 | **144.1** | 165.8 | 166.6 |
+| Recursive Fibonacci of 38 | 28.6 | 64.0 | 65.9 | 114.8 | 111.6 | **112.6** | 114.4 | 114.0 |
+| 400 × 400 `f64` matrix product | 9.2 | 9.0 | 14.6 | 15.5 | 6.0 | **26.8** | 35.1 | 38.4 |
 
-- **Cyrius takes 1.4 to 4.1 times as long as C.** 6.8.5 took 2.6 to 10 times.
-- Rust, Zig and Blood build through LLVM. Go has a compiler of its own, as Cyrius has: the two are level on Fibonacci, and Cyrius
-  takes 15 % longer on Collatz, 20 % on the sieve and 2.4 times as long on the matrix product.
+- **An optimized build takes 1.2 to 3.9 times as long as C**, a plain one 1.3 to 4.0 times. 6.8.5 took 2.6 to 10 times.
+- Rust, Zig and Blood build through LLVM. Go has a compiler of its own, as Cyrius has: the two are level on Fibonacci, and an
+  optimized build of Cyrius takes 5 % longer on the sieve, 6 % on Collatz and 1.7 times as long on the matrix product.
 - Blood compiles for AVX2 unless told otherwise, the others here for any x86-64. Rust, Go and Blood check array bounds; C, Zig's fast
   build and Cyrius's plain pointers do not.
 - What is left of the distance, and when it is worked on: [roadmap.md](development/roadmap.md) § *The line after 6.8.1*, item 10.

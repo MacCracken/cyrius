@@ -38,7 +38,7 @@ Two mixes give a warning and not an error: a pointer that is given a number (`va
 with a float in it. The guide has a section on each of these.
 
 ### Is it fast?
-The compiler compiles itself in about a third of a second on a desktop with an x86_64 processor, and the result is
+The compiler compiles itself in about a quarter of a second on a desktop with an x86_64 processor, and the result is
 identical, byte for byte, to the compiler that built it. [Benchmarks](../benchmarks.md) says where the measurements are.
 ⚠ Do not read much into one number: it moves from run to run, and with whatever else the machine does.
 

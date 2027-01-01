@@ -131,9 +131,9 @@ less than half the bytes of an unstripped Rust exit42
 - cycc_win (the PE32+ compiler): **3,448,320 B** (6.8.8)
 - cycc_cx (cyrius-x bytecode cross): **2,228,448 B** (6.8.8)
 - cycc-native-aarch64 (aarch64-hosted, verified on pi): **2,431,728 B** (6.8.8)
-- cycc compiles itself in ~0.28 s (no cache, no incremental build —
-  just `cat src/main.cyr | cycc > cycc_new`; 294 ms in the `bench-history.csv`
-  row 6.8.7 recorded on a quiet Ryzen AI 9 HX PRO 370, the fast cores). Read one run with suspicion: see
+- cycc compiles itself in ~0.26 s (no cache, no incremental build —
+  just `cat src/main.cyr | cycc > cycc_new`; 262 ms in the `bench-history.csv`
+  row 6.8.8 recorded on a quiet Ryzen AI 9 HX PRO 370, the fast cores). Read one run with suspicion: see
   [benchmarks.md](benchmarks.md).
 - Core toolchain: **16,526,688 B (~16.5 MB)** across compiler
   + 5 cross-compilers + linker (cyrld) + LSP (cyrius-lsp) + formatter
@@ -267,7 +267,7 @@ gcc -O2 -s /tmp/exit42.c -o /tmp/exit42_c && wc -c < /tmp/exit42_c        # 1432
 - **6.8.8** (2027-01-01): the self-host figures measured again from the release tree as the installer stages it: compiler 1,975,256 B
   (`.text` 1,832,944), an optimized build of itself from this release on (built plain 2,790,360 B); plain builds: cross-compilers 2,530,176
   (aarch64) / 2,494,992 (riscv64) / 3,448,320 (win, PE32+) / 2,228,448 (cx) / 2,431,728 (native aarch64); core toolchain 16,526,688 B,
-  installed `bin/` 19,429,204 B; self-compile @SC@. The Cyrius exit42 rows were built and run again: 4,520 / 704 /
+  installed `bin/` 19,429,204 B; self-compile 262 ms on a quiet box. The Cyrius exit42 rows were built and run again: 4,520 / 704 /
   1,536 B and riscv64 4,520 / 792 B as before, aarch64 65,960 / 744 B (752). The other languages' rows are 2026-12-30's.
 - **6.8.7** (2026-12-30): the self-host figures measured again from the release tree as the installer stages it: compiler 2,705,496 B
   (`.text` 2,565,952), cross-compilers 2,573,840 (aarch64) / 2,534,632 (riscv64) / 3,335,168 (win, PE32+) / 2,272,144 (cx) / 2,954,632

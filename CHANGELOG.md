@@ -8,17 +8,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 **`cyrius build --release` makes an optimized build: on x86_64 Linux, Intel macOS and AGNOS the compiler writes nearly
 every function a second time, as a whole, with its values in registers. Built so, eleven small programs take
-<<FIG: 21 %>> fewer processor cycles than with 6.8.7, and none takes more. The compiler itself is such a build now.**
+21 % fewer processor cycles than with 6.8.7, and none takes more. The compiler itself is such a build now.**
 Without the switch you get the plain build, as before. In every build `?` goes on with the value of an `Option`'s `Some`
 and returns its `None`, and `k = 0;` takes a key out of memory. A handle, a `Str`, a string literal and an operator's
 operand are held to their type in every place, an if-expression of addresses copies the struct that it chooses, and
 `println` prints every value that the compiler knows is a number. ⚠ A program built for x86_64 with 6.8.0 to 6.8.7 could
 pass a wrong struct by value inside an `#inline` call, with no message: the first bullet of *Fixed* says who is hit. The
 plain build is faster too: a call's arguments and an operator's right side stay in registers on aarch64 and riscv64, and
-a store on x86_64 takes half the instructions. <<FIG: The compiler compiles the same source in 24 % less time on x86_64
-(294 ms, now 223), and in 12 and 13 % fewer instructions on aarch64 and riscv64; the times on the five machines at the
-close.>> A name is looked up on agnos (so far against a fake kernel, for no agnos was booted), and a TLS connection that
-fails says why. Five folds are at a new release; ⚠ niyama's answers change on purpose.
+a store on x86_64 takes half the instructions. The compiler compiles the same source in 22 % less time on x86_64 Linux
+(292 ms, now 227) and in 25 % less on an Intel Mac, where it is an optimized build, in 14 % less on an Apple-silicon
+Mac, 12 % on riscv64, 11 % on aarch64 Linux and 2 % on Windows. A name is looked up on agnos (so far against a fake
+kernel, for no agnos was booted), and a TLS connection that fails says why. Five folds are at a new release; ⚠ niyama's
+answers change on purpose.
 
 Decisions, the user's of 2026-12-30 (one round, at the open; the last one of the day after):
 - **E1** `o = if (c) { &o2 } else { &o3 };` copies the struct, as `o = &o2;` does since 6.8.7. It stored an address in
@@ -215,8 +216,8 @@ the pin. No `?` stands in `lib/`, the folds or the tools.
   when it moves into one. `k = 0;` takes a key out of memory there too. An `asm` block that does not give rbx or r12 to
   r15 back, which was always wrong, does harm there more often. A walk of the stack by `rbp` misses the caller of a
   function without a frame (on AGNOS each has one). Most calls take less stack than in the plain build, some take more.
-  `cyrdoc` takes the line `#release` for no comment of the function below it. Such a build takes <<FIG: 10 % more
-  instructions and about 9 % more time>> to compile. The guide: [*An optimized
+  `cyrdoc` takes the line `#release` for no comment of the function below it. Such a build takes 10 % more
+  instructions and about 9 % more time to compile. The guide: [*An optimized
   build*](docs/guides/cyrius-guide.md#an-optimized-build).
 - **A name is looked up on agnos** (voyager's filing). `net_resolve_ipv4`, `net_resolve_ipv4_ms` and what calls them,
   `http_get` and its family, found only addresses, `localhost` and the names in `/etc/hosts` there. They ask the
@@ -346,10 +347,10 @@ The plain build and the optimized build (`--release`), in instructions; the eigh
 | fields | 78,446 → 76,398, −3 % | 34,332, −56 % | 100,462 → 91,711, −9 % | 104,909 → 87,421, −17 % |
 | switch | 122,250 → 121,226, −1 % | 66,792, −45 % | 165,180 → 164,107, −1 % | 163,201 → 161,073, −1 % |
 
-- **An optimized build, x86_64.** Eleven small programs take <<FIG: 0.79>> of 6.8.7's cycles and <<FIG: 0.53>> of its
-  instructions (geometric means); the best takes <<FIG: 0.57>> of the cycles, and none more than <<FIG: 1.00>>. 29
-  benchmarks, whole programs, take <<FIG: 0.73 and 0.55>>, and none more than <<FIG: 0.91 and 0.71>>. Eight of the
-  programs have a twin in C: they take <<FIG: 1.76>> times the cycles of `gcc -O2`'s, where 6.8.7 took <<FIG: 2.29>>.
+- **An optimized build, x86_64.** Eleven small programs take 0.79 of 6.8.7's cycles and 0.53 of its
+  instructions (geometric means); the best takes 0.57 of the cycles, and none more than 0.99. 29
+  benchmarks, whole programs, take 0.73 and 0.55, and none more than 0.91 and 0.71. Eight of the
+  programs have a twin in C: they take 1.75 times the cycles of `gcc -O2`'s, where 6.8.7 took 2.30.
   Calls of calls (`fib`), a jump by a table and a chain of loads gain little.
 - **What it does to ordinary code:** an operation takes its operand from memory itself (`x + p.n`, `if (g == 3)`), a sum
   with a product or a shift in it is one instruction (`3 * x + 1`, `a + b * 8 - 16`), and so is `x & 0xFFFFFFFF`; a
@@ -357,7 +358,7 @@ The plain build and the optimized build (`--release`), in instructions; the eigh
   in.
 - **The compiler is an optimized build of itself** on x86_64 Linux, Intel macOS and AGNOS: `src/main.cyr` has the line
   `#release`. For 6.8.7's source it runs 2,631 M instructions where 6.8.7's ran 4,475 M, 41 % fewer, and takes
-  <<FIG: 24 %>> less time; for a program with sigil or sandhi it runs 46 % fewer. It nests deeper on the same
+  22 % less time; for a program with sigil or sandhi it runs 46 % fewer. It nests deeper on the same
   stack: 4,054 generic instances in a chain, each called by the one before, where 6.8.7's took 2,247. The seed
   derives it, and `CYRIUS_RELEASE=0` builds it plain.
 - **aarch64 and riscv64: a call's arguments are made in the registers they are passed in, and a right side of any number
@@ -379,8 +380,7 @@ The plain build and the optimized build (`--release`), in instructions; the eigh
   as a value,** is one or two shorter.
 - **The compiler's own work, without the switch:** for 6.8.7's source the compiler of this release, built plain, runs
   8 % fewer instructions on x86_64 (4,475 M → 4,128 M), 12 % on aarch64 (4,416 M → 3,898 M) and 13 % on riscv64 (4,875 M
-  → 4,251 M), each on its own machine; on x86_64 10 % for a program with sigil or sandhi. <<FIG: these again on the last
-  tree, and the times on the five machines.>>
+  → 4,252 M), each on its own machine; on x86_64 10 % for a program with sigil or sandhi.
 
 ### Removed
 
@@ -488,8 +488,19 @@ is left of it is loop work, which the roadmap has behind v6.9.x's compiler work.
   `cycc-native-aarch64` 2,431,728 (2,954,632), `cycc_riscv64` 2,494,992 on x86_64 (2,534,632) and 2,884,112 as
   riscv64 builds itself (3,611,880), `cycc_win` 3,448,320 (3,335,168): these are plain builds. One heap region was
   added, `fn_nodes`, and none moved (115).
-- **Speed:** <<FIG: the self-compile in the recorded run, the five machines, the benchmarks, the four programs beside
-  gcc, vidya's 80 examples.>>
+- **Speed:** a self-compile takes 262 ms in the recorded run on a quiet box (294 at 6.8.7), with the optimized build in
+  it that `src/main.cyr` asks for now; a plain one of the same source takes 241. 6.8.7's own source, compiled by 6.8.7's
+  compiler and by this one in turns, the median of 7 to 21 runs: 292 → 227 ms on x86_64 Linux (one core), 231 → 198 on
+  `ecb` (Apple silicon), 767 → 576 on `ach` (Intel Mac), 3,775 → 3,371 on `pi` (aarch64), 5,384 → 4,730 on `rv`
+  (riscv64) and 2,934 → 2,867 on `cass` (Windows).
+- **The 157 timed benchmarks of both releases, built plain, the two suites in turns three times each:** half take at
+  least 5 % less time. Three rows of the recorded run are slower, `str/last_index_of_4k`, `dispatch/chain_16` and
+  `loop/switch`: a short loop can take twice as long at one place in memory as at another, and over 32 places all three
+  are level or faster. 6.8.7's recorded rows were taken at a lower clock, so the history's column shows a larger gain
+  than there is.
+- **Whole programs beside `gcc -O2`,** in ms, 6.8.7 → 6.8.8 → with `--release`: the sieve 43.7 → 39.3 → 38.8 (gcc 31.1),
+  Collatz 166.6 → 165.8 → 144.1 (71.8), `fib(38)` 114.0 → 114.4 → 112.6 (28.6), a matrix product 38.4 → 35.1 → 26.8
+  (9.2). vidya's 80 examples run 1 % fewer instructions in the plain build and 8 % fewer in the optimized one.
 - **Generated programs before the tag:** <<FIG: at the close.>>
 - **`release-gate.sh`** <<FIG: at the close.>>
 - **Not run:** a boot of agnos. <<FIG: the rest at the close.>>

@@ -105,21 +105,21 @@ index that are both in registers, is an optimized build's alone:
 
 ## After 6.8.8
 
-The optimized build, on the same machine. Cycles on one fast core, in millions: the median over eight places of the program in memory of the least of four
-rounds (2026-12-31, beside other work; the figures of the release are CHANGELOG [6.8.8]'s). Instructions: `measure.sh`.
+The optimized build, on the same machine. Cycles on one fast core, in millions: the median over eight places of the program in memory of the least of five
+rounds (2027-01-01, a quiet machine). Instructions: `measure.sh`.
 
 | Program | 6.8.7 | 6.8.8, plain | 6.8.8, `--release` | `--release` ÷ gcc 16.2 `-O2` | instructions, 6.8.7 → `--release` |
 |---|--:|--:|--:|--:|--:|
-| prime sieve to 20 M | 234 | 222 | 205 | 1.23 | 835 M → 298 M |
-| Collatz below 1 M | 799 | 809 | 718 | 1.97 | 2,121 M → 1,280 M |
-| `fib(38)` | 579 | 584 | 577 | 1.0 where gcc inlines nothing | 1,961 M → 1,708 M |
-| 400 × 400 `f64` matrix product | 189 | 174 | 109 | 2.75 | 1,484 M → 775 M |
+| prime sieve to 20 M | 215 | 210 | 191 | 1.25 | 835 M → 298 M |
+| Collatz below 1 M | 795 | 811 | 709 | 1.94 | 2,121 M → 1,280 M |
+| `fib(38)` | 579 | 580 | 571 | 1.0 where gcc inlines nothing | 1,961 M → 1,708 M |
+| 400 × 400 `f64` matrix product | 189 | 172 | 109 | 2.72 | 1,484 M → 775 M |
 
 The goals under *What "release grade" could mean*, one by one:
 
 - The sieve and Collatz are under twice `gcc -O2`'s, and the matrix product took under half of 6.8.5's time already with 6.8.7. **`fib` is not**: gcc puts calls of
   `fib` into `fib`, and takes a quarter of the time so. Small functions in place are in roadmap item 10.
-- cycc, built so, compiles the same source in 24 % less time than 6.8.7's, and in 41 % fewer instructions.
+- cycc, built so, compiles the same source in 22 % less time than 6.8.7's, and in 41 % fewer instructions.
 - Such a build takes 10 % more instructions to compile.
 - The corpus, 1,060 files, ends as in the plain build with no expected failure; the compiler reproduces itself and is derived from the seed; vidya's 80
   examples print what they print in the plain build, but for two that print times.
