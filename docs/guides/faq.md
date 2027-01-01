@@ -192,13 +192,13 @@ A string that you build yourself needs a 0 after its last byte: `store8(buf + le
    `var buf: u8[8192]`, `var tab: i64[64]`.
 3. **An operator on structs is a function call.** `a + b` calls `T_add(a, b)`. An operand of 8 bytes or less arrives by
    value and a larger one by address. Give the operator function types, `fn Point_add(a: *Point, b: *Point)` or
-   `a: Point`, so that `a.x` works.
+   `a: Point`, so that `a.x` works. Without a type a struct over 8 bytes is refused there (6.8.9).
 4. **An ordinary enum whose variants carry a value allocates.** It needs `lib/alloc.cyr`. `Ok(42)` does not: `Result`,
    `Option`, `Either` and every `enum Name: stack` come back in two registers, and an `enum Name: union` is stored in
    place.
 5. **`>>` fills with zeros.** The shift that keeps the sign is `>>>`.
 6. **`println` prints a number for a value that the compiler knows is an integer**: a name, a field or a call that is
-   declared one, a loop's variable, a `const`, `x + 1`. A function that is declared `: i64` can still return a pointer to
+   declared one, a loop's variable, a `const`, `x + 1`, and a number written out. A function that is declared `: i64` can still return a pointer to
    text, and `println(getenv("HOME"))` prints its address. Say what it is: `var home: cstring = getenv("HOME");`, then
    `println(home)`. An element of an `i64[N]` is taken for a text, for that is how a list of strings is kept: write
    `println_int(a[i])` for a number. `println(1.5)` is refused: write `fmt_float(1.5, 2)`.
