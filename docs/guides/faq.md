@@ -42,6 +42,10 @@ The compiler compiles itself in about a third of a second on a desktop with an x
 identical, byte for byte, to the compiler that built it. [Benchmarks](../benchmarks.md) says where the measurements are.
 ⚠ Do not read much into one number: it moves from run to run, and with whatever else the machine does.
 
+For a program of your own on an x86_64 processor, `cyrius build --release` (6.8.8) makes an
+[optimized build](cyrius-guide.md#an-optimized-build). It optimizes functions, so put a hot loop into one: statements at
+top level stay as they are.
+
 The small programs in `programs/` are about 10 KB, with no libc. [Size comparisons](../size-comparisons.md) sets the
 smallest program beside those of other languages.
 
