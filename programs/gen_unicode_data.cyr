@@ -29,7 +29,7 @@
 #
 # Sovereignty: cyrius writes its own data tables. No Python, no jq, no
 # shell pipeline. UCD source files are committed to the repo so regen
-# is hermetic — to bump the Unicode revision, drop the new UCD files into
+# is hermetic — to bump the Unicode revision, drop the new UCD files and Unicode's license.txt into
 # tests/data/ucd/ (and NormalizationTest.txt into tests/data/), set _UCD_VERSION, and re-run:
 # a file whose header names another revision is refused. A table that grows past its pieces needs
 # nothing by hand: the fn that answers a piece is generated with them. CHANGELOG [6.7.23]
@@ -129,6 +129,44 @@ fn _emit_pages_note(out_buf, off): i64 {
     oo = oo + _emit_cstr(out_buf, oo, "# A `_PAGES` string is its table's index, 4 hex chars an entry: how many\n");
     oo = oo + _emit_cstr(out_buf, oo, "# records start before each page of 256 code points, up to U+20000.\n");
     return oo - off;
+}
+
+# tests/data/ucd/license.txt, which is https://www.unicode.org/license.txt as it stands there.
+var _ucd_notice = 0;
+var _ucd_notice_len = 0;
+
+# Read it, once, before the first table. 1 after saying why not, else 0.
+fn _ucd_load_notice(): i64 {
+    _ucd_notice = alloc(8192);
+    _ucd_notice_len = file_read_all("tests/data/ucd/license.txt", _ucd_notice, 8191);
+    if (_ucd_notice_len > 0 && _ucd_notice_len < 8191) { return 0; }
+    var why = "error: cannot read tests/data/ucd/license.txt, or it is empty or too large\n";
+    syscall(SYS_WRITE, 2, why, strlen(why));
+    return 1;
+}
+
+# The end of a table file's header: Unicode's notice, each line of it a comment, and a blank line. Its license asks that
+# the notice goes along with the data, and a project vendors a file of lib/ without the rest. CHANGELOG [6.8.9]
+fn _emit_notice(out_buf, off): i64 {
+    var oo = off;
+    oo = oo + _emit_cstr(out_buf, oo, "#\n# The tables are made from Unicode's data files. Their notice, ");
+    oo = oo + _emit_cstr(out_buf, oo, "https://www.unicode.org/license.txt:\n#\n");
+    var pos = 0;
+    while (pos < _ucd_notice_len) {
+        var le = _line_end(_ucd_notice, pos, _ucd_notice_len);
+        store8(out_buf + oo, 35);
+        oo = oo + 1;
+        if (le > pos) {
+            store8(out_buf + oo, 32);
+            memcpy(out_buf + oo + 1, _ucd_notice + pos, le - pos);
+            oo = oo + 1 + le - pos;
+        }
+        store8(out_buf + oo, 10);
+        oo = oo + 1;
+        pos = le + 1;
+    }
+    store8(out_buf + oo, 10);
+    return oo + 1 - off;
 }
 
 # The fn that answers a table's piece by number. cyrius has no index into distinct gvars, and the
@@ -538,7 +576,7 @@ fn gen_categories(): i64 {
     oo = oo + _emit_cstr(out_buf, oo, "# enum in lib/unicode/categories.cyr (Lu=0, Ll=1, ..., Cn=29).\n");
     oo = oo + _emit_pages_note(out_buf, oo);
     oo = oo + _emit_cstr(out_buf, oo, "# Public surface lives in categories.cyr; this file is data.\n");
-    oo = oo + _emit_cstr(out_buf, oo, "\n");
+    oo = oo + _emit_notice(out_buf, oo);
 
     oo = oo + _emit_paged_table(out_buf, oo, "CAT", blob, blob_len, merged, merged_count, 3);
 
@@ -850,7 +888,8 @@ fn gen_casefold(): i64 {
     oo = oo + _emit_cstr(out_buf, oo, "#                                       cp1/cp2/cp3 each u24)\n");
     oo = oo + _emit_cstr(out_buf, oo, "# All tables sorted by src cp.\n");
     oo = oo + _emit_pages_note(out_buf, oo);
-    oo = oo + _emit_cstr(out_buf, oo, "# Public surface lives in casefold.cyr; this file is data.\n\n");
+    oo = oo + _emit_cstr(out_buf, oo, "# Public surface lives in casefold.cyr; this file is data.\n");
+    oo = oo + _emit_notice(out_buf, oo);
 
     oo = oo + _emit_paged_table(out_buf, oo, "UPPER", upper_blob, upper_blob_len, upper_pairs, upper_n, 2);
     oo = oo + _emit_cstr(out_buf, oo, "\n");
@@ -1397,7 +1436,8 @@ fn gen_normalize(): i64 {
     oo = oo + _emit_cstr(out_buf, oo, "# All sorted tables consumed by binary search in normalize.cyr;\n");
     oo = oo + _emit_cstr(out_buf, oo, "# composition is sorted by (cp1, cp2). Compat lookup: binary search\n");
     oo = oo + _emit_cstr(out_buf, oo, "# IDX by cp → data_off → DATA[data_off] count + count cps.\n");
-    oo = oo + _emit_cstr(out_buf, oo, "# Public surface lives in normalize.cyr; this file is data.\n\n");
+    oo = oo + _emit_cstr(out_buf, oo, "# Public surface lives in normalize.cyr; this file is data.\n");
+    oo = oo + _emit_notice(out_buf, oo);
 
     oo = oo + _emit_piece_block(out_buf, oo, "CCC", "_uc_ccc_piece", ccc_blob, ccc_blob_len, ccc_n, 800, 8);
     oo = oo + _emit_cstr(out_buf, oo, "\n");
@@ -1550,7 +1590,8 @@ fn _emit_property_header(out_buf, off, file, src1, src2, src3, what): i64 {
     oo = oo + _emit_cstr(out_buf, oo, "# 12 hex chars per range: 6 chars u24 start + 6 chars u24 end\n");
     oo = oo + _emit_cstr(out_buf, oo, "# (inclusive). Sorted by start.\n");
     oo = oo + _emit_pages_note(out_buf, oo);
-    oo = oo + _emit_cstr(out_buf, oo, "# Public surface lives in properties.cyr; this file is data.\n\n");
+    oo = oo + _emit_cstr(out_buf, oo, "# Public surface lives in properties.cyr; this file is data.\n");
+    oo = oo + _emit_notice(out_buf, oo);
     return oo - off;
 }
 
@@ -1608,6 +1649,8 @@ if (argc() > 2 || load8(_ucd_outdir) == 45) {
     syscall(SYS_WRITE, 2, _ucd_usage, strlen(_ucd_usage));
     syscall(SYS_EXIT, 2);
 }
+
+if (_ucd_load_notice() != 0) { syscall(SYS_EXIT, 1); }
 
 var rc = gen_categories();
 if (rc != 0) { syscall(SYS_EXIT, rc); }

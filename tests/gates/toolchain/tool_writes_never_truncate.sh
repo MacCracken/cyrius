@@ -30,6 +30,8 @@
 #      range has no end of its own, so the one before the gap would answer for it.
 #   1g. (6.7.23) a property the UCD file does not give (renamed, or moved to another file) is refused by name:
 #      its table would answer 0 for every character.
+#   1h. (6.8.9) without Unicode's license.txt beside the data the tool is refused by name and writes no table: each one
+#      has the notice in its header.
 #   2. Under a 4-block limit (every table is larger) it exits NON-ZERO, names the file, leaves
 #      every seeded table byte-for-byte, and leaves no temp behind.
 #   3. Under a 150-block limit (76,800 or 153,600 bytes — above the first table, below the
@@ -115,6 +117,7 @@
 # mutant: gap_kept programs/gen_unicode_data.cyr gen_categories "if (load64(merged + ri * 24) != next) { break; }" => "" -> "axis 1f"
 # mutant: empty_property programs/gen_unicode_data.cyr _emit_property "    if (n == 0) {" => "    if (n < 0) {" -> "axis 1g"
 # mutant: piece_list programs/gen_unicode_data.cyr _emit_piece_fn "while (i < piece_count) {" => "while (i < piece_count && i < 5) {" -> "axis 1e"
+# mutant: no_notice programs/gen_unicode_data.cyr - "if (_ucd_load_notice() != 0) { syscall(SYS_EXIT, 1); }" => "_ucd_load_notice();" -> "axis 1h"
 # mutant: mode_dropped lib/io.cyr file_write_atomic "_io_keep_mode(fd, path);" => "" -> "axis 8: cyrfmt --write reset the source's mode"
 # mutant: lock_mode_dropped cbt/core.cyr _aw_open "_io_keep_mode(fd, path);" => "" -> "axis 8: deps --lock reset the lock's mode"
 # mutant: link_replaced programs/cyrfmt.cyr _cf_replace "rc = _io_replace_atomic_in(\".\", path, buf, len);" => "rc = file_write_atomic(path, buf, len);" -> "axis 8: cyrfmt --write REPLACED the symlink"
@@ -240,6 +243,16 @@ if [ "$rc" = 1 ] && grep -q '^error: no range of property WHITE_SPACE$' "$D/a1g.
     echo "  ok: axis 1g: a PropList.txt without White_Space is refused by name, no table made from it"
 else
     fail "axis 1g: a PropList.txt without White_Space was not refused (rc=$rc):"; tail -3 "$D/a1g.out" | sed 's/^/      /'
+fi
+
+# ── axis 1h (6.8.9): no table without Unicode's notice ──
+mkdir -p "$D/nolic/tests/data" "$D/nolicout" && cp -R tests/data/ucd "$D/nolic/tests/data/ucd" && rm "$D/nolic/tests/data/ucd/license.txt" \
+  || { echo "FAIL: cannot stage the UCD inputs into $D/nolic"; exit 1; }
+rc=0; ( cd "$D/nolic" && exec "$GEN" "$D/nolicout" ) > "$D/a1h.out" 2>&1 || rc=$?
+if [ "$rc" = 1 ] && grep -q '^error: cannot read tests/data/ucd/license.txt' "$D/a1h.out" && [ -z "$(ls -A "$D/nolicout")" ]; then
+    echo "  ok: axis 1h: without license.txt the generator is refused by name and writes no table"
+else
+    fail "axis 1h: tables were made without Unicode's license.txt (rc=$rc):"; tail -3 "$D/a1h.out" | sed 's/^/      /'
 fi
 
 # ── axis 2: every table larger than the limit -> non-zero, all kept, no temp left ──

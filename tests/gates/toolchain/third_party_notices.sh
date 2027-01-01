@@ -25,6 +25,7 @@
 # mutant: a_year_of_arm lib/math.cyr - "# Copyright (c) 2018-2026, Arm Limited." => "# Copyright (c) 2018, Arm Limited." -> "axis 1: lib/math.cyr has it 0 of 1 times: Copyright (c) 2018-2026"
 # mutant: go_without_a_condition lib/math.cyr - "# this software without specific prior written permission.\n" => "" -> "axis 1: lib/math.cyr has it 0 of 1 times: Copyright 2009 The Go"
 # mutant: code_in_the_notice lib/math.cyr - "# e_rem_pio2.c has one more line under it:\n#\n# Optimized by Bruce D. Evans.\n" => "# e_rem_pio2.c has one more line under it:\n#\n# Optimized by\nvar _F64_BDE = 0;\n# Bruce D. Evans.\n" -> "axis 1: lib/math.cyr has it 0 of 1 times: Optimized by"
+# mutant: one_table_without_it lib/unicode/_cased_data.cyr - "# Copyright © 1991-2027 Unicode, Inc.\n" => "" -> "axis 1: lib/unicode/_cased_data.cyr has it 0 of 1 times"
 # mutant: a_mark_on_our_own_file LICENSE-THIRD-PARTY - "Functions: _f64p_exact and the _f64p_dec_* functions.\n" => "Not in the file yet.\n" -> "axis 1: lib/math.cyr is no folded library"
 # mutant: a_heading_without_a_file LICENSE-THIRD-PARTY - "lib/mabda.cyr: mabda_bc7_encode, mabda_bc7_decode\n" => "lib/mabda.cyr, mabda_bc7_encode, mabda_bc7_decode\n" -> "axis 1: a heading of LICENSE-THIRD-PARTY names no library file"
 # mutant: a_section_without_a_notice LICENSE-THIRD-PARTY - "    Copyright (c) Microsoft Corporation.\n" => "" -> "axis 1: no notice with a copyright line in the section"
@@ -115,7 +116,7 @@ while IFS= read -r hit; do
     fi
 done < "$W/lines"
 [ "$old" = 1 ] || ok "axis 1: $late notices wait for the next release of their library, and their sections say so"
-if [ "$nl" -lt 7 ]; then bad "axis 2: found $nl copyright lines in lib/ (floor 7): the search is blind"
+if [ "$nl" -lt 12 ]; then bad "axis 2: found $nl copyright lines in lib/ (floor 12): the search is blind"
 elif [ "$lone" = 0 ]; then ok "axis 2: each of the $nl copyright lines in the comments of lib/ is in a section for its file"; fi
 
 # ── axis 3 ──

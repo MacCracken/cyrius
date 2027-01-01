@@ -1886,7 +1886,7 @@ pattern (`double`); `float` narrows and widens internally. Includes: string, str
 
 Unicode 18.0.0 (6.7.23), in five modules, each to be included by itself. Code points are plain integers; the `str_*`
 functions take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` and `str`. The files with a leading `_` hold their
-tables and the decoder, and are no API.
+tables and the decoder, and are no API. The tables are made from Unicode's data files, and each has Unicode's notice in front.
 
 UTF-8 is read strictly (6.7.23), as the Unicode Standard's table 3-7 has it and Rust's
 `String::from_utf8_lossy` does: an overlong form, a surrogate, a value past U+10FFFF and a character
