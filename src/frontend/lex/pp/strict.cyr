@@ -70,7 +70,7 @@ fn PP_DST_CHECK(S, fc): i64 {
             var t = PP_DFT(S, i);
             var k = PP_DFKIND(S, i);
             var need = 0;
-            if (k == 8) { need = PP_DST_BUILTIN(t) == 0; }   # a u128 field is the parser's to refuse
+            if (k == 8) { need = PP_CSEQ(t, "u128") == 0; }   # a u128 field is the parser's to refuse
             if (k == 2) { if (PP_DST_EK(S, i, k) == 8) { PP_DVEC_ELNAME(0, t); t = _pp_dvel; need = 1; } }
             if (k >= 11) { need = PP_DARR_FAM(S, i) == 131072; }
             if (need == 1) { if (PP_DERIVE_STRICT(t) + _pp_dunseen(t) == 0) { PP_DST_BAD(S, i, t); } }

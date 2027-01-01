@@ -22,6 +22,7 @@
 # mutant: array_unasked src/frontend/lex/pp/strict.cyr PP_DST_CHECK "need = PP_DARR_FAM(S, i) == 131072;" => "need = 0;" -> "H3"
 # mutant: variant_is_field src/frontend/lex/pp/strict.cyr PP_DST_BAD "if (_pp_decl_un == 1) {" => "if (_pp_decl_un == 2) {" -> "H5"
 # mutant: holder_walk_unwritten src/frontend/lex/pp/serialize.cyr PP_DKIND_SHARED "if (PP_DERIVE_OPEN(PP_DFT(S, i)) == 91)" => "if (PP_DERIVE_OPEN(PP_DFT(S, i)) == 92)" -> "H11"
+# mutant: bare_vec_passes src/frontend/lex/pp/strict.cyr PP_DST_CHECK "need = PP_CSEQ(t, \"u128\") == 0;" => "need = PP_DST_BUILTIN(t) == 0;" -> "T1"
 # mutant: builtin_cured src/frontend/lex/pp/strict.cyr PP_DST_BAD "if (PP_DST_BUILTIN(tn) == 1) {" => "if (PP_DST_BUILTIN(tn) == 2) {" -> "T1"
 # mutant: writer_beside src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (_pp_dwriter() == 1) { _pp_dwriter_none(S, \"strict\"," => "if (_pp_dwriter() == 2) { _pp_dwriter_none(S, \"strict\"," -> "O1"
 # mutant: plain_enum_taken src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (is_enum > _pp_decl_un) {\n            var w" => "        if (is_enum == 2) {\n            var w" -> "O2"
@@ -126,6 +127,7 @@ none() { refused "$1" "$2" 2 "1: #derive(.., strict): field 'v' of T holds $3, w
 none T1 "a Vec<f32>" 'Vec<f32>'
 none T1 "a Vec<bool>" 'Vec<bool>'
 none T1 "a Vec<cstring>" 'Vec<cstring>'
+none T1 "a Vec with no element type" Vec
 build "${X}struct T { a; v: u128; }\n$E0"
 g=$(printf '%s\n' "$got" | grep '^error' || :)
 if [ "$rc" -ne 0 ] && [ "$g" = "error:<source>:$((N + 2)):18: \`u128\` is not supported as a field type yet" ]; then ok "T2: a u128 field is the parser's to refuse, as a plain type's"
@@ -234,6 +236,6 @@ else
     else ok "C1: one field of 250 missing among 32,000 names: $x tenths of what the reading takes"; fi
 fi
 
-if [ "$rows" -lt 39 ]; then echo "FAIL: $G — only $rows rows ran (floor 39)"; exit 1; fi
+if [ "$rows" -lt 40 ]; then echo "FAIL: $G — only $rows rows ran (floor 40)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails of $rows rows red"; exit 1; fi
 echo "PASS: $G — $rows rows: a strict type holds strict types only, the filed documents are refused, and a refusal costs about what a reading does"
