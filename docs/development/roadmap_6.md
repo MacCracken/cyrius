@@ -136,17 +136,17 @@ names each of them and says what to write (1164 for `setrlimit`).
 - **Done when** every family is named in `lib/syscalls_linux_common.cyr` or the peer that owns it, with a Darwin arm, a row
   that `esysxlat_row_order.sh` passes, and a test in `tests/tcyr/crossos/` that fails when the number is wrong.
 
-### IR passes and integer register allocation for aarch64 and riscv64 (v6.9.x, 2026-12-27)
+### The pass over whole functions and integer register allocation for aarch64 and riscv64 (v6.9.x, 2026-12-27)
 
-Both exist for x86_64 only. The IR records x86's accumulator operations and its passes edit x86 bytes
-(`src/main_aarch64.cyr`: "this fork never enables CYRIUS_IR"), the integer register picker is a pass over x86 encodings
-(`src/backend/aarch64/emit.cyr`: "aarch64 has no regalloc slots"), and a `switch` is a jump table on x86_64 alone. Float locals live
-in registers on aarch64 (v16 – v31), not on riscv64. The same compiler is 2,705,496 B for x86_64, 2,954,632 B for aarch64 and
-3,611,880 B for riscv64 at 6.8.7. What the passes would give is NOT measured: it needs bench rows on pi and rv first.
+Both exist for x86_64 only. The pass of `cyrius build --release` (6.8.8) reads a function back from its own code into nodes and
+writes it again. The nodes (`src/common/fn_nodes.cyr`) name no x86 register; what reads them and writes them is x86's
+(`src/backend/x86/fn_read.cyr`, `fn_write.cyr`). The integer register picker of a plain build is a pass over x86 encodings
+(`src/backend/aarch64/emit.cyr`: "aarch64 has no regalloc slots"), and a `switch` is a jump table on x86_64 alone. Float locals
+live in registers on aarch64 (v16 – v31), not on riscv64. The same compiler is 2,705,496 B for x86_64, 2,954,632 B for aarch64
+and 3,611,880 B for riscv64 at 6.8.7. What the pass would give there is NOT measured: it needs bench rows on pi and rv first.
 
-The question at the arc's open is whether the passes get a form that is not x86 bytes, so that a third and a fourth architecture
-inherit them. [The optimizer issue](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) answers it before
-this arc, in v6.8.x. [The measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md).
+The question at the arc's open is what a third and a fourth architecture need of their own beside a reader and a writer.
+[The measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md).
 
 ### Line-level debug information (v6.9.x, 2026-12-27)
 

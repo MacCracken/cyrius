@@ -73,28 +73,24 @@ same source in 15 to 46 % less time on four of the five machines (5 % on Windows
 a gate runs them. Beside it: a function that ends without a `return` gives 0, what one spelling of a wrong value refuses every spelling refuses, `o = &o2;` copies,
 three library asks, and all twelve folds on pin 6.8.6. Record: CHANGELOG [6.8.7].
 
-**6.8.8** — the pass that rewrites whole functions, asked for by a switch, x86_64 Linux and Intel macOS first. It reads a function back from its own code and
-writes it again with values in registers. Tried on 6.8.7 (2026-12-30), the prototype compiles cycc in 15 % less time and makes it a fifth smaller; the hot loops gain 0 to
-5 %, for 6.8.7 took most of theirs. It may leave a key in dead stack: that design comes first. With it: the end of `CYRIUS_IR=1` to `3`, the numbers that an optimized build is held to, and the place of each source line, which
-§ *Line-level debug information* needs. The loop work that follows it is item 10, after v6.9.x's compiler work; the other targets are item 9.
-The user, 2026-12-30, at its question round: the pass, the four repairs below and what the emitters still leave ("A, with small speedups."; the list is in the
-issue, *After 6.8.7*); `cyrius build --release` and `[build] release = true` ask for the pass, and cycc itself is built with it; `CYRIUS_IR=1` to `3` are removed.
-It takes the four issues of 2026-12-30 with it (the user, 2026-12-30: "Next release picksup the issues"), repairs of the front end that come before the pass:
-[an if of addresses copies](issues/2026-12-30-an-if-of-addresses-assigned-to-a-struct-stores-an-address.md) (the user: "Yes Copy"), [a handle takes no handle of
-another struct](issues/2026-12-30-a-handle-takes-a-handle-of-another-struct.md) (the user: "Yes"), [four places that take what their twin
-refuses](issues/2026-12-30-four-places-that-take-what-their-twin-refuses.md), and [the address of an array of
-pointers](issues/2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md). A fifth goes with the pass, whose rules for a wiped key it shares: [`k = 0;` does not
-take a key off the stack](issues/2026-12-30-setting-a-local-to-0-does-not-wipe-a-key-from-the-stack.md) (the user, the same day: "Put it in 6.8.8"). The documentation
-sweep of that day added two (the user: "caught for repair in 6.8.8"): [`none()?` crashes](issues/2026-12-30-propagation-of-a-fn-that-returns-only-empty-variants-crashes.md), and [its
-small finds](issues/2026-12-30-small-finds-of-the-documentation-sweep.md). On 2026-12-31 the user added what sandhi 1.15.0 needs from the library ("Yes, in 6.8.8"): [names looked up
-on agnos](issues/2026-12-31-net-resolve-ipv4-asks-no-nameserver-on-agnos.md), and a TLS 1.2 client that can say it is a second try.
+**6.8.8** — ✅ the pass that rewrites whole functions, asked for by a switch, on x86_64 Linux, Intel macOS and agnos: it reads a function back from its own code and
+writes it again with its values in registers. `cyrius build --release` and `[build] release = true` ask for it, and cycc itself is built with it; `CYRIUS_IR=1` to `3` are
+gone. With it the eight issues that the user placed here (2026-12-30 and 2026-12-31): `?` on an `Option` returns the `None`, an if-expression of addresses copies the struct,
+a handle, a `Str`, a string literal, a `cstring` and an operator's operand are held to their type in every place, `k = 0;` takes a key out of memory in every build,
+`none()?` and `**(&pa)` do not crash, and a name is looked up on agnos (against a fake kernel, no agnos was booted). A struct by value inside an `#inline` call arrives
+whole, which 6.8.0 to 6.8.7 did not always do on x86_64. What the emitters still left: stores, arguments, constants, and the operands of aarch64 and riscv64. `println`
+prints every value that the compiler knows is a number, ganita compiles for cx, `cyrius soak` runs a project's tests, `cyrius check --with-deps` says ok only for what it
+compiled, and for sandhi 1.15.0 a second try with TLS 1.2 can be announced and a failed connection says why. Five folds. Record: CHANGELOG [6.8.8]. The loop work that
+follows the pass is item 10, after v6.9.x's compiler work; the other architectures are item 9; the place of each source line is § *Line-level debug information*.
 
 **The four releases after 6.8.8** (proposed on 2026-12-31 and confirmed by the user the same day: "Yes, all four"). They run in this order; what each one holds in detail is
 settled in its question round, at its open.
 
 **6.8.9** — the source limits and repairs (the user, 2026-12-31: "makes sense to get it in before closeout"): [64 MiB of source, the tables
 that would be the next limit with it, and a warning before a limit is reached](issues/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
-("lets get it to 64MB for time being"); **all twelve folds on pin 6.8.8**, released and vendored again; and what 6.8.8 leaves open.
+("lets get it to 64MB for time being"); **all twelve folds on pin 6.8.8**, released and vendored again; and what 6.8.8 leaves open: [four forms that read a word where a struct is
+meant](issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md), [questions on what a few spellings mean](issues/2026-12-31-questions-on-what-a-few-spellings-mean.md), which
+are the user's, in one round at the open, and [a TLS 1.2 server's warning that ends our handshake](issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md).
 The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of
 the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and with `cyrius build --release`, so the pass is proven on every
 library, and drops what it worked around in older compilers. On 6.8.8's tree the pass makes each library 10 to 32 % smaller than 6.8.7 did, and writes 91 % or more of eleven of
@@ -107,7 +103,9 @@ cookies the jar takes for a whole domain, who undoes a `Content-Encoding`, and w
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
 changes programs: each convention and each removal is the user's decision, in one round at the open.
 
-**6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and a second release of each fold that calls what 6.8.10 changed.
+**6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and a second release of each fold that calls what 6.8.10 changed. A candidate that 6.8.8 measured: an `#inline` function may read a word of a struct argument in place more
+often (today once for a global and on aarch64 and riscv64; up to 3 for a global on x86_64, 2 on the two others, and 4 there behind a `*S` local would pay). It widens 6.8.8's agent default b13: another thread can
+show two values of one word.
 
 **6.8.12** — the v6.8.x closeout ([cycle-discipline.md](cycle-discipline.md)).
 
@@ -124,8 +122,8 @@ changes programs: each convention and each removal is the user's decision, in on
    native-TLS capability arc*, § *`lib/net.cyr` AF_UNIX*, § *The syscall families still unnamed by the stdlib* (with
    riscv64 arms from the start), § *The public-constants `const` migration*, and the TypeScript arc (§ *Placed arcs*
    below). § *The test-suite pass's long tail* stays beside them, where it was: the user's list does not name it.
-9. **Backends and debugging**, each in [roadmap_6.md](roadmap_6.md) under its name: § *IR passes and integer register
-   allocation for aarch64 and riscv64*, § *Line-level debug information* and § *32-bit RISC-V (rv32), bare metal*.
+9. **Backends and debugging**, each in [roadmap_6.md](roadmap_6.md) under its name: § *The pass over whole
+   functions and integer register allocation for aarch64 and riscv64*, § *Line-level debug information* and § *32-bit RISC-V (rv32), bare metal*.
 10. **More speed**, after all of item 7 (the user, 2026-12-30: "more speed work after all the compiler work in 6.9, if new seed make 7.0
     sooner than later speed in 7.x more likely"). So it is v6.9.x's, or 7.x's where a new seed brings v7.0.0 forward: the one kind of code
     generation that 7.x may hold. What it is: work that a loop repeats and need not, the comparison that ends a loop, a choice between two
