@@ -39,8 +39,8 @@ fn _fz_rok(r): i64 { return (0xFC7 >> r) & 1; }
 # ---- what the registers and the stack hold ----
 # rdx after a division or a wide multiply is a value that mostly nobody wants, and a node for it would count one use
 # too many of its operands, so that nothing folds. So the register says only that there is one (kind 5), and `_pd_get`
-# makes it when it is first read. Its node has the division's code position. ⛔ It is set before the division's own node is
-# made: `a = a / b;` writes a there, and then the remainder is one of operands that changed.
+# makes it when it is first read. Its node has the division's code position. ⛔ It is set before the division's own
+# node is made: `a = a / b;` writes a there, and then the remainder is one of operands that changed.
 fn _pd_set(op, ak, av, bk, bv, sg): i64 {
     store64(_fzs + Z_PD_OP, op);
     store64(_fzs + Z_PD_AK, ak);
@@ -154,7 +154,8 @@ fn _fz_bend(): i64 {
     i = 0;
     while (i < pn) { if (_fz_bendr(i) == 1) { lost = lost ^ (0x20000 << i); } i = i + 1; }
     if (pn < 3) { if (_fz_bend2() == 1) { lost = lost ^ 0x80000; } }
-    if (pn < 5) {      # r8 where the fn takes a third result, or where it has its global already: a slice's index in a first block
+    # r8 where the fn takes a third result, or where it has its global already: a slice's index in a first block
+    if (pn < 5) {
         k = load64(_fzs + Z_REGS + 128);
         if (k == 1 && _sv(8) == _z(Z_A) + 21) { lost = lost ^ 0x200000; }
         elif (_z(Z_GET8) != 0) { if (_fz_bendr(4) == 1) { lost = lost ^ 0x200000; } }
@@ -179,7 +180,8 @@ fn _fz_bend(): i64 {
         _fz_nd(FZ_MOV, t, 1, a, 0, 0);
         _fz_repl(a, 1, t);
     }
-    # What the copy reads is read when the copy stays, and `_fz_blocks` finds out. 16: nothing before it in the block does.
+    # What the copy reads is read when the copy stays, and `_fz_blocks` finds out. 16: nothing before it in the block
+    # does.
     var q = _z(Z_BLV) + (_sv0() >> 6) * 8;
     var was = 0;
     if (_sk0() == 1 && _sv0() < _z(Z_NG)) { was = load64(q); }
@@ -228,10 +230,10 @@ fn _fz_fresh(): i64 {
 }
 
 # A slice's index waits in r8 for the slice's length, past a compare whose way out is a call that never comes back
-# (`_sl_at`, expr/subscript.cyr). So what the registers and the pushed values hold at that compare's jump goes along to code
-# position t, when no other way leads there (`_fz_land`): the values in them live on past the call between, which spends
-# nothing that is wanted again. The rest of the fn does without: what stands behind an ordinary jump reads its locals
-# where they are.
+# (`_sl_at`, expr/subscript.cyr). So what the registers and the pushed values hold at that compare's jump goes along
+# to code position t, when no other way leads there (`_fz_land`): the values in them live on past the call between,
+# which spends nothing that is wanted again. The rest of the fn does without: what stands behind an ordinary jump
+# reads its locals where they are.
 fn _fz_keep(t): i64 {
     if (t < _z(Z_P)) { return 0; }
     if ((load32(_fzs + Z_DEPTHS + (t - _z(Z_LO)) * 4) & 0x8000) != 0) { return 0; }
@@ -331,8 +333,8 @@ fn _fz_never(cc): i64 {
     if (cc == 0x85) { if (a == b) { return 1; } }
     return 0;
 }
-# A jump to code position tcp on condition cc; `next` is behind it. What `alive` is then (`_fz_lift`): 2 where a jump lands
-# at `next`, else 1. A jump that is never taken is no node, and its block goes on.
+# A jump to code position tcp on condition cc; `next` is behind it. What `alive` is then (`_fz_lift`): 2 where a jump
+# lands at `next`, else 1. A jump that is never taken is no node, and its block goes on.
 fn _fz_jcc(cc, tcp, next): i64 {
     if (_z(Z_FAK) == 2) { if (_fz_never(cc) == 1) { return 1; } }
     var said = _fz_said();
@@ -535,13 +537,14 @@ fn _fz_call(p, tk, tv): i64 {
 }
 
 # ---- float and vector code ----
-# An xmm register is no value of the pass: float code runs in the registers that the emitters gave it, and in its order. What
-# the pass gives a place to is what stands beside it: the address of its memory, and the general register of a move.
+# An xmm register is no value of the pass: float code runs in the registers that the emitters gave it, and in its
+# order. What the pass gives a place to is what stands beside it: the address of its memory, and the general register
+# of a move.
 #
-# THE WORD OF AN SSE OR AVX INSTRUCTION (N_Y): bits 0 - 7 its opcode, 8 - 9 the opcode's map (1 0F, 2 0F 38, 3 0F 3A), 10 - 17
-# its prefix (0, 66, F2 or F3; of VEX the byte that has W, vvvv, L and pp), 18 REX.W, 19 VEX, 20 a constant is behind
-# the operand, 21 - 28 that one. 0x3C910 is movsd from memory, 0x3CD10 movss, and one more is to memory; 0x5996E is movq to
-# an xmm register, 0x1996E movd; 0x5997E and 0x1997E from one.
+# THE WORD OF AN SSE OR AVX INSTRUCTION (N_Y): bits 0 - 7 its opcode, 8 - 9 the opcode's map (1 0F, 2 0F 38, 3 0F 3A),
+# 10 - 17 its prefix (0, 66, F2 or F3; of VEX the byte that has W, vvvv, L and pp), 18 REX.W, 19 VEX, 20 a constant is
+# behind the operand, 21 - 28 that one. 0x3C910 is movsd from memory, 0x3CD10 movss, and one more is to memory;
+# 0x5996E is movq to an xmm register, 0x1996E movd; 0x5997E and 0x1997E from one.
 #
 # What the instruction with word w is: 1 it has nothing but xmm registers and memory; 2 its r/m operand may be a general
 # register, 3 its reg operand is one; 0 not one of those that are known. (Without a prefix the integer ones work on mm
@@ -587,7 +590,8 @@ fn _fz_insimm(w): i64 {
 fn _fz_insst(w): i64 {
     if (((w >> 8) & 3) != 1) { return 0; }
     var o = w & 255;
-    if (o == 0x11 || o == 0x13 || o == 0x17 || o == 0x29 || o == 0x2B || o == 0x7F || o == 0xD6 || o == 0xE7) { return 1; }
+    if (o == 0x11 || o == 0x13 || o == 0x17 || o == 0x29 || o == 0x2B) { return 1; }
+    if (o == 0x7F || o == 0xD6 || o == 0xE7) { return 1; }
     if (o == 0x7E && (w & 0xBFC00) == 0x19800) { return 1; }
     return 0;
 }
@@ -616,9 +620,9 @@ fn _fz_low(k, v, m): i64 {
     }
     return _rset(k, v);
 }
-# The one with word w, n bytes long, whose other operand is a general register: a move, or a conversion. A load that nothing
-# else reads goes straight into the xmm register. ⛔ Not where the fn ends behind it: a `: f64` fn has its value in rax too,
-# and there `return f(x);`, `fncall1(fp, x)` and the caller of a `T` read it.
+# The one with word w, n bytes long, whose other operand is a general register: a move, or a conversion. A load that
+# nothing else reads goes straight into the xmm register. ⛔ Not where the fn ends behind it: a `: f64` fn has its
+# value in rax too, and there `return f(x);`, `fncall1(fp, x)` and the caller of a `T` read it.
 fn _fz_insreg(w, n): i64 {
     if ((w & 0x80000) != 0) { return 0; }
     var o = w & 255;
@@ -664,8 +668,8 @@ fn _fz_insreg(w, n): i64 {
     store64(d + N_Y, w);
     return n;
 }
-# n bytes of code from code position p on that are copied as they are. They read rax and rcx (rd, a bit each) and spend them
-# (wr), and give rax their result when they spend it. 4 of wr: they spend r10 and r11 too.
+# n bytes of code from code position p on that are copied as they are. They read rax and rcx (rd, a bit each) and
+# spend them (wr), and give rax their result when they spend it. 4 of wr: they spend r10 and r11 too.
 fn _fz_copy(p, n, rd, wr): i64 {
     var ak = 0; var av = 0;
     var bk = 0; var bv = 0;
@@ -687,9 +691,9 @@ fn _fz_copy(p, n, rd, wr): i64 {
     return 0;
 }
 # A move with word w of a whole vector of 16 bytes between an xmm register and the frame at rbp + d. While both of its
-# slots are ones that the pass follows the vector is a value, of a vreg of its own (`_fz_vv`), and goes from there and to it
-# as an f64 does, by FZ_XG and FZ_GX with that word. 1: it has its node, or needs none, for the register has it still, or for the
-# fn will be read again, where it has; 0: it stays in memory.
+# slots are ones that the pass follows the vector is a value, of a vreg of its own (`_fz_vv`), and goes from there and
+# to it as an f64 does, by FZ_XG and FZ_GX with that word. 1: it has its node, or needs none: the register has it
+# still, or the fn will be read once more; 0: it stays in memory.
 fn _fz_vecslot(w, d): i64 {
     var s = _fz_slot(d);
     if (s < 1 || s >= _z(Z_NS)) { return 0; }
@@ -709,8 +713,8 @@ fn _fz_vecslot(w, d): i64 {
     store64(_zn(d) + N_Y, w);
     return 1;
 }
-# 1 when the vector that is read from the frame at Z_AD_DP was stored there right before, from the register that it goes to:
-# one of the last two nodes did, and the other one stored the half beside it.
+# 1 when the vector that is read from the frame at Z_AD_DP was stored there right before, from the register that it
+# goes to: one of the last two nodes did, and the other one stored the half beside it.
 fn _fz_vecagain(w): i64 {
     var i = _z(Z_N) - 1;
     var e = i - 2;
@@ -724,7 +728,8 @@ fn _fz_vecagain(w): i64 {
     }
     return 0;
 }
-# movsd between an xmm register and slot d, or movhpd to its upper half: where the pass follows the slot it is that vreg's. 1, or 0.
+# movsd between an xmm register and slot d, or movhpd to its upper half: where the pass follows the slot it is that
+# vreg's. 1, or 0.
 fn _fz_laneslot(w, d): i64 {
     var s = _fz_slot(d);
     if (s < 0 || s >= _z(Z_NS)) { return 0; }
@@ -744,8 +749,8 @@ fn _fz_laneslot(w, d): i64 {
     store64(_zn(d) + N_Y, w);
     return 1;
 }
-# One SSE or AVX instruction at p: its length, 0 when it is not known. With memory it is a node with an address, FZ_XLD, or
-# FZ_XST when it writes there; between xmm registers it is copied.
+# One SSE or AVX instruction at p: its length, 0 when it is not known. With memory it is a node with an address,
+# FZ_XLD, or FZ_XST when it writes there; between xmm registers it is copied.
 fn _fz_ins(p): i64 {
     var q = p;
     var o = load8(_codebuf_base + q);
@@ -822,8 +827,8 @@ fn _fz_said01(p): i64 {
     if (load16(b + n) != 0xB60F || load8(b + n + 2) != 0xC0) { return 0; }
     return n + 3;
 }
-# x87 code: rax goes over the stack to the x87 stack and its result back (EX87PUSH, EX87POP); between them are instructions
-# of two bytes that name nothing but that stack. Its length at p, or 0.
+# x87 code: rax goes over the stack to the x87 stack and its result back (EX87PUSH, EX87POP); between them are
+# instructions of two bytes that name nothing but that stack. Its length at p, or 0.
 fn _fz_x87(p): i64 {
     var b = _codebuf_base + p;
     if (load64(b) != 0x2404894810EC8348 || (load32(b + 8) & 0xFFFFFF) != 0x2404DD) { return 0; }
@@ -1149,9 +1154,9 @@ fn _fz_onef7(g, e): i64 {
     if (g == 7) { _fz_idiv(e); return e; }
     return 0;
 }
-# `op` of w bytes, 1, 2 or 4, on register g with the operand just read, whose code ends at e: the lanes that a vector kernel
-# does one by one, in rax. ⚠ Of one or two bytes the bits above them are not what the machine has there (it keeps those
-# that were in the register): nothing but a store of so many bytes reads what the kernels make.
+# `op` of w bytes, 1, 2 or 4, on register g with the operand just read, whose code ends at e: the lanes that a vector
+# kernel does one by one, in rax. ⚠ Of one or two bytes the bits above them are not what the machine has there (it
+# keeps those that were in the register): nothing but a store of so many bytes reads what the kernels make.
 fn _fz_narrow(op, g, w, e): i64 {
     if (op < 1 || _z(Z_G_K) == 1 && w < 4) { return 0; }
     _fz_gget(w);
@@ -1169,8 +1174,9 @@ fn _fz_narrow(op, g, w, e): i64 {
     _wr(g, _rk(), _rv());
     return e;
 }
-# The mask for a shift of bytes, in every byte of edx (_VK_IV_SHIFT_SETUP): `mov ecx, edx; mov edx, 0xFF; shl or shr edx, cl;
-# movzx edx, dl; imul edx, edx, 0x01010101`. The count in rdx is below 8, so 64 bits do what 32 do. Where it ends, or 0.
+# The mask for a shift of bytes, in every byte of edx (_VK_IV_SHIFT_SETUP): `mov ecx, edx; mov edx, 0xFF; shl or shr
+# edx, cl; movzx edx, dl; imul edx, edx, 0x01010101`. The count in rdx is below 8, so 64 bits do what 32 do. Where it
+# ends, or 0.
 fn _fz_mask8(p, e): i64 {
     var b = _codebuf_base + p;
     if (load64(b) != 0xD3000000FFBAD189 || load64(b + 9) != 0x010101D269D2B60F || load8(b + 17) != 1) { return 0; }
@@ -1337,10 +1343,10 @@ fn _fz_one0f(p, q, rex, W, pre): i64 {
     store64(_fzs + Z_FK, 0);
     return n + 1;
 }
-# `return t;` of a struct that goes to the caller's result pointer (ESTRUCT_BYVAL_COPY): `push rsi; push rdi; lea rsi, [t]; mov
-# rdi, [the pointer]; mov ecx, n; cld; rep movsb; pop rdi; pop rsi`, n a multiple of 8. Up to eight words are loaded and
-# stored one by one, so that a struct whose address nobody else takes is no memory at all; more are copied as they were. Its length,
-# or 0.
+# `return t;` of a struct that goes to the caller's result pointer (ESTRUCT_BYVAL_COPY): `push rsi; push rdi; lea rsi,
+# [t]; mov rdi, [the pointer]; mov ecx, n; cld; rep movsb; pop rdi; pop rsi`, n a multiple of 8. Up to eight words are
+# loaded and stored one by one, so that a struct whose address nobody else takes is no memory at all; more are copied
+# as they were. Its length, or 0.
 fn _fz_retcopy(p): i64 {
     var b = _codebuf_base + p;
     if (load8(b + 4) != 0xB5 || (load32(b + 9) & 0xFFFFFF) != 0xBD8B48 || load8(b + 16) != 0xB9) { return 0; }
@@ -1604,11 +1610,13 @@ fn _fz_table(S, p): i64 {
     }
     return 0;
 }
-# `lea rcx, [the table]; movsxd rax, [rcx + rax * 4]; add rax, rcx; jmp rax` and the table behind it (ESWITCH_DISPATCH_TABLE):
-# the jump on what rax holds. Each place that the table names is a way on. The length with the table, 0 when it is something else.
+# `lea rcx, [the table]; movsxd rax, [rcx + rax * 4]; add rax, rcx; jmp rax` and the table behind it
+# (ESWITCH_DISPATCH_TABLE): the jump on what rax holds. Each place that the table names is a way on. The length with
+# the table, 0 when it is something else.
 fn _fz_switch(S, p): i64 {
     var b = _codebuf_base + p;
-    if ((load32(b) & 0xFFFFFF) != 0x0D8D48 || load64(b + 7) != 0xFFC8014881046348 || load8(b + 15) != 0xE0) { return 0; }
+    if ((load32(b) & 0xFFFFFF) != 0x0D8D48 || load64(b + 7) != 0xFFC8014881046348) { return 0; }
+    if (load8(b + 15) != 0xE0) { return 0; }
     var at = p + 16;
     var n = _fz_table(S, at);
     if (n == 0 || _fz_i32(p + 3) != 9) { return 0; }

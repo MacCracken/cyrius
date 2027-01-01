@@ -27,9 +27,10 @@
 #   FZ_LD, FZ_ST   the width in bytes, negative for a load that extends the sign
 #   FZ_SETC, FZ_CBR, FZ_TBR   the condition, as the second byte of `0F 8x`
 #   the calls      how many arguments; N_Y is their first group in Z_ARGS (`FZ_SYSC`: the number is one of them); N_SC 1
-#                  = the callee is `#naked`: the last one is in rax too; 2 = it never comes back, and the node ends its block
-#   FZ_RET         3 in a fn that loads a third result: all three are in Z_ARGS as a call's arguments are, a kind 0 for one
-#                  that is not known
+#                  = the callee is `#naked`: the last one is in rax too; 2 = it never comes back, and the node ends
+#                  its block
+#   FZ_RET         3 in a fn that loads a third result: all three are in Z_ARGS as a call's arguments are, a kind 0
+#                  for one that is not known
 #   FZ_XG, FZ_GX, FZ_XLD, FZ_XST   the xmm register; N_Y is the instruction (its word: src/backend/x86/fn_read.cyr)
 #   FZ_SUB         (`_fz_div`) the power of two that this is the remainder by; N_Y is the dividend
 #   FZ_MULH        1 = signed
@@ -58,24 +59,24 @@ enum FzOp {
 }
 # A VREG is a value. The first Z_NG are the globals, which live across blocks: the fn's slots 0 .. Z_NS - 1, then A
 # (rax from one block to the next), 16 places for values that are still pushed where a block ends, and the six
-# argument registers from one block to the next, then the caller's result pointer; and where the frame holds vectors that are moved whole, one more for
-# each slot, the vector that begins there. Then the six parameters as they arrive, then the temporaries, which
-# live in one block. V_DEF: the node that made it last (-1), V_USES: how often it is read, V_LAST: the last node that
-# reads it, V_LOC: its place (0 - 15 a register, 1024 + n new place n of the frame, -1 none yet), V_FROM and V_TO: the
-# interval it is live in, V_WT: how often it is used, eight times more for each loop, V_HINT: the register it would
-# like, or -1 (and while the fn is written, 64 and more: what `_fz_handson` said of it).
-# More places: 16 + x is xmm register x, 32 + x is that one with an f32, whose upper bits are nothing; 256 + s is a vector in
-# its own two slots, s and the one above it.
+# argument registers from one block to the next, then the caller's result pointer; and where the frame holds vectors
+# that are moved whole, one more for each slot, the vector that begins there. Then the six parameters as they arrive,
+# then the temporaries, which live in one block. V_DEF: the node that made it last (-1), V_USES: how often it is read,
+# V_LAST: the last node that reads it, V_LOC: its place (0 - 15 a register, 1024 + n new place n of the frame, -1 none
+# yet), V_FROM and V_TO: the interval it is live in, V_WT: how often it is used, eight times more for each loop,
+# V_HINT: the register it would like, or -1 (and while the fn is written, 64 and more: what `_fz_handson` said of it).
+# More places: 16 + x is xmm register x, 32 + x is that one with an f32, whose upper bits are nothing; 256 + s is a
+# vector in its own two slots, s and the one above it.
 enum FzVreg { V_DEF = 0; V_USES = 8; V_LAST = 16; V_LOC = 24; V_FROM = 32; V_TO = 40; V_WT = 48; V_HINT = 56; }
 # Node i reads at time i * 2 and writes at i * 2 + 1.
 #
 # A BLOCK is the nodes [B_FIRST, B_END); B_OLD where its old code starts, B_NEW where the new code does, B_S0 and B_S1
-# what may follow it (B_S0 the block behind it; -1 none; B_S1 is a code position until `_fz_blocks`; behind an FZ_SWJ come
-# blocks without a node, one for each more place that the table names), B_DEPTH how many
+# what may follow it (B_S0 the block behind it; -1 none; B_S1 is a code position until `_fz_blocks`; behind an FZ_SWJ
+# come blocks without a node, one for each more place that the table names), B_DEPTH how many
 # loops it is in, B_RAX what it does with A: 1 it reads it before it writes it, 2 it writes it (in the node of bits 8 to
 # 31), 4 it is wanted after the block, 8 it is wanted where the block starts, 16 what that node reads nothing before it
-# in the block reads or writes; the value 32 a jump back lands at the block; and from bit 32 on, a bit for each global from A on,
-# the ones that do not have what their register or pushed place holds where the block ends (`_fz_bend`).
+# in the block reads or writes; the value 32 a jump back lands at the block; and from bit 32 on, a bit for each global
+# from A on, the ones that do not have what their register or pushed place holds where the block ends (`_fz_bend`).
 enum FzBlock {
     B_FIRST = 0; B_END = 8; B_OLD = 16; B_NEW = 24; B_S0 = 32; B_S1 = 40; B_DEPTH = 48; B_RAX = 56;
 }
@@ -89,8 +90,8 @@ enum FzState {
     Z_ON = 0x000; Z_WHY = 0x008; Z_OFF = 0x010; Z_CAP = 0x018; Z_FROM = 0x020; Z_SEEN = 0x028; Z_DUMP = 0x030;
     Z_LOST = 0x038; Z_TAIL = 0x040;
     # the fn: its code [LO, HI), its slots that the pass follows, all globals, the global that is rax, 64-bit words in
-    # a set of globals, the fixup being looked for, the fn's fixups [FX0, FXN), whether its code loads a second result, in
-    # rdx (1), or a third, in r8 (2), the first slot of its first array or struct of 1 KB or more (-1)
+    # a set of globals, the fixup being looked for, the fn's fixups [FX0, FXN), whether its code loads a second
+    # result, in rdx (1), or a third, in r8 (2), the first slot of its first array or struct of 1 KB or more (-1)
     Z_LO = 0x048; Z_HI = 0x050; Z_NS = 0x058; Z_NG = 0x060; Z_A = 0x068; Z_W = 0x070; Z_FX = 0x078; Z_FX0 = 0x080;
     Z_FXN = 0x088; Z_TWO = 0x090; Z_BIG = 0x098;
     # how many: nodes, vregs, blocks, groups of six call arguments, notes, intervals, what Z_JUMPS has, and nodes that
@@ -109,8 +110,8 @@ enum FzState {
     # nodes there were, its code position
     Z_PD_OP = 0x160; Z_PD_AK = 0x168; Z_PD_AV = 0x170; Z_PD_BK = 0x178; Z_PD_BV = 0x180; Z_PD_SG = 0x188;
     Z_PD_AT = 0x190; Z_PD_P = 0x198;
-    # ... 1 = the fn has a vector loop; 1 = float code has a part in a local, 2 = it names one of xmm6 to xmm15 itself; the
-    # xmm registers that locals have (a bit each)
+    # ... 1 = the fn has a vector loop; 1 = float code has a part in a local, 2 = it names one of xmm6 to xmm15
+    # itself; the xmm registers that locals have (a bit each)
     Z_VEC = 0x1A0; Z_FLT = 0x1A8; Z_XUSED = 0x1B0; Z_VECS = 0x2F8;
     # ... the ModR/M operand (`_fz_modrm`): its form, the reg field, base or register, index, scale, displacement,
     # fixup
@@ -121,25 +122,26 @@ enum FzState {
     # wiped slots behind the wipe, callee-saved registers taken (a bit each), new places in the frame, the frame bytes
     # above them
     Z_SEGE = 0x228; Z_WK = 0x230; Z_USED = 0x238; Z_XS = 0x240; Z_XB = 0x248;
-    # the writer: bytes written, how many there may be, what frame the fn needs (`_fz_met`), the frame's size, bytes pushed for the
-    # call being written, the argument that waits in r11 (a bit), the place whose ZF the last instruction left (-1), an
-    # address in registers
+    # the writer: bytes written, how many there may be, what frame the fn needs (`_fz_met`), the frame's size, bytes
+    # pushed for the call being written, the argument that waits in r11 (a bit), the place whose ZF the last
+    # instruction left (-1), an address in registers
     Z_O = 0x250; Z_ROOM = 0x258; Z_BARE = 0x260; Z_FSZ = 0x268; Z_PX = 0x270; Z_MVX = 0x278; Z_LASTZ = 0x280;
     Z_EA_B = 0x288; Z_EA_I = 0x290; Z_EA_S = 0x298; Z_EA_D = 0x2A0;
     # the report: 1 = it is wanted, the code position where this fn was given up; all fns looked at and the bytes of
     # their code, those left alone and theirs, how many reasons there were
     Z_REP = 0x2A8; Z_WHYP = 0x2B0; Z_RN = 0x2B8; Z_RB = 0x2C0; Z_LN = 0x2C8; Z_LB = 0x2D0; Z_NWHY = 0x2D8;
-    # the sets of the block that is being read, in Z_LIVE; 1 = r8 is read after a call, so each call gives a value there; the
-    # code position whose state is kept (`_fz_keep`)
+    # the sets of the block that is being read, in Z_LIVE; 1 = r8 is read after a call, so each call gives a value
+    # there; the code position whose state is kept (`_fz_keep`)
     Z_BLV = 0x2E0; Z_GET8 = 0x2E8; Z_KEEP = 0x2F0;
     # the words of the frame above slot 0: the save slots, and the caller's result pointer
     Z_SB = 0x300;
 }
 # Its small tables: what each register holds and the pushed values (a kind and a value each); a byte for each slot: bit
-# 1 it stays in memory, 2 a vector of 16 bytes begins there that is moved whole, 4 one ends there, as the reading assumed and as it found; for each register the first interval, the first
-# that has not ended, and the end of the last temporary in it; a set of globals; for each slot what was first
-# stored into it and whether it is wiped (`_fz_firsts`); the globals by weight; the report's reasons, 64 of a
-# reason, its fns and their bytes; the first interval of each of xmm6 to xmm15.
+# 1 it stays in memory, 2 a vector of 16 bytes begins there that is moved whole, 4 one ends there, as the reading
+# assumed and as it found; for each register the first interval, the first that has not ended, and the end of the last
+# temporary in it; a set of globals; for each slot what was first stored into it and whether it is wiped
+# (`_fz_firsts`); the globals by weight; the report's reasons, 64 of a reason, its fns and their bytes; the first
+# interval of each of xmm6 to xmm15.
 enum FzSmall {
     Z_REGS = 0x400; Z_MEMWAS = 0x500; Z_MEMNOW = 0x600; Z_IHEAD = 0x700; Z_ICUR = 0x780; Z_IEND = 0x800;
     Z_NOW = 0x880; Z_PUSHED = 0x900; Z_WIPES = 0x1100; Z_ORDER = 0x1900; Z_WHYS = 0x2980; Z_XHEAD = 0x2F80;
@@ -152,16 +154,17 @@ enum FzSmall {
 #   Z_LIVE     for each block four sets of Z_W words: the globals it reads before it writes them, those it writes,
 #              those it wants where it starts, those that are wanted where it ends
 #   Z_LANDS    4 bytes for each byte of the old code: 1 a jump lands here, b + 2 block b starts here
-#   Z_DEPTHS   the same: how many values are pushed there, + 1; 0x8000 when more than one jump lands; FZ_NOFL when a way comes there with flags that do not
-#              say whether rax is 0, FZ_USEFL when a condition there took them to say it; 0x40000 when a jump back
-#              lands; FZ_WIPE at a store that may be a wipe; from bit 20 on `_fz_behind`'s distance
+#   Z_DEPTHS   the same: how many values are pushed there, + 1; 0x8000 when more than one jump lands; FZ_NOFL when a
+#              way comes there with flags that do not say whether rax is 0, FZ_USEFL when a condition there took them
+#              to say it; 0x40000 when a jump back lands; FZ_WIPE at a store that may be a wipe; from bit 20 on
+#              `_fz_behind`'s distance
 #   Z_NOTES    65,536 of a code position and a fact
 #   Z_CLL, Z_CLA, Z_CLC, Z_CLD   65,536 each: the nodes that spend every caller-saved register, rax, rcx, rdx; filled
 #              from the end on
 #   Z_IVALS    65,536 intervals: from, to, the next one of the same register
 #   Z_JUMPS    131,072 of three words, what the new code waits for: where in it a jump's rel32 is, the block it goes to,
-#              or -1 and the position it goes to; or where the bytes of a fixup are, -2 and which one; or where a table is,
-#              -3 and the number of its FZ_SWJ
+#              or -1 and the position it goes to; or where the bytes of a fixup are, -2 and which one; or where a
+#              table is, -3 and the number of its FZ_SWJ
 #   Z_OUT      4 MB, the new code; while the fn is read, the state that `_fz_keep` keeps
 enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; FZ_WIPE = 0x80000; }
 enum FzTable {
@@ -640,8 +643,8 @@ fn _fz_slot(d): i64 {
     if ((d & 7) != 0) { return 0 - 1; }
     return ((0 - d) >> 3) - 1 - _z(Z_SB);
 }
-# The vreg of the word above slot 0 that holds the caller's result pointer, in a fn that gives back a struct of more than
-# 16 bytes; -1 when rbp + d is not that word.
+# The vreg of the word above slot 0 that holds the caller's result pointer, in a fn that gives back a struct of more
+# than 16 bytes; -1 when rbp + d is not that word.
 fn _fz_retp(d): i64 {
     if (_z(Z_SB) == _cur_fn_regalloc || d != 0 - _z(Z_SB) * 8) { return 0 - 1; }
     return _z(Z_NS) + 23;
@@ -729,8 +732,8 @@ fn _fz_close(s0, tcp): i64 {
     return 0;
 }
 # A way to code position tcp, with as many values pushed as now. said: 1 when the flags say whether rax is 0.
-# ⛔ Every jump has to be in the registry that `_fz_lift0` marks the landings from. One that is not (a vector loop's) would
-# land in code that is read as if nobody came there.
+# ⛔ Every jump has to be in the registry that `_fz_lift0` marks the landings from, or in a note (-7). One that is not
+# would land in code that is read as if nobody came there.
 fn _fz_to(tcp, said): i64 {
     if (tcp < _z(Z_LO) || tcp >= _z(Z_HI)) { return _fz_bail(11); }
     var a = _fzs + Z_DEPTHS + (tcp - _z(Z_LO)) * 4;
@@ -926,8 +929,8 @@ fn _fz_vhit(g, s): i64 {
     if (hit != 0) { store8(_fzs + Z_MEMWAS + s, 1); }
     return hit;
 }
-# From each block's end to its start: 1 when a vector and something else that lies in its slots are wanted at one time, or a
-# vector where the fn starts.
+# From each block's end to its start: 1 when a vector and something else that lies in its slots are wanted at one
+# time, or a vector where the fn starts.
 fn _fz_vfight(): i64 {
     var W = _z(Z_W) * 8;
     var hit = 0;
@@ -943,8 +946,10 @@ fn _fz_vfight(): i64 {
                 var d = load64(p + N_DST);
                 if (d >= 0 && d < _z(Z_NG)) {
                     if (d < _z(Z_NS)) { hit = hit | _fz_vhit(d, d); }
-                    if (d >= _z(Z_NS) + 24) { hit = hit | _fz_vhit(d, d - _z(Z_NS) - 24) | _fz_vhit(d, d - _z(Z_NS) - 25); }
-                    store64(_fzs + Z_NOW + (d >> 6) * 8, load64(_fzs + Z_NOW + (d >> 6) * 8) & ((1 << (d & 63)) ^ (0 - 1)));
+                    var s = d - _z(Z_NS) - 24;
+                    if (s >= 0) { hit = hit | _fz_vhit(d, s) | _fz_vhit(d, s - 1); }
+                    s = _fzs + Z_NOW + (d >> 6) * 8;
+                    store64(s, load64(s) & ((1 << (d & 63)) ^ (0 - 1)));
                 }
                 if (load64(p + N_AK) == 1) { _fz_nowadd(load64(p + N_AV)); }
                 if (load64(p + N_BK) == 1) { _fz_nowadd(load64(p + N_BV)); }
@@ -1259,9 +1264,9 @@ fn _fz_srcs(i, p, w, op): i64 {
     }
     return 0;
 }
-# The walk from the last node to the first goes from the start of a block, time t, to the end of the one before it, t - 1,
-# whose wanted globals are at q (0: block 0 was the last): Z_NOW becomes that set. A global in it that was not live behind
-# it ends here; one that was live and is not in it starts at t. One in both goes on.
+# The walk from the last node to the first goes from the start of a block, time t, to the end of the one before it, t
+# - 1, whose wanted globals are at q (0: block 0 was the last): Z_NOW becomes that set. A global in it that was not
+# live behind it ends here; one that was live and is not in it starts at t. One in both goes on.
 fn _fz_cross(q, t): i64 {
     var k = 0;
     while (k < _z(Z_W)) {

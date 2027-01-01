@@ -49,8 +49,9 @@ fn _fz_clob0(): i64 {
     store64(_fzs + Z_NCD, 0);
     return 0;
 }
-# Node i takes a call's second or third result from register r: r is taken from the call on. ⛔ For the call's first result too,
-# which is put in its place before; where nobody reads that one it lives at one time alone, and crosses nothing.
+# Node i takes a call's second or third result from register r: r is taken from the call on. ⛔ For the call's first
+# result too, which is put in its place before; where nobody reads that one it lives at one time alone, and crosses
+# nothing.
 fn _fz_since(i, r): i64 {
     var c = i - 1;
     while (load64(_zn(c) + N_OP) != FZ_CALL && load64(_zn(c) + N_OP) != FZ_CALLI) { c = c - 1; }
@@ -59,8 +60,8 @@ fn _fz_since(i, r): i64 {
 fn _fz_clobn(i, p, op): i64 {
     if (op <= FZ_SAR) { if (load64(p + N_BK) == 1) { _fz_spend(i, 2); } return 0; }
     if (op == FZ_CALL || op == FZ_CALLI || op == FZ_SYSC || op == FZ_COPY) {
-        # one that never comes back: what it spends is wanted by nobody. (The slice it is about is in memory, so the fn has
-        # room in its frame, and rsp is at a multiple of 16 without `_fz_odd`.)
+        # one that never comes back: what it spends is wanted by nobody. (The slice it is about is in memory, so the
+        # fn has room in its frame, and rsp is at a multiple of 16 without `_fz_odd`.)
         if (load64(p + N_SC) == 2) { return 0; }
         return _fz_spend(i, 15);
     }
@@ -80,14 +81,14 @@ fn _fz_clobr(r, s, e): i64 {
 }
 
 # ---- locals in xmm registers ----
-# ⭐ A LOCAL THAT FLOAT CODE READS and that nothing but moves works on has one of xmm6 to xmm15, which no emitter works in (but a
-# seventh and an eighth vector argument, Z_FLT 2); so has a vector that is only moved whole. A call spends them all, so
-# it lives across none. A value that goes through a general register, or through memory, costs a loop three or four cycles
-# each way: that is what the default build's float class is there for (parse/fn/body_pass.cyr).
+# ⭐ A LOCAL THAT FLOAT CODE READS and that nothing but moves works on has one of xmm6 to xmm15, which no emitter works
+# in (but a seventh and an eighth vector argument, Z_FLT 2); so has a vector that is only moved whole. A call spends
+# them all, so it lives across none. A value that goes through a general register, or through memory, costs a loop
+# three or four cycles each way: that is what the default build's float class is there for (parse/fn/body_pass.cyr).
 #
 # What the nodes do with vreg v, in V_LOC as -1 - these until its place is known: 1 it is an operand of something
-# else, 2 float code has a part in it, 4 float code reads its low 32 bits, 8 or 64 of them; 16 it may have been made with
-# something in its upper 32 bits, 32 a move to another place reads all of it; 64 it is a vector.
+# else, 2 float code has a part in it, 4 float code reads its low 32 bits, 8 or 64 of them; 16 it may have been made
+# with something in its upper 32 bits, 32 a move to another place reads all of it; 64 it is a vector.
 fn _fz_xsay(v, f): i64 {
     var p = _zv(v) + V_LOC;
     store64(p, 0 - 1 - ((0 - 1 - load64(p)) | f));
@@ -107,11 +108,19 @@ fn _fz_xflags(): i64 {
             if (w == 0x16) { a = 10; }
             if (w == 0x6E) { a = 6; if ((load64(p + N_Y) & 0x40000) != 0) { a = 10; } }
         }
-        elif (op == FZ_GX) { d = 16; if (w == 0x11) { d = 66; } if (w == 0x7E) { d = 2; if ((load64(p + N_Y) & 0x40000) != 0) { d = 18; } } }
-        elif (op == FZ_MOV || op == FZ_AMOV) { a = 32; d = 16; if (load64(p + N_AK) == 2 && (load64(p + N_AV) >> 32) == 0) { d = 0; } }
+        elif (op == FZ_GX) {
+            d = 16;
+            if (w == 0x11) { d = 66; }
+            if (w == 0x7E) { d = 2; if ((load64(p + N_Y) & 0x40000) != 0) { d = 18; } }
+        }
+        elif (op == FZ_MOV || op == FZ_AMOV) {
+            a = 32;
+            d = 16;
+            if (load64(p + N_AK) == 2 && (load64(p + N_AV) >> 32) == 0) { d = 0; }
+        }
         elif (op == FZ_LD) { d = 16; if (load64(p + N_X) > 0 && load64(p + N_X) < 8) { d = 0; } }
         elif (op == FZ_ST) { b = 32; if (load64(p + N_X) < 8) { b = 0; } if (load64(p + N_X) < 4) { b = 1; } }
-        elif (op == FZ_RET || op == FZ_BLOB || op == FZ_GDX || op == FZ_GR8 || _fz_iscall(op) == 1) { a = 32; b = 32; d = 16; }
+        elif (op == FZ_BLOB || op == FZ_GDX || op == FZ_GR8 || _fz_iscall(op) == 1) { a = 32; b = 32; d = 16; }
         if (op != FZ_NOP) {
             if (load64(p + N_DST) >= 0) { _fz_xsay(load64(p + N_DST), d); }
             if (load64(p + N_AK) == 1) { _fz_xsay(load64(p + N_AV), a); }
@@ -127,8 +136,8 @@ fn _fz_xflags(): i64 {
     }
     return 0;
 }
-# With all of that said: 16 for a local that may have an xmm register, with all its 64 bits, 32 for an f32 there whose upper
-# bits nobody sees, 0 for another one.
+# With all of that said: 16 for a local that may have an xmm register, with all its 64 bits, 32 for an f32 there whose
+# upper bits nobody sees, 0 for another one.
 fn _fz_xkind(f): i64 {
     if ((f & 3) != 2 || _z(Z_FLT) != 1 || (_z(Z_OFF) & FZO_XMM) != 0) { return 0; }
     if ((f & 76) == 0) { return 0; }
@@ -253,7 +262,8 @@ fn _o_movi(r, v): i64 {
 fn _o_get(r, k, v): i64 {
     if (k == 1) {
         k = _fl(v);
-        if (k > 15 && k < 256) { return _fe_xrl(0x5997E - ((k & 32) << 13), k & 15, r); }      # movq r, xmm; movd of an f32
+        # movq r, xmm; movd of an f32
+        if (k > 15 && k < 256) { return _fe_xrl(0x5997E - ((k & 32) << 13), k & 15, r); }
         if (k != r) { _o_rl(0x8B, r, k); }
         return 0;
     }
@@ -463,7 +473,8 @@ fn _fe_cmp(p, tst): i64 {
             if (bv == 0 && a < 16) { return _o_rr(0x85, a, a); }
             return _o_g1i(7, a, bv);
         }
-        if (bv == 0xFFFFFFFF) {                                      # test r32, r32; or cmp of the word in the frame with 0
+        # test r32, r32; or cmp of the word in the frame with 0
+        if (bv == 0xFFFFFFFF) {
             if (a < 16) { return _o_n(0xC08540 | (a >> 3) * 5 | ((a & 7) * 9 << 16), 3); }
             _o1(0x83); _o_bp(7, _fz_disp(a));
             return _o1(0);
@@ -542,7 +553,10 @@ fn _fe_arg7(a, n): i64 {
     while (i < n) {
         var l = 11;
         if (load64(a + i * 16) == 1) { l = _fl(load64(a + i * 16 + 8)); }
-        if (l < 256 && l > 15 || load64(a + i * 16) != 1) { _o_get(11, load64(a + i * 16), load64(a + i * 16 + 8)); l = 11; }
+        if (l < 256 && l > 15 || load64(a + i * 16) != 1) {
+            _o_get(11, load64(a + i * 16), load64(a + i * 16 + 8));
+            l = 11;
+        }
         if (l > 15) { _o1(0xFF); _o_bp(6, _fz_disp(l)); }
         else {
             if (l > 7) { _o1(0x41); }
@@ -801,9 +815,9 @@ fn _fe_homes(): i64 {
 }
 # ⛔ A fn that wipes what nobody reads again, and one with a large array (`_fe_hole`), hands back 0 in the registers that
 # the pass gives to values and no caller reads: the emitters keep no local there, so before the pass no key word was.
-# (1 when this is such a fn.) rdx and r8 too, but not where the fn returns what a call gave it, (k, v): they may be the second and third
-# result of that call, which this fn hands on and nothing in it loads. So they are 0 before each call that takes no
-# argument in them. two: the fn has a second result of its own.
+# (1 when this is such a fn.) rdx and r8 too, but not where the fn returns what a call gave it, (k, v): they may be
+# the second and third result of that call, which this fn hands on and nothing in it loads. So they are 0 before each
+# call that takes no argument in them. two: the fn has a second result of its own.
 fn _fz_clears(): i64 {
     if ((_z(Z_WK) & 2) != 0 || _z(Z_BIG) >= 0) { return 1; }
     return 0;
@@ -904,8 +918,8 @@ fn _fe_ret(p): i64 {
     return _o1(0xC3);
 }
 
-# The jump by a switch's table: `lea r10, [the table]; movsxd r11, [r10 + the place * 4]; add r11, r10; jmp r11`, and the
-# table, which `_fz_place` fills.
+# The jump by a switch's table: `lea r10, [the table]; movsxd r11, [r10 + the place * 4]; add r11, r10; jmp r11`, and
+# the table, which `_fz_place` fills.
 fn _fe_switch(p, i): i64 {
     var n = load64(p + N_X);
     if (_z(Z_O) + n * 4 + 4096 > _z(Z_ROOM)) { return _fz_bail(50); }
@@ -942,7 +956,10 @@ fn _fe_mov(d, k, v): i64 {
         if (l == d) { return 0; }
         if (l < 16) { return _o_put(d, l); }
         if (d < 256 && l > 255) { return _fe_xrl(0x3C910, d & 15, l); }                  # movsd xmm, [..]
-        if (d < 256 && l < 256) { if (l < 32 || d > 31) { return _fe_xrl(0x128, d & 15, l & 15); } return _fe_low32(d & 15, l & 15); }
+        if (d < 256 && l < 256) {                                                        # movaps
+            if (l < 32 || d > 31) { return _fe_xrl(0x128, d & 15, l & 15); }
+            return _fe_low32(d & 15, l & 15);
+        }
         if (l < 32) { return _fe_xrl(0x3C911, l & 15, d); }                              # movsd [..], xmm
     }
     if (d < 256 && k == 2 && v == 0) { return _fe_xrl(0x157, d & 15, d & 15); }          # xorps
@@ -1017,13 +1034,14 @@ fn _fe_xg(p): i64 {
     }
     if (load64(p + N_AK) == 1) {
         if (l < 16 || l > 255) { return _fe_xrl(w, x, l); }
-        # from a local in an xmm register. Where the emitter wrote down that a scalar operation reads it, or for all 16 bytes,
-        # it is movaps; else what lies above the value has to be 0.
+        # from a local in an xmm register. Where the emitter wrote down that a scalar operation reads it, or for all
+        # 16 bytes, it is movaps; else what lies above the value has to be 0.
         if ((w & 255) == 0x10 || _frk_kind(load64(p + N_CP)) != 0) { return _fe_xrl(0x128, x, l & 15); }
         if (w == 0x1996E) { return _fe_low32(x, l & 15); }
         if (l < 32) { return _fe_xrl(0x3CD7E, x, l & 15); }
     }
-    if (load64(p + N_AK) == 2 && load64(p + N_AV) == 0 && (w & 255) == 0x6E) { return _fe_xrl(0x157, x, x); }      # xorps
+    # xorps
+    if (load64(p + N_AK) == 2 && load64(p + N_AV) == 0 && (w & 255) == 0x6E) { return _fe_xrl(0x157, x, x); }
     _o_get(11, load64(p + N_AK), load64(p + N_AV));
     return _fe_xrl(w, x, 11);
 }
@@ -1031,7 +1049,8 @@ fn _fe_xg(p): i64 {
 fn _fe_gx(p, d): i64 {
     var w = load64(p + N_Y);
     var x = load64(p + N_X);
-    # to a local in an xmm register: movaps. ⛔ movd makes the upper 32 bits 0, and the register that it reads has others.
+    # to a local in an xmm register: movaps. ⛔ movd makes the upper 32 bits 0, and the register that it reads has
+    # others.
     if (d > 15 && d < 256 && (w & 255) != 0x2C && (w & 255) != 0x2D) {
         if (w == 0x1997E && d < 32) { return _fe_low32(d & 15, x); }
         return _fe_xrl(0x128, d & 15, x);
@@ -1123,9 +1142,9 @@ fn _fe_room(n): i64 {
     if (_z(Z_O) + _z(Z_XS) * 11 + n * 4096 <= _z(Z_ROOM) && _z(Z_NJ) + n * 2 < 130000) { return 1; }
     return 0;
 }
-# Node i brings a value to xmm1 for the operation right behind it, which alone reads it there (the emitters write that down,
-# `_frk_note`): the operation takes the value where it is, in an xmm register or, not a vector, in the frame. The number of
-# the operation's node, which is written with it; 0 when it is not so.
+# Node i brings a value to xmm1 for the operation right behind it, which alone reads it there (the emitters write that
+# down, `_frk_note`): the operation takes the value where it is, in an xmm register or, not a vector, in the frame.
+# The number of the operation's node, which is written with it; 0 when it is not so.
 fn _fe_xop(i, e): i64 {
     var p = _zn(i);
     if (load64(p + N_X) != 1 || load64(p + N_AK) != 1) { return 0; }
@@ -1138,7 +1157,8 @@ fn _fe_xop(i, e): i64 {
     if (i >= e) { return 0; }
     var q = _zn(i);
     var c = load64(q + N_CP);
-    if (load64(q + N_OP) != FZ_BLOB || c != load64(p + N_CP) + DECODE_LEN(_codebuf_base, load64(p + N_CP))) { return 0; }
+    if (load64(q + N_OP) != FZ_BLOB) { return 0; }
+    if (c != load64(p + N_CP) + DECODE_LEN(_codebuf_base, load64(p + N_CP))) { return 0; }
     var n = 0;
     if (kind == 3) { if (l < 256) { n = _fr_vop_x1(c); } } else { n = _fr_op_x1(c); }
     if (n == 0) { return 0; }
@@ -1227,7 +1247,8 @@ fn _fz_emit(): i64 {
         b = b + 1;
     }
     if (_z(Z_WHY) != 0) { return 0; }
-    # five bytes at least: a fn that is declared again has a jump to the last one written over it (`_fn_redirect`, parse/fn/def.cyr)
+    # five bytes at least: a fn that is declared again has a jump to the last one written over it (`_fn_redirect`,
+    # parse/fn/def.cyr)
     while (_z(Z_O) < 5) { _o1(0x90); }
     return 1;
 }
@@ -1244,7 +1265,8 @@ fn _fz_plfix(S, c, fx): i64 {
     SFCNT(S, n + 1);
     return 0;
 }
-# The table of FZ_SWJ p, `to` bytes behind the new code's start `at`: the places that the old one named, where they are now.
+# The table of FZ_SWJ p, `to` bytes behind the new code's start `at`: the places that the old one named, where they
+# are now.
 fn _fz_pltab(S, at, to, p): i64 {
     var was = load64(p + N_Y);
     var n = load64(p + N_X);
