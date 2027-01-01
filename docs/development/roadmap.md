@@ -100,8 +100,10 @@ sandhi's release is a minor, 1.15.0 (the user, 2026-12-31: "flip to 1.15 line
 and take care of the cookie jar task"): a cookie jar with rules by setting and by domain, as browsers have, and voyager's three filings of that day: a followed redirect that says where it ended, names on agnos, and
 TLS 1.2 where the caller allows it, with the reason when a TLS connection fails. Three questions wait for the open: whose
 cookies the jar takes for a whole domain, who undoes a `Content-Encoding`, and what a POST becomes after a 301 or 302 (sandhi's roadmap).
-mabda's release, 4.5.9, takes the two requests filed there on 2026-12-31 (the user: "include in mabda update during next release"): BC7 compression with less than the whole search and
-in several threads, and the block compressors as a bundle of their own, 144 KB of source where the whole of mabda is 2,707 (mabda's roadmap).
+mabda's release is a minor too, 4.6.0 (the user, 2027-01-01: "4.6.0 is fine to move to"), and repairs every issue that is filed there ("make sure all mabda filed issues are
+repaired"), nine so far: BC7 compression with less than the whole search and in several threads, the block compressors as a bundle of their own, 3D textures, a stencil, arrays with
+smaller copies, files and blocks into one layer, writing a part of a texture, what the native compilers for AMD and NVIDIA refuse today, and DirectXTex's license notice at its tables. What only
+a card can prove runs on the two machines with one before its tag (mabda's roadmap, v4.6.0).
 
 **6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
