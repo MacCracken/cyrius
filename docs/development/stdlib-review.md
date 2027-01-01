@@ -11,9 +11,9 @@ stdlib review arc*). The scope is every file of `lib/` and `lib/unicode/` that i
 |---|---|---|
 | S0, the inventory | ✅ 6.8.1 | – |
 | S1, hardening | ✅ 6.8.3 | – |
-| S2, refactoring | 🟡 6.8.4 took what changes no behaviour | one error convention for each family where they differ; the five `alloc` files, each with its own `alloc`, `alloc_reset` and arena hooks; the removal of public names (66 public fns that nothing in the checkout calls at 6.8.4). Each is the user's decision |
-| S3, speed | 🟡 6.8.5 took the first part | the rest, once the user gives it a size. `vec_reserve_a` grows to exactly what was asked, so a reserve before each push copies the whole vec |
-| S4, documents | not started | `docs/stdlib-reference.md` and vidya's stdlib entries cover every public module |
+| S2, refactoring | 🟡 6.8.4 took what changes no behaviour | **6.8.10**: one error convention for each family where they differ; the five `alloc` files, each with its own `alloc`, `alloc_reset` and arena hooks; the removal of public names (66 public fns that nothing in the checkout calls at 6.8.4). Each is the user's decision |
+| S3, speed | 🟡 6.8.5 took the first part | **6.8.11**: the rest. `vec_reserve_a` grows to exactly what was asked, so a reserve before each push copies the whole vec |
+| S4, documents | not started | **6.8.10**, with S2: `docs/stdlib-reference.md` and vidya's stdlib entries cover every public module |
 
 What each phase found and repaired is in the CHANGELOG ([6.8.1], [6.8.3], [6.8.4], [6.8.5]). S0's findings, S1's units and the
 figures of 2026-12-22 are [archived](archive/2026-12-30-stdlib-review-s0-s1.md).

@@ -26,7 +26,7 @@ name, which a default build without dead code changes (below).
 | … single fns | `_pp_code_end` 3.4 % and `FNV1A_NOFF` 3.1 % of cycles | one look each: the preprocessor's per-line code end, and a name's hash kept with the name | a bench row before and after; output byte-identical |
 | the compiler's size | 2,715,280 B for x86, 4,957,648 B for riscv64 (6.8.1's run log); 3,013,752 B native aarch64 at 6.8.0 | aarch64 and riscv64 have no integer register allocation and no IR passes | NOT measured here: it needs bench rows on pi and rv |
 | what a program carries | dead-code elimination was opt-in | the default build eliminates | ✅ 6.8.6; below |
-| the libraries | S3 of [the stdlib review](../stdlib-review.md) is the planned pass; its first part is done (6.8.5) | the rest, once it has a size | interleaved A/B, min of five, load stated |
+| the libraries | S3 of [the stdlib review](../stdlib-review.md) is the planned pass; its first part is done (6.8.5) | the rest: 6.8.11 | interleaved A/B, min of five, load stated |
 
 ## Where a self-compile's time goes
 
