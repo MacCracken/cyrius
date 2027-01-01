@@ -2595,7 +2595,7 @@ fn _fz_unlike(S, n, save_cp): i64 {
     if (_cur_fn_has_closure != 0) { return 83; }
     if (_cur_fn_has_defer != 0) { return 84; }
     if (_cur_fn_regalloc <= 0) { return 60; }
-    if (L64(S + 0x1AC800) != 0) { return 63; }
+    if (L64(S + 0x1AC800) > 256) { return 63; }
     if (n > 262000) { return 64; }
     if (_z(Z_LOST) != 0) { return 68; }
     # push rbp; mov rbp, rsp; sub rsp, imm32: the pass writes a prologue of its own over this one

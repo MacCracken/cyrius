@@ -31,7 +31,7 @@
 # mutant: flags_asked_too_late src/backend/x86/fn_read.cyr _fz_jmp "    _fz_to(t, _fz_said());\n    _fz_bend();\n" => "    _fz_bend();\n    _fz_to(t, _fz_said());\n" -> "F r_nested"
 # mutant: a_register_too_many src/backend/x86/emit.cyr ESCPOPS "_fz_cnote(S, 2048 + n);" => "_fz_cnote(S, 2049 + n);" -> "S "
 # mutant: macos_errors_unknown src/backend/x86/fn_read.cyr _fz_sysc "0xD8F7480373" => "0xD8F7480374" -> "C macos"
-# mutant: a_vector_loops_way_out src/backend/x86/fn_read.cyr _fz_lift0 " _fz_lands(_fz_npos(i)); }" => " }" -> "L linux"
+# mutant: a_vector_loops_way_out src/backend/x86/fn_read.cyr _fz_lift0 " _fz_lands(_fz_npos(i), _fz_npos(i) + 4 + _fz_i32(_fz_npos(i))); }" => " }" -> "L linux"
 # mutant: a_vector_loops_counter src/backend/x86/fn_read.cyr _fz_bend "    if (_z(Z_VEC) != 0) {" => "    if (_z(Z_VEC) == 2) {" -> "L linux"
 # mutant: second_result_not_kept src/backend/x86/fn_read.cyr _fz_bend2 "FZ_GDX) < 0) { return 0; }" => "FZ_GDX) != 0) { return 0; }" -> "F r_meet"
 # mutant: number_at_run_time_is_a_call src/backend/x86/fn_read.cyr _fz_onereg "if (_fz_i32(q) == 0 - 5) { return _fz_bail(85); }" => "" -> "W m_number"
@@ -87,7 +87,7 @@ who() {
 # around some system calls. No float and no vector code is among them: all that the emitters write is read.
 known() {
   case $1 in
-    15|62|63|65|75|81|82|83|84|85) return 0 ;;
+    15|62|65|75|81|82|83|84|85) return 0 ;;
     71|78.0[89].*|48.f7.f1) [ "$2" = macos ] && return 0 ;;      # what fork, pipe and nanosleep have behind their system call
   esac
   return 1
@@ -169,6 +169,7 @@ fn w_switch(a): i64 {
     }
     return r;
 }
+fn t_dead(a): i64 { if (a > 0) { return a; } else { return 0 - a; } switch (a) { case 0: { a = 1; } case 1: { a = 2; } case 2: { a = 3; } case 3: { a = 4; } case 4: { a = 5; } case 5: { a = 6; } } return a; }
 fn w_three(a): i64 { return (a, a + 1, a + 2); }
 fn w_takes_three(a): i64 { var x, y, z = w_three(a); return x + y + z; }
 async fn w_await(a) { var x = await async_sleep_ms(1); return x + a; }
@@ -195,7 +196,7 @@ report w "$T/w.cyr" CYRIUS_ASYNC=1 || bad "W: the program does not build: $(grep
 why() { sed -n "s/^fz: left alone: $2 at [0-9]* of [0-9]* bytes: \(.*\)/\1/p" "$T/$1.r"; }
 for w in "w_asm 81, inline asm" "w_naked 82, #naked" "w_closure 83, a closure in it" "w_defer 84, a \`defer\` or a \`secret var\`" \
          "w_secret 84, a \`defer\` or a \`secret var\`" \
-         "w_switch 63, the jump table of a \`switch\`" "w_many 15, more than 120 values pushed"; do
+         "w_many 15, more than 120 values pushed"; do
   g=$(why w "${w%% *}")
   if [ "$g" = "reason ${w#* }" ]; then ok "W ${w%% *}: $g"; else bad "W ${w%% *}: '$g', not 'reason ${w#* }'"; fi
 done
@@ -208,7 +209,7 @@ report wn "$T/w.cyr" CYRIUS_ASYNC=1 CYRIUS_REGALLOC_AUTO_CAP=0 || bad "W: the pr
 g=$(why wn r_and)
 if [ "$g" = "reason 60, no register picker" ]; then ok "W r_and without a picker: $g"; else bad "W r_and without a picker: '$g'"; fi
 
-for f in r_and r_nested r_loop r_words r_meet r_third w_three w_takes_three w_struct; do
+for f in r_and r_nested r_loop r_words r_meet r_third w_three w_takes_three w_struct w_switch t_dead; do
   g=$(why w $f)
   if [ -s "$T/w.n" ] && [ -z "$g" ]; then ok "F $f is read"; else bad "F $f: ${g:-no report}"; fi
 done

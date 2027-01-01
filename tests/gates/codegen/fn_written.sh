@@ -19,7 +19,7 @@
 #               three results loaded, handed on and taken; masks of 32 bits; vector loops over memory of each width, with lanes
 #               behind the last whole register; float operations and compares with memory; x87 code; locals and
 #               whole vectors in xmm registers, more than there are, over a call, at one place at different times;
-#               structs that go to the caller's result pointer.
+#               structs that go to the caller's result pointer; the tables of `switch`es.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
@@ -62,6 +62,8 @@
 # mutant: result_pointer_not_kept src/backend/x86/fn_read.cyr _fz_lift0 "{ _fz_wg(_z(Z_NS) + 23, 1, _z(Z_NG)); }" => "{ _fz_wg(_z(Z_NS) + 23, 1, _z(Z_NG) + 1); }" -> "B plain"
 # mutant: a_word_of_the_struct_lost src/backend/x86/fn_read.cyr _fz_retcopy "    while (i < n && _z(Z_WHY) == 0) {" => "    while (i + 8 < n && _z(Z_WHY) == 0) {" -> "B plain"
 # mutant: a_large_struct_in_registers src/backend/x86/fn_read.cyr _fz_retcopy "        _fz_taint(src, n);\n" => "" -> "B plain"
+# mutant: a_table_of_old_places src/backend/x86/fn_write.cyr _fz_pltab "load64(_zb(b) + B_NEW) - to);" => "load64(_zb(b) + B_OLD) - was);" -> "B plain"
+# mutant: a_place_nobody_goes_to src/backend/x86/fn_read.cyr _fz_switch "        if (k != last) {" => "        if (k != last && i != 3) {" -> "B plain"
 # mutant: no_xmm_registers src/backend/x86/fn_write.cyr _fz_xkind "    if ((f & 3) != 2 " => "    if ((f & 3) != 3 " -> "V v_f64"
 # mutant: vectors_stay_in_memory src/backend/x86/fn_read.cyr _fz_ins "{ n = _fz_vecslot(w, _z(Z_G_DP)); }" => "{ n = 0; }" -> "V v_two"
 # mutant: xmm_over_a_call src/backend/x86/fn_write.cyr _fz_xplace "_z(Z_NCL), s, e) == 1) { k = 10; }" => "_z(Z_NCL), s, e) == 1) { }" -> "B plain"
@@ -285,6 +287,26 @@ fn v_floats(n): i64 {
     return f64_to(s * 4.0) * 1000 + f64_to(f64_exp(0.0) * 100.0 + f64_log2(8.0) * 10.0 + f64_ln(1.0) + a[2] / b[0] * 20.0);
 }
 fn b_vecs(x): i64 { return v_ints(x, 3) + v_ints(x - 1, 1) * 7 + v_floats(x + 2) * 11 + v_floats(x); }
+# the table of a `switch`: in a loop, two of them, with gaps and a default, one that nobody comes to, a value over it; and a
+# struct of three bytes
+struct Odd { a: u8; b: u8; c: u8; }
+fn t_vm(n): i64 {
+    var acc = 1; var pc = 0; var i = 0; var s: f64 = 0.0;
+    while (i < n) {
+        switch (pc) { case 3: { acc = acc * 3; pc = 5; } case 4: { acc = acc + 7; pc = 3; } case 5: { acc = acc ^ 0x55; pc = 9; s = s + 1.5; } case 6: { acc = acc - 1; pc = 4; } case 9: { acc = acc & 0xFFFFF; pc = 6; } case 10: { acc = acc + i; pc = 4; } case 11: { acc = 0; pc = 1; } default: { acc = acc + 100; pc = 10; } }
+        i = i + 1;
+    }
+    return acc + f64_to(s);
+}
+fn t_two(a, b): i64 {
+    var t = 0;
+    switch (a) { case 0: { t = 1; } case 1: { return b * 3; } case 2: { t = 7; } case 3: { t = 11; } case 4: { t = 13; } case 5: { t = 17; } default: { t = 100; } }
+    switch (b & 7) { case 0: { t = t * 2; } case 1: { t = o(t) * 3; } case 2: { t = t * 5; } case 3: { t = t + a; } case 4: { t = t - a; } case 5: { t = t ^ 3; } case 6: { t = t << 2; } case 7: { t = 0 - t; } }
+    return t * 10 + a;
+}
+fn t_dead(a): i64 { if (a > 0) { return a; } else { return 0 - a; } switch (a) { case 0: { a = 1; } case 1: { a = 2; } case 2: { a = 3; } case 3: { a = 4; } case 4: { a = 5; } case 5: { a = 6; } } return a; }
+fn t_odd(x): i64 { var p: Odd; p.a = x; p.b = x * 3; p.c = x * 5; var q = p; return q.a + q.b * 256 + q.c * 65536; }
+fn b_table(x): i64 { var t = 0; for i in 0..40 { t = t * 3 + t_two(i % 9, i); } return t * 100000 + t_vm(x * 100) + t_dead(x) + t_odd(x); }
 # a struct of more than 16 bytes goes to the caller's result pointer: made here, handed on, on two ways, in a loop, of 160
 # bytes, with floats, by a fn that wipes or that has a large array, while a value waits; read back through a pointer
 struct Six { a: i64; b: f64; c: i64; d: i64; e: f64; f: i64; }
@@ -340,7 +362,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -380,10 +402,11 @@ mask 98041424807692
 vecs 5237738168690576660
 xmm 114750317248288
 big 249005333
+table -474610217332735701
 whole 145482155638064
 results 92776252754229
 meet 12351611160510
-calls 29
+calls 33
 WANT
 values() {      # <row> <out> <program...>
   _r=$1; _p=$2; shift 2

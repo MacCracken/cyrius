@@ -45,6 +45,7 @@ enum FzNode {
 #   CALL  a call by a fixup or to known code            CALLI  through a register   SYSC  a system call
 #   GDX   rdx after a call              MULH  the high word of a product            SETC  a comparison as 0 or 1
 #   GR8   r8 after a call, where the fn takes a third result       COPY  the bytes of a large struct, `rep movsb`
+#   SWJ   the jump by a `switch`'s table, on the place in it: N_X entries, the table was at code position N_Y
 #   BLOB  float code copied as it is    XG    an xmm register from a value          GX    a value from an xmm register
 #   XLD       a float or vector instruction that reads memory, XST one that writes it  ENTRY the parameters arrive
 enum FzOp {
@@ -53,6 +54,7 @@ enum FzOp {
     FZ_CBR = 17; FZ_JMP = 18; FZ_CALL = 19; FZ_TJMP = 20; FZ_RET = 21; FZ_BLOB = 22; FZ_ENTRY = 23; FZ_AMOV = 24;
     FZ_TBR = 25; FZ_CALLI = 26; FZ_XG = 27; FZ_GX = 28; FZ_XLD = 29; FZ_XST = 30; FZ_SYSC = 31; FZ_GDX = 32;
     FZ_MULH = 33; FZ_GR8 = 34; FZ_COPY = 35;
+    FZ_SWJ = 36;
 }
 # A VREG is a value. The first Z_NG are the globals, which live across blocks: the fn's slots 0 .. Z_NS - 1, then A
 # (rax from one block to the next), 16 places for values that are still pushed where a block ends, and the six
@@ -68,7 +70,8 @@ enum FzVreg { V_DEF = 0; V_USES = 8; V_LAST = 16; V_LOC = 24; V_FROM = 32; V_TO 
 # Node i reads at time i * 2 and writes at i * 2 + 1.
 #
 # A BLOCK is the nodes [B_FIRST, B_END); B_OLD where its old code starts, B_NEW where the new code does, B_S0 and B_S1
-# what may follow it (B_S0 the block behind it; -1 none; B_S1 is a code position until `_fz_blocks`), B_DEPTH how many
+# what may follow it (B_S0 the block behind it; -1 none; B_S1 is a code position until `_fz_blocks`; behind an FZ_SWJ come
+# blocks without a node, one for each more place that the table names), B_DEPTH how many
 # loops it is in, B_RAX what it does with A: 1 it reads it before it writes it, 2 it writes it (in the node of bits 8 to
 # 31), 4 it is wanted after the block, 8 it is wanted where the block starts, 16 what that node reads nothing before it
 # in the block reads or writes; the value 32 a jump back lands at the block; and from bit 32 on, a bit for each global from A on,
@@ -157,7 +160,8 @@ enum FzSmall {
 #              from the end on
 #   Z_IVALS    65,536 intervals: from, to, the next one of the same register
 #   Z_JUMPS    131,072 of three words, what the new code waits for: where in it a jump's rel32 is, the block it goes to,
-#              or -1 and the position it goes to; or where the bytes of a fixup are, -2 and which one
+#              or -1 and the position it goes to; or where the bytes of a fixup are, -2 and which one; or where a table is,
+#              -3 and the number of its FZ_SWJ
 #   Z_OUT      4 MB, the new code; while the fn is read, the state that `_fz_keep` keeps
 enum FzWay { FZ_NOFL = 0x10000; FZ_USEFL = 0x20000; FZ_WIPE = 0x80000; }
 enum FzTable {
@@ -187,7 +191,7 @@ fn _fz_whytext(w): i64 {
     # the fn as it is written (`_fz_unlike`)
     if (w == 60) { return "no register picker"; }
     if (w == 62) { return "a coroutine"; }
-    if (w == 63) { return "the jump table of a `switch`"; }
+    if (w == 63) { return "more than 256 tables of a `switch`"; }
     if (w == 81) { return "inline asm"; }
     if (w == 82) { return "#naked"; }
     if (w == 83) { return "a closure in it"; }
@@ -693,6 +697,11 @@ fn _fz_slput(d, k, v): i64 {
 fn _fz_mark(cp): i64 { return _fzs + Z_LANDS + (cp - _z(Z_LO)) * 4; }
 # A block starts, at code position p.
 fn _fz_open(p): i64 {
+    store32(_fz_mark(p), _z(Z_NB) + 2);
+    return _fz_open1(p);
+}
+# ... which no jump names.
+fn _fz_open1(p): i64 {
     var n = _z(Z_NB);
     if (n >= 16300 || (n + 1) * _z(Z_W) > 0x14000) { return _fz_bail(9); }
     var b = _zb(n);
@@ -704,7 +713,6 @@ fn _fz_open(p): i64 {
     store64(b + B_S1, 0 - 1);
     store64(b + B_DEPTH, 0);
     store64(b + B_RAX, 0);
-    store32(_fz_mark(p), n + 2);
     store64(_fzs + Z_NB, n + 1);
     store64(_fzs + Z_BF, _z(Z_N));
     b = _fzs + Z_LIVE + n * _z(Z_W) * 32;

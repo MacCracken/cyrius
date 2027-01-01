@@ -1099,7 +1099,11 @@ fn _fz_oneff(p, g, e, W): i64 {
 fn _fz_onesh(o, g, e): i64 {
     var op = 0;
     if (g == 4) { op = FZ_SHL; } elif (g == 5) { op = FZ_SHR; } elif (g == 7) { op = FZ_SAR; }
-    if (op == 0) { return 0; }
+    if (op == 0) {      # rol and ror of rax by a constant, between the stores of a struct of 3, 5, 6 or 7 bytes
+        if (g > 1 || o != 0xC1 || _z(Z_G_K) != 1 || _z(Z_G_RM) != 0) { return 0; }
+        _fz_copy(_z(Z_P), 4, 1, 1);
+        return e + 1;
+    }
     var k = 2;
     var v = 1;
     if (o == 0xC1) { v = load8(_codebuf_base + e) & 63; e = e + 1; }
@@ -1582,15 +1586,53 @@ fn _fz_jmp(t): i64 {
     _fz_nd(FZ_JMP, 0 - 1, 0, 0, 0, 0);
     return _fz_close(0 - 1, t);
 }
-# The jump whose rel32 is at code position src lands somewhere in the fn: that is written down.
-fn _fz_lands(src): i64 {
-    var tg = src + 4 + _fz_i32(src);
+# A jump at code position src lands at tg, in the fn: that is written down.
+fn _fz_lands(src, tg): i64 {
     if (tg < _z(Z_LO) || tg >= _z(Z_HI)) { return 0; }
     var a = _fzs + Z_DEPTHS + (tg - _z(Z_LO)) * 4;
     if (load32(_fz_mark(tg)) != 0) { store32(a, load32(a) | 0x8000); }
     store32(_fz_mark(tg), 1);
     if (tg < src) { store32(a, load32(a) | 0x40000); }
     return 0;
+}
+# The entries of the switch's table at code position p; 0 when none is there.
+fn _fz_table(S, p): i64 {
+    var i = L64(S + 0x1AC800);
+    while (i > 0) {
+        i = i - 1;
+        if (L64(S + 0x1AC808 + i * 16) == p) { return L64(S + 0x1AC808 + i * 16 + 8); }
+    }
+    return 0;
+}
+# `lea rcx, [the table]; movsxd rax, [rcx + rax * 4]; add rax, rcx; jmp rax` and the table behind it (ESWITCH_DISPATCH_TABLE):
+# the jump on what rax holds. Each place that the table names is a way on. The length with the table, 0 when it is something else.
+fn _fz_switch(S, p): i64 {
+    var b = _codebuf_base + p;
+    if ((load32(b) & 0xFFFFFF) != 0x0D8D48 || load64(b + 7) != 0xFFC8014881046348 || load8(b + 15) != 0xE0) { return 0; }
+    var at = p + 16;
+    var n = _fz_table(S, at);
+    if (n == 0 || _fz_i32(p + 3) != 9) { return 0; }
+    var k = _sk0();
+    var v = _sv0();
+    if (k == 0) { return _fz_bail(6); }
+    if (k != 1) { _fz_mat(k, v); v = _rv(); }
+    _fz_bend();
+    var nd = _zn(_fz_nd(FZ_SWJ, 0 - 1, 1, v, 0, 0));
+    store64(nd + N_X, n);
+    store64(nd + N_Y, at);
+    var i = 0;
+    var last = 0;
+    while (i < n && _z(Z_WHY) == 0) {
+        k = at + _fz_i32(at + i * 4);
+        i = i + 1;
+        if (k != last) {      # (many cases of one body stand together)
+            _fz_to(k, 0);
+            if (last != 0) { _fz_close(_z(Z_NB), last); _fz_open1(p); }
+            last = k;
+        }
+    }
+    _fz_close(0 - 1, last);
+    return 16 + n * 4;
 }
 # The state of a reading that starts: nothing is known but the parameters, and where the fn's own jumps land. 1, or 0.
 fn _fz_lift0(S): i64 {
@@ -1621,7 +1663,7 @@ fn _fz_lift0(S): i64 {
         var v = _fz_nval(i);
         if (v == 0 - 1) { if (_z(Z_TWO) == 0) { store64(_fzs + Z_TWO, 1); } }
         elif (v == 0 - 2) { if (_fz_third(i) == 1) { store64(_fzs + Z_TWO, 2); store64(_fzs + Z_GET8, 1); } }
-        elif (v == 0 - 7) { store64(_fzs + Z_VEC, 1); _fz_lands(_fz_npos(i)); }
+        elif (v == 0 - 7) { store64(_fzs + Z_VEC, 1); _fz_lands(_fz_npos(i), _fz_npos(i) + 4 + _fz_i32(_fz_npos(i))); }
     }
     store64(_fzs + Z_CI, i);
     _fz_nextwide(i);
@@ -1634,7 +1676,15 @@ fn _fz_lift0(S): i64 {
     i = 0;
     while (i < n) {
         var src = L64(S + 0x1A0008 + i * 8);
-        if (src > _z(Z_LO) && load8(_codebuf_base + src - 1) != 0xE8) { _fz_lands(src); }
+        if (src > _z(Z_LO) && load8(_codebuf_base + src - 1) != 0xE8) { _fz_lands(src, src + 4 + _fz_i32(src)); }
+        i = i + 1;
+    }
+    n = L64(S + 0x1AC800);      # the tables of its switches: an entry is a place counted from the table's start
+    i = 0;
+    while (i < n) {
+        var at = L64(S + 0x1AC808 + i * 16);
+        var k = L64(S + 0x1AC808 + i * 16 + 8);
+        while (k > 0) { k = k - 1; _fz_lands(at, at + _fz_i32(at + k * 4)); }
         i = i + 1;
     }
     store64(_fzs + Z_P, _z(Z_LO));
@@ -1672,6 +1722,7 @@ fn _fz_lift(S): i64 {
         if (alive == 0) {      # nothing comes here: stepped over
             len = DECODE_LEN(cb, p);
             if (len <= 0) { _fz_bail(34); }
+            elif ((w & 0xFFFF) == 0xE0FF) { len = 2 + _fz_table(S, p + 2) * 4; }      # a switch's table is no code
         } else {
             if ((w & 0xC7FDF9) == 0x858948) { len = _fz_slmov(p, w); }
             if (len == 0) {
@@ -1687,6 +1738,7 @@ fn _fz_lift(S): i64 {
                     if ((w & 0xC7FFFB) == 0x458B48) {
                         if (_ra_blk_ok(p, _cur_fn_regalloc, 0x8B) == 1) { len = _fz_end(p); alive = 0; }
                     }
+                    if ((w & 0xFFFFFF) == 0x0D8D48) { len = _fz_switch(S, p); if (len != 0) { alive = 0; } }
                     if (alive != 0) {
                         len = _fz_one(p);
                         if (len == 0) { _fz_bail(1000 + o * 65536 + (w & 0xFF00) + ((w >> 16) & 255)); }

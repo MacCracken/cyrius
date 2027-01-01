@@ -904,6 +904,29 @@ fn _fe_ret(p): i64 {
     return _o1(0xC3);
 }
 
+# The jump by a switch's table: `lea r10, [the table]; movsxd r11, [r10 + the place * 4]; add r11, r10; jmp r11`, and the
+# table, which `_fz_place` fills.
+fn _fe_switch(p, i): i64 {
+    var n = load64(p + N_X);
+    if (_z(Z_O) + n * 4 + 4096 > _z(Z_ROOM)) { return _fz_bail(50); }
+    var l = _fl(load64(p + N_AV));
+    if (l > 15) { _o_rm(0x8B, 11, l); l = 11; }
+    _o_n(0x158D4C, 3);
+    var lea = _z(Z_O);
+    _o4(0);
+    store64(_fzs + Z_EA_B, 10);
+    store64(_fzs + Z_EA_I, l);
+    store64(_fzs + Z_EA_S, 2);
+    store64(_fzs + Z_EA_D, 0);
+    _fe_eaop(1, 11, 0x63, 1);
+    _o_rr(0x03, 11, 10);
+    _o_n(0xE3FF41, 3);
+    store32(_fzs + Z_OUT + lea, _z(Z_O) - lea - 4);
+    _o_wait(0 - 3, i);
+    while (n > 0) { _o4(0); n = n - 1; }
+    return 0;
+}
+
 # ---- jumps, and the other nodes ----
 # Four bytes that `_fz_place` fills in: the way to block tb, or (tb -1) to code position at.
 fn _fe_rel(tb, at): i64 {
@@ -1052,6 +1075,7 @@ fn _fe_node(i): i64 {
         return _o4(0);
     }
     if (op == FZ_XG) { return _fe_xg(p); }
+    if (op == FZ_SWJ) { return _fe_switch(p, i); }
     # What is left makes a value, in d; -1 where nobody reads it.
     var d = load64(p + N_DST);
     if (d >= 0) { d = _fl(d); }
@@ -1220,6 +1244,19 @@ fn _fz_plfix(S, c, fx): i64 {
     SFCNT(S, n + 1);
     return 0;
 }
+# The table of FZ_SWJ p, `to` bytes behind the new code's start `at`: the places that the old one named, where they are now.
+fn _fz_pltab(S, at, to, p): i64 {
+    var was = load64(p + N_Y);
+    var n = load64(p + N_X);
+    var i = 0;
+    while (i < n) {
+        var b = load32(_fz_mark(was + _fz_i32(was + i * 4))) - 2;
+        store32(_fzs + Z_OUT + to + i * 4, load64(_zb(b) + B_NEW) - to);
+        i = i + 1;
+    }
+    _wpsw_add(S, at + to, n);
+    return 0;
+}
 # The new code over the old one from `at` on, where the prologue starts, its jumps and fixups patched, and the
 # registries that later passes read: the fn's jumps and known calls, no jump targets, no NOP runs.
 fn _fz_place(S, at): i64 {
@@ -1227,6 +1264,7 @@ fn _fz_place(S, at): i64 {
     while (_codebuf_cap != 0 && end + 64 >= _codebuf_cap - 64) { _codebuf_grow(S); }
     S64(S + 0x1A0000, 0);
     _wpjs_n = _wp_fn_js0;
+    _wpsw_n = _wp_fn_sw0;
     var i = _z(Z_FX0);
     while (i < _z(Z_FXN)) { store64(_fixup_base + i * 16, 0 - 1); i = i + 1; }
     var n = 0;
@@ -1237,6 +1275,7 @@ fn _fz_place(S, at): i64 {
         var b = load64(j + 8);
         var t = load64(j + 16);
         if (b == 0 - 2) { _fz_plfix(S, c, t); }
+        elif (b == 0 - 3) { _fz_pltab(S, at, load64(j), _zn(t)); }
         else {
             if (b >= 0) { t = at + load64(_zb(b) + B_NEW); }
             store32(_fzs + Z_OUT + load64(j), t - c - 4);
@@ -1249,6 +1288,7 @@ fn _fz_place(S, at): i64 {
     SCP(S, end);
     S64(S + 0x19E000, 0);
     S64(S + 0x1A2008, 0);
+    S64(S + 0x1AC800, 0);
     if (_ra_rst_vec != 0) { vec_truncate(_ra_rst_vec, 0); }
     if (_nopf_vec != 0) { vec_truncate(_nopf_vec, 0); }
     _last_push_cp = 0 - 1;
