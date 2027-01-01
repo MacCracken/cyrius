@@ -993,7 +993,7 @@ fn _fz_gget(w): i64 {
                 if (s < 0) { return _fz_bail(7); }
                 return _rset(1, s);
             }
-            if (s < _z(Z_NS)) { if ((load8(_fzs + Z_MEMWAS + s) & 1) == 0) { return _rset(1, s); } }
+            if (s < _z(Z_NS)) { if ((load8(_fzs + Z_MEMWAS + s) & 1) == 0) { return _fz_slot1(s); } }
         } elif (dp < 0) { _fz_taint(dp, 8); }
         return _fz_ld(4, dp, w);
     }
@@ -1447,7 +1447,7 @@ fn _fz_slmov(p, w): i64 {
     if (s < 0 || s >= _z(Z_NS)) { return 0; }
     if ((load8(_fzs + Z_MEMWAS + s) & 1) != 0) { return 0; }
     var r = ((w >> 19) & 7) | ((w & 4) << 1);
-    if ((w & 0x200) != 0) { _wr(r, 1, s); return 7; }
+    if ((w & 0x200) != 0) { _fz_slot1(s); _wr(r, _rk(), _rv()); return 7; }
     if (_fz_known(r) == 0) { return 7; }
     # A call's second word is half of a struct whose first word is read by its address: both stay in memory.
     if (r == 2) { if (_fz_def(_sk(2), _sv(2), FZ_GDX) >= 0) { _fz_taint(d, 8); } }

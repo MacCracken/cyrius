@@ -2572,9 +2572,9 @@ fn _x86_regalloc_knobs(): i64 {
 #   CYRIUS_FZ=3       ... and prints the nodes of the others
 #   CYRIUS_FZ_OFF=N   without a part of it (a sum: 1 a loop's test a second time at its end, 2 sums looked through for an
 #                     address, 4 caller-saved registers for globals, 8 division by 2^k as shifts, 16 `_fz_tail`, 32 xmm
-#                     registers for locals, 64 a load as an operand, 128 a sum as one `lea`),
-#                     CYRIUS_FZ_CAP=N the first N fns only (the last of them is named), CYRIUS_FZ_FROM=N not the first
-#                     N: to find the fn, and the part, that a wrong program comes from
+#                     registers for locals, 64 a load as an operand, 128 a sum as one `lea`, 256 a slot that is one
+#                     constant), CYRIUS_FZ_CAP=N the first N fns only (the last of them is named), CYRIUS_FZ_FROM=N not
+#                     the first N: to find the fn, and the part, that a wrong program comes from
 #   CYRIUS_FZ_ROOM=N  a fn may have no more than about N bytes of new code (the table holds 4 MB)
 fn _fz_knobs(): i64 {
     var e = _read_env("CYRIUS_FZ");
@@ -2701,7 +2701,6 @@ fn _fz_settle(S): i64 {
 # its slots back, a vector and two words too: each is a value of its own, as long as none is written while another one that
 # lies there is wanted. Where that is so all of them stay in memory, and the fn is read again.
 fn _fz_whole(S): i64 {
-    _wzero(_fzs + Z_MEMWAS, 256);
     store64(_fzs + Z_VECS, 0);
     while (_fz_settle(S) == 1) {
         if (_fz_blocks() == 0) { return 0; }
@@ -2728,11 +2727,22 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     store64(_fzs + Z_BIG, _fz_big(S));
     store64(_fzs + Z_SB, _cur_fn_regalloc + _cur_fn_ret_stash / 8);
     store64(_fzs + Z_GET8, 0);
+    _wzero(_fzs + Z_MEMWAS, 256);
+    _wzero(_fzs + Z_NOW + 64, 64);
     while (_fz_whole(S) == 0) {      # r8 read behind a call that gave it no value: once more, with one at each call
         if (_z(Z_GET8) != 0) { return 0; }
         if (_z(Z_WHY) != 80 && _z(Z_WHY) != 88) { return 0; }
         store64(_fzs + Z_GET8, 1);
         store64(_fzs + Z_WHY, 0);
+        _wzero(_fzs + Z_MEMWAS, 256);
+    }
+    if (_fz_consts() == 1) {
+        if (_fz_whole(S) == 0) {      # (none is known) then without them
+            store64(_fzs + Z_WHY, 0);
+            _wzero(_fzs + Z_NOW + 64, 64);
+            _wzero(_fzs + Z_MEMWAS, 256);
+            if (_fz_whole(S) == 0) { return 0; }
+        }
     }
     _fz_back();
     _fz_alloc();

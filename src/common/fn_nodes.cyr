@@ -142,9 +142,9 @@ enum FzState {
 # Its small tables: what each register holds and the pushed values (a kind and a value each); a byte for each slot: bit
 # 1 it stays in memory, 2 a vector of 16 bytes begins there that is moved whole, 4 one ends there, as the reading
 # assumed and as it found; for each register the first interval, the first that has not ended, and the end of the last
-# temporary in it; a set of globals; for each slot what was first stored into it and whether it is wiped
-# (`_fz_firsts`); the globals by weight; the report's reasons, 64 of a reason, its fns and their bytes; the first
-# interval of each of xmm6 to xmm15.
+# temporary in it; a set of globals, and from Z_NOW + 64 on the slots that are constants (`_fz_consts`); for each slot
+# what was first stored into it and whether it is wiped (`_fz_firsts`); the globals by weight; the report's reasons, 64
+# of a reason, its fns and their bytes; the first interval of each of xmm6 to xmm15.
 enum FzSmall {
     Z_REGS = 0x400; Z_MEMWAS = 0x500; Z_MEMNOW = 0x600; Z_IHEAD = 0x700; Z_ICUR = 0x780; Z_IEND = 0x800;
     Z_NOW = 0x880; Z_PUSHED = 0x900; Z_WIPES = 0x1100; Z_ORDER = 0x1900; Z_WHYS = 0x2980; Z_XHEAD = 0x2F80;
@@ -916,6 +916,99 @@ fn _fz_live(): i64 {
         b = b + 1;
     }
     return 1;
+}
+
+# ---- a slot that is a constant ----
+# ⭐ `var n = 4096;`, and nothing else is ever stored there: a loop that reads n has the constant itself, as if it stood
+# there, and n needs no register. So the fn is read once more. Here: which slots those are, a bit each from Z_NOW + 64
+# on, and the constant of each in Z_ORDER; 1 when a loop reads one of them: elsewhere a second reading costs more than
+# it brings. Every store into such a slot is that constant, or the value of another such slot (the end of `for i in
+# 0..n` is a slot of its own), and nobody reads it before the first one. (Vectors lie in slots too: a fn that has some
+# is not asked.)
+fn _fz_consts(): i64 {
+    if (_z(Z_VECS) != 0 || (_z(Z_OFF) & 256) != 0) { return 0; }
+    var b = 0;
+    while (b < _z(Z_NB) && load64(_zb(b) + B_DEPTH) == 0) { b = b + 1; }
+    if (b == _z(Z_NB)) { return 0; }
+    var c = _fzs + Z_NOW + 64;
+    var n = (_z(Z_NS) + 63) >> 6;
+    var W = _z(Z_W);
+    _wzero(c, 64);
+    var i = 0;
+    while (i < n) {      # all slots that are not wanted where the fn starts
+        store64(c + i * 8, load64(_fzs + Z_LIVE + (W * 2 + i) * 8) ^ (0 - 1));
+        i = i + 1;
+    }
+    var m = _fz_const0();
+    while (_fz_const1(m, 1) == 1) { }
+    var any = 0;
+    while (b < _z(Z_NB)) {
+        i = 0;
+        while (i < n && load64(_zb(b) + B_DEPTH) != 0) {
+            any = any | (load64(c + i * 8) & load64(c + 32 + i * 8) & load64(_fzs + Z_LIVE + (b * W * 4 + i) * 8));
+            i = i + 1;
+        }
+        b = b + 1;
+    }
+    if (any == 0) { return 0; }
+    return 1;
+}
+# 1 when slot d is one of them as far as is known; it is none.
+fn _fz_isconst(d): i64 { return (load64(_fzs + Z_NOW + 64 + (d >> 6) * 8) >> (d & 63)) & 1; }
+fn _fz_noconst(d): i64 {
+    var q = _fzs + Z_NOW + 64 + (d >> 6) * 8;
+    store64(q, load64(q) & ((1 << (d & 63)) ^ (0 - 1)));
+    return 1;
+}
+# The stores into slots that may be constants go to a list, where the new code will be; how many. A slot with another
+# store is none. (One whose constant is no operand of an instruction is none either: it would be made again at each
+# use.) Then once through the list, which gives each slot the value of its first store.
+fn _fz_const0(): i64 {
+    var i = 0;
+    var m = 0;
+    while (i < _z(Z_N)) {
+        var p = _zn(i);
+        var d = load64(p + N_DST);
+        if (d >= 0 && d < _z(Z_NS) && load64(p + N_OP) != FZ_NOP) {
+            var k = 0;
+            if (load64(p + N_OP) == FZ_MOV) { k = load64(p + N_AK); }
+            var v = load64(p + N_AV);
+            if (k == 2) { if (v != 0xFFFFFFFF && _fz_s32(v) == 0) { k = 0; } }
+            if (k == 1 && v >= _z(Z_NS)) { k = 0; }
+            if (k == 1 || k == 2) { store64(_fzs + Z_OUT + m * 8, i); m = m + 1; } else { _fz_noconst(d); }
+        }
+        i = i + 1;
+    }
+    _fz_const1(m, 0);
+    return m;
+}
+# Once through the m stores of the list: 1 when one of their slots turned out to be no constant. (again 0: a slot has no
+# value yet when its first store comes, and then it has that one.)
+fn _fz_const1(m, again): i64 {
+    var i = 0;
+    var ch = 0;
+    while (i < m) {
+        var p = _zn(load64(_fzs + Z_OUT + i * 8));
+        i = i + 1;
+        var d = load64(p + N_DST);
+        if (_fz_isconst(d) == 1) {
+            var v = load64(p + N_AV);
+            var is = 1;
+            if (load64(p + N_AK) == 1) { is = _fz_isconst(v) & _fz_hasval(v); v = load64(_fzs + Z_ORDER + v * 8); }
+            if (again == 0 && _fz_hasval(d) == 0) {
+                store64(_fzs + Z_ORDER + d * 8, v);
+                store64(_fzs + Z_NOW + 96 + (d >> 6) * 8, load64(_fzs + Z_NOW + 96 + (d >> 6) * 8) | (1 << (d & 63)));
+            }
+            if (is == 0 || v != load64(_fzs + Z_ORDER + d * 8)) { ch = _fz_noconst(d); }
+        }
+    }
+    return ch;
+}
+fn _fz_hasval(d): i64 { return (load64(_fzs + Z_NOW + 96 + (d >> 6) * 8) >> (d & 63)) & 1; }
+# What slot s holds, in `_rk`, `_rv`: its vreg, or the constant that it is.
+fn _fz_slot1(s): i64 {
+    if (_fz_isconst(s) == 0) { return _rset(1, s); }
+    return _rset(2, load64(_fzs + Z_ORDER + s * 8));
 }
 
 # ---- vectors that share their slots ----

@@ -20,7 +20,8 @@
 #               behind the last whole register; float operations and compares with memory; x87 code; locals and
 #               whole vectors in xmm registers, more than there are, over a call, at one place at different times;
 #               structs that go to the caller's result pointer; the tables of `switch`es; loads that the operation which
-#               reads the value does itself, of each width; sums as one instruction.
+#               reads the value does itself, of each width; sums as one instruction; locals that
+#               are one constant.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
@@ -31,6 +32,7 @@
 #   S           the frame (`_fz_frame`): rsp is a multiple of 16 at every call, with none to seven values kept over it, with
 #               words in the frame and with arguments on the stack; a fn that reads nothing by rbp has none, and one
 #               that needs a frame has no room in it for slots that are gone.
+#   K           a local that is one constant all the time has no register in a loop.
 #   E           a fn that is declared again: the jump over its first five bytes stands, whatever waited there.
 #   D <source>  with CYRIUS_DCE=1 the same fns go as in the default build: a fn that ends without `leave; ret` too.
 #   V <fn>      a local that float code reads, an f32, a whole vector have an xmm register in a loop, and nothing is loaded.
@@ -92,6 +94,10 @@
 # mutant: a_word_behind_the_distance src/backend/x86/fixup.cyr _fx_behind "if (o == 0xC7 || o == 0x81 || o == 0xF7)" => "if (o == 0xC7)" -> "B plain"
 # mutant: index_and_constant src/backend/x86/fn_write.cyr _fz_sumof "(load64(_zn(d) + N_BV) << load64(p + N_SC))" => "load64(_zn(d) + N_BV)" -> "B plain"
 # mutant: read_twice_counted_once src/backend/x86/fn_write.cyr _fz_twice "    store64(_zv(v) + V_USES, load64(_zv(v) + V_USES) + 1);\n" => "" -> "B plain"
+# mutant: one_of_two_constants src/common/fn_nodes.cyr _fz_const1 "v != load64(_fzs + Z_ORDER + d * 8))" => "v != load64(_fzs + Z_ORDER + d * 8) && v != 9)" -> "B plain"
+# mutant: a_constant_at_first src/common/fn_nodes.cyr _fz_const0 " else { _fz_noconst(d); }" => " elif (load64(p + N_OP) != FZ_XOR) { _fz_noconst(d); }" -> "B plain"
+# mutant: the_value_of_another_one src/common/fn_nodes.cyr _fz_const1 "{ is = _fz_isconst(v) & _fz_hasval(v); v = load64(_fzs + Z_ORDER + v * 8); }" => "{ v = load64(_fzs + Z_ORDER + v * 8); }" -> "B plain"
+# mutant: constants_in_registers src/backend/x86/fixup.cyr _fz_run "if (_fz_consts() == 1) {" => "if (_fz_consts() == 2) {" -> "K "
 # mutant: absolute_globals src/backend/x86/fn_write.cyr _fe_ea "{ b = 16; }" => "{ b = 5; }" -> "C size"
 # CHANGELOG [6.8.8]
 set -u
@@ -431,6 +437,16 @@ fn s_one(a, b): i64 {
 }
 fn s_keep(a, b): i64 { var t = a * 8; var u = b + 6; var v = t + u + 2; return v * 100 + t * 10 + u + (t + b * 4) * (u + a * 2); }
 fn b_sums(x): i64 { var t = 0; for i in 0..6 { t = t * 3 + s_one(i * x, x - i * 7) + s_keep(i - x, i * 5); } return t + s_one(l_at(&l_a), 3); }
+# a local that is one constant all the time, in loops: a bound, a factor, a mask, a divisor; two constants, and a parameter
+fn c_loop(x, k): i64 {
+    var n = 40; var w = 8; var mask = 0xFFFFFFFF; var small = 63; var big = 0x123456789AB; var two = 5; var t = 0;
+    for i in 0..n { t = (t * 31 + i * w + (x & small)) & mask; if (i == small) { t = 0; } t = t ^ (big >> w); if (i % w == 3) { two = 9; } t = t + two * i; if (i > 30) { k = 7; } t = t + k + i / w; w = 8; }
+    return t;
+}
+fn c_chain(x): i64 { var a = 6; var t = 0; while (t < 90) { var b = a; for i in 0..b { t = t + b * x + i; } if (t > 50) { a = 9; } } return t; }
+fn c_late(x): i64 { var t = 0; var i = 0; var c = 0; while (i < 9) { if (i > 2) { t = t + c * x; } c = 11; i = i + 1; if (i == 7) { c = 0 - 2; } } return t; }
+fn c_mix(x): i64 { var h = 7; for i in 0..5 { h = h ^ (x + i * 9); } return h; }
+fn b_const(x): i64 { return c_loop(x, 1) * 100 + c_late(x) + c_chain(x - 36) * 1000 + c_mix(x); }
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -438,7 +454,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("loads ", 6, b_loads(21)); say("sums ", 5, b_sums(9)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("loads ", 6, b_loads(21)); say("sums ", 5, b_sums(9)); say("const ", 6, b_const(37)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -484,6 +500,7 @@ results 92776252754229
 meet 12351611160510
 loads 1548292987
 sums 4702989642270
+const 457839053011
 calls 33
 WANT
 values() {      # <row> <out> <program...>
@@ -596,6 +613,7 @@ fn s_seventh(a, b, c, d, e, f, k): i64 { return al(k) + a; }
 fn s_eight(a, b, c, d, e, f, k, l): i64 { return al(k) * al(l) + a - b + c - d + e - f + k + l + raw(); }
 fn s_mem(a): i64 { var t = Three { a, a + 1, a + 2 }; var p = &t; store64(p + 8, al(a)); return t.a + t.b * 10 + t.c * 100 + raw(); }
 fn s_leaves(a, b, c, d, e, f, k): i64 { return leaf(a, leaf(b, leaf(c, d))) - leaf(e, f) * k; }
+fn k_bound(x): i64 { var n = 40; var w = 8; var t = x; for i in 0..n { t = t + leaf(i, w); } return t; }
 fn s_tail(a, b): i64 { if (a > 9) { return s_three(a, b, 2); } return s_more(a, b, a, b, 1, 2); }
 fn main(): i64 {
     var r = s_none() + s_one(3) + s_two(2, 5) + s_three(1, 2, 3) + s_four(1, 2, 3, 4) + s_five(1, 2, 3, 4, 5) + s_more(1, 2, 3, 4, 5, 6);
@@ -625,6 +643,8 @@ case $(begins s_one) in 53*) ;; *) _g="$_g s_one does not begin with push rbx," 
 case $(begins s_seventh) in 554889e5*) ;; *) _g="$_g s_seventh has no rbp for its seventh argument," ;; esac
 case $(begins s_mem) in 554889e5*4883ec*) ;; *) _g="$_g s_mem has no frame of less than 128 bytes," ;; esac
 if [ -z "$_g" ]; then ok "S no rbp where nothing is read by it, and no room for slots that are gone"; else bad "S frames:$_g see $(begins leaf) $(begins s_one) $(begins s_seventh) $(begins s_mem)"; fi
+# push rbx; push r12; sub rsp, 8: for the sum and the counter, and nothing for the bound and the factor
+case $(begins k_bound) in 5341544883ec08*) ok "K a local that is one constant has no register in a loop" ;; *) bad "K k_bound saves more than two registers, or others: $(begins k_bound)" ;; esac
 
 # ── V: xmm registers ──────────────────────────────────────────────────────────────────────────
 # A place is 16 + x for xmm<x> and 32 + x for an f32 there; op29 is float code that loads (CYRIUS_FZ=3). (A replay's own
