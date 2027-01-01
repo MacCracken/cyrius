@@ -11,10 +11,10 @@ x86_64 hash 87432
 x86_64 fields 76398
 x86_64 switch 121226
 x86_64.f sieve 62527
-x86_64.f collatz 144397
+x86_64.f collatz 139733
 x86_64.f fib 69751
 x86_64.f matmul 27458
-x86_64.f lexid 97391
+x86_64.f lexid 93390
 x86_64.f hash 38404
 x86_64.f fields 34348
 x86_64.f switch 66792

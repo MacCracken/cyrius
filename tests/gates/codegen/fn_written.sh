@@ -20,7 +20,7 @@
 #               behind the last whole register; float operations and compares with memory; x87 code; locals and
 #               whole vectors in xmm registers, more than there are, over a call, at one place at different times;
 #               structs that go to the caller's result pointer; the tables of `switch`es; loads that the operation which
-#               reads the value does itself, of each width.
+#               reads the value does itself, of each width; sums as one instruction.
 #   A           asm: a block behind a call finds its result in rax, a constant one too; a fn that ends in a block hands
 #               back its rax; param_load; a `#naked` callee has its last argument in rax, called by a jump too.
 #   X <trap>    a load that nobody reads still faults, and a quotient or a remainder that nobody reads still stops at 0; a
@@ -63,7 +63,7 @@
 # mutant: result_pointer_not_kept src/backend/x86/fn_read.cyr _fz_lift0 "{ _fz_wg(_z(Z_NS) + 23, 1, _z(Z_NG)); }" => "{ _fz_wg(_z(Z_NS) + 23, 1, _z(Z_NG) + 1); }" -> "B plain"
 # mutant: a_word_of_the_struct_lost src/backend/x86/fn_read.cyr _fz_retcopy "    while (i < n && _z(Z_WHY) == 0) {" => "    while (i + 8 < n && _z(Z_WHY) == 0) {" -> "B plain"
 # mutant: a_large_struct_in_registers src/backend/x86/fn_read.cyr _fz_retcopy "        _fz_taint(src, n);\n" => "" -> "B plain"
-# mutant: a_table_of_old_places src/backend/x86/fn_write.cyr _fz_pltab "load64(_zb(b) + B_NEW) - to);" => "load64(_zb(b) + B_OLD) - was);" -> "B plain"
+# mutant: a_table_of_old_places src/backend/x86/fn_write.cyr _fz_pltab "load64(_zb(b) + B_NEW) - to);" => "load64(_zb(b) + B_NEW) - to + 1);" -> "B plain"
 # mutant: a_place_nobody_goes_to src/backend/x86/fn_read.cyr _fz_switch "        if (k != last) {" => "        if (k != last && i != 3) {" -> "B plain"
 # mutant: xmm_registers_of_the_fn_before src/common/fn_nodes.cyr _fz_alloc "    store64(_fzs + Z_XUSED, 0);\n" => "" -> "V xmm registers cleared"
 # mutant: xmm_registers_keep_a_key src/backend/x86/fn_write.cyr _fe_zxmm "    while (x < 16) {" => "    while (x < 0) {" -> "V xmm registers cleared"
@@ -90,6 +90,8 @@
 # mutant: two_operands_in_r10 src/backend/x86/fn_write.cyr _fe_cmpmem "{ _o_rm(0x8B, 11, r); r = 11; }" => "{ _o_rm(0x8B, 10, r); r = 10; }" -> "B plain"
 # mutant: a_byte_behind_the_distance src/backend/x86/fixup.cyr _fx_behind "{ return 1; }" => "{ return 0; }" -> "B plain"
 # mutant: a_word_behind_the_distance src/backend/x86/fixup.cyr _fx_behind "if (o == 0xC7 || o == 0x81 || o == 0xF7)" => "if (o == 0xC7)" -> "B plain"
+# mutant: index_and_constant src/backend/x86/fn_write.cyr _fz_sumof "(load64(_zn(d) + N_BV) << load64(p + N_SC))" => "load64(_zn(d) + N_BV)" -> "B plain"
+# mutant: read_twice_counted_once src/backend/x86/fn_write.cyr _fz_twice "    store64(_zv(v) + V_USES, load64(_zv(v) + V_USES) + 1);\n" => "" -> "B plain"
 # mutant: absolute_globals src/backend/x86/fn_write.cyr _fe_ea "{ b = 16; }" => "{ b = 5; }" -> "C size"
 # CHANGELOG [6.8.8]
 set -u
@@ -423,6 +425,12 @@ fn b_loads(x): i64 {
     l_a[0] = 12; l_a[1] = 0 - 40; l_a[2] = 30; l_a[3] = 0x7FFF; l_a[4] = &l_a + 24; g_w[0] = 0x05C805C8;
     return l_ops(&l_a, x) + l_bytes(&g_w, 250) * 7 + l_mixed(&l_m) * 1001 + l_tests(&l_a, x) * 3 + l_names(x) + l_order(&l_a, x) + l_many(&l_a, x) + l_sub(&l_a + 32, x) + l_below(x) * 3;
 }
+# a sum as one instruction: products by 3, 5, 9, shifted parts on either side, one alone, constants in them, a shift too large
+fn s_one(a, b): i64 {
+    return (3 * a + 1) + (5 * b - 7) * 2 + (a * 9) * 3 + (a + (b << 3) - 16) * 5 + ((a << 2) + b + 100) * 7 + ((a + 5) * 8 + b) * 11 + ((a + a) * 2 + 9) * 13 + (a * 8 + 3) * 17 + (a * 2 + 3) * 19 + ((a << 4) + b) * 23 + ((a + b) * 4 + (b + 1)) * 29 + (b << 2) * 31 + ((a + 0x40000000) * 8 + b) + (a + 0x7FFFFFF0 + b + 0x7FFFFFF0);
+}
+fn s_keep(a, b): i64 { var t = a * 8; var u = b + 6; var v = t + u + 2; return v * 100 + t * 10 + u + (t + b * 4) * (u + a * 2); }
+fn b_sums(x): i64 { var t = 0; for i in 0..6 { t = t * 3 + s_one(i * x, x - i * 7) + s_keep(i - x, i * 5); } return t + s_one(l_at(&l_a), 3); }
 fn main(): i64 {
     say("or ", 3, b_or(5, 3, 7)); say("value ", 6, b_value(4, 1, 1) * 10 + b_value(0, 3, 0)); say("nested ", 7, b_nested(7, 5) + b_nested(3, 4));
     say("wrap ", 5, b_wrap(0x7FFFFFFFFFFFFFFF, 1) * 100 + b_wrap(5, 0 - 5) * 10 + b_wrap(3, 9));
@@ -430,7 +438,7 @@ fn main(): i64 {
     say("pair ", 5, b_pair(2)); say("two ", 4, b_two(4)); say("three ", 6, b_three(6));
     say("div ", 4, b_div(29, 6) - b_div(0 - 29, 7)); say("odd ", 4, b_odd(27)); say("shift ", 6, b_shift(77, 5)); say("high ", 5, b_high(0x123456789ABCDEF, 0 - 0x1000001));
     say("globals ", 8, b_globals(201)); say("text ", 5, b_text(2)); say("many ", 5, b_many(5)); say("keep ", 5, b_keep(8)); say("beside ", 7, b_beside(9, 5)); say("far ", 4, b_far(7)); say("sys ", 4, b_sys(8192));
-    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("loads ", 6, b_loads(21)); say("calls ", 6, g);
+    say("float ", 6, b_float(1.25, 40)); say("arms ", 5, b_arms(7) * 10 + b_arms(2)); say("over ", 5, b_over(5)); say("back ", 5, b_back(3)); say("third ", 6, b_third(20)); say("slots ", 6, b_slots(4, 9)); say("wiped ", 6, b_wiped(5)); say("slice ", 6, b_slice(4)); say("mask ", 5, b_mask(41)); say("vecs ", 5, b_vecs(3)); say("xmm ", 4, b_xmm(5)); say("big ", 4, b_big(6)); say("table ", 6, b_table(7)); say("whole ", 6, b_whole(5)); say("results ", 8, b_results(4)); say("meet ", 5, b_meet(5)); say("loads ", 6, b_loads(21)); say("sums ", 5, b_sums(9)); say("calls ", 6, g);
     return 0;
 }
 syscall(60, main());
@@ -475,6 +483,7 @@ whole 145482155638064
 results 92776252754229
 meet 12351611160510
 loads 1548292987
+sums 4702989642270
 calls 33
 WANT
 values() {      # <row> <out> <program...>

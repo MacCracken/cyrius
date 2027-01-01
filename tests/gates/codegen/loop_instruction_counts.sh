@@ -22,6 +22,7 @@
 # mutant: one_target_less benches/loop_instructions.sh - "set -- x86_64 x86_64.f aarch64 riscv64 cx" => "set -- x86_64 x86_64.f aarch64 riscv64" -> "lines"
 # mutant: a_loop_tests_twice src/backend/x86/fn_write.cyr _fz_rot "    return 1;\n}" => "    return 0;\n}" -> "x86_64.f sieve"
 # mutant: loads_on_their_own src/backend/x86/fn_write.cyr _fz_ownld "if ((_z(Z_OFF) & 64) != 0)" => "if ((_z(Z_OFF) & 64) == 0)" -> "x86_64.f sieve"
+# mutant: sums_one_by_one src/backend/x86/fn_write.cyr _fz_sum "if ((_z(Z_OFF) & 128) != 0)" => "if ((_z(Z_OFF) & 128) == 0)" -> "x86_64.f collatz"
 # mutant: a_loss_passes tests/data/loop_instructions.txt - "x86_64 fib " => "x86_64 fib 1\n#" -> "x86_64 fib"
 # mutant: a_gain_unsaid tests/data/loop_instructions.txt - "x86_64 hash " => "x86_64 hash 9" -> "x86_64 hash"
 # CHANGELOG [6.8.7]

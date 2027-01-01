@@ -2572,7 +2572,7 @@ fn _x86_regalloc_knobs(): i64 {
 #   CYRIUS_FZ=3       ... and prints the nodes of the others
 #   CYRIUS_FZ_OFF=N   without a part of it (a sum: 1 a loop's test a second time at its end, 2 sums looked through for an
 #                     address, 4 caller-saved registers for globals, 8 division by 2^k as shifts, 16 `_fz_tail`, 32 xmm
-#                     registers for locals, 64 a load as an operand),
+#                     registers for locals, 64 a load as an operand, 128 a sum as one `lea`),
 #                     CYRIUS_FZ_CAP=N the first N fns only (the last of them is named), CYRIUS_FZ_FROM=N not the first
 #                     N: to find the fn, and the part, that a wrong program comes from
 #   CYRIUS_FZ_ROOM=N  a fn may have no more than about N bytes of new code (the table holds 4 MB)

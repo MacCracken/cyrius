@@ -51,13 +51,14 @@ enum FzNode {
 #   BLOB  float code copied as it is    XG    an xmm register from a value          GX    a value from an xmm register
 #   XLD       a float or vector instruction that reads memory, XST one that writes it  ENTRY the parameters arrive
 #   LDO       an FZ_LD that the node which reads its value does itself (operand kind 7): no code, its address is here
+#   LEA       a sum as an address is one: first + N_IX << N_SC + N_DP, the first a vreg or nothing (`_fz_sum`)
 enum FzOp {
     FZ_NOP = 0; FZ_MOV = 1; FZ_ADD = 2; FZ_SUB = 3; FZ_AND = 4; FZ_OR = 5; FZ_XOR = 6; FZ_MUL = 7; FZ_SHL = 8;
     FZ_SHR = 9; FZ_SAR = 10; FZ_NEG = 11; FZ_DIV = 12; FZ_MOD = 13; FZ_LD = 14; FZ_ST = 15; FZ_SETC = 16;
     FZ_CBR = 17; FZ_JMP = 18; FZ_CALL = 19; FZ_TJMP = 20; FZ_RET = 21; FZ_BLOB = 22; FZ_ENTRY = 23; FZ_AMOV = 24;
     FZ_TBR = 25; FZ_CALLI = 26; FZ_XG = 27; FZ_GX = 28; FZ_XLD = 29; FZ_XST = 30; FZ_SYSC = 31; FZ_GDX = 32;
     FZ_MULH = 33; FZ_GR8 = 34; FZ_COPY = 35;
-    FZ_SWJ = 36; FZ_LDO = 37;
+    FZ_SWJ = 36; FZ_LDO = 37; FZ_LEA = 38;
 }
 # A VREG is a value. The first Z_NG are the globals, which live across blocks: the fn's slots 0 .. Z_NS - 1, then A
 # (rax from one block to the next), 16 places for values that are still pushed where a block ends, and the six
@@ -72,7 +73,7 @@ enum FzOp {
 enum FzVreg { V_DEF = 0; V_USES = 8; V_LAST = 16; V_LOC = 24; V_FROM = 32; V_TO = 40; V_WT = 48; V_HINT = 56; }
 # Node i reads at time i * 2 and writes at i * 2 + 1.
 #
-# A BLOCK is the nodes [B_FIRST, B_END); B_OLD where its old code starts, B_NEW where the new code does, B_S0 and B_S1
+# A BLOCK is the nodes [B_FIRST, B_END); B_NEW where its new code starts, B_S0 and B_S1
 # what may follow it (B_S0 the block behind it; -1 none; B_S1 is a code position until `_fz_blocks`; behind an FZ_SWJ
 # come blocks without a node, one for each more place that the table names), B_DEPTH how many
 # loops it is in, B_RAX what it does with A: 1 it reads it before it writes it, 2 it writes it (in the node of bits 8 to
@@ -80,7 +81,7 @@ enum FzVreg { V_DEF = 0; V_USES = 8; V_LAST = 16; V_LOC = 24; V_FROM = 32; V_TO 
 # in the block reads or writes; the value 32 a jump back lands at the block; and from bit 32 on, a bit for each global
 # from A on, the ones that do not have what their register or pushed place holds where the block ends (`_fz_bend`).
 enum FzBlock {
-    B_FIRST = 0; B_END = 8; B_OLD = 16; B_NEW = 24; B_S0 = 32; B_S1 = 40; B_DEPTH = 48; B_RAX = 56;
+    B_FIRST = 0; B_END = 8; B_NEW = 24; B_S0 = 32; B_S1 = 40; B_DEPTH = 48; B_RAX = 56;
 }
 # THE STATE is one region of the compiler's arena (`fn_nodes` in the heap map, src/main.cyr), whose pages are touched
 # only when the switch is on. `_fzs` is where it is; the names below are places in it. `_z(Z_N)` reads a word, and
@@ -712,7 +713,6 @@ fn _fz_open1(p): i64 {
     var b = _zb(n);
     store64(b + B_FIRST, _z(Z_N));
     store64(b + B_END, 0 - 1);
-    store64(b + B_OLD, p);
     store64(b + B_NEW, 0 - 1);
     store64(b + B_S0, 0 - 1);
     store64(b + B_S1, 0 - 1);
@@ -1349,6 +1349,7 @@ fn _fz_back(): i64 {
             var op = load64(p + N_OP);
             if (op != FZ_NOP) {
                 if (_fz_dst(i, p, w, b) == 0) {
+                    if (op == FZ_ADD || op == FZ_MUL) { op = _fz_sum(i, p, op, f); }
                     if (((0x20300FC >> op) & 1) != 0) { _fz_ownld(i, p, op, f); }
                     if (op >= FZ_SHL) { _fz_clobn(i, p, op); }
                     _fz_srcs(i, p, w, op);

@@ -150,6 +150,110 @@ fn _fz_cclow(p, w): i64 {
     return 1;
 }
 
+# ---- a sum as one instruction ----
+# 1, 2, 3 for a product by 3, 5, 9: x + x << that.
+fn _fz_times(v): i64 {
+    if (v == 3) { return 1; }
+    if (v == 5) { return 2; }
+    if (v == 9) { return 3; }
+    return 0;
+}
+# Node i, p, an FZ_ADD or a product by 3, 5 or 9, becomes one `lea` with the sums, the shifts and the products that made
+# its operands, each for it alone: `3 * x + 1`, `a + b * 8 - 16`. What its operation is then. f: its block's first node.
+fn _fz_sum(i, p, op, f): i64 {
+    if ((_z(Z_OFF) & 128) != 0) { return op; }
+    var v = load64(p + N_BV);
+    var n = 0;
+    if (op == FZ_MUL) {
+        if (load64(p + N_BK) != 2 || _fz_times(v) == 0) { return op; }
+        n = _fz_twice(p, load64(p + N_AV), _fz_times(v));
+    }
+    elif (load64(p + N_BK) == 2) { store64(p + N_DP, v); }
+    else { store64(p + N_IX, v); }
+    while (_fz_sumof(i, p, f) == 1) { n = n + 1; }
+    if (n == 0) {
+        store64(p + N_IX, 0 - 1);
+        store64(p + N_DP, 0);
+        return op;
+    }
+    store64(p + N_OP, FZ_LEA);
+    store64(p + N_BK, 0);
+    return FZ_LEA;
+}
+# p is v + v << s, and reads v once more than before.
+fn _fz_twice(p, v, s): i64 {
+    store64(p + N_AV, v);
+    store64(p + N_IX, v);
+    store64(p + N_SC, s);
+    store64(_zv(v) + V_USES, load64(_zv(v) + V_USES) + 1);
+    return 1;
+}
+# One step of that: 1 when the node that made the base or the index went into p.
+fn _fz_sumof(i, p, f): i64 {
+    var x = load64(p + N_IX);
+    var a = 0 - 1;
+    if (load64(p + N_AK) == 1) { a = load64(p + N_AV); }
+    var d = 0;
+    if (x >= 0) {
+        d = _fz_latek(x, FZ_SHL, 4 - load64(p + N_SC), i, f);
+        if (d != 0) { return _fz_gone(d, p + N_IX, p + N_SC, load64(p + N_SC) + load64(_zn(d) + N_BV)); }
+        if (load64(p + N_SC) == 0 && a >= 0) {                       # b << 3 + a
+            d = _fz_latek(a, FZ_SHL, 4, i, f);
+            if (d != 0) {
+                store64(p + N_AV, x);
+                return _fz_gone(d, p + N_IX, p + N_SC, load64(_zn(d) + N_BV));
+            }
+        }
+        d = _fz_latek(x, FZ_ADD, 0, i, f);
+        if (d != 0) {
+            var dp = load64(p + N_DP) + (load64(_zn(d) + N_BV) << load64(p + N_SC));
+            if (_fz_s32(dp) == 1) { return _fz_gone(d, p + N_IX, p + N_DP, dp); }
+        }
+        if (a < 0) { return 0; }
+    } else {
+        d = _fz_latek(a, FZ_SHL, 4, i, f);
+        if (d != 0) {
+            x = load64(_zn(d) + N_AV);
+            if (load64(_zn(d) + N_BV) == 1) { _fz_twice(p, x, 0); }
+            else { store64(p + N_AK, 0); store64(p + N_IX, x); store64(p + N_SC, load64(_zn(d) + N_BV)); }
+            store64(_zn(d) + N_OP, FZ_NOP);
+            return 1;
+        }
+        d = _fz_latek(a, FZ_MUL, 0, i, f);
+        if (d != 0) {
+            x = _fz_times(load64(_zn(d) + N_BV));
+            if (x == 0) { return 0; }
+            store64(_zn(d) + N_OP, FZ_NOP);
+            return _fz_twice(p, load64(_zn(d) + N_AV), x);
+        }
+        d = _fz_late(a, FZ_ADD, i, f);
+        if (d != 0) {
+            x = load64(_zn(d) + N_BV);
+            if (load64(_zn(d) + N_BK) == 1) { return _fz_gone(d, p + N_AV, p + N_IX, x); }
+        }
+    }
+    d = _fz_latek(a, FZ_ADD, 0, i, f);
+    if (d == 0) { return 0; }
+    x = load64(p + N_DP) + load64(_zn(d) + N_BV);
+    if (_fz_s32(x) == 0) { return 0; }
+    return _fz_gone(d, p + N_AV, p + N_DP, x);
+}
+# As `_fz_late`, for a node whose second operand is a constant, below `less` where that is not 0.
+fn _fz_latek(v, op, less, i, f): i64 {
+    var d = _fz_late(v, op, i, f);
+    if (d == 0) { return 0; }
+    if (load64(_zn(d) + N_BK) != 2) { return 0; }
+    if (less != 0 && load64(_zn(d) + N_BV) >= less) { return 0; }
+    return d;
+}
+# Node d goes: what it read first is at `at` of the node that did its work, and v is at `to`.
+fn _fz_gone(d, at, to, v): i64 {
+    store64(at, load64(_zn(d) + N_AV));
+    store64(to, v);
+    store64(_zn(d) + N_OP, FZ_NOP);
+    return 1;
+}
+
 # ---- locals in xmm registers ----
 # ⭐ A LOCAL THAT FLOAT CODE READS and that nothing but moves works on has one of xmm6 to xmm15, which no emitter works
 # in (but a seventh and an eighth vector argument, Z_FLT 2); so has a vector that is only moved whole. A call spends
@@ -367,10 +471,12 @@ fn _o_g1i(d3, l, v): i64 {
 }
 
 # ---- memory ----
-# ModR/M, SIB and displacement of [base + ix << sc + dp] for `reg`; ix -1 is none. Base 16 is rip: what fixup dp names.
+# ModR/M, SIB and displacement of [base + ix << sc + dp] for `reg`; ix -1 is none. Base 16 is rip: what fixup dp names;
+# 17 is none.
 # ⛔ The displacement counts from the instruction's end: a constant behind it has to be one that `_fx_behind` knows.
 fn _o_ea(reg, base, ix, sc, dp): i64 {
     if (base == 16) { _o1(5 | ((reg & 7) << 3)); _o_fix(dp); return _o4(0); }
+    if (base == 17) { return _o_n(0x504 | ((reg & 7) << 3) | (((sc << 6) | ((ix & 7) << 3)) << 8) | (dp << 16), 6); }
     var md = 0;
     if (dp != 0 || (base & 7) == 5) { md = 1; if (dp < 0 - 128 || dp > 127) { md = 2; } }
     var w = (md << 6) | ((reg & 7) << 3);
@@ -636,7 +742,10 @@ fn _fe_shift(p, op): i64 {
     var c = load64(p + N_BV);
     var t = d;
     if (d > 15) { t = 11; }
-    if (op == FZ_SHL && c == 1 && a < 16 && a != t) { _o_lea(t, a, a, 0, 0); return _o_put(d, t); }
+    if (op == FZ_SHL && c < 4 && a < 16 && a != t) {
+        if (c == 1) { _o_lea(t, a, a, 0, 0); } else { _o_lea(t, 17, a, c, 0); }
+        return _o_put(d, t);
+    }
     if (a != t) { _o_rl(0x8B, t, a); }
     _o4(0xC0C148 | (t >> 3) | (g << 19) | ((t & 7) << 16) | (c << 24));
     return _o_put(d, t);
@@ -646,6 +755,24 @@ fn _o_imul(t, b): i64 {
     if (b < 16) { return _o4(0xC0AF0F48 | ((t & 8) >> 1) | (b >> 3) | (((t & 7) << 27) | ((b & 7) << 24))); }
     _o_n(0xAF0F48 | ((t & 8) >> 1), 3);
     return _o_bp(t, _fz_disp(b));
+}
+# The sum p (`_fz_sum`).
+fn _fe_sum(p): i64 {
+    var d = _fl(load64(p + N_DST));
+    var t = d;
+    if (d > 15) { t = 11; }
+    var b = 17;
+    if (load64(p + N_AK) == 1) {
+        b = _fl(load64(p + N_AV));
+        if (b > 15) { _o_rm(0x8B, 11, b); b = 11; }
+    }
+    var x = load64(p + N_IX);
+    if (x >= 0) {
+        x = _fl(x);
+        if (x > 15) { _o_rm(0x8B, 10, x); x = 10; }
+    }
+    _o_lea(t, b, x, load64(p + N_SC), load64(p + N_DP));
+    return _o_put(d, t);
 }
 fn _fe_mul(p): i64 {
     var d = _fl(load64(p + N_DST));
@@ -1256,6 +1383,7 @@ fn _fe_node(i): i64 {
         return _o_put(d, 2);
     }
     if (op == FZ_GX) { return _fe_gx(p, d); }
+    if (op == FZ_LEA) { return _fe_sum(p); }
     var t = d;
     if (d > 15) { t = 11; }
     _fe_cmp(p, 0);                                                   # FZ_SETC: setCC t; movzx t, t
