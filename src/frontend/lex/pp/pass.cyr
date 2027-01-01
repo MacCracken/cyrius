@@ -581,7 +581,10 @@ fn _pp_include_line(S, base, ip, bl, out, op, top): i64 {
         var nr = 0;
         var mx = 0;
         while (nr == mx) {
-            if (mx > 0) { out = _ppo_room(S, op, rest + mx * 2); }
+            if (mx > 0) {
+                if (op + mx > _SRC_MOST) { _src_over(op + mx); }
+                out = _ppo_room(S, op, rest + mx * 2);
+            }
             mx = _ppo_cap - op - rest;
             nr = READFILE(fname, out + op, mx);
         }

@@ -4024,6 +4024,7 @@ var _srcb_cap = 0;          # its bytes, 0 when there is none
 var _SRC_CAP = 67108864;    # 64 MiB: the entry as it is read, and the program with every file taken in
 var _SRC_TAIL = 1048576;    # behind that in the arena: what the two modes append to a finished program (_bnd_finish, _cov_finish)
 var _PP_ROOM = 8388608;
+var _SRC_MOST = 536870912;  # a text that goes on past this is not read to its end: it may have none (`yes | cycc`, a device)
 var _ppo = 0;
 var _ppo_cap = 0;
 var _ppt = 0;
@@ -4055,6 +4056,7 @@ fn _srcb_drop(S): i64 {
 # than before: a pass takes it from here each time.
 fn _ppo_room(S, op, n): i64 {
     if (op + n <= _ppo_cap) { return _ppo; }
+    if (op > _SRC_MOST) { _src_over(op); }
     var c = op + n + ((op + n) >> 1);
     var p = _mem_block(c, "the program's text");
     _wcopy(p, _ppo, op);
@@ -4085,6 +4087,7 @@ fn _ppt_room(n): i64 {
 }
 fn _src_over(n): i64 {
     _ew("error: the program is ", 22);
+    if (n > _SRC_MOST) { n = _SRC_MOST; _ew("more than ", 10); }
     PRNUM(n);
     _ew(" bytes of source with its includes, and the limit is ", 53);
     PRNUM(_SRC_CAP);
@@ -4103,7 +4106,7 @@ fn _src_read(S, fd): i64 {
         n = n + r;
         _src_entry = n;
         if (n > _SRC_CAP) {
-            while (r > 0) { r = syscall(SYS_READ, fd, S + _SRCB, 65536); if (r > 0) { n = n + r; } }
+            while (r > 0 && n <= _SRC_MOST) { r = syscall(SYS_READ, fd, S + _SRCB, 65536); if (r > 0) { n = n + r; } }
             _src_over(n);
         }
     }

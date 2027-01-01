@@ -18,11 +18,12 @@
 #      had one line: 660,000 of them, and 131,072 is the limit for those)
 #   I   a derive writes each name of a struct again, and a name may be of any length: one struct's fns of 60 MiB and more
 #       behind 40 MiB of text are refused with the size that the program has
+#   L   a text without an end is given up at 512 MiB, as the entry and as a file (6.8.8 stopped at 24 MiB)
 #   H   an error in a file that is taken in names that file, when its block has the place that the entry's had
 #
 # The text is code with blanks behind it: what a comment line weighs is included_comments_left_out.sh's.
 # mutant: limit_back src/common/util.cyr - "var _SRC_CAP = 67108864;" => "var _SRC_CAP = 25165824;" -> "A"
-# mutant: count_stops src/common/util.cyr _src_read "            while (r > 0) { r = syscall(SYS_READ, fd, S + _SRCB, 65536); if (r > 0) { n = n + r; } }\n" => "" -> "B"
+# mutant: count_stops src/common/util.cyr _src_read "            while (r > 0 && n <= _SRC_MOST) { r = syscall(SYS_READ, fd, S + _SRCB, 65536); if (r > 0) { n = n + r; } }\n" => "" -> "B"
 # mutant: file_read_once src/frontend/lex/pp/pass.cyr _pp_include_line "while (nr == mx) {" => "while (mx == 0) {" -> "C"
 # mutant: moved_unseen_entry src/frontend/lex/pp/pass.cyr PP_PASS "if (handled == 1) { out = _ppo_room(S, op, bl - ip + _PP_ROOM); }" => "" -> "E by the entry"
 # mutant: moved_unseen_file src/frontend/lex/pp/pass.cyr PP_IFDEF_PASS "if (handled == 1) { out = _ppo_room(S, op, bl - ip + _PP_ROOM); }" => "" -> "E by a file"
@@ -30,6 +31,8 @@
 # mutant: macro_unasked src/frontend/lex/pp/pass.cyr PP_MACRO_PASS "                    out = _ppo_room(S, op, bl - ip + _PP_ROOM);   # 6.8.9: nobody asked here\n" => "" -> "F 140 MiB"
 # mutant: members_uncounted src/frontend/lex/pp/pass.cyr _pp_derive_line " + 16 * (end - ip)" => "" -> "I long field names"
 # mutant: name_uncounted src/frontend/lex/pp/pass.cyr _pp_derive_line " + 4096 * _pp_dh_nl" => "" -> "I a long struct name"
+# mutant: entry_without_end src/common/util.cyr _src_read "while (r > 0 && n <= _SRC_MOST) {" => "while (r > 0) {" -> "L the entry"
+# mutant: file_without_end src/frontend/lex/pp/pass.cyr _pp_include_line "                if (op + mx > _SRC_MOST) { _src_over(op + mx); }\n" => "" -> "L a file"
 # mutant: place_kept src/common/util.cyr _srcb_drop "    _SRCB = 0 - S;\n" => "" -> "H"
 # CHANGELOG [6.8.9]
 set -u
@@ -127,6 +130,13 @@ derive 47 "accessors Debug" 1 60000 > i.cyr
 refused "I long field names" i.cyr 109000000 110000000
 derive 40 accessors 200000 1 > i.cyr
 refused "I a long struct name" i.cyr 142000000 143000000
+
+MORE='^error: the program is more than 536870912 bytes of source with its includes, and the limit is 67108864$'
+rc=0; yes 'x = 1;' 2> /dev/null | timeout 60 "$CC" > o 2> e || rc=$?
+if [ "$rc" = 1 ] && [ ! -s o ] && grep -q "$MORE" e; then ok "L the entry"; else bad "L the entry: rc $rc: $(head -c 200 e)"; fi
+ln -s /dev/zero l1.cyr; printf 'include "l1.cyr"\nsyscall(60, 42);\n' > l.cyr
+rc=0; ( ulimit -v 2500000 && exec timeout 60 "$CC" ) < l.cyr > o 2> e || rc=$?
+if [ "$rc" = 1 ] && [ ! -s o ] && grep -q "$MORE" e; then ok "L a file"; else bad "L a file: rc $rc: $(head -c 200 e)"; fi
 
 # the walk over this stream maps as many pages as the entry's block had (262,144 bytes and two pages)
 { echo "var y = 1;"; echo "#else"; awk 'BEGIN { s = sprintf("%1013s", ""); for (i = 0; i < 225; i++) print "x = x + 1;" s }'; } > h1.cyr
