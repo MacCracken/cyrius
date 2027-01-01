@@ -20,13 +20,12 @@
 #   E  the diagnostic names the literal: `error:<file>:<line>:<col>: integer literal ...`
 #   F  a FLOAT literal is not an integer literal: a 20-digit integer part before `.5` compiles
 #   G  programs/cyrld.cyr compiles
-#   H  the float-literal table cap: exactly _FLIT_CAP distinct float literals compile, and one
-#      more is refused with the same located form, `error:<file>:<line>:<col>: too many
-#      distinct float literals ...` (it printed an unlocated `error: too many ...` before 6.6.10)
+#   H  the float-literal table grows: exactly _FLIT_CAP distinct float literals, its first size, compile, and three
+#      times as many do, each with its own value (6.8.9; one more than the first size was refused before)
 #
 # Mutations: drop the `ovf` test in LEXDEC -> B RED (rc 0); in LEXHEX -> C RED; in LEXOCT -> D
-# RED; refuse in LEXDEC before the `.` check -> F RED; restore the cyrld line -> G RED; put back
-# the unlocated SYS_WRITE for the float-cap error -> H RED; drop the `fidx < 0` check -> H RED.
+# RED; refuse in LEXDEC before the `.` check -> F RED; restore the cyrld line -> G RED.
+# mutant: grown_empty src/common/util.cyr _flit_grow "store64(b + i * 8, load64(_flit_base + i * 8));" => "" -> "49152 float literals"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -110,9 +109,8 @@ echo "  -- G programs/cyrld.cyr (the one >= 2^64 literal in the ecosystem, remov
 rc=0; "$CC" < programs/cyrld.cyr > "$T/cyrld" 2> "$T/g.err" || rc=$?
 if [ "$rc" -eq 0 ]; then ok "cyrld compiles"; else bad "cyrld: rc $rc: $(grep '^error' "$T/g.err" | head -1)"; fi
 
-echo "  -- H the float-literal table cap is refused with a located diagnostic"
-# The cap is read from the tree so the row follows a resize. Line 1 is `var f = 0;`, then one
-# distinct literal `f = <k>.5;` per line, so literal k sits on line k + 2 at column 5.
+echo "  -- H the float-literal table grows past its first size"
+# The size is read from the tree so the row follows a resize.
 cap=$(sed -n 's/^var _FLIT_CAP = \([0-9][0-9]*\);.*/\1/p' src/common/util.cyr)
 if [ -z "$cap" ]; then bad "could not read _FLIT_CAP from src/common/util.cyr"
 else
@@ -128,14 +126,14 @@ else
         chmod +x "$T/h1.bin"; e=0; (ulimit -c 0; "$T/h1.bin") || e=$?
         if [ "$e" -eq 3 ]; then ok "$cap distinct float literals compile"; else bad "$cap float literals: exit $e, want 3"; fi
     fi
-    flits $((cap + 1)) "$T/h2.cyr"
-    want=":$((cap + 2)):5: too many distinct float literals"
+    # literal k is k + 0.5: twice the sum of n of them is n * n
+    n=$((cap * 3))
+    awk -v n=$n 'BEGIN { print "fn g(): f64 {\n    var f: f64 = 0.0;"; for (k = 0; k < n; k++) { if (k % 1000 == 999) printf "    return f + h%d();\n}\nfn h%d(): f64 {\n    var f: f64 = 0.0;\n", k, k
+        printf "    f = f + %d.5;\n", k }; printf "    return f;\n}\nif (f64_to(g() * 2.0) == %d) { syscall(60, 42); }\nsyscall(60, 1);\n", n * n }' > "$T/h2.cyr"
     rc=0; "$CC" < "$T/h2.cyr" > "$T/h2.bin" 2> "$T/h2.err" || rc=$?
-    if [ "$rc" -ne 0 ] && grep -q "^error:.*$want" "$T/h2.err"; then
-        ok "$((cap + 1)) float literals refused at $((cap + 2)):5 (rc $rc)"
-    else
-        bad "$((cap + 1)) float literals: want rc != 0 and 'error:<file>$want', rc $rc: $(head -1 "$T/h2.err")"
-    fi
+    e=-; if [ "$rc" -eq 0 ]; then chmod +x "$T/h2.bin"; e=0; (ulimit -c 0; "$T/h2.bin") || e=$?; fi
+    if [ "$e" = 42 ]; then ok "$n float literals have their values"
+    else bad "$n float literals: rc $rc, exit $e, want 42: $(grep '^error' "$T/h2.err" | head -1)"; fi
 fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: integer_literal_overflow_refused: $fails row(s)"; exit 1; fi

@@ -1225,6 +1225,7 @@ fn _capacity_warnings(S, codebuf_cap, codebuf_growable): i64 {
         return 0;
     }
     if (_read_env("CYRIUS_STATS") != 0) { return 0; }
+    if (_had_error == 1) { return 0; }   # the program is refused already, for a table that is full perhaps
     _cap_rows(S);
     if (GCP(S) * 100 / codebuf_cap >= 75) {
         _ew("warning: code buffer at ", 24);
