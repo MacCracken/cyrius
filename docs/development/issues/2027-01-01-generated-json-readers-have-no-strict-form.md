@@ -1,7 +1,7 @@
 # The JSON readers that `#derive` generates have no strict form — a field that is missing reads as 0
 
 **Status:** 🟡 **OPEN** — a feature request. Run on 2027-01-01 with cyrius 6.8.8 on x86_64: the repro exits 1.
-**Placement:** 6.8.9, if the user says yes in its question round: it adds to the language.
+**Placement:** 6.8.9 (the user, 2027-01-01, in its question round).
 **Discovered:** 2027-01-01 during joshua's Rust → Cyrius port (probe P5); kiran met it on 2026-12-30 (its ADR 011 and 022)
 **Severity:** Low. The guide says all of it ("What the decoders do with a document").
 **Affects:** cycc 6.7.24 to 6.8.8

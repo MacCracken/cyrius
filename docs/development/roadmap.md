@@ -92,7 +92,9 @@ that would be the next limit with it, and a warning before a limit is reached](i
 meant](issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md), [questions on what a few spellings mean](issues/2026-12-31-questions-on-what-a-few-spellings-mean.md), which
 are the user's, in one round at the open, and [a TLS 1.2 server's warning that ends our handshake](issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md);
 with two filings of joshua's from 2027-01-01: [a hash table that can be given back](issues/2027-01-01-a-hash-table-cant-be-given-back.md) (the user: "let that be that last of issue adding before taking on
-work"), and, if the user says so at the open, [a strict form of the generated JSON readers](issues/2027-01-01-generated-json-readers-have-no-strict-form.md).
+work"), and [a strict form of the generated JSON readers](issues/2027-01-01-generated-json-readers-have-no-strict-form.md).
+The round was answered on 2027-01-01 ("Yes, all"): an operator whose function has an untyped parameter is refused for a struct over 8 bytes, arithmetic with a `Str` is refused everywhere, the last
+two places that stored an address copy the struct, every whole number prints and a float is refused, and two lines that compiled and crashed are refused.
 The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of
 the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and as an optimized build (`CYRIUS_RELEASE=1`, for `test` and `bench`
 take no `--release`), so the pass is proven on every library, and drops what it worked around in older compilers. sigil's constant-time census counts conditional branches, and an
@@ -100,13 +102,14 @@ optimized build has the test of a loop twice: it needs a table of its own there.
 niyama with its tables the least, and writes nearly every function of each again, ganita's float code too: what it leaves has an `asm` block, a `defer` or a `secret var` in it.
 sandhi's release is a minor, 1.15.0 (the user, 2026-12-31: "flip to 1.15 line
 and take care of the cookie jar task"): a cookie jar with rules by setting and by domain, as browsers have, and voyager's three filings of that day: a followed redirect that says where it ended, names on agnos, and
-TLS 1.2 where the caller allows it, with the reason when a TLS connection fails. Three questions wait for the open: whose
-cookies the jar takes for a whole domain, who undoes a `Content-Encoding`, and what a POST becomes after a 301 or 302 (sandhi's roadmap).
+TLS 1.2 where the caller allows it, with the reason when a TLS connection fails. A cookie for a
+whole domain is taken only when the program can tell a public suffix, a function of the program undoes a `Content-Encoding`, and a POST stays a POST after a 301 or 302 unless an option says GET.
 mabda's release is a minor too, 4.6.0 (the user, 2027-01-01: "4.6.0 is fine to move to"), and repairs every issue that is filed there ("make sure all mabda filed issues are
 repaired"), nine so far: BC7 compression with less than the whole search and in several threads, the block compressors as a bundle of their own, 3D textures, a stencil, arrays with
 smaller copies, files and blocks into one layer, writing a part of a texture, what the native compilers for AMD and NVIDIA refuse today, and DirectXTex's license notice at its tables. What only
 a card can prove runs on the two machines with one before its tag (mabda's roadmap, v4.6.0).
 bayan and ganita take what joshua filed there on 2027-01-01: the place of every JSON value, TOML and CYML written and not only read, and public names for ganita's steps with two and three f64s.
+vani learns to play where PipeWire has the sound card (the user: "vani learns it", "it can be a module like vani-pipewire"): a module with a bundle of its own, folded beside `lib/vani.cyr`.
 
 **6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
