@@ -43,7 +43,9 @@
 #      fixups in front of the caller, read as a place among the names: a copy that met its own bytes had no end, and the
 #      compiler died (V1: 94 to 96 stores in front, rc 139). V2: such a call makes no instance of its own (`szof$ct`,
 #      `szof$zeof`: another one for each caller). V4: a `Vec<..>` with no good element is refused once,
-#      in source order, though the look-ahead of pass 1 reads the list too
+#      in source order, though the look-ahead of pass 1 reads the list too. V5 (6.8.8): in a program with a `: stack` enum
+#      the pass over the bodies (`_ensure_pair_flags`) reads a generic's parameter type while another fn is the current
+#      one: its own `T` is known there. T's file declares no such enum, and since 6.8.8 that pass does not run without one
 #   T  tests/tcyr/crossos/generic_instance_names.tcyr on x86_64 (default, CYRIUS_RELEASE=1,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach
@@ -71,7 +73,7 @@
 # mutant: vec_unresolved src/frontend/parse/fn/generic.cyr _targs_resolvable "if (_vec_ann_at(S, i) == 0) {" => "if (1 == 1) {" -> "T x86:"
 # mutant: vec_any_elem src/frontend/parse/fn/generic.cyr _targ_vec_tok "    if (t != 2) { return 0; }" => "    return 1;" -> "T x86:"
 # mutant: vec_unread src/frontend/parse/fn/generic.cyr _targ_vec "    if (_vec_ann_list(S, 0 - 1) < 0) { _ta_refd = 1; }" => "" -> "V4"
-# mutant: vec_tparam_pass1 src/frontend/parse/fn/generic.cyr _type_arg_leaf "if (_tn_tparam(S, GTI(S) - 1, noff) == 1)" => "if (1 == 0)" -> "T x86:"
+# mutant: vec_tparam_pass1 src/frontend/parse/fn/generic.cyr _type_arg_leaf "if (_tn_tparam(S, GTI(S) - 1, noff) == 1)" => "if (1 == 0)" -> "V5"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -380,6 +382,22 @@ v4rc=0; "$CC" < "$D/v4.cyr" > "$D/v4" 2> "$D/v4.err" || v4rc=$?
 v4=$(sed -n 's/^error:<source>:\([0-9]*\):.*/\1/p' "$D/v4.err" | tr '\n' ' ')
 if [ "$v4rc" -eq 1 ] && [ "$v4" = '4 5 6 7 8 9 10 11 ' ]; then ok "V4 x86: a Vec<..> that is refused is refused once, in source order"
 else bad "V4 x86: rc $v4rc, the errors' lines are '$v4', want '4 5 6 7 8 9 10 11 '"; fi
+cat > "$D/v5.cyr" <<'EOF'
+enum U: stack { N0(); V1(x); }
+struct Two<A, B> { a: A; b: B; }
+struct Box<T> { v: T; n; }
+fn mk(a) { return V1(a); }
+fn uq(a) { var t, v = mk(a); return v; }
+fn vgen<T>(t: Two<Vec<Box<T>>, i16>, k: T): i64 { return t.b * 10 + sizeof(T); }
+fn main(): i64 {
+    var g: Two<Vec<Box<i16>>, i16>;
+    g.b = 9;
+    var k: i16 = 1;
+    return vgen<i16>(g, k) + uq(3);
+}
+syscall(60, main());
+EOF
+xrow V5 "$D/v5.cyr" 95 "refused: unknown type 'T', in a program with a \`: stack\` enum"
 
 echo "T. $TC ($N rows)"
 for leg in x86 x86:CYRIUS_RELEASE=1 x86:CYRIUS_DCE=1 $OTHER; do

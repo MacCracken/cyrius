@@ -66,7 +66,9 @@
 #       local, a local's field, a field through a `*T` parameter and through a global pointer, and a global, each read
 #       once a word (no lea on x86), and the copy kept where the body reads a global twice a word, or on aarch64 a pointer's
 #       struct (in place it cost more; on x86 up to four reads a word through a pointer cost less in place, 6.8.8); a null `*T`'s field passed to a body that reads it only on a path not taken faults, as
-#       the copy did, and one read first faults too.
+#       the copy did, and one read first faults too. 6.8.8: a global read twice a word costs one instruction less in place on
+#       aarch64 now, so `pglob` holds the rule no more. Three reads do there (`pglob3`, 41 in place for 37), five on x86
+#       (`pglob5`, 41 for 35).
 #   (9) (6.8.0, B4) operators and methods replayed: x86 instruction ceilings with no call and no lea for an operator on
 #       local operands (a struct and a word result, a pair) and through pointers, one lea (the receiver's address, which
 #       goes unused) for a method reading a by-value `self` in place and one returning 24 bytes; aarch64 ceilings.
@@ -115,7 +117,7 @@
 # mutant: shadow_ok src/frontend/parse/fn/inline.cyr _ilsp_var "    if (STREQ(S, TOKVAL(S, i + 1), _inl_pw(rec, k, 0)) == 1) { return 0 - 1; }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
 # mutant: closure_ok src/frontend/parse/fn/inline.cyr _ilsp_tk "    if (un == 1) { if (t == 35) { return 0 - 1; } }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
 # mutant: late_null src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_addr(S, q) == 1) { if (_ilsp_early == 0) { return 0; } }" => "" -> "(8) a null"
-# mutant: per_word_off src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_slot(S, q) == 0) { if (n > AGG_NSLOTS(S, _inl_pw(rec, k, 2)) * _ilsp_per(S, q)) { return 0; } }" => "" -> "(8) aarch64 pglob"
+# mutant: per_word_off src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_slot(S, q) == 0) { if (n > AGG_NSLOTS(S, _inl_pw(rec, k, 2)) * _ilsp_per(S, q)) { return 0; } }" => "" -> "(8) aarch64 pglob3"
 # mutant: pointer_read_once src/frontend/parse/fn/inline.cyr _ilsp_per "return 1 + 3 * _ilsp_addr(S, q);" => "return 1;" -> "(8) pmany"
 # mutant: offset_lost src/frontend/parse/decl/field.cyr _field_load_on "    var off = FIELDOFF(S, si, fi) + xo;" => "    var off = FIELDOFF(S, si, fi);" -> "(5) default inline_struct_values"
 # mutant: redirect_lost src/frontend/parse/decl/field.cyr PARSE_FIELD_LOAD "    if (_ilsp_cur != 0) { idx = _ilsp_base(S, idx); }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
@@ -329,7 +331,7 @@ while read -r l ceil; do
 done <<'WANT'
 f64 58
 fields 61
-values 124
+values 120
 named 64
 opinl 67
 WANT
@@ -636,19 +638,25 @@ var GH: *H = 0;
 fn len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }
 #inline
 fn sum(a: V3): f64 { return a.x + a.y + a.z; }
+#inline
+fn pow3(a: V3): f64 { return a.x * a.x * a.x + a.y * a.y * a.y + a.z * a.z * a.z; }
+#inline
+fn pow5(a: V3): f64 { return a.x * a.x * a.x * a.x * a.x + a.y * a.y * a.y * a.y * a.y + a.z * a.z * a.z * a.z * a.z; }
 fn ploc(h: f64): f64 { var d: V3; d.x = h; d.y = h; d.z = h; return len2(d); }
 fn pfld(h: f64): f64 { var w: H; w.k = 1; w.v.x = h; w.v.y = h; w.v.z = h; return len2(w.v); }
 fn pptr(p: *H): f64 { return sum(p.v); }
 fn pgptr(): f64 { return sum(GH.v); }
 fn pglob1(): f64 { return sum(G); }
 fn pglob(): f64 { return len2(G); }
+fn pglob3(): f64 { return pow3(G); }
+fn pglob5(): f64 { return pow5(G); }
 fn pmany(p: *H): f64 { return len2(p.v); }
 fn after(): i64 { return 0; }
 fn main(): i64 {
     var w: H; w.k = 1; w.v.x = 1.0; w.v.y = 2.0; w.v.z = 3.0;
     GH = &w;
-    var s: f64 = ploc(2.0) + pfld(1.0) + pptr(&w) + pgptr() + pglob1() + pglob() + pmany(&w);
-    return f64_to(s);
+    var s: f64 = ploc(2.0) + pfld(1.0) + pptr(&w) + pgptr() + pglob1() + pglob() + pmany(&w) + pglob3() + pglob5();
+    return f64_to(s) & 255;
 }
 syscall(60, main());
 PROBE
@@ -674,11 +682,13 @@ pptr 14
 pgptr 13
 pglob1 13
 pglob 26
+pglob3 29
+pglob5 35
 pmany 24
 WANT
     chmod +x "$T/ips"
     rc=0; timeout 20 "$T/ips" || rc=$?
-    if [ "$rc" = 61 ]; then ok "(8) the shapes exit 61"; else bad "(8) the shapes exit $rc, want 61"; fi
+    if [ "$rc" = 117 ]; then ok "(8) the shapes exit 117"; else bad "(8) the shapes exit $rc, want 117"; fi
 else
     bad "(8) the shapes do not compile: $(grep -m1 '^error' "$T/ips.err")"
 fi
@@ -781,10 +791,10 @@ if [ -n "$A64" ]; then
             else bad "(2) aarch64 $f: $n instructions (want 1..$ceil)"; fi
         done <<'WANT'
 cadd 29
-iadd 24
+iadd 23
 fcpy 36
-narrow 31
-packed 32
+narrow 25
+packed 22
 WANT
     else
         bad "(2) the shapes do not compile for aarch64: $(grep -m1 '^error' "$T/shape.err")"
@@ -800,9 +810,11 @@ WANT
 ploc 27
 pfld 29
 pptr 18
-pgptr 23
-pglob1 20
+pgptr 20
+pglob1 19
 pglob 31
+pglob3 37
+pglob5 49
 pmany 35
 WANT
     else
@@ -817,7 +829,7 @@ WANT
             else bad "(9) aarch64 $f: $n instructions (want 1..$ceil)"; fi
         done <<'WANT'
 osub 48
-optr 55
+optr 41
 odot 37
 opair 37
 mlen 28
