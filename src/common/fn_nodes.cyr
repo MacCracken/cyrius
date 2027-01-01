@@ -1540,9 +1540,14 @@ fn _fz_gloc(g): i64 {
         if (_fz_clob(_fzs + Z_CLL, _z(Z_NCL), s, e) == 0) {
             var h = load64(p + V_HINT);
             if (h >= 0) { if (_fz_try(h, s, e) == 1) { r = h; } }
-            while (r < 0 && k < 7) {
-                h = _fz_callr(k);
-                if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }
+            var m = _z(Z_NOW);      # twice round: first without the registers that another value arrived in
+            if (h >= 0) { m = m & ((1 << h) ^ (0 - 1)); store64(_fzs + Z_NOW, m); }
+            while (r < 0 && k < 11) {
+                if (k == 7) { m = 0; }
+                h = _fz_callr(3 + ((k + 1) & 3));
+                if (((m >> h) & 1) == 0) {
+                    if (g != _z(Z_A) || _fz_resr(h) == 0) { if (_fz_try(h, s, e) == 1) { r = h; } }
+                }
                 k = k + 1;
             }
         }
@@ -1570,6 +1575,20 @@ fn _fz_gloc(g): i64 {
     if (r < 0) { store64(p + V_LOC, _fz_home()); return 0; }
     store64(p + V_LOC, r);
     _fz_iadd(r, s, e);
+    return 0;
+}
+# The registers that the n globals in Z_ORDER would like, for they are parameters, and may have, for they cross no call:
+# a bit each, in Z_NOW. Who comes before them takes another one while there is one, and the parameter stays where it is.
+fn _fz_wished(n): i64 {
+    var m = 0;
+    while (n > 0) {
+        n = n - 1;
+        var p = _zv(load64(_fzs + Z_ORDER + n * 16 + 8));
+        var h = load64(p + V_HINT);
+        var s = load64(p + V_FROM);
+        if (h >= 0) { if (_fz_clob(_fzs + Z_CLL, _z(Z_NCL), s, load64(p + V_TO)) == 0) { m = m | (1 << h); } }
+    }
+    store64(_fzs + Z_NOW, m);
     return 0;
 }
 # 1 when register r is free for a temporary that lives in [s, e].
@@ -1644,6 +1663,7 @@ fn _fz_alloc(): i64 {
     }
     if (_z(Z_FLT) != 0) { _fz_xplace(); }
     var n = _fz_byweight();
+    _fz_wished(n);
     i = 0;
     while (i < n) { _fz_gloc(load64(_fzs + Z_ORDER + i * 16 + 8)); i = i + 1; }
     i = 0;

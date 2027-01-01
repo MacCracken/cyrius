@@ -9,7 +9,7 @@
 # ROWS
 #   C <mode>    the compiler itself, plain, with CYRIUS_DCE=1 and with CYRIUS_PIE=1: written by the pass it writes the
 #               default compiler's bytes, and with the switch itself, once more.
-#   C size      it is at most 74 of 100 bytes of the default one.
+#   C size      it is at most 72 of 100 bytes of the default one.
 #   B <mode>    b.cyr: each value it prints is the one worked out by hand (a model of its own, in Python); the default
 #               build, the pass in three modes, and for Intel macOS through tests/fixtures/darwin_x86_run.cyr. `(a && b) || c`
 #               in loops, a sum that wraps round, arguments in a ring, nine of them, a tail call in a loop, two results,
@@ -141,7 +141,7 @@ for x in plain dce pie; do
   if [ "$(cat "$T/f_$x" 2>/dev/null)" = 0 ]; then GATE_ROWS=$((GATE_ROWS + 1)); else GATE_FAILS=$((GATE_FAILS + 1)); fi
 done
 n=$(wc -c < "$T/w_plain"); d=$(wc -c < "$T/cc")
-if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 74)) ]; then ok "C size: $n bytes, $((n * 100 / d)) of 100"; else bad "C size: $n bytes of $d, more than 74 of 100"; fi
+if [ "$n" -gt 1000000 ] && [ $((n * 100)) -le $((d * 72)) ]; then ok "C size: $n bytes, $((n * 100 / d)) of 100"; else bad "C size: $n bytes of $d, more than 72 of 100"; fi
 
 # ── B: values ────────────────────────────────────────────────────────────────────────────────
 cat > "$T/b.cyr" <<'CYR'
@@ -225,14 +225,14 @@ fn back(x): f64 { var r = Rec { x, 2.5 }; if (at(&r) > 5.0) { return half(&r); }
 fn b_back(x): i64 { var r = Rec { x, 0.75 }; var fp = &half; return f64_to((back(x) + back(9)) * 100.0) + (callptr(fp, &r) >> 52); }
 # a call's three results handed on, where rsi and rdi are taken and a value crosses a division
 fn three(a, b): (i64, i64, i64) { return (a, b, a + b); }
-fn thirds(a, b, c, d): (i64, i64, i64) {
+fn thirds(c, d, b, a): (i64, i64, i64) {
     if (a == 1) { return (three(b, c)); }
     var i = 0; var t = 0;
     while (i < d) { t = t + i * c; i = i + 1; }
     var m = (if (c > 4) { c } else { d }) + (t / d);
     return three(m, t);
 }
-fn b_third(x): i64 { var a, b, c = thirds(1, x, 30, 4); var d, e, f = thirds(2, x, 30, 4); return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
+fn b_third(x): i64 { var a, b, c = thirds(30, 4, x, 1); var d, e, f = thirds(30, 4, x, 2); return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
 # a replayed `#inline` body has its slot from the one before it, while an address or an index made from that one waits
 var g_a: i64[32]; var g_i = 0;
 #inline
@@ -273,7 +273,7 @@ fn t_arms(a): i64 { if (a > 6) { return (1, 2, a); } if (a == 2) { return three(
 fn t_five(a, b, c, d, e): i64 { var x, y, z = t_arms(a); var u, v, w = t_arms(b + x); return (x * e + u, y + d * v, z + c + w * e); }
 fn t_f32(x): (i64, i64, f64) { return (x, x + 1, 0.75); }
 fn t_hand(x): (i64, i64, f32) { return t_f32(x * 2); }
-fn t_late(a, b): i64 { var x, y, z = three(a, b); return ((z * z + z) ^ y) * y * z - x; }
+fn t_late(a, b): i64 { var x, y, z = three(a, b); return ((z * z + z) ^ y) * y * z - x + a * b; }
 # (the first result, that nobody reads, is stored all the same, for it wipes a: not where the second one waits)
 fn t_drop(x, b, a): i64 { a, b = pair(x); return b; }
 fn b_results(x): i64 { var t = t_late(x, 9) + t_drop(x, 0, 0); for i in 0..9 { var a, b, c = t_five(i, x, 3, 4, 5); t = t * 7 + a + b * 10 + c * 100; } var d, e, f = t_hand(x); return t * 100 + d + e + f; }
@@ -496,7 +496,7 @@ xmm 114750317248288
 big 249005333
 table -474610217332735701
 whole 145482155638064
-results 92776252754229
+results 92921525739429
 meet 12351611160510
 loads 1548292987
 sums 4702989642270

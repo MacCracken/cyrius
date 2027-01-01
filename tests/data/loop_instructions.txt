@@ -14,9 +14,9 @@ x86_64.f sieve 62527
 x86_64.f collatz 139733
 x86_64.f fib 69751
 x86_64.f matmul 27458
-x86_64.f lexid 93390
-x86_64.f hash 38404
-x86_64.f fields 34348
+x86_64.f lexid 93167
+x86_64.f hash 38004
+x86_64.f fields 34332
 x86_64.f switch 66792
 aarch64 sieve 189414
 aarch64 collatz 218019
