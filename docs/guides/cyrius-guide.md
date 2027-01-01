@@ -6524,11 +6524,12 @@ t, v = quarter(6);               # None(), from the second ?
   it stands, through a method, a generic, a `dyn`, and `callptr(&f, ..)`. An `Option` is the `: stack` enum of that name with a
   `Some(v)`; the variant that goes on is `Some`. One of your own whose `Some` has the tag 0 is any other enum here: tag 0 goes
   on, and it may stand for a `Result` and a `Result` for it.
-- **Refused where it cannot know**, in a program that has an `Option` or an `Either`: a call through a variable
-  (`callptr(p, x)?`, a closure held in one), a fn that only hands such a call on, a fn that gives an `Option` on one path and
-  another enum on another, one declared `: Option` that gives none, and one, a `dyn`'s method too, whose return type names
-  another enum than its `return`s. Bind both, or call the fn as `&f`. A box that comes through a variable takes a name first:
-  `var r = callptr(p, x); var v = r?;`.
+- **Refused where it cannot know.** In a program that has a `: stack` enum, and `lib/result.cyr` is one, a call through a
+  variable (`callptr(p, x)?`, a closure held in one) and a fn that only hands such a call on may give a pair or the address of a
+  box (6.8.9; 6.8.8 refused it only beside an `Option` or an `Either`, and elsewhere it read the tag as an address and crashed). Call the
+  fn as `&f`, or bind what it gives: `var t, v = callptr(p, x);` for a pair, `var b = callptr(p, x); var v = b?;` for a box. In a
+  program with an `Option` or an `Either` it also refuses a fn that gives an `Option` on one path and another enum on another, one
+  declared `: Option` that gives none, and one, a `dyn`'s method too, whose return type names another enum than its `return`s.
 - **Not on an `Either`**, by name: neither `Left` nor `Right` is the case to go on with. Bind both.
 - **Refused where it would hand an `Option`'s `None` out of a fn that gives another enum, or another enum's failing case out of
   a fn that gives an `Option`** (6.8.8): tag 0 is the `None` of the one and the `Ok` of the other, so the caller read a `None`

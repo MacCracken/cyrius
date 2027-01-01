@@ -771,7 +771,10 @@ fn _q_how(S, ti): i64 {
     var r = _fl_regs(fl);
     var fi = _cfa_fi;
     if (r == 2 && (fl & 0x10000000) != 0) { return _q_no(5, fi); }   # `return No();` beside `return callptr(p, n);`: a payload, or none
-    if (_qk_on == 0) { return r; }
+    if (_qk_on == 0) {   # 6.8.9: where the program has a pair at all, a call through a variable may give one or the address of a box
+        if (r == 0 && _enum_stk == 1 && (fl & 0x10000000) != 0) { return _q_no(7, fi); }
+        return r;
+    }
     var d = 0;
     if (fi >= 0) { d = GFRS(S, fi); }   # 0 - 17 `: Option`, 0 - 16 `: Result`, 0 - 18 `: Tagged`
     if (d == 0 - 17 && _qk_opt == 0) { d = 0 - 18; }   # the program's own, with other cases
@@ -839,7 +842,8 @@ fn _q_ok(S, how): i64 {
     } else {
         PRSTR(": `?` cannot tell whether ");
         if (fi >= 0) { _q_fnm(S, fi); PRSTR(", which hands on a call through a variable,"); } else { PRSTR("a call through a variable"); }
-        PRSTR(" gives an Option or a Result - call the fn by its name or as `&f`, or bind both: `var tag, val = f();`\n");
+        if (why == 7) { PRSTR(" gives a pair or the address of a box - call the fn by its name or as `&f`, or bind what it gives: `var tag, val = f();`, or `var b = f();` and `b?`\n"); }
+        else { PRSTR(" gives an Option or a Result - call the fn by its name or as `&f`, or bind both: `var tag, val = f();`\n"); }
     }
     _err_excerpt(S);
     _had_error = 1;
