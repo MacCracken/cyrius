@@ -114,7 +114,7 @@ compiler() {
 }
 compiler linux 81=12 65=3
 compiler macos 81=13 65=3 71=1
-compiler agnos 81=13 65=3 80=1
+compiler agnos 81=13 65=3
 
 # ── L: the library ───────────────────────────────────────────────────────────────────────────
 # Every file of lib/ but those of one target, which another file includes where they belong.
