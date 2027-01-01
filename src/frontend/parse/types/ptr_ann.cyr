@@ -32,6 +32,7 @@ fn _pa_chk(S, fi, k, a, e): i64 {
         dw = 1;
         if (sp == _STR_SID(S)) { if (_csv_err(S, a, e) == 1) { return 1; } }   # 6.8.9: a `cstring` is no `Str` here either
     }
+    elif (dw == 1) { if (_ie_sval(S, a, e, sp) == 1) { return 1; } }   # 6.8.9: an if value of a struct into a `*S`
     var sa = _pa_sid(S, a, e);
     if (sa <= 0) {   # 6.8.6: an if-expression whose branches differ, a handle no argument arm read
         if (dw == 1 && sp == _STR_SID(S)) { if (_strl_err(S, a, e) == 1) { return 1; } }   # 6.8.8: a branch that is a string literal
@@ -383,6 +384,9 @@ var _ppd_de = 0;
 fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     if (_syntax_only == 1) { return 0; }
     if (_panic == 1) { return 0; }
+    if (dd == 1) { if (kind == 0 || kind == 5 || (kind == 2 && dn == 0)) {   # 6.8.9 (an element of several values has its own refusal)
+            if (_ie_sval(S, ti, e, ds) == 1) { return 1; }
+        } }
     var sa = _ppd_bad(S, ti, e, ds, dd);
     if (sa <= 0) {
         if (kind == 0) { return _ppd_sval(S, 0, ti, e, ds, dn); }
@@ -418,6 +422,57 @@ fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     STI(S, sv);
     _had_error = 1;
     _gth_close(S, w);
+    return 1;
+}
+# ⛔ 6.8.9 — AN IF VALUE OF A STRUCT IS NO `*S`, AT 8 BYTES OR LESS EITHER. A branch that is a handle, or an inline S, is the struct's value
+# (6.7.10's B7-1): `q = if (c) { h } else { k };` copies it into what q points at. Where a pointer is made, a declaration, an argument, a
+# literal's element, a `return`, there is no place for it, and its word was the pointer: `var q: *S = if (c) { h } else { k };` with an S of
+# 8 bytes crashed at `q.a`, for two handles with no message. A wider S is refused there (`_ie_big_err`). The value [ti, e) for a `*S` of the
+# struct `ds`: 1 = such an if, each of its branches the struct, refused at the first. CHANGELOG [6.8.9]
+fn _ie_sval(S, ti, e, ds): i64 {
+    if (e <= ti || ds <= 0 || ds >= 2048) { return 0; }
+    var a = _ie_unparen(S, ti, e);
+    if (TOKTYP(S, a) != 15) { return 0; }
+    if (_syntax_only == 1 || _panic == 1) { return 0; }
+    if (_dx_plain(S, ds) == 0 || STRUCTSZ(S, ds - 1) > 8) { return 0; }   # a `Str` handle is a word as it is
+    if (_ie_svals(S, a, _ie_pe, ds) == 0) { return 0; }
+    while (TOKTYP(S, a) == 15) {
+        var o = _pa_iopen(S, a);
+        a = _ie_unparen(S, o + 1, _pa_brace(S, o));
+    }
+    _tp_refd_at = a;
+    if (_tn_once(S, a) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": an if expression branch cannot be a struct value where a '");
+    _pa_tyname(S, ds, 1);
+    PRSTR("' is wanted: struct '");
+    _pa_tyname(S, ds, 0);
+    PRSTR("' - branch on a pointer (`&x`, or a `*T` value: `var p: ");
+    _pa_tyname(S, ds, 1);
+    PRSTR(" = h;` of a handle h)\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 1;
+}
+# 1 = each branch of the if [b, e), and of an if in one, is the struct `ds` by value: a handle, an inline one, a call, `*p`.
+fn _ie_svals(S, b, e, ds): i64 {
+    if (_pa_iend(S, b) != e) { return 0; }
+    while (b < e) {
+        var o = _pa_iopen(S, b);
+        var c = _pa_brace(S, o);
+        var a = _ie_unparen(S, o + 1, c);
+        var pe = _ie_pe;
+        if (TOKTYP(S, a) == 15) { if (_ie_svals(S, a, pe, ds) == 0) { return 0; } }
+        else {
+            if (_gz_split(S, a, pe) != 0 - 1) { return 0; }
+            if (_hl_hdl(S, a, pe) != ds) { if (_hl_dinl(S, a, pe) != ds) { if (_hl_dstar_e(S, a, pe, 0) != ds) { return 0; } } }
+        }
+        b = c + 1;
+    }
     return 1;
 }
 # ⛔ 6.8.8 — A STRUCT VALUE OF 8 BYTES OR LESS IS NO `*Str`: `pst = u;`, `w.pst = u;`, `*pp = u;`, `var p: *Str = u;` with u a `struct Q { a: i64; }`

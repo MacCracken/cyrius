@@ -69,6 +69,8 @@
 #             fn (DPn). `h = *p;`, `w.h = *p;`, `W { *p }` and `take(*p)` are refused
 #   AQ        an array's name for a `*Str` parameter (6.8.9): its first number was taken for the header's address (SIGSEGV). For a `*P`, an
 #             operator's `*Str` and a generic's `*T` at Str it is refused
+#   IV        an if value of a struct of 8 bytes or less where a pointer to it is made: a declaration, an argument, a literal's element, a
+#             `return` (6.8.9). Its first number was the pointer: SIGSEGV, for two handles with no message. Of a wider struct each is refused
 #   K         what is taken as before, and what it gives
 #
 # mutant: branch_of_another_depth src/frontend/parse/decl/handle.cyr _hl_psrc_ie "    if (s <= 0 || _pa_d != 1) { return 0; }" => "    if (s <= 0) { return 0; }" -> "OBd (x86"
@@ -173,6 +175,10 @@
 # mutant: left_operand_is_an_address src/frontend/parse/expr/term.cyr _op_lhs_word "    var r = _ssc_arg(S, fi, 0, beg);" => "    var r = 0;" -> "OL (x86"
 # mutant: left_operand_is_any_bool src/frontend/parse/expr/term.cyr _op_lhs_word "if (_pbool_get(fi, 0) == 1) {" => "if (fi < 0) {" -> "OLb (x86"
 # mutant: left_operand_has_no_way_out src/frontend/parse/expr/term.cyr _op_lhs_word "    _ssc_ol = 1;" => "" -> "OL (x86"
+# mutant: an_if_of_handles_is_an_address src/frontend/parse/types/ptr_ann.cyr _ppd_say "            if (_ie_sval(S, ti, e, ds) == 1) { return 1; }\n" => "" -> "IV (x86"
+# mutant: an_if_of_handles_is_an_argument src/frontend/parse/types/ptr_ann.cyr _pa_chk "if (_ie_sval(S, a, e, sp) == 1) { return 1; }" => "" -> "IVa (x86"
+# mutant: an_if_of_inline_structs_is_an_address src/frontend/parse/types/ptr_ann.cyr _ie_svals "if (_hl_dinl(S, a, pe) != ds) { if (_hl_dstar_e(S, a, pe, 0) != ds) { return 0; } }" => "return 0;" -> "IVc (x86"
+# mutant: an_if_that_is_copied_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "if (kind == 0 || kind == 5 || (kind == 2 && dn == 0)) {" => "if (kind >= 0) {" -> "K31 (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -1794,8 +1800,49 @@ with K30 "control: a struct of 8 bytes is its word; a handle on the left is its 
 var gq: Q = Q { 1 };
 syscall(60, m(gq));'
 
+# ── IV ── an if value of a struct of 8 bytes where a pointer to it is made (6.8.9): its first number was the address (SIGSEGV), for handles
+# with no message. Of a wider one each is refused
+PRE='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+struct S { a: i64; }
+struct W { p: *S; n: i64; }
+var g: S = S { 5 };
+var g2: S = S { 6 };
+fn tp(p: *S): i64 { return p.a; }
+fn t2(n, p: *S): i64 { return p.a + n; }
+fn S_sub(a: S, p: *S): i64 { return p.a; }
+impl S { fn mp(self, p: *S): i64 { return p.a; } }
+fn mk(): S { var t = S { 8 }; return t; }'
+IVE="an if expression branch cannot be a struct value where a '*S' is wanted: struct 'S' - branch on a pointer (\`&x\`, or a \`*T\` value: \`var p: *S = h;\` of a handle h)"
+with IV "two handles: declared, the filed program; in parentheses, an elif, an if in an if" "$IVE" 'fn m(c): i64 { var h: S = &g; var k: S = &g2; var q: *S = if (c) { @@h } else { k };
+    var r: *S = (if (c) { (@@h) } else { (k) }); var s: *S = if (c) { @@h } elif (c == 2) { h } else { k }; var t: *S = if (c) { if (c) { @@h } else { k } } else { h }; return q.a + r.a + s.a + t.a; }
+syscall(60, m(1));'
+with IVa "an argument: of a fn, a later one, a method, an operator, through &f" "$IVE" 'fn m(c): i64 { var h: S = &g; var k: S = &g2; var l = S { 1 };
+    return tp(if (c) { @@h } else { k }) + t2(1, if (c) { @@h } else { k }) + l.mp(if (c) { @@h } else { k }) + (l - (if (c) { @@h } else { k })) + callptr(&tp, if (c) { @@h } else { k }); }
+syscall(60, m(1));'
+with IVb "an element of a literal, and returned" "$IVE" 'fn r(c): *S { var h: S = &g; var k: S = &g2; return if (c) { @@h } else { k }; }
+fn m(c): i64 { var h: S = &g; var k: S = &g2; var w = W { if (c) { @@h } else { k }, 1 }; return w.p.a; }
+syscall(60, m(1) + (r(1) == 0));'
+with IVc "inline structs, calls and dereferences: a warning before where declared, nothing as an argument" "$IVE" 'fn m(c, p: *S): i64 { var h = S { 5 }; var k = S { 6 }; var q: *S = if (c) { @@h } else { k }; var r: *S = if (c) { @@mk() } else { *p };
+    return q.a + r.a + tp(if (c) { @@h } else { k }) + tp(if (c) { @@*p } else { mk() }); }
+syscall(60, m(1, &g));'
+with IVd "in the declaration zone, at top level, captured and in a generic at the struct" "$IVE" 'var h: S = &g;
+var c = 1;
+var z: *S = if (c) { @@h } else { h };
+fn k<T>(x: T, y: T, c): i64 { var q: *T = if (c) { @@x } else { y }; return 1; }
+fn m(k: S): i64 { var f = |n| { var q: *S = if (n) { @@h } else { k }; return q.a; }; return fncall1(f, 1); }
+g.a = 5;
+var q: *S = if (c) { @@h } else { h };
+syscall(60, m(g) + k<S>(g, g2, 1) + q.a + z.a);'
+with K31 "control: an if of handles is the struct: copied by an assignment, by value, compared; of pointers, the pointer; a handle alone" 41 'fn tv(s: S): i64 { return s.a; }
+fn m(c): i64 { var h: S = &g; var k: S = &g2; var t = S { 1 }; var q: *S = &t; var w = W { &t, 1 };
+    q = if (c) { h } else { k }; var n = t.a + (q == &t); w.p = if (c) { k } else { h }; n += t.a + (w.p == &t); q = h; n += (q == &g) + tv(if (c) { h } else { k });
+    var x = if (c) { h } else { k }; var p: *S = h; var r: *S = if (c) { p } else { &g2 }; var y: *S = k; return n + x + r.a + y.a + tp(h) + (tp(if (c) { p } else { y }) == 5); }
+syscall(60, m(1));'
+
 echo
-floor=2877   # 411 programs on 7 targets
+floor=2919   # 417 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

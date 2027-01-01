@@ -1238,7 +1238,8 @@ an assignment, a `for` step, in a fn and at top level. Never warned are
 - an if-expression each of whose branches is one of these;
 - into a `*Str` and a `Str` handle, every value whose declared type is `Str`: a call, through `&f` too, a method, a field, a
   name;
-- into a `*S`, a handle of the struct `S`, and the name of an array of `*S`, which is its first element.
+- into a `*S`, a handle of the struct `S`, and the name of an array of `*S`, which is its first element. (An if-expression
+  whose branches are handles gives the struct: [The if-expression](#the-if-expression).)
 
 A generic's body is asked at the types that it is called with: `s = x;` with `x: T` and `s` a `Str` says nothing until
 something calls it at an `i64` (6.8.8).
@@ -1948,6 +1949,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `var s: Str = p;`, `s = w.c;`, `w.st = nmc();`, `return p;`, `s, n = f();`, the value declared `: cstring` (6.8.8); `tl(p)`, `o.m(p)`, `o + p` for a `Str` parameter, and `p + 1` in each of these places (6.8.9) | `var s: Str = "ab";` |
 | `pst = u;`, `x.pst = u;`, `*pp = u;`, `var pst: *Str = u;`, a `*Str` and `u` a struct of 8 bytes or less (6.8.8) | `pz = u;` with `pz: *Z` |
 | `var h: *Z = *p;`, `var h: *Z = mk1();`, `var pst: *Str = o;`, with `p` a `*P`, `o` a `P` and `mk1` returning a struct of 8 bytes (6.8.9) | `h = *p;`, `h = mk1();`, `pst = o;` |
+| `var q: *S = if (c) { h } else { k };`, `tp(if (c) { h } else { k })`, two handles of a struct of 8 bytes or less (6.8.9) | the same with a wider struct |
 | `tp(a)`, `tp(b)` with `p: *Str`, `a: i64[2]`, `var b[16]` (6.8.9) | `tq(a)` with `q: *P` |
 | `a, h = f();`, `f` declared `: (i64, *Z)`, into a handle of a `P`; a `Str` among the values, into one (6.8.8) | `h = pz;` with `pz: *Z` |
 | `o = callptr(&mks);`, `o = *s;`, `w.s = *s;`, `take(*s)`, and for a pointer to another struct `H { *s, 1 }`, `return *s;`; `mks` returns a `Str`, `s` is one or a `*Str`, `o` another struct (6.8.8) | `o = mks();`, `take(s)` |
@@ -7117,6 +7119,10 @@ Some cases that are easy to miss:
   `var t = 1.5;` has none.
 - `callptr(&f, ..)` in a branch has f's type: beside an integer, a struct that it returns is a mix. Write
   `callptr(&mk, 6).a`. A callee held in a variable gives a word.
+- **A branch that is a handle, or a struct of 8 bytes or less, gives the struct and no pointer to it.** So `q = if (c) { h }
+  else { k };` with `q: *S` copies it into what `q` points at. Where a `*S` is made, in a declaration, an argument, an element of
+  a literal and a `return`, it is refused (6.8.9; its first number was taken for the address, and the program crashed). Branch
+  on pointers: `&x`, or `var p: *S = h;` for a handle `h`.
 - The result is a `bool` when every branch is boolean: `var b: bool = if (c) { x > 0 } else { false };`.
 - In a generic, a branch of type `T` has the kind that `T` gives it ([Generic Functions](#generic-functions)).
 
