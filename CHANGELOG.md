@@ -4,6 +4,450 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — 6.8.8
+
+**<<P: the first sentence: `cyrius build --release`, what it does, what it gives.>> `?` goes on with the value of an
+`Option`'s `Some` and returns its `None`, and `k = 0;` takes a key out of memory.** A handle, a `Str`, a string literal
+and an operator's operand are held to their type in every place, an if-expression of addresses copies the struct that it
+chooses, and `println` prints every value that the compiler knows is a number. ⚠ A program built for x86_64 with 6.8.0
+to 6.8.7 could pass a wrong struct by value inside an `#inline` call, with no message: the first bullet of *Fixed* says
+who is hit. With no switch, a call's arguments and an operator's right side stay in registers on aarch64 and riscv64
+too, and a store on x86_64 takes half the instructions.
+<<FIG: the compiler compiles the same source in .. % less time on ..>> A name is looked up on agnos (so far against a
+fake kernel, for no agnos was booted), and a TLS connection that fails says why. Five folds are at a new release;
+⚠ niyama's answers change on purpose.
+
+Decisions, the user's of 2026-12-30 (one round, at the open; the last one of the day after):
+- **E1** `o = if (c) { &o2 } else { &o3 };` copies the struct, as `o = &o2;` does since 6.8.7. It stored an address in
+  o's first field (6.7.15's D15).
+- **E2** `h = hz;` with handles of two different structs is refused. 6.6.16 let a handle rebind at any type.
+- **E3, E4** the seven issues of 2026-12-30, the pass over whole functions, and what the emitters still left are this
+  release.
+- **E5** an optimized build is asked for, `cyrius build --release` or `release = true` under `[build]`. A plain build
+  does not run the pass, and cycc itself is shipped built with it. <<P: as it is at the end>>
+- **E6** `CYRIUS_IR=1`, `2` and `3` are gone, and the passes behind them.
+- **E7** `k = 0;` takes the value that k held out of memory in a plain build.
+- **E8** `?` on an `Option` goes on with the value of a `Some` and returns the `None` early. It went by tag 0 whatever
+  the enum, so it did the opposite.
+- **Two parts of the library that sandhi 1.15.0 needs** are in this release (2026-12-31): names looked up on agnos, and
+  a second try with TLS 1.2 that can be announced, with the reason when a connection fails.
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned:
+- **`?`**: on an `Either` it is refused, and where the compiler cannot know which enum a call gives (b5) · it is refused
+  where it would hand an `Option`'s `None` out of a function that gives another enum, and another enum's failing case
+  out of one that gives an `Option` (b14). What a function gives, its `return`s say; where none does, its return type;
+  where that says nothing, the first `?` in it. A `Result` and an enum of your own still stand for each other (b32) · an
+  `Option` is the `: stack` enum of that name with a `Some` that has a field (b7). One of your own whose `Some` has the
+  tag 0 is any other enum for `?` (b39).
+- **Addresses**: `*(&pa) + n` and `- n` with `pa: *S[2]` step by S, as `*(&p) + n` with `p: *S` does (b1) · the array's
+  name is its first element, so `*pa` is the struct that the element points at, as `*p` is (b30), and `pa` is no pointer
+  to another struct (b31).
+- **`Str`**: `t = &u;` with two inline `Str`s copies the header (b6), and so does `*p = &u;` with `p: *Str`, also with
+  an if-expression that has such a branch; `*p = q` and `*p = *q` with `q: *Str` store the pointer as before (b19, b36)
+  · a string literal (b8) and a value declared `: cstring` (b16) are refused where a `Str` is wanted, but for an
+  argument; they are not converted · a struct of 8 bytes or less is refused for a `*Str` where a `*S` refuses it; a
+  literal's element and a returned value keep the word for both (b34).
+- **Operators**: the right operand is made into the function's argument as the call makes it (b18), and refused where
+  the call refuses it (b33). A generic that nothing calls says nothing about a value of its type `T` (b35).
+- **`println` and a number**: a number is every value that the compiler knows is an integer or a `bool`, in every
+  spelling (b50) · an element of 8 bytes is not known to be one, for an `i64[N]` is how a program keeps a list of
+  strings (b55) · the variable of a range is one when the start or the end is known to be (b56) · a call declared `: T`
+  is one at a T narrower than 8 bytes (b57).
+- **Closures**: a captured `Str` that a call made is refused behind an operator that gives no address from one (b51).
+- **The wipe of a key**: what counts as one, in the words of the guide's *Wiping a key* (b38). **`CYRIUS_IR`**: every
+  value but `0` and an empty one is refused, not 1, 2 and 3 alone (b40).
+- **Tools and cx**: `cyrius soak` in a project that has no compiler runs the project's tests (b9) · cx takes `f64_sin`,
+  `f64_cos`, `f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2` and `f64_atan` through `lib/math.cyr` (b10) ·
+  `cyrius check --with-deps` ends with exit 1 for a file that was not checked (b52), asks `[build] entry` before
+  `src/main.cyr` (b53), compiles a module of `lib/` that no include reaches without the `[deps]` modules (b54), and
+  parses a file under a condition of the program's own by itself, beside the entry (b58).
+- **Names on agnos**: one nameserver is asked, the kernel's, and the first IPv4 one of `/etc/resolv.conf` only when the
+  kernel has none (b62) · the port a query leaves from is random, and without random bytes there is no query (b63, b65)
+  · 1 ms between two looks at the port (b64) · `async_resolve` runs the lookup to its end while its loop does nothing
+  else (b66).
+- **TLS**: the two native calls are `tls_native_set_fallback` and `tls_native_get_peer_alert` (b60, b61) ·
+  `tls_set_fallback` sets TLS 1.2 itself, so that nobody announces one version and offers another (b67) · on libssl a
+  refused certificate and a refused version have codes of their own (b68) · a TLS 1.2 server asks whether its client has
+  TLS 1.2 (b69).
+- **x86_64 code**: an operator between two constants of 32 bits is worked out by the compiler (b11) · the value of a
+  call that is a statement is not made when it is a constant, but at top level and in a function with an `asm` block it
+  is (b12) · an `#inline` function reads a struct behind a pointer in place, up to four times a word, with `f(p)` and
+  `f(h.v)`; `f(*p)` copies as before (b13).
+- **The release build** <<P: as it is at the end, with P6's and P7's own>>: the switch is `--release`, `release = true`,
+  `CYRIUS_RELEASE=1` for the compiler, and a line `#release` in the entry file (b17) · cycc is shipped built with it
+  (b4) · a function that keeps nothing in memory has no `push rbp`, but on agnos (b25) · a function that wipes, or that
+  has a `secret var` or a local of 1 KB or more, clears the registers that its callers do not read when it returns, and
+  xmm6 to xmm15 where its locals were there (b23, b26).
+- **Beyond the text of E2.** What gives a `Str` counts as a handle of a struct: `h = s;`, `var h: S = mks();`,
+  `h = w.st;` and `s = h;` are refused with it. The same rule speaks where a handle's word went into a struct: `o = s;`,
+  `o = callptr(&mks);`. And an if-expression of two `Str` HANDLES stays one word, as 6.7.15's D15 has it: E1 speaks of
+  pointers.
+
+**⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.8 says how to migrate
+each.
+
+*Look at this one first.* **`f(x)?` where f gives an `Option` (E8).** `var v = half(n)?;` went on with a `None`, whose
+payload nobody set, and handed a `Some` back. Now it is the other way round. A `Result`, and an enum of your own, keep
+tag 0 as the good case. Code that tests the tag itself, `if (is_none(t)) { return None(); }`, is right on both sides of
+the pin. No `?` stands in `lib/`, the folds or the tools.
+
+*Is refused now, with a message at the wrong value:*
+- **`h = hz;` with a handle of another struct (E2)**, and `var h: S = hz;` where hz is a global or the line stands at
+  top level; with a local hz that was refused before. A `Str` on either side counts as one, `h = s;`, `s = h;`,
+  `var h: S = mks();`. h read the other struct's fields as its own.
+- **What is no `Str` where one is wanted:** a string literal, or the name of a string const (b8), and a value declared
+  `: cstring` (b16), in `var s: Str = ..;`, `s = ..;`, `w.name = ..;`, `W { .., 1 }`, `*ps = ..;`, `return ..;`,
+  `return (.., 1);`, a branch `{ .. }` and `"abcd" + 1`. The address of the bytes was taken for the header, and
+  `str_len` read what lay behind them; only `s = p;` had a warning. As an ARGUMENT a literal is still wrapped for you.
+  Write `str_from("abcd")`, `str_from(p)`. ⚠ A name that holds a `Str` and was declared `cstring` by mistake worked:
+  declare it `: Str`.
+- **What points at another struct, where a `Str` is wanted:** `w.st = &g;`, `W { &g, 1 }`, `*ps = &g;`, `return &g;` and
+  `return (&g, 1);` from a function that gives a `Str`, and `t = &h;` of a handle and `t = *pz;` into an inline `Str`.
+- **A `Str` where another struct is wanted:** `o = callptr(&mks);`, `o.s = callptr(&mks);`, `o = *u;` and `take(*u)`
+  with mks giving a `Str` and u one; and for a pointer to another struct `W { *u, 1 }`, `return *u;` and
+  `var h: *S = *u;`.
+- **A struct of 8 bytes or less for a `*Str`:** `pst = u;`, `w.pst = u;`, `*pp = u;`, `var pst: *Str = u;`. Its word was
+  taken for the pointer. Into a `*S` of another struct it was refused before.
+- **`a, h = f();` that binds a handle h, or a `Str`, to a `*Z`,** and one that binds a handle or a `*S` to a `Str`. A
+  `*S` was refused a `*Z` before.
+- **`return callptr(&mks);`, `return pp;` with a `**Q` and `return if (c) { &z } else { &q };`** from a function of a
+  struct Q of 8 bytes or less.
+- **`return (t, 1);` with a frame's inline `Str`** from a function declared `: (Str, i64)`, and a struct of 8 bytes or
+  less for a value declared `*S` or `Str`.
+- **An operator's operand that the call of its function refuses (b33):** `o + two()`, `o + callptr(&two)` and
+  `o + x.two()`, where two gives several values, `o * 5` and `o * f`, f an `f64`, where the operand is a tuple, and
+  `o - a`, a an `i64[2]`, for a `y: *S`; each crashed. `o + *pz` with another struct, where S is 8 bytes or less or the
+  operand is a `Str`; `o - s` and `o - *p` with a struct's value for a `y: *i64` (a handle and a `Str` go on passing
+  their address or word), and `o - *p` of a `Str` for a `y: *S`; `o * 7` for a `y: cstring`.
+- **`?` that would hand a `None` out of a function that gives another enum (b14):**
+  `fn g(n) { var v = half(n)?; return Ok(v); }` with half an `Option`, and the other way round,
+  `var v = f(n)?; return Some(v);` with f a `Result`. Tag 0 is the `None` of the one and the `Ok` of the other, so the
+  caller would read a `None` as an `Ok`. In a function, a method, a closure, a generic and through `&f`. ⚠ The second
+  form was right on 6.8.7 as long as f gave no `Err`; its `Err(9)` came out as `Some(9)`.
+- **`?` on an `Either`, and where the enum is not known (b5):** on a call through a variable, `callptr(p, x)?`, in a
+  program that has an `Option` or an `Either`; on a function that only hands such a call on; on one that gives an
+  `Option` on one path and another enum on another; on one whose return type names another enum than its `return`s give,
+  the method behind a `dyn` too; on one declared `: Option` that gives none. ⚠ `callptr(p, x)?` on a box worked there:
+  write `var r = callptr(p, x); var v = r?;`.
+- **`var v = f(x);` where f gives a pair of a `: stack` enum that is declared below,** or where f stands above a chain
+  of six or more functions that hand the pair on (18 or more where `lib/tagged.cyr` is in the program). v kept the tag.
+  In any other order it was refused before.
+- **With `pa: *S[2]`, what `p: *S` refuses:** `var q: *Z = *(&pa);`, `take(*(&pa))` where take wants another struct,
+  `var n: i64 = **(&pa);`, `***(&pa)`, and `*(&pa) - &g` with g of elements of another size. The array's name for a
+  pointer to another struct (b31), `var q: *Z = pa;` (it warned), `w.q = pa;`, `return pa;`, `take(pa)`. And `*pa` as a
+  number (b30), `var n: i64 = *pa;`, `return *pa;` from `: i64`, `if (*pa == 5)`, `*pa + 1`: it was the first word of
+  the struct, and is the struct now.
+- **In a closure, `x - s` with a captured `Str` that a call made (b51):**
+  `var s = str_from("abcd"); var f = |x| x - s;`. It computed with the address of the `Str`'s header, with no message.
+  The same behind `* / % << >> >>>`, `-%` and the other wrapping forms, `r -= s`, and a unary `-` or `~`. An inline
+  `Str` is refused there since 6.8.5. Write `s.len` or `s.data`.
+- **`f((42))` where f takes a `cstring`**, and `println((42))`, as `f(42)` is. The parentheses hid the number, and f
+  read the address 42.
+- **`CYRIUS_IR` set to anything but `0` or nothing (E6, b40)** stops every compiler, and with it `cyrius build`, `run`,
+  `test`, `check` and `lint`, with one line:
+  ``error: CYRIUS_IR=3: these passes are gone; ask for an optimized build with CYRIUS_RELEASE=1 (`cyrius build --release`)``.
+  On aarch64, riscv64 and cx it changed nothing before, and a value such as `on` or `4` was the plain build on every
+  compiler.
+- **`cyrius check --with-deps` of a file that the entry includes only for another system (b52):** *was not checked*,
+  exit 1; it was `ok`. `--no-redirect` checks the file itself.
+
+*Answers something else:*
+- **`o = if (c) { &o2 } else { &o3 };` copies the struct (E1)**, into a name, a field, `*p`, a global, a parameter and
+  in a `for` step, with an `if` inside an `if`, and with a `*S` in any spelling as a branch.
+  `return if (c) { &a } else { p };` from a function of a struct of 8 bytes or less is the struct. A handle on the left
+  is rebound, as before, and with a branch that has no type (`0`) the whole stays one word.
+- **`t = &u;` with two inline `Str`s copies u's header (b6), and so does `*p = &u;` with `p: *Str` (b19, b36).** They
+  stored u's address in the data word and left the length, with no message.
+- **`*(&pa) + 1` with `pa: *S[2]` is one S further (b1)**, and `*(&pa) - 1` and `*(&pa) += 1` too; it was one byte.
+  `*(&pa) - q` with `q: *S` counts the elements between the two; it gave the bytes.
+- **`o = *pa;` with `pa: *S[2]` copies the struct (b30).** It put the struct's first word in o's first field, with a
+  warning. **`*pi` and `**(&pi)` of a `*i32[2]` read four bytes, and of a `*u8[2]` they read and write one;** it was
+  eight.
+- **`o + "abcd"` with an operator function that takes a `Str` passes the `Str`,** as `S_add(o, "abcd")` does (b18). It
+  passed the address of the four bytes as the header, with no message: the text's length was garbage. **`o + *p` with
+  `p: *Str` into a `*Str` passes the header;** it passed the data word.
+- **`println(s.name)` prints a number when the field is declared `i64`, also where the program keeps a text's address in
+  it (b50).** It printed the text. The same for a sum of declared integers. Declare the field `cstring`, or leave its
+  type away. A function of your own with an `_int` sibling follows the same rule: `f(NUL)` with `const NUL = 0;` goes to
+  `f_int` now, where a literal `0` stays the NULL of a `cstring`.
+- **On agnos a lookup by name can succeed, and one that nobody answers takes 4 s** where it was -1 at once.
+  `net_resolve_ipv4_ms` bounds it. `async_resolve` gives a task there, not 0.
+- **Error codes of TLS.** On libssl a failed handshake is `TLS_ERR_CERT_INVALID`, `TLS_ERR_CERT_HOSTNAME_MISMATCH` or
+  `TLS_ERR_VERSION` where it was `TLS_ERR_PROTOCOL` (b68). On both backends a side that itself finds no version in
+  common ends in `TLS_ERR_VERSION`: native said `TLS_ERR_PROTOCOL` on a server set to TLS 1.3 alone and for a server
+  that answers a TLS 1.2 client with an older version, and `TLS_ERR_HANDSHAKE_FAILED` on a server set to TLS 1.2 (b69).
+  A client that the server refuses with an alert is told `TLS_ERR_ALERT`, as before. A program built with
+  `-D CYRIUS_TLS_LIBSSL` that declares one of the three names itself, as a `const`, is refused: take yours away.
+- **A native server that has TLS 1.3 refuses a TLS 1.2 client that says it is a second try**, with the alert
+  inappropriate_fallback (RFC 7507). It served it.
+- **Around `asm`, x86_64:** rcx, rdx and rax hold less behind a store and behind a product than they did. **A handler of
+  interrupts or traps that is written in `asm`** has to save x10 to x15 on aarch64, and t3 to t6 and a6 on riscv64, with
+  the other registers that a call may change: an expression keeps values there now.
+
+### Added
+
+- **<<P: `cyrius build --release`, `release = true` under `[build]`, `CYRIUS_RELEASE=1`, and a line `#release` in the
+  entry file.>>** On x86_64 Linux, Intel macOS and agnos a whole function is read back from its own code and written
+  again: its values in registers, a float and a vector of 16 bytes in xmm registers, the test of a loop at its end, and
+  a frame only where one is needed. <<FIG: of 1,000 functions of the library 994 are written again, and 98 % of all
+  functions of the tests and programs.>> Left as the plain build has them: a function with inline `asm`, a `defer`, a
+  `secret var` or a closure in it, and a few very large ones. A Windows, UEFI or kernel image, an object file, and the
+  other architectures are not changed: <<P: what `--release` says there>>. `k = 0;` promises in such a build what it
+  promises in a plain one. It costs <<FIG: 9.4 %>> of the compile.
+- **A name is looked up on agnos** (voyager's filing). `net_resolve_ipv4`, `net_resolve_ipv4_ms` and what calls them,
+  `http_get` and its family, found only addresses, `localhost` and the names in `/etc/hosts` there. They ask the
+  kernel's nameserver now, or the first IPv4 one in `/etc/resolv.conf` when the kernel has none. `net_dns_query_ipv4`,
+  `net_dns_query_ipv4_ms` and `async_resolve`, which ask the nameserver that they are given, found nothing and work too.
+  A query has a random id and leaves from a random port, and an answer counts only from the nameserver that was asked.
+  ⚠ Proven against a fake kernel, a program that answers the system calls as agnos's documentation says. No agnos was
+  booted. sandhi has a lookup of its own, which still finds nothing there until sandhi 1.15.0 (6.8.9).
+- **A TLS client can try again with TLS 1.2, and nobody on the way can force it to** (voyager's filing at sandhi).
+  `tls_set_fallback(handle)` in the hook of a second connection, `tls_native_set_fallback(ctx)` on a bare ctx: the
+  client offers TLS 1.2 and says that it is a second try, and a server that has TLS 1.3 refuses it. What a client offers
+  by itself is as before, TLS 1.3 alone on the native backend.
+- **Why a TLS connection failed**: `tls_get_last_error(ctx)` gives the reason and `tls_get_peer_alert(ctx)` the number
+  of the alert that the peer sent, on both backends; `tls_native_get_peer_alert(ctx)` on a bare ctx. Asked between the
+  failure and `tls_close`. [The contract](docs/development/lib-tls-contract.md#why-it-failed) has the table.
+- **ganita, and each program that calls `f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2`, `f64_sin`, `f64_cos` or `f64_atan`,
+  compiles for cx (b10)**, with `include "lib/math.cyr"`. The answers are aarch64's and riscv64's, bit for bit.
+- `CYRIUS_REGALLOC_DUMP=1` prints a line `wz:   lidx=N` for each local that a wipe keeps out of the registers.
+
+### Fixed
+
+- **⚠ x86_64: a struct that is passed by value inside an `#inline` call's argument list reaches its function whole.**
+  From 6.8.0 to 6.8.7 a word of it could be what lay in the frame, with no message. Who is hit: a function with two
+  calls of `#inline` functions or methods, where
+  - the first has two or more arguments (a method's `self` is one), and one of them calls a function or a method that
+    takes a struct of more than 8 bytes by value in front of an argument that can store something,
+    `pick(y, sum(t, next(x)))`: a call of a function that writes memory or calls the system, a call through an address,
+    a `store64(..)`, an `if`; and
+  - the other, before it or behind it, has more parameters and locals together than the first has parameters.
+
+  To see it: build with the old compiler once as it is and once with `CYRIUS_REGALLOC_PICKER_CAP=0`, which is right, and
+  compare what the program prints. On an older pin take the inner call out: `var s = sum(t, next(x)); pick(y, s)`. An
+  argument that only computes, `x + 1` or a call that writes nothing, does no harm. 6.7.24 was right, and so are
+  aarch64, riscv64 and cx. Of 2,560 generated programs with such a call and a struct of 16 to 40 bytes 528 were wrong
+  with 6.8.7, and none is now. Of 3,238 sources, this tree's, vidya's examples and the twelve folds', one has the shape:
+  a fixture of cyrius's own tests.
+- **`k = 0;` takes a key out of memory (E7; x86_64: Linux, Intel macOS, Windows, agnos).** k was kept in a register that
+  a called function saves in its own frame, and the wipe never reached that copy: 3,125 of 16,662 generated functions
+  that set every local of a key to 0 left a word of it in dead stack. None does now, nor with `CYRIUS_DCE=1` or as a
+  PIE. `k = 1`, `k = -1`, a const's name, `k ^= k`, `k = k - k`, `k &= 0` and `k *= 0` count as well, and so does a
+  field, `s.k = 0;`: before an early `return`, before a `break`, at the end of a loop's round, in an `#inline` body and
+  in a generic. A parameter was right before, and so was a wipe in a `defer`; aarch64 and riscv64 left no word. The
+  guide's new chapter *Wiping a key* says what this promises, what `secret var` does, and what neither reaches. A wiped
+  local stays in memory: 2 % of the compiler's own locals do, and a self-compile takes 0.3 % more instructions, nearly
+  all of it for finding them.
+- **`println(x)` prints a number for every value that the compiler knows is one (b50).** The variable of
+  `for i in 0..n`, a `const`, an enum's constant, a field declared `i64`, an `i32` element, a slice's or a `Str`'s
+  `len`, `x + 1` and `-x` with an `x: i64`, `a == b`, a method declared `: i64` and a call declared `: i32` crashed with
+  exit 139 and no message; only a name declared an integer and a call declared `: i64` printed (6.7.6, 6.0.3).
+  `println(1 + x)` and `println(1 + 2)` were refused. A name that declares no type may be a string, and so may an
+  element of an `i64[N]`; both print as one, as before, so `var n = 5; println(n);` crashes as it did: declare
+  `var n: i64 = 5;`, and write `println_int(a[i])`.
+- **Crashes at a `?`.** `none()?` where every `return` of the function is a variant without a field, however it is
+  written: `None()`, `None`, `Option.None`, in an if-expression, or of an enum of your own; it goes on with 0 now.
+  `f(x)?` with the `: stack` enum declared below the functions that use it, and above a chain of six or more functions
+  that hand a pair on, each above the next (18 or more where `lib/tagged.cyr`'s three enums are the program's). And
+  `return idv(*(p + 0)).rg(3);`, a method that gives a pair, on what a generic gives back.
+- **`var o: S = **(&pa);` and `var o: S = *pa;` with `pa: *S[2]` crashed,** and so did `**ppa` with a `**S[2]`;
+  `(*pa).b`, `(*(&pa)).b` and `*pa = o;` were refused, and `var p: *S = *(&pa);` warned. Each works as with `p: *S`: the
+  address and the name of an array of pointers have a type, as the address of an array of structs has since 6.8.7. A
+  generic's `p: **T` takes S from `&pa`, its `p: *T` from `*(&pa)`; it ran at an `i64`.
+- **An operator's operand.** `o - *u` with an operator that takes a `Str` passes u, as `S_sub(o, *u)` does; it passed
+  the string's address. `o * t` and `o * (3, 4)` with one that takes a tuple pass the tuple; they were refused. `o - &s`
+  with one that takes a `dyn` forms the `dyn`; it crashed.
+- **`return (gt, 1);` from a function `: (Str, i64)`** with an inline `Str` global gt gives gt's header, and
+  `return (*u, 1);` gives u. The string's address went back, and its length was garbage.
+- **`f(("abcd"))` and `g<Str>("abcd")` pass a `Str`**, as `f("abcd")` does.
+- **`fn g(n): i64 { return f(n) == 0; }` gives one value** where f gives a pair: `var r = g(4);` was refused, *bind
+  both*. `cyrius header` writes its prototype.
+- **`fn f(b: i64, q = offsetof(S, b))` compiles**, and so does a default `k(b: 3)` with a `const fn k(b)`: the field's
+  name and the label were taken for the parameter.
+- **A generic call with one type argument of two compiles.** `g<Z>(&z)` of `fn g<U, V>(x: *U): *D2<U, V>` was refused at
+  the definition, *unknown type 'V' as a type argument*. V is an `i64`, as it was in `sizeof(V)`. The same for a method,
+  and for a `D2<U, V>` in the body.
+- **A program with more than 1,048,576 places to fill in compiles** where the address of a function, a closure, a `dyn`
+  or an `async fn` stands behind them. It was *fixup table full (1048576)*, though the table grows to 67,108,864.
+  `cyrius capacity`, its `--check` and the warning at 85 % measure against that number.
+- **`cyrius soak` works in any project (b9).** It took `src/main.cyr` for a compiler and failed, whatever the tests did.
+  An iteration is now what `cyrius test` runs; the `.scyr` harnesses come after, once. In a cyrius checkout nothing
+  changes.
+- **`cyrius check --with-deps <file>` checks the file.** For a file with no `include` it compiled `src/main.cyr` and
+  said `ok`, whether `src/main.cyr` takes the file in or not: a syntax error in it was `ok`. The entry that includes the
+  file is compiled now, or the file by itself when none does, and the first line says which.
+- **A `cyrius` found in PATH compiles with the compiler beside it.** With `~/.cyrius/versions/<v>/bin` first in PATH a
+  bare `cyrius` took `~/.cyrius/bin/cycc`, another version's. The pin of a project still goes before both.
+- **A refused `cyrius lib sync` at a moved pin names `cyrius deps`**, which moves a project whose `lib/` holds what
+  `[deps]` takes in. It named `cyrius lib sync --full` alone, which copies the whole library into it.
+- **`#skip-lint` silences every rule** on the line that a warning names: a function's name, a global that reads a later
+  one and an unmatched `}` did not listen.
+- **cyrius-lsp answers every request.** One that it does not know gets the protocol's error -32601, where an editor
+  waited for an answer that never came. An id that is a string comes back as it was; it came back as 0.
+- **A name lookup with a bound keeps it where the clock cannot be read.** It took half as long again: 300 ms were 450,
+  measured on Linux.
+- **A TLS 1.2 server of ours tells a client that has no TLS 1.2 that the version is the reason (b69)**,
+  protocol_version. A client with TLS 1.3 alone, and an OpenSSL client of TLS 1.1, were told handshake_failure; a hello
+  of TLS 1.1 that lists a suite of TLS 1.2 was answered with TLS 1.2.
+- **A server that has TLS 1.3 and answers with TLS 1.2 says so in its random** (RFC 8446 §4.1.3) **and refuses an
+  announced second try.** It did neither, so a client could not find out that somebody on the way had broken its first
+  try.
+- **Warnings that were wrong are gone:** *assigning non-pointer to typed pointer* at `s = callptr(&mks);`, at an
+  if-expression of `Str` handles into a `Str` handle, at `var p: *S = pa;` with `pa: *S[2]`, and at `s = x;` in a
+  generic that is called at `Str`; *undefined function* at `f32v8_lane7(&v)` and each other call that goes to the `_ptr`
+  form of its name; the one at `return none();` beside `return Some(v);`.
+- **Two new warnings.** `bx(n)?` of an enum in a box, in a function that gives a `: stack` pair elsewhere, says that the
+  caller will read the box's address as the tag, as `return bx(n);` did; and so does `return f(n) == 0;` beside
+  `return Ok(x);`.
+- **Messages.** *a fn returning the 9-16 byte struct `P2` returns it in two registers*; it said that the fn is returned.
+  A field's refusal stands at the value, no longer at the parenthesis or the `if` before it. A method of an `impl P`
+  that gives several values where a tuple is wanted is named `'P.tw'`; it was `'P_tw'`. A vector beside an operator says
+  *an operator passes no vector, and 'S_add' takes one - call it by its name*; 6.8.7 refused it too, and named only the
+  vector.
+- **The bootstrap compiler `cybs` holds 4,096 enum members** and refuses one more by name. It held 256 and checked
+  nothing: with one more, the compiler that the seed builds crashed.
+
+### Changed: speed
+
+The plain build and the release build, in instructions; the eight loops of `benches/loops.cyr`. <<FIG: the column x86_64
+`--release` is unit P6's; measure the whole table again on the last tree.>>
+
+| | x86_64, 6.8.7 → 6.8.8 | x86_64, `--release` | aarch64 | riscv64 |
+|---|--:|--:|--:|--:|
+| sieve | 174,968 → 154,236, −12 % | 62,527, −64 % | 189,413 → 189,414 | 187,860 |
+| collatz | 231,737 | 139,733, −40 % | 218,018 → 218,019 | 226,907 |
+| fib | 80,083 | 69,751, −13 % | 82,663 → 82,664 | 108,498 |
+| matmul | 50,879 → 48,569, −5 % | 27,458, −46 % | 60,852 → 56,821, −7 % | 97,550 → 96,398, −1 % |
+| lexid | 157,251 → 146,769, −7 % | 93,167, −41 % | 147,134 → 142,018, −3 % | 154,951 → 145,386, −6 % |
+| hash | 87,896 → 87,432, −1 % | 38,004, −57 % | 109,655 → 98,992, −10 % | 126,289 → 105,161, −17 % |
+| fields | 78,446 → 76,398, −3 % | 34,332, −56 % | 100,462 → 91,711, −9 % | 104,909 → 87,421, −17 % |
+| switch | 122,250 → 121,226, −1 % | 66,792, −45 % | 165,180 → 164,107, −1 % | 163,201 → 161,073, −1 % |
+
+- **The release build** <<P: the bullets, in instructions and in cycles: lane P's count of instructions hid a loss with
+  floats once>>: 29 benchmarks, whole programs, run <<FIG: 0.55>> of 6.8.7's instructions (the geometric mean) and take
+  <<FIG: 0.73>> of its cycles, none more than <<FIG: 0.71 and 0.91>>. The compiler, built so, compiles 6.8.7's source in
+  <<FIG: 2,637 M>> instructions, where 6.8.7 took 4,475 M.
+- **aarch64 and riscv64: a call's arguments are made in the registers they are passed in, and a right side of any number
+  of steps stays off the stack.** Every argument but the last went over it, and `a - (b - i)` too. A call `f(a, b)` is 3
+  instructions where it was 6 and 8, one with six locals 7 where it was 18 and 24. Programs get smaller: one with all of
+  sigil in it by 15 % on aarch64 and 21 % on riscv64.
+- **x86_64: a store has its address's sum as its own.** `p.f = v` is three instructions where it was seven, `p.f = 0`
+  two, `a[i + 1] = v` four where it was seven. A right side, an argument and an address may use a second register before
+  they go to the stack.
+- **x86_64: the arguments of a system call, and of a call through a function's address, are made in their registers**
+  (Linux, macOS, agnos).
+- **x86_64: constants.** `0 - 5`, `70000 * 3`, `-10 / 3` and `~7` are worked out by the compiler; `x == -1` and `x & ~7`
+  have the constant as their own operand; `x * 1`, `x / 1`, `x * 0` and `x % 1` run no multiply and no divide. `x / 0`
+  stops the program as before.
+- **x86_64: `store64(p, v);` and a call whose constant nobody reads make no value (b12)**, and an `#inline` function
+  reads a struct behind a pointer where it lies (b13): a function that gives the sum of three squares of i64 fields of
+  `h.v` is 20 instructions where it was 34.
+- **aarch64: a global read or written whole is two instructions**, not three. **riscv64: a comparison with a constant,
+  as a value,** is one or two shorter.
+- **The compiler needs fewer instructions for 6.8.7's own source**, no switch set and on each machine its own
+  compiler's: 8 % on x86_64 (4,475 M → 4,127 M), 12 % on aarch64 (4,416 M → 3,898 M) and 13 % on riscv64 (4,875 M →
+  4,251 M); on x86_64 10 % for a program with sigil or sandhi. <<FIG: these three again, with the compiler that is
+  shipped, and the times on the five machines.>>
+
+### Removed
+
+- **The passes behind `CYRIUS_IR` (E6).** They took 0.9 % off the compiler's own work at 6.8.7, and each emitter had to
+  tell them what it wrote: a missing word there was a wrong program more than once. Their tables and 173 calls are out
+  of every compiler, 33,576 bytes of cycc. No program's image changes. With them went the variables `CYRIUS_FOLD_OFF`,
+  `CYRIUS_LASE_OFF`, `CYRIUS_IR_LIVENESS`, `CYRIUS_DCE_CAP` and `CYRIUS_DSE_CAP`, which are ignored now, and the lines
+  `ir: ..` and `wp-compact: ..` on stderr.
+
+### Tests and tools
+
+- **What a wrong value does in every spelling.** `propagation_by_enum.sh` (436 rows, new) asks what `?` does in every
+  shape with six enums; `refused_in_every_spelling.sh` has 2,401 rows (1,113) and `spelling_twins.sh` 997 (381).
+- **The wiped key.** `codegen/wiped_local_leaves_no_word.sh` (<<FIG: 568>> rows, new) runs 53 ways to wipe a key on
+  every target that runs here, and holds that an ordinary `i = 0;` costs no register. `crossos/dead_stack_holds_no_key`
+  has 19 checks (6).
+- **The tests of an optimized build.** The gates that built a program a second time with `CYRIUS_IR=3` build it with
+  `CYRIUS_RELEASE=1`; 116 of them named the variable. `codegen/optimizer_shapes.sh` (56 rows) keeps every program that
+  an optimizer got wrong once, in four builds; `release_dce_corpus.sh` and `release_build_of_the_compiler.sh` took the
+  place of two others. Seven gates on the old passes alone are gone, and the folder `ir-opt`.
+- **For the pass** <<P: the rows, and what P6 and P7 add>>: `fn_nodes.sh`, `fn_nodes_share.sh`, `fn_written.sh`,
+  `agnos_written_fns.sh`, `memory/wiped_keys.sh`. `programs/dev/wiped_keys.cyr` writes programs that wipe a key and
+  looks for what is left, `edges.cyr` programs about what crosses the edge of a function, and `two_builds.cyr` compares
+  two builds of one program.
+- **Other new gates:** `agnos_name_lookup.sh` (41 rows, against the fake kernel), `tls_fallback_openssl.sh` (15, both
+  directions against OpenSSL), `check_module_through_its_entry.sh` (11), `soak_in_a_project.sh` (7) and
+  `lsp_answers_every_request.sh` (5).
+- **New tests:** `store_shapes`, `constant_operands`, `option_propagation`, `int_value_routes_int_overload`,
+  `generic_short_type_list` and `tls_native_fallback` in `crossos/`, run on every host, and `crypto/tls_libssl_reasons`.
+  `operands_without_the_stack.sh` has 140 rows (105) and `operands_off_the_stack.sh` 174 (122).
+- `aarch64_short_addresses.sh` looks for the instruction sequence of the Cortex-A53 fault 843419 in what the compiler
+  writes: there is none.
+- **Four declared defects that no row caught any more, after other changes of this release, are caught again.** Each
+  line that they take away is still needed: the row's program had lost its way to it. Seven ceilings of
+  `struct_value_loop_cost.sh` are lowered to what the compiler writes.
+- **Of 3,225 sources,** 6.8.7's tree, vidya's examples and the folds at their tags, **only five are newly refused on
+  x86_64**, all tests of cyrius's own: four held the rule that E2 ends, and one returned the `Str` behind a pointer as
+  another struct's pointer. No message differs in the 1,378 files of the folds.
+- <<FIG: 815 gates (810), 1,060 tests (1,053), 699 of them in `crossos/` (693), api-surface 7,051 (7,034), 951 library
+  mutants (893).>>
+
+### Changed: folds
+
+Five are at a new release, each on pin 6.8.7 and vendored byte for byte from its tag. The seven others stay as in 6.8.7.
+- **niyama 1.3.0: a pattern means in each engine what its flavor means by it, or it is refused.** ⚠ Answers change on
+  purpose, asked of RE2, PCRE2, GNU grep and sed, and vim. An escape that an engine does not have no longer compiles
+  (`BRE_E_BAD_ESCAPE`, `RE2_E_BAD_ESCAPE`, `PCRE_E_BAD_ESCAPE`, `VIM_E_BAD_ESCAPE`), nor does `[z-a]`; every group is -1
+  after a search that finds nothing.
+- **vani 1.3.6** plays and records 24-bit samples in 3 bytes, as many USB sound devices send them, reaches mixer
+  controls that share a name, and says which period and buffer the kernel settled. Nine new public functions.
+- **bayan 1.11.11** divides in hardware on riscv64: `bayan_u64_mulmod`, `bayan_u64_powmod` and the 128-bit divisions by
+  a divisor below 2^64 are 70 to 190 times faster there. No answer changes.
+- **mabda 4.5.8** times a frame's passes on the card: a render pass and a compute pass write the GPU's clock as they
+  begin and as they end, and a resolve that takes the context gives the ticks. Asked for by soorat. Three new public
+  functions, on wgpu; the launcher stays as it is.
+- **sigil 3.16.4** changes nothing for a program.
+
+### Changed: the documents
+
+- **The guide** has a chapter *Wiping a key*. It says how `?` knows an `Option` and which enum may be handed on, what an
+  if-expression of addresses is in a struct's place, where a string literal becomes a `Str`, what the name of an array
+  of pointers is, what becomes of an operator's operand, what `println` takes for a number, how
+  `cyrius check --with-deps` finds what it compiles, what works by name on agnos, and that a handler of interrupts or
+  traps gives every register back. It said that a test whose body runs twice fails; such a test passes when both runs
+  hold, with twice the count, and the command is as it was. <<P: the release build>>
+- [lib-tls-contract.md](docs/development/lib-tls-contract.md) has *A server with TLS 1.2 only* and *Why it failed*.
+  *Moving a pin* of the migration page names the command that each kind of project runs: two of the commands that it
+  gave refuse at a moved pin. ADR-003 and the architecture page speak of no intermediate representation any more.
+
+### Filed
+
+Three issues, each with programs that behave in 6.8.7 as they do here, placed at 6.8.9:
+- [Four forms that read a word where a struct is
+  meant](docs/development/issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md): an if-expression of
+  two `Str` handles into an inline `Str`, `MT { &t2, 1 }` with a nested struct of one field, an operator's function with
+  an untyped first parameter, and `callptr(p, x)?` that gives a pair in a program with neither an `Option` nor an
+  `Either`.
+- [Questions on what a few spellings
+  mean](docs/development/issues/2026-12-31-questions-on-what-a-few-spellings-mean.md): the operator with an untyped
+  parameter, a `cstring` as an argument for a `Str`, the name of an array of pointers as a struct value, two calls that
+  crash where the operator is refused by name, and others.
+- [A TLS 1.2 server's warning unrecognized_name ends our
+  handshake](docs/development/issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md), where OpenSSL's
+  client goes on.
+
+Closed: the seven issues of 2026-12-30 (E1, E2, the four places, the array of pointers, `none()?` with E8, the key wipe,
+and the small finds), voyager's *`net_resolve_ipv4` asks no nameserver on AGNOS*, and <<P: the optimizer's>>.
+
+### Metrics
+
+- **cycc** is <<FIG: its size, built with the pass; on the merged tree, built plain, 2,749,344 B (6.8.7: 2,705,496)>>.
+  <<FIG: `cycc-native-aarch64` 2,431,656 (2,954,632), `cycc_riscv64` 2,494,912 on x86_64 (2,534,632) and 2,884,032 as
+  riscv64 builds itself (3,611,880), `cycc_win` 3,403,264 (3,335,168).>> One heap region was added, `fn_nodes`, and none
+  moved (115).
+- **Speed:** <<FIG: the self-compile in the recorded run, the five machines, the benchmarks, the four programs beside
+  gcc, vidya's 80 examples.>>
+- **Generated programs before the tag:** <<FIG: at the close.>>
+- **`release-gate.sh`** <<FIG: at the close.>>
+- **Not run:** a boot of agnos. <<FIG: the rest at the close.>>
+
 ## [6.8.7] — 2026-12-30
 
 **Compiled programs take fewer instructions on every processor, a function that ends without a `return` gives 0, and what one spelling refuses, every
@@ -225,9 +669,9 @@ All twelve are vendored byte for byte from their tags, each on pin 6.8.6. In eig
 ### Filed
 
 Two issues, each with older faults that the last reviews met; the programs behave in 6.8.6 as they do here. Neither has a place yet.
-- [The address of an array of pointers has no type](docs/development/issues/2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md): `**(&pa)`
+- [The address of an array of pointers has no type](docs/development/issues/archived/2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md): `**(&pa)`
   with `pa: *S[2]` crashes.
-- [Four places that still take what their twin refuses](docs/development/issues/2026-12-30-four-places-that-take-what-their-twin-refuses.md): a `Str`
+- [Four places that still take what their twin refuses](docs/development/issues/archived/2026-12-30-four-places-that-take-what-their-twin-refuses.md): a `Str`
   field, a handle from a destructure, a `: Str` call through `&f`, and an operator's operand.
 
 Closed: kriya's three library asks of 2026-12-24, and the four files of 2026-12-28 and 2026-12-29 that D3 and D4 settle.

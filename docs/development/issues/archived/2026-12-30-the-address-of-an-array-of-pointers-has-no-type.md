@@ -1,6 +1,9 @@
-# `**(&pa)` with `pa: *S[2]` crashes: the address of an array of pointers has no type
+# `**(&pa)` with `pa: *S[2]` crashes: the address of an array of pointers has no type — RESOLVED
 
-**Status:** 🟡 **OPEN** — each program below was run with 6.8.6 and with 6.8.7, 2026-12-30: both have each defect.
+**Status:** ✅ **RESOLVED in 6.8.8** (commits dae8e69fe and a851d0b81): A exits 56, B 162, C 6, D 65 with no warning. `*(&pa) + n` steps by the
+struct (agent default b1). The array's NAME too: `*pa` is the struct (b30), and `pa` is no pointer to another one (b31). Rows AP, AF and AN of
+spelling_twins.sh, APj to APv of refused_in_every_spelling.sh. CHANGELOG [6.8.8].
+Was: 🟡 **OPEN** — each program below was run with 6.8.6 and with 6.8.7, 2026-12-30: both have each defect.
 **Placement:** 6.8.8 (the user, 2026-12-30: "Next release picksup the issues").
 **Discovered:** 2026-12-29, by the reviews of 6.8.7's lanes U and V
 **Severity:** Medium: a crash with no message and compile rc 0 (A), a generic that runs at the wrong type (B); C and D refuse or warn at a right program

@@ -1,6 +1,10 @@
-# `k = 0;` does not take a key out of memory: a callee has saved the register it was in
+# `k = 0;` does not take a key out of memory: a callee has saved the register it was in — RESOLVED
 
-**Status:** 🟡 **OPEN** — run with 6.7.15, 6.8.6 and 6.8.7, 2026-12-30: each leaves the word.
+**Status:** ✅ **RESOLVED in 6.8.8** (the user's E7; commits 97001fac0, e394b3a95, 898e50f81): the program exits 0 on x86_64, aarch64, riscv64
+and cx, and as a Windows program under wine; it is 1 with 6.8.7. A local that is wiped while a call would meet it in its register stays in its frame slot
+(src/frontend/parse/fn/wipe.cyr). Gate codegen/wiped_local_leaves_no_word.sh, crossos/dead_stack_holds_no_key.tcyr. The guide: *Wiping a key*. CHANGELOG
+[6.8.8] E7.
+Was: 🟡 **OPEN** — run with 6.7.15, 6.8.6 and 6.8.7, 2026-12-30: each leaves the word.
 **Placement:** 6.8.8 (the user, 2026-12-30: "Put it in 6.8.8"), beside the optimizer pass, whose wipe rules repair the same thing for `--release` builds.
 **Discovered:** 2026-12-30, by the work on sigil 3.16.4
 **Severity:** Medium for code that handles keys: a wipe that the source asks for is not whole, and nothing is said. A weakness, no vulnerability by the
@@ -9,7 +13,7 @@ ledger's rule: nobody outside the program reads its dead stack.
 
 ## Reproduction
 
-[`plain-wipe.cyr`](repros/2026-12-30-plain-wipe/plain-wipe.cyr) loads a word into a local `k`, calls a function in a loop, sets `k = 0;`, returns, and then counts the word in 4 KB of
+[`plain-wipe.cyr`](../repros/2026-12-30-plain-wipe/plain-wipe.cyr) loads a word into a local `k`, calls a function in a loop, sets `k = 0;`, returns, and then counts the word in 4 KB of
 dead stack. It exits **1**; want 0.
 
 With `secret var k[8];` and `store64(&k, ..)` in its place it exits 0.

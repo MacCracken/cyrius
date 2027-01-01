@@ -1,6 +1,8 @@
-# `h = hz;` binds a handle to a handle of another struct, where a pointer to that struct is refused
+# `h = hz;` binds a handle to a handle of another struct, where a pointer to that struct is refused — RESOLVED
 
-**Status:** 🟡 **OPEN** — decided; run with 6.8.7, 2026-12-30.
+**Status:** ✅ **RESOLVED in 6.8.8** (the user's E2; commit f2bc730d1): each row of the table is refused once, at the value, in the third row's
+words. A `Str` counts as a handle of a struct. Rows HH of refused_in_every_spelling.sh. CHANGELOG [6.8.8] E2.
+Was: 🟡 **OPEN** — decided; run with 6.8.7, 2026-12-30.
 **Placement:** 6.8.8 (the user, 2026-12-30: "Next release picksup the issues")
 **Decision (user, 2026-12-30):** refuse it when the two handles are of different structs. This replaces 6.6.16's rule that a handle rebinds at any pair of
 struct types, for handles as 6.8.7 did for pointers.

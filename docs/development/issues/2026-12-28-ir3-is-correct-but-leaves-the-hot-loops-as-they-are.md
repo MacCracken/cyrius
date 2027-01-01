@@ -90,7 +90,8 @@ So the loops have most of their gain already. What the pass adds is about 15 % o
 stand before it can ship: a key that a function wipes, or that its caller burns, may stay in dead stack (sigil's `ghash_clmul` sees one word), and a direct call of
 a `#naked` function has to keep its last argument in rax.
 
-**What the emitters still leave**, found by 6.8.7's work, for whoever comes next:
+**What the emitters still leave**, found by 6.8.7's work. 6.8.8 did the first, the second, the fourth and the fifth; the third, a base and an
+index that are both in registers, was not taken in the plain build:
 - a store through a sum, `p.f = v`, makes its address first: 6 to 8 instructions where 2 would do, the largest loss left in code with structs;
 - an argument that needs rcx sends those before it to the stack; an indirect call and a system call fold no argument;
 - a base and an index that are both in registers are added before the load, for only the register picker knows them;
@@ -158,7 +159,7 @@ In this order, each step with its own before and after:
 1. **At emit, no IR.** Items 1, 2 and 3. They would help the default build, and the compiler itself. The `/` and `%` arms are in the
    shared parser, so item 1 reaches aarch64 too, where `EIDIV` is an `sdiv` whatever the divisor. What it saves there is not measured.
 2. **The review.** Decide what the IR should be: whether it gets a lowering path, so that a pass can replace, reorder and move
-   instructions. [roadmap_6.md](../roadmap_6.md) § *IR passes and integer register allocation for aarch64 and riscv64* (v6.9.x)
+   instructions. [roadmap_6.md](../roadmap_6.md) § *The pass over whole functions and integer register allocation for aarch64 and riscv64* (v6.9.x)
    already asks whether the passes get a form that is not x86 bytes. It is the same decision, so take them together.
 3. **On that form:** loop-invariant code, items 4 and 5, then the register picker over it.
 4. **The compile time.** +61 % is too much for a mode that people should ship with.

@@ -1,6 +1,10 @@
-# Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments
+# Small finds of the documentation sweep: wrong words in messages, checks that miss a case, stale comments — RESOLVED
 
-**Status:** 🟡 **OPEN** — found while every document was read against 6.8.7, 2026-12-30. The first four were run again by the reviewer; the others are as the readers reported them.
+**Status:** ✅ **RESOLVED in 6.8.8**, but for item 9, which is the user's and has gone to
+[a file of its own](../2026-12-31-questions-on-what-a-few-spellings-mean.md): 1 a literal is refused (b8, 3cf14a2bd) · 2 `*p` of a `*Str` is a `Str` in every
+place (d26725aa7) · 3 8c9046ea0 · 4 b9, adfc3825a · 5 1542609c8 · 6 aa389321c · 7 e8587c2ce · 8 b5e48844a, with a refusal at that number that was real · 10
+the cause was cx's backend, not ganita (b10, 8778a9ccf) · 11 a024b21c3 · the comments 5a7f501c9 and f7ac20326. CHANGELOG [6.8.8].
+Was: 🟡 **OPEN** — found while every document was read against 6.8.7, 2026-12-30. The first four were run again by the reviewer; the others are as the readers reported them.
 **Placement:** 6.8.8 (the user, 2026-12-30: "caught for repair in 6.8.8"). Each is a few lines.
 **Severity:** Low
 

@@ -4,7 +4,7 @@
 # `cyrius soak [N]` IN A PROJECT THAT IS NO COMPILER'S runs the project's tests N times, as `cyrius test` runs them, and then the .scyr
 # harnesses. It compiled the project's `src/main.cyr` as if it were a compiler, ran that program with its source on stdin and called the
 # iteration failed: exit 1, however the tests and the harnesses went.
-# docs/development/issues/2026-12-30-small-finds-of-the-documentation-sweep.md, item 4. In a compiler's tree (`src/main_cx.cyr` stands in it)
+# docs/development/issues/archived/2026-12-30-small-finds-of-the-documentation-sweep.md, item 4. In a compiler's tree (`src/main_cx.cyr` stands in it)
 # an iteration is the self-host and tests/tcyr, as before: cyrius_soak_describes_failures.sh, walkers_fail_closed_unreadable_dir.sh.
 #
 # ROWS: each program prints a mark, so that what ran is counted, not read off the verdict.

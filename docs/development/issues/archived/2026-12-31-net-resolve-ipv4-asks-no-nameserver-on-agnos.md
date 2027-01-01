@@ -1,6 +1,11 @@
-# `net_resolve_ipv4` asks no nameserver on AGNOS: no name but `localhost` and those in /etc/hosts resolves there
+# `net_resolve_ipv4` asks no nameserver on AGNOS: no name but `localhost` and those in /etc/hosts resolves there — RESOLVED
 
-**Status:** 🟡 **OPEN**
+**Status:** ✅ **RESOLVED in 6.8.8** (commits 9d7a5e6f7, 62eef6721, c81df2464; rows 36260cf44): the kernel's nameserver is asked over #51 to #54,
+then the first IPv4 one of /etc/resolv.conf, never 127.0.0.1, under the same clock and with the same checks of the answer as elsewhere, and the sender is
+compared. `async_resolve` gives a task there. Gate agnos_name_lookup.sh, 41 rows, against the fake kernel. ⚠ The filed program was NOT run on an agnos: the
+first boot has to look at one thing first, whether udp_recv#53 writes the sender's address in the kernel's form (10.0.2.3 = 0x0A000203) and its port as a
+plain number. If it does not, every answer is dropped and a name is -1 after 4 s. CHANGELOG [6.8.8].
+Was: 🟡 **OPEN**
 **Placement:** 6.8.8 (the user, 2026-12-31: "Yes, in 6.8.8", so that sandhi 1.15.0, which pins it, can use it). Read against 6.8.7's source the same day: the claims hold.
 **Discovered:** 2026-12-31, by voyager (a web browser in Cyrius), whose requests through sandhi all failed on AGNOS.
 **Severity:** High for programs on AGNOS that name a host, none elsewhere.

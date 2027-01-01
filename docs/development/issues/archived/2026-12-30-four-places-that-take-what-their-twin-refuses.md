@@ -1,6 +1,9 @@
-# Four places that still take what their twin refuses: a `Str` field, a handle from a destructure, a `: Str` call through `&f`, an operator's operand
+# Four places that still take what their twin refuses: a `Str` field, a handle from a destructure, a `: Str` call through `&f`, an operator's operand — RESOLVED
 
-**Status:** 🟡 **OPEN** — each program below was run with 6.8.6 and with 6.8.7, 2026-12-30: both have each defect.
+**Status:** ✅ **RESOLVED in 6.8.8** (commits f96859dfd A, f640fe4d2 B, 9e5eaa286 C, 45cd1dd44 D; with them 65d3391e2, 3a9518717 and
+d26725aa7): each program is refused at the value, in its twin's words. Rows SF, DM, SW and OP of refused_in_every_spelling.sh. CHANGELOG [6.8.8], *Is
+refused now*.
+Was: 🟡 **OPEN** — each program below was run with 6.8.6 and with 6.8.7, 2026-12-30: both have each defect.
 **Placement:** 6.8.8 (the user, 2026-12-30: "Next release picksup the issues"). The rule is decided (the user, 2026-12-29: "Refuse every spelling"), what is left is the work.
 **Discovered:** 2026-12-29 and 2026-12-30, by the reviews of 6.8.7's lanes U and V
 **Severity:** Medium: a crash (D) or a wrong value (A, B) with no message, or with a warning only (C)

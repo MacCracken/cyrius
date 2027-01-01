@@ -13,7 +13,7 @@ holds for `callptr` too.
 
 | Target | Arguments in registers | The others, on the stack | Result | The call goes through |
 |---|---|---|---|---|
-| x86_64 Linux, macOS, agnos | 1 to 6: `rdi` `rsi` `rdx` `rcx` `r8` `r9` | 8 bytes each, the **last** at `[rsp]` | `rax` | a stack slot |
+| x86_64 Linux, macOS, agnos | 1 to 6: `rdi` `rsi` `rdx` `rcx` `r8` `r9` | 8 bytes each, the **last** at `[rsp]` | `rax` | `rax`; a stack slot past 6 arguments |
 | Windows, UEFI | 1 to 4: `rcx` `rdx` `r8` `r9` | 8 bytes each in order, argument 5 at `[rsp+32]`, above the 32 bytes of shadow space that every call has | `rax` | `rax`; `r11` past 4 arguments |
 | aarch64 Linux, macOS | 1 to 6: `x0` to `x5` | 16 bytes each, the **last** at `[sp]` | `x0` | `x6` |
 | riscv64 | 1 to 6: `a0` to `a5` | 16 bytes each, the **last** at `[sp]` | `a0` | `t1` |
@@ -42,7 +42,9 @@ For code in an `asm { }` block or a `#naked` function
   argument (since 6.8.7: the last arguments are made in the registers they are passed in). Name the parameter. A direct
   call of a `#naked` function is the exception and still has it there; a call through a pointer has not.
 - **After an operator, a load or a store no scratch register holds what you would expect** (6.8.7): `rcx` is not an
-  operator's right side and not the address of a global, and `rax` does not hold a float that was just stored.
+  operator's right side and not the address of a global, and `rax` does not hold a float that was just stored. Since
+  6.8.8 `rcx` is not the address that a store wrote to either, `rax` holds no constant that was stored, and `rdx` not the
+  high half of a product: call `mulh64(x, y)`.
 - **A function keeps the registers that the platform's C convention tells it to keep**: on x86_64 `rbx`, `rbp` and `r12`
   to `r15`, on Windows also `rdi`, `rsi` and `xmm6` to `xmm15`, on aarch64 and riscv64 the frame pointer; it does not
   write the others. C code can therefore call a cyrius function by its address.

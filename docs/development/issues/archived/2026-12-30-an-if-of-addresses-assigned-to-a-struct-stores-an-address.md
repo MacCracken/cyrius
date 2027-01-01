@@ -1,6 +1,9 @@
-# `o = if (c) { &o2 } else { &o3 };` stores an address in the first field of `o`, where `o = &o2;` copies
+# `o = if (c) { &o2 } else { &o3 };` stores an address in the first field of `o`, where `o = &o2;` copies — RESOLVED
 
-**Status:** 🟡 **OPEN** — decided; run with 6.8.7, 2026-12-30. The change is written and needs its review.
+**Status:** ✅ **RESOLVED in 6.8.8** (the user's E1; commit b40ed7f43): the program exits 6, and each other place copies too: a field, `*p`, a
+global, a parameter, a `for` step, a captured name, an if inside an if. A branch that points at another struct is refused, a handle on the left
+rebinds. Rows IE of spelling_twins.sh, OBs and OBt of refused_in_every_spelling.sh, crossos/struct_address_assign_copies.tcyr. CHANGELOG [6.8.8] E1.
+Was: 🟡 **OPEN** — decided; run with 6.8.7, 2026-12-30. The change is written and needs its review.
 **Placement:** 6.8.8 (the user, 2026-12-30: "Next release picksup the issues")
 **Decision (user, 2026-12-30):** it copies the struct, as `o = &o2;` does since 6.8.7 (D4). This replaces what 6.7.15's D15 left an if-expression of
 pointers in a struct's place: one word.

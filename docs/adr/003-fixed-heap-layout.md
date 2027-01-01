@@ -43,10 +43,10 @@ code buffer of 4 MiB and a fixup table of its own.
 The rationale holds for the rest. And the tables that grow stay deterministic: what is allocated, and when, follows from
 the input alone, so the compiler still reproduces itself byte for byte.
 
-## Layout (a summary, at 6.8.7)
+## Layout (a summary, at 6.8.8)
 
 The `HEAP MAP` comment in `src/main.cyr` is the authority. `tests/gates/memory/heapmap.sh` holds it to the code: no two
-regions overlap, and every offset that the code uses is in the map (114 regions). ⚠ Before you touch an offset, read the
+regions overlap, and every offset that the code uses is in the map (115 regions). ⚠ Before you touch an offset, read the
 map and not this table.
 
 The region is `S + 0xF600000`, 246 MiB of address space that is used as it is touched. It comes from `brk` on Linux and
@@ -65,6 +65,7 @@ from one anonymous mapping on macOS, Windows and AGNOS.
 0x91A000  struct field pools 128 KB  field types and names, packed
 0x93A000  fn tables       ~1 MB     until they grow
 0x107B000 fixup_tbl        16 MB    until it grows (the bytecode compiler's is at 0x150B000)
+0x2080000 fn_nodes        ~29 MB    what the pass over whole functions reads a function into (6.8.8, x86_64)
 0x457C000 lexid heads     ~130 KB   the identifiers' chains (their entries are at 0xF400000)
 0x459D000 preprocess_out   24 MB    what includes and #derive expand to
 0x5D9D000 local tables    512 KB    4 tables for the slots of one function
