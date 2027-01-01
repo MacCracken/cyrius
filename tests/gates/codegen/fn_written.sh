@@ -36,6 +36,8 @@
 #   E           a fn that is declared again: the jump over its first five bytes stands, whatever waited there, or right behind
 #               them: a call of a fn that goes with CYRIUS_DCE=1, one that is known and one that waits for its distance.
 #   D <source>  with CYRIUS_DCE=1 the same fns go as in the default build: a fn that ends without `leave; ret` too.
+#   N           what only code behind a `return` names is not in the program (CYRIUS_DCE=1): a global, a literal, a fn. But a
+#               call of a fn that is nowhere is refused there as in the plain build, and let through in a dead fn.
 #   V <fn>      a local that float code reads, an f32, a whole vector have an xmm register in a loop, and nothing is loaded.
 #   T <test>    a test of the corpus, in the three modes.
 #   R           a fn that does not fit is left alone (reason 50) with its jumps and its fixups: a compiler with some
@@ -85,6 +87,9 @@
 # mutant: a_waiting_call_behind_the_jump src/backend/x86/emit.cyr EFNREDIRECT "L64(f) < old_off + 6" => "L64(f) < old_off + 5" -> "E "
 # mutant: dead_calls_of_nothing_stay src/backend/x86/fixup.cyr _fx_leaves "    if (o == 0x0B0F) { return 1; }\n" => "" -> "D tests/tcyr/crossos/cli_host_pie_refusal"
 # mutant: dead_fns_stay src/backend/x86/fixup.cyr _fx_dead_safe "    if (safe == 0 && _z(Z_RN) > 0) { safe = _fx_leaves(dfoff, dfend); }\n" => "" -> "D "
+# mutant: gone_code_names_things src/backend/x86/fn_write.cyr _fz_place "0 - 2 - fi);" => "0 - 1);" -> "N "
+# mutant: gone_code_calls_nothing src/backend/common/runtime.cyr _dce_undef_check "        if (coff != 0 - 1) {" => "        if (coff >= 0) {" -> "N a call"
+# mutant: gone_code_is_live src/backend/common/runtime.cyr _dce_undef_site "    var host = 0 - 2 - coff;" => "    var host = 0 - 1;" -> "N a call"
 # mutant: a_store_in_between src/common/fn_nodes.cyr _fz_late "((0x2019010FFF >> k) & 1)" => "((0x201901CFFF >> k) & 1)" -> "B plain"
 # mutant: an_address_of_another_time src/common/fn_nodes.cyr _fz_late "{ if (_fz_reads(q, v) == 1) { return 0; } }" => "{ }" -> "B plain"
 # mutant: bytes_below_zero src/backend/x86/fn_write.cyr _fz_cclow "    if (w > 0 && c > 0x8B) {" => "    if (w > 9 && c > 0x8B) {" -> "B plain"
@@ -746,6 +751,31 @@ for s in src/main.cyr programs/cyrfmt.cyr cbt/cyrius.cyr tests/tcyr/crossos/cli_
   if [ "$(wc -l < "$T/d0")" -gt 15 ] && cmp -s "$T/d0" "$T/d1"; then ok "D $s: $(wc -l < "$T/d0") fns stay, the default build's"
   else bad "D $s: not the default build's $(wc -l < "$T/d0") fns; more: $(comm -13 "$T/d0" "$T/d1" | head -5 | tr '\n' ' ') fewer: $(comm -23 "$T/d0" "$T/d1" | head -5 | tr '\n' ' ')"; fi
 done
+
+# ── N: code that is gone ─────────────────────────────────────────────────────────────────────
+cat > "$T/n.cyr" <<'CYR'
+var ring: u8[600000];
+var last = 0;
+fn apply(f, x): i64 { return callptr(f, x); }
+fn big(x): i64 { var s = 0; var i = 0; while (i < x) { s = s * 31 + i; i = i + 1; } return s; }
+fn live(x): i64 { return x + 1; ring[x] = 4; return apply(&big, load8("a literal that nobody reads" + x)); }
+syscall(60, live(1) - 2);
+CYR
+there() {      # what of the three is in the program that CYRIUS_RELEASE=$1 gives, and its exit
+  rc=0; CYRIUS_DCE=1 CYRIUS_RELEASE=$1 CYRIUS_SYMS="$T/n.syms" "$CC" < "$T/n.cyr" > "$T/n" 2> "$T/n.e" || rc=$?
+  chmod +x "$T/n"; if [ "$rc" = 0 ]; then "$T/n" || rc=$?; fi
+  echo "$rc $(grep -c 'large static data' "$T/n.e") $(grep -ac 'a literal that nobody reads' "$T/n") $(grep -c ' big$' "$T/n.syms")"
+}
+g="$(there 0), $(there 1)"
+if [ "$g" = "0 1 1 1, 0 0 0 0" ]; then ok "N the global, the literal and the fn that only code behind a return names are gone"; else bad "N code behind a return: exit, global, literal and fn are '$g', not '0 1 1 1, 0 0 0 0'"; fi
+printf 'fn f(x): i64 { return 1; nowhere(x); }\nsyscall(60, f(1) - 1);\n' > "$T/n1.cyr"
+printf 'fn f(x): i64 { return 1; nowhere(x); }\nsyscall(60, 0);\n' > "$T/n2.cyr"
+g=""
+for n in n1 n2; do for r in 0 1; do
+  rc=0; CYRIUS_RELEASE=$r "$CC" < "$T/$n.cyr" > "$T/n" 2> "$T/n.e" || rc=$?
+  g="$g$rc$(grep -c "undefined function 'nowhere' (reachable call site)" "$T/n.e") "
+done; done
+if [ "$g" = "11 11 00 00 " ]; then ok "N a call of a fn that is nowhere, behind a return: refused in a live fn, let through in a dead one"; else bad "N a call of a fn that is nowhere, behind a return: '$g', not '11 11 00 00 '"; fi
 
 # ── T: tests of the corpus ───────────────────────────────────────────────────────────────────
 cat > "$T/t1.sh" <<'SH'

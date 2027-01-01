@@ -2717,7 +2717,7 @@ fn _fz_whole(S): i64 {
 }
 # The fn: its prologue ends at save_cp, where it saves the callee-saved registers, and what is read begins at
 # fn_start, behind them. Its vregs get registers, and it is written again. The answer is `_fz_hook`'s.
-fn _fz_run(S, save_cp, fn_start): i64 {
+fn _fz_run(S, fi, save_cp, fn_start): i64 {
     store64(_fzs + Z_LO, fn_start);
     store64(_fzs + Z_P, fn_start);
     store64(_fzs + Z_HI, GCP(S));
@@ -2755,7 +2755,7 @@ fn _fz_run(S, save_cp, fn_start): i64 {
     if (_z(Z_DUMP) == 1) { _fz_dump(); }
     _fz_frame(S);
     if (_fz_emit() == 0) { return 0; }
-    _fz_place(S, save_cp - 11);
+    _fz_place(S, fi, save_cp - 11);
     return 1;
 }
 fn _fz_hook(S, fi, save_cp, fn_start): i64 {
@@ -2772,7 +2772,7 @@ fn _fz_hook(S, fi, save_cp, fn_start): i64 {
         }
         var size = GCP(S) - fn_start;
         store64(_fzs + Z_WHY, 0);
-        r = _fz_run(S, save_cp, fn_start);
+        r = _fz_run(S, fi, save_cp, fn_start);
         if (r == 0 && (_z(Z_OFF) & 16) == 0) { store64(_fzs + Z_TAIL, _fz_burnt(S, fn_start)); }
         _fz_count(size);
         if (_z(Z_WHY) != 0 && _z(Z_REP) == 1) {

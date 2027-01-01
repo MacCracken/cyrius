@@ -1523,7 +1523,7 @@ fn _fz_emit(): i64 {
     return 1;
 }
 # Code position c is what fixup fx is for. A second one that wants it (a loop's test is written twice) gets a record of
-# its own. A record that nobody takes keeps the position -1, which the patch walk skips.
+# its own. A record that nobody takes is for code that is gone (`_fz_place`).
 fn _fz_plfix(S, c, fx): i64 {
     var a = _fixup_base + fx * 16;
     if (load64(a) < 0) { store64(a, c); return 0; }
@@ -1549,9 +1549,13 @@ fn _fz_pltab(S, at, to, p): i64 {
     _wpsw_add(S, at + to, n);
     return 0;
 }
-# The new code over the old one from `at` on, where the prologue starts, its jumps and fixups patched, and the
+# The new code of fn fi over the old one from `at` on, where the prologue starts, its jumps and fixups patched, and the
 # registries that later passes read: the fn's jumps and known calls, no jump targets, no NOP runs.
-fn _fz_place(S, at): i64 {
+# ⛔ What only code named that is gone (behind a `return`, a dead store) keeps a record, with the position -2 - fi:
+# nothing is patched there, no global, literal or fn stays in the program for it, and a call of a fn that is nowhere is
+# refused as in a plain build, when fi is reachable (`_dce_no_site`, `_dce_undef_check`, backend/common/runtime.cyr).
+# With -1, a site that nobody can place, the first three stayed and the call was let through.
+fn _fz_place(S, fi, at): i64 {
     var end = at + _z(Z_O);
     while (_codebuf_cap != 0 && end + 64 >= _codebuf_cap - 64) { _codebuf_grow(S); }
     S64(S + 0x1A0000, 0);
@@ -1574,6 +1578,11 @@ fn _fz_place(S, at): i64 {
             if (n < 1024) { S64(S + 0x1A0008 + n * 8, c); n = n + 1; S64(S + 0x1A0000, n); }
             _wpjs_add(S, c);
         }
+        i = i + 1;
+    }
+    i = _z(Z_FX0);
+    while (i < _z(Z_FXN)) {
+        if (load64(_fixup_base + i * 16) < 0) { store64(_fixup_base + i * 16, 0 - 2 - fi); }
         i = i + 1;
     }
     _wcopy(_codebuf_base + at, _fzs + Z_OUT, _z(Z_O));
