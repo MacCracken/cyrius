@@ -98,7 +98,7 @@ fn ISINCLUDE(S, pos, bl): i64 {
 }
 
 # Preprocess: expand include directives in-place.
-# Reads the raw input at S + _SRCB, writes the expanded output to S+0x459D000 (24 MB).
+# Reads the raw input at S + _SRCB, writes the expanded output to _ppo (util.cyr, THE SOURCE IN MEMORY).
 # Check if buffer at pos starts with a directive (returns length or 0)
 fn ISDEFINE(S, pos, bl): i64 {
     # Leading whitespace tolerated (see PP_SKIP_WS). Note that the
@@ -545,7 +545,7 @@ fn _pp_a64_close(S, ev, d, out, op): i64 {
 # `#@a-` lines before it (outside string literals) leave a positive depth. Linear, and
 # called only when the raw-literal warning would otherwise fire. CHANGELOG [6.6.12]
 fn PP_A64_NATIVE_AT(S, off): i64 {
-    var base = S + 0x459D000;
+    var base = S + 0x7400000;
     var n = GBL(S);
     if (off > n) { off = n; }
     var i = 0;

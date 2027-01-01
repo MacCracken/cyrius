@@ -116,11 +116,8 @@ fn PP_MACRO_CALLABLE(S, ip, bl): i64 {
 
 # ⛔ 6.6.6 bite 19f — WHY PP_MACRO_PASS HAS TO RE-READ ITS INPUT.
 #
-# The preprocessor's buffers are TWO: the source buffer at `S+_SRCB` (input_buf, 24 MB) and
-# preprocess_out at `S+0x459D000` (24 MB). The documented contract for every pass is "write to
-# preprocess_out and copy BACK here" (see the heap map in src/main.cyr). PP_IFDEF_PASS does NOT
-# copy back — its header says so — and it leaves `S+_SRCB` holding its own INPUT, truncated to
-# the 1 MB helper window. PP_MACRO_PASS then reads `S+_SRCB` and writes preprocess_out.
+# The pass reads the source buffer `S+_SRCB` and writes `_ppo` (util.cyr, THE SOURCE IN MEMORY). Nobody copied the pass
+# before it back: PP_IFDEF_PASS left `S+_SRCB` holding its own INPUT.
 #
 # So merely HAVING one function-like `#define` anywhere in the source (`_pp_macro_count > 0` is
 # the pass's only entry condition) REPLACED the ifdef-filtered source with the unfiltered one:
@@ -139,8 +136,8 @@ fn PP_MACRO_CALLABLE(S, ip, bl): i64 {
 # caller's `_pp_macro_count == 0` early return, so a program with no function-like macro pays
 # nothing. CHANGELOG [6.6.6]
 fn PP_SYNC_SRCB(S, bl): i64 {
-    var i = 0;
-    while (i < bl) { store8(S + _SRCB + i, load8(S + 0x459D000 + i)); i = i + 1; }
+    _srcb_room(S, bl, 0);
+    _pp_copy(S + _SRCB, _ppo, bl);
     return 0;
 }
 
@@ -420,10 +417,8 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
 }
 
 # v5.6.42: src_base carries the SOURCE buffer base. PP_PASS path passes
-# `S + _SRCB` (the raw input). PP_IFDEF_PASS path passes the `tmp` mmap
-# buffer that holds the full uncapped expanded source — needed because
-# PP_IFDEF_PASS's S + _SRCB copy-back is bounded to 1048576 B and reads past
-# that boundary would land in stale heap bytes. Same shape as the
+# `S + _SRCB` (the raw input). PP_IFDEF_PASS path passes `tmp`, its copy of the
+# expanded source. Same shape as the
 # v5.6.30 PP_DERIVE_* fix; this closes the rest of the family
 # (PP_DEFINE / PP_DEFINED / PP_GETVAL / PP_EVAL_IF / PP_HASH).
 fn PP_HASH(src_base, pos): i64 {
@@ -822,7 +817,7 @@ fn _pp_plat_at(base, pos, sym): i64 {
 # Used by the v5.4.19 `#ifplat` directive; the symbol is hashed at call
 # time from the same literal string the compiler's driver registers.
 # `base` is the buffer the directive sits in, as PP_DEFINED's `src_base`: S + _SRCB for
-# PP_PASS, PP_IFDEF_PASS's uncapped `tmp` (its S + _SRCB copy stops at 1 MiB). 6.6.20
+# PP_PASS, PP_IFDEF_PASS's `tmp`. 6.6.20
 fn PP_IFPLAT_MATCH(S, base, pos): i64 {
     # Skip leading whitespace (spaces and tabs — 6.6.20, see PP_SEP)
     var k = _pp_plat_at(base, PP_SEP(base, pos), 0);

@@ -93,7 +93,7 @@ fn _str_end_line(S, ti): i64 {
     var e = _str_tok_end(S, ti);
     var ln = GTLINE(S, ti);
     while (p < e) {
-        if (load8(S + 0x459D000 + p) == 10) { ln = ln + 1; }
+        if (load8(S + 0x7400000 + p) == 10) { ln = ln + 1; }
         p = p + 1;
     }
     return ln;

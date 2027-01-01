@@ -531,7 +531,7 @@ census26() {
     c_def=$(grep -c '^fn PP_LEXST(st, c): i64 {$' "$D/26.code" || true)
     c_tail=$(grep -c '^    return PP_LEXST(st, c);$' "$D/26.code" || true)
     c_lw=$(grep -c 'LEXATTRWORD(base, i, n)' "$D/26.code" || true)
-    c_lx=$(grep -c 'LEXATTRWORD(S + 0x459D000, p, bl)' src/frontend/lex/lex.cyr || true)
+    c_lx=$(grep -c 'LEXATTRWORD(S + 0x7400000, p, bl)' src/frontend/lex/lex.cyr || true)
     c_why="guarded sites $c_guard (want >=9), PP_LEXST_AT( $c_at (want guards+1), PP_LEXST( $c_bare (want guards+2), definition $c_def / tail $c_tail (want 1 / 1), LEXATTRWORD in PP $c_lw / LEX $c_lx (want 1 / 1)"
     [ "$c_guard" -ge 9 ] && [ "$c_at" = $((c_guard+1)) ] && [ "$c_bare" = $((c_guard+2)) ] \
         && [ "$c_def" = 1 ] && [ "$c_tail" = 1 ] && [ "$c_lw" = 1 ] && [ "$c_lx" = 1 ]

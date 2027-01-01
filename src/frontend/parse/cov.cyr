@@ -390,12 +390,8 @@ fn _cov_tail(S): i64 {
 # open that fails returns quietly: the CLI names a run that left no record.
 fn _cov_finish(S): i64 {
     if (_cov_mode == 0) { return 0; }
-    var out = S + 0x459D000;
+    var out = S + 0x7400000;
     var op = GBL(S);
-    if (op + 8192 > 25165824) {
-        PRSTR("error: the execution-coverage mode's dump does not fit the 24MB preprocess buffer\n");
-        _die(1);
-    }
     var ag = 0;
     if (PP_FLAG_SLOT(S, PP_HASH_CSTR("CYRIUS_TARGET_AGNOS")) >= 0) { ag = 1; }
     var mac = 0;

@@ -1265,8 +1265,8 @@ _chk_gate "$ROOT/tests/gates/frontend/switch_labels.sh"
 _chk_gate "$ROOT/tests/gates/frontend/parameter_named_once.sh"
 
 # 6.6.6 bite 19f: a function-like `#define` must not change the source every other pass
-# produced. PP_IFDEF_PASS does not copy its filtered output back to input_buf, and
-# PP_MACRO_PASS reads input_buf and writes preprocess_out — so merely HAVING one function-like
+# produced. PP_IFDEF_PASS did not copy its filtered output to where PP_MACRO_PASS reads its input,
+# so merely HAVING one function-like
 # macro in scope put stripped `#ifdef` arms back into the build (an aarch64 `x0` in an x86
 # compile) and truncated the source at the 1 MB helper window. An object-like `#define` never
 # ran the pass, which is why it stood. Row C is a byte-for-byte binary differential.
@@ -2467,6 +2467,10 @@ _chk_gate "$ROOT/tests/gates/memory/compiler_arena_refused.sh"
 # compiler whose blocks end at a page that is not there writes every format's bytes, the output is mapped with the
 # file's size (it was 1 GiB for every compile), and a program of one line compiles in 560,000 KiB of address space.
 _chk_gate "$ROOT/tests/gates/memory/blocks_of_their_own.sh"
+
+# 6.8.9 — 64 MiB of source (24 MiB before): of the entry's own text, of many files, of a macro's expansions; a program over
+# that is refused with the size that it has, and not with a size just over the limit. 13 of the 14 rows are red on 6.8.8.
+_chk_gate "$ROOT/tests/gates/memory/source_limits.sh"
 
 # 6.6.7 (bite 9) — the lint and doc walkers FAIL CLOSED. A cyrlint/cyrdoc that crashed, hung,
 # refused the file or did not exist scored "0 findings" in `cyrius audit`, the driver's lint

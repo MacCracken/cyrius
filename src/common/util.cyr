@@ -1058,7 +1058,11 @@ fn _mem_block(n, what): i64 {
         PRNUM(n);
         _ew(" bytes for ", 11);
         PRSTR(what);
-        PRSTR(" (the system refused it; check ulimit -v)\n");
+        PRSTR(" (the system refused it");
+        #ifdef CYRIUS_TARGET_LINUX
+        PRSTR("; check ulimit -v");
+        #endif
+        PRSTR(")\n");
         _die(1);
     }
     return p + 4096;
@@ -3985,43 +3989,110 @@ fn _xd_check(S, d0, tag): i64 {
 #
 # Bounded at 480 on purpose: a top-level `var x[N]` is N*8 bytes under cycc but N
 # BYTES under cybs, and this file is on the seed path — 480 is inside 512 either way.
-# v6.5.22 — BASE OFFSET of the raw-stdin / preprocessor WORKING buffer.
-#
-# It was 0 (S + 0) with a 1 MB cap, and that cap became consumer-blocking: sigil's
-# bundle is 1,084,265 B, mabda's 1,259,999 B and drishti's 1,403,806 B — all three
-# refused with `input exceeds 1MB buffer`. It could not simply grow in place: the
-# 0x100000-0x18F830 gap above it is OCCUPIED (fn_name_hash 0x110000, fn_start_hash
-# 0x114000, var_noffs 0x11A000, var_sizes 0x12A000, var_types 0x13A000).
-#
-# So it moved (v6.4.52) into the RETIRED `output_buf` band — 16 MB at 0x4D9D000, contiguous
-# immediately above preprocess_out and ending exactly at the locals table. ⚠ THAT PLACEMENT IS
-# HISTORY as of v6.5.39: sitting directly on top of preprocess_out is exactly what capped the
-# preprocessor at 8 MB, so this buffer moved again, to the arena top, and preprocess_out took
-# the vacated band. ⭐ It also retires the old `tok_names`-nested-inside-input_buf hazard
-# and its "pool end must stay <= 0x100000" constraint — the buffer no longer
-# overlaps tok_names at all.
-#
-# ⚠ This is the base for RAW INPUT *and* for every preprocessor pass, because the
-# passes write to preprocess_out and COPY BACK here (PP_MACRO_PASS). Anything
-# reading the source stream reads `S + _SRCB + <offset>`.
-# ⭐ v6.5.39 — RELOCATED 0x4D9D000 -> 0x7400000 (the arena top) so `preprocess_out` can grow
-# into the 16 MB this vacates. `preprocess_out`'s 8 MB ceiling was a HARD BUILD FAILURE with no
-# flag, no env var and no manifest key: a project that hit it could only make its source
-# smaller, and in practice that meant hand-vendoring a subset of its dependencies. thoth was at
-# ~96 % of the cap before adding anything, and a dozen sibling repos measure 8-12 MB.
-#
-# ⚠ WHY input_buf MOVED AND preprocess_out DID NOT, which is the whole reason this is a small
-# change: `preprocess_out`'s base is a bare literal `0x459D000` at ~90 code sites across 8
-# files, while this buffer's base is THIS ONE named constant. Growing preprocess_out in place
-# and shifting everything above it would instead have moved `fn_local_names` (60 code sites).
-# Same pattern the map already used twice — lexid_entries and the per-fn local tables were both
-# relocated to the arena top when they were boxed in.
-#
-# ⚠ THE TWO CAPS MUST STAY EQUAL. `PP_REF_PASS` copies its expanded output from preprocess_out
-# back into THIS buffer, so a preprocess_out larger than _SRC_CAP would overflow the arena.
-# `tests/gates/memory/preprocess_arena_caps.sh` fails the build if they diverge.
-var _SRCB = 0x7400000;
-var _SRC_CAP = 25165824;
+# ================================================================
+# THE SOURCE IN MEMORY. Three buffers hold it while it is preprocessed (src/frontend/lex/pp/):
+#   S + _SRCB   the entry as it was read, a block that grows while it is read (_src_read). PP_PASS is its last reader and
+#               gives it back; PP_MACRO_PASS takes one of its own size there for its input.
+#   _ppo        what a pass writes: preprocess_out, 65 MiB of the arena at 0x7400000 (main.cyr's map). The lexer, the file
+#               map and every message read it there and nowhere else.
+#   _ppt        PP_IFDEF_PASS's input, a block for each of its walks that is longer than the one before.
+# ⛔ The last byte of each is the last that its user asked for. A pass asks before it writes (_ppo_room), for the whole of
+# what is left of its input and _PP_ROOM more: one construct never writes more than that (an expansion of the largest
+# macro is 4.2 MB), but for a file that is taken in, whose reader asks by its size.
+# A text that outgrows the arena's 65 MiB goes on in a block of its own, and so does the pass: when all is done it is
+# small enough (the comments of a file count only until it is taken in) and comes back, or the program is refused with the
+# size that it has. Through 6.8.8 the limit was 24 MiB, asked for by a number in eleven places and by no one in
+# PP_MACRO_PASS: a right program of 62 MiB ran over the end into that pass's own input. CHANGELOG [6.8.9], [6.5.39]
+# ================================================================
+var _SRCB = 0;              # the entry's address less S
+var _srcb_cap = 0;          # its bytes, 0 when there is none
+var _SRC_CAP = 67108864;    # 64 MiB: the entry as it is read, and the program with every file taken in
+var _SRC_TAIL = 1048576;    # behind that in the arena: what the two modes append to a finished program (_bnd_finish, _cov_finish)
+var _PP_ROOM = 8388608;
+var _ppo = 0;
+var _ppo_cap = 0;
+var _ppt = 0;
+var _ppt_cap = 0;
+
+# Room for `n` bytes of the entry, of which the first `keep` are there already.
+fn _srcb_room(S, n, keep): i64 {
+    if (n <= _srcb_cap) { return 0; }
+    var c = _srcb_cap * 2;
+    if (c < 262144) { c = 262144; }
+    if (c > _SRC_CAP) { c = _SRC_CAP; }
+    if (c < n) { c = n; }
+    var p = _mem_block(c, "the source");
+    _wcopy(p, S + _SRCB, keep);
+    _srcb_drop(S);
+    _SRCB = p - S;
+    _srcb_cap = c;
+    return 0;
+}
+# The entry's block goes back. ⛔ The passes know the entry's text by `base == S + _SRCB`, and a block that is mapped
+# later can get the same address: so that is 0 from here on, and a read of it ends the compile.
+fn _srcb_drop(S): i64 {
+    if (_srcb_cap > 0) { _mem_drop(S + _SRCB, _srcb_cap); }
+    _SRCB = 0 - S;
+    _srcb_cap = 0;
+    return 0;
+}
+# Where the pass that runs writes, with room for `n` bytes behind the `op` that it has written. ⛔ It can be another place
+# than before: a pass takes it from here each time.
+fn _ppo_room(S, op, n): i64 {
+    if (op + n <= _ppo_cap) { return _ppo; }
+    var c = op + n + ((op + n) >> 1);
+    var p = _mem_block(c, "the program's text");
+    _wcopy(p, _ppo, op);
+    if (_ppo != S + 0x7400000) { _mem_drop(_ppo, _ppo_cap); }
+    _ppo = p;
+    _ppo_cap = c;
+    return p;
+}
+# The preprocessed program, in the arena, where the lexer reads it; or the refusal of one that is over the limit.
+fn _ppo_home(S): i64 {
+    var n = GBL(S);
+    if (n > _SRC_CAP) { _src_over(n); }
+    if (_ppo != S + 0x7400000) {
+        _wcopy(S + 0x7400000, _ppo, n);
+        _wzero(S + 0x7400000 + n, 64);   # a name that the end cuts short ends there
+        _mem_drop(_ppo, _ppo_cap);
+        _ppo = S + 0x7400000;
+        _ppo_cap = _SRC_CAP + _SRC_TAIL;
+    }
+    return 0;
+}
+fn _ppt_room(n): i64 {
+    if (n <= _ppt_cap) { return 0; }
+    _mem_drop(_ppt, _ppt_cap);
+    _ppt_cap = n + (n >> 3);
+    _ppt = _mem_block(_ppt_cap, "the preprocessor's input");
+    return 0;
+}
+fn _src_over(n): i64 {
+    _ew("error: the program is ", 22);
+    PRNUM(n);
+    _ew(" bytes of source with its includes, and the limit is ", 53);
+    PRNUM(_SRC_CAP);
+    _ew("\n", 1);
+    _die(1);
+    return 0;
+}
+# The whole of `fd` at S + _SRCB, for every driver; its length. What does not fit is read all the same, to say how much it
+# is. 64 KiB a read: Windows touches the whole buffer that a read names.
+fn _src_read(S, fd): i64 {
+    var n = 0;
+    while (1 == 1) {
+        _srcb_room(S, n + 65536, n);
+        var r = syscall(SYS_READ, fd, S + _SRCB + n, 65536);
+        if (r <= 0) { break; }
+        n = n + r;
+        if (n > _SRC_CAP) {
+            while (r > 0) { r = syscall(SYS_READ, fd, S + _SRCB, 65536); if (r > 0) { n = n + r; } }
+            _src_over(n);
+        }
+    }
+    return n;
+}
 
 var _pp_incdir[512];
 var _pp_incdir_len = 0;
@@ -4248,7 +4319,7 @@ fn _xm_back(S, off, dst, n): i64 {
         var lim = 0;
         if (r >= 0) { lim = load64(_xm + r * 48) + load64(_xm + r * 48 + 8); }
         while (p > lim) {
-            var ch = load8(S + 0x459D000 + p - 1);
+            var ch = load8(S + 0x7400000 + p - 1);
             if (ch == 10) { return c; }
             if (dst != 0) { store8(dst + n - 1 - c, ch); }
             c = c + 1;
@@ -4283,7 +4354,7 @@ fn _xm_fwd(S, off, dst): i64 {
         var lim = bl;
         if (nr < _xm_n) { if (load64(_xm + nr * 48) < lim) { lim = load64(_xm + nr * 48); } }
         while (p < lim) {
-            var ch = load8(S + 0x459D000 + p);
+            var ch = load8(S + 0x7400000 + p);
             if (ch == 10) { return c; }
             if (dst != 0) { store8(dst + c, ch); }
             c = c + 1;
@@ -4321,7 +4392,7 @@ fn _xm_excerpt(S, off): i64 {
 }
 
 # v6.4.60 (DX diagnostics): derive the 1-based BYTE column of a token from its
-# packed start offset (GTOFF) by back-scanning preprocess_out (S+0x459D000) to
+# packed start offset (GTOFF) by back-scanning preprocess_out (S+0x7400000) to
 # the preceding newline. off==0 (unpacked token / buffer start) → column 1. The
 # expanded-buffer column equals the original-source column (the preprocessor
 # copies source lines verbatim, inserting only whole #@file marker lines).
@@ -4329,7 +4400,7 @@ fn _err_col(S, off): i64 {
     if (_xm_n > 0) { return _xm_back(S, off, 0, 0) + 1; }   # 6.7.17: past an in-line expansion (see `_xm`)
     var ls = off;
     while (ls > 0) {
-        if (load8(S + 0x459D000 + ls - 1) == 10) { break; }
+        if (load8(S + 0x7400000 + ls - 1) == 10) { break; }
         ls = ls - 1;
     }
     return off - ls + 1;
@@ -4386,7 +4457,7 @@ fn _err_head_at(S, ti): i64 {
 
 # v6.4.60 (DX diagnostics): print the offending source line + a caret under the
 # column. Slices the line containing the current token's byte offset out of
-# preprocess_out (S+0x459D000, still resident through parse+emit) bounded by
+# preprocess_out (S+0x7400000, still resident through parse+emit) bounded by
 # GBL(S), then writes (col-1) spaces + '^'. off==0 / out-of-range → skip (no
 # crash). Byte column — tabs count as 1 (documented caveat). Format:
 #     <source line>
@@ -4401,12 +4472,12 @@ fn _err_excerpt_at(S, ti): i64 {
     if (_xm_n > 0) { return _xm_excerpt(S, off); }   # 6.7.17: the source line, rebuilt (see `_xm`)
     var ls = off;
     while (ls > 0) {
-        if (load8(S + 0x459D000 + ls - 1) == 10) { break; }
+        if (load8(S + 0x7400000 + ls - 1) == 10) { break; }
         ls = ls - 1;
     }
     var le = off;
     while (le < bl) {
-        if (load8(S + 0x459D000 + le) == 10) { break; }
+        if (load8(S + 0x7400000 + le) == 10) { break; }
         le = le + 1;
     }
     # v6.5.20 — WINDOW a long line. `#derive` now emits its whole generated block on ONE
@@ -4415,7 +4486,7 @@ fn _err_excerpt_at(S, ti): i64 {
     # whole that was ~19 KB of stderr for ONE diagnostic — the line, then one space per
     # column for the caret. Lines up to 200 bytes take the ORIGINAL path byte-for-byte:
     # `lead`/`trail` stay 0, `ws`/`we` stay `ls`/`le`, and the writes are identical.
-    return _err_excerpt_ln(S + 0x459D000 + ls, le - ls, off - ls);
+    return _err_excerpt_ln(S + 0x7400000 + ls, le - ls, off - ls);
 }
 # The excerpt of the `len`-byte line at `lp`, the caret under byte `ci` (6.7.17: shared with the expansion map's
 # rebuilt line, `_xm_excerpt`).

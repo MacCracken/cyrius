@@ -338,7 +338,7 @@ fn _attr_item(S, ati, fti, what): i64 {
 fn _attr_item_kw(S, fti): i64 {
     var t = TOKTYP(S, fti);
     if (t != 3 && t != 168 && t != 32 && _attr_decl_kind(t) == 0) { PRSTR("a statement"); return 0; }
-    var p = S + 0x459D000 + GTOFF(S, fti);
+    var p = S + 0x7400000 + GTOFF(S, fti);
     var n = 0;
     while (ISALNUM(load8(p + n)) == 1) { n = n + 1; }
     _ew(p, n);
@@ -1479,7 +1479,7 @@ fn _dl_report(S, ti, f1, f0, n0): i64 {
 fn _dl_art_kw(S, ti): i64 {
     var t = TOKTYP(S, ti);
     if (t == 60 || t == 77) { PRSTR("an `"); } else { PRSTR("a `"); }
-    var p = S + 0x459D000 + GTOFF(S, ti);
+    var p = S + 0x7400000 + GTOFF(S, ti);
     var n = 0;
     while (ISALNUM(load8(p + n)) == 1) { n = n + 1; }
     if (n == 0) { PRSTR(TOKNAME(t)); } else { _ew(p, n); }
@@ -6819,12 +6819,12 @@ fn _tok_src_pr(S, a, e): i64 {
     var x = GTOFF(S, a);
     var y = GTOFF(S, e);
     while (y > x) {
-        var c = load8(S + 0x459D000 + y - 1);
+        var c = load8(S + 0x7400000 + y - 1);
         if (c != 32) { if (c != 9) { if (c != 10) { break; } } }
         y = y - 1;
     }
     if (x > 0) { if (y > x) { if (y - x < 128) {
-                _ew(S + 0x459D000 + x, y - x);
+                _ew(S + 0x7400000 + x, y - x);
                 return 0;
             } } }
     PRSTR("...");

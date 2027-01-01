@@ -38,7 +38,7 @@
 # WHOLE under the tracer's cli mode — its mmap#27 done for real, stdin fed from the tracer's, its
 # fd-1 output copied to fd 3. C1: it compiles a program (exit 0, no Linux mmap#9 / munmap#11 —
 # agnos's mkdir / mount), and the .cyx equals the Linux cycc_cx's and runs to 7 under cxvm. C2: a
-# refused preprocessor buffer is named (exit 1). Mutants measured: the open's preprocessor (its
+# refused block for the source is named (exit 1; the preprocessor's own buffer through 6.8.8). Mutants measured: the open's preprocessor (its
 # raw Linux mmap#9, unchecked) -> `sc 9 0 25165824 3 34`, then signal 11 — every agnos compile
 # died (C1 and C2 FAIL); the agnos arm alone removed -> C1 exit 1 after one #9 (refused by name).
 # C0: the agnos build carries agnos's syscall numbers in the driver's own enum. Mutant measured: the
@@ -888,9 +888,9 @@ if [ "$cxok" = 1 ]; then
         "exit 0 | 0 | yes | 7" \
         "$(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c1.log") | $(awk '$1 == "sc" && ($2 == 9 || $2 == 11) { c++ } END { print c + 0 }' "$T/c1.log") | $same | $vm"
     env -i "$T/sct" "$T/cxag" clipp < "$T/c7.cyr" > "$T/c2.log" 2>&1 || true
-    check "C2 a refused preprocessor buffer (mmap#27 of 24 MiB answers 0) is named: exit 1" \
-        "txt 2 error: cannot map the preprocessor's 24 MiB source buffer| / exit 1" \
-        "$(awk '$1 == "txt" && $2 == 2 { print; exit }' "$T/c2.log") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c2.log")"
+    check "C2 a refused block for the source (its mmap#27 answers 0) is named: exit 1" \
+        "error: cannot map 262144 bytes for the source (the system refused it)| / exit 1" \
+        "$(awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$T/c2.log") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c2.log")"
     # C10: the heap's first chunk refused (every 2 MiB mmap#27 answers 0; the 246 MiB arena is mapped
     # first) is named: lib/alloc_agnos.cyr's alloc_init answers 0 there, and the first vec_new faulted.
     env -i "$T/sct" "$T/cxag" clicl < "$T/c7.cyr" > "$T/c10.log" 2>&1 || true

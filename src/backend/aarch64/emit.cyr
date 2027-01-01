@@ -2184,7 +2184,7 @@ fn _esx_rg_reset(rb): i64 {
     return 0;
 }
 fn _esx_rg_scan(S, rb, off): i64 {
-    var base = S + 0x459D000;
+    var base = S + 0x7400000;
     var n = GBL(S);
     if (off > n) { off = n; }
     if (off < load64(rb)) { _esx_rg_reset(rb); }
@@ -2245,7 +2245,7 @@ fn _esx_rg_in_lib(S, rb): i64 {
     var sp = load64(rb + 32);
     if (sp == 0) { return 0; }
     var e = load64(rb + 48) + (sp - 1) * 24;
-    var nm = S + 0x459D000 + load64(e);
+    var nm = S + 0x7400000 + load64(e);
     var l = load64(e + 8);
     var j = 0;
     while (j + 4 <= l) {

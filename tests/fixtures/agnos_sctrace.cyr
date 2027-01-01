@@ -125,7 +125,8 @@
 # child's environment is the tracer's own (every other mode gives it none). The
 # bytes of each write#1 on the child's fd 1 are also copied whole to the tracer's fd 3, when the
 # caller opened one (`3> out`): the program's own output, beside the log.
-#   clipp — cli, but a 25165824-byte mmap#27 (the preprocessor's 24 MiB source buffer) answers 0.
+#   clipp — cli, but the first 2 MiB mmap#27 behind the 8 MiB one (the compiler's tables) answers 0: the block that
+#           the source is read into (6.8.9; the preprocessor's own buffer of 24 MiB before).
 #   cliar — cli, but a 257949696-byte mmap#27 (the agnos cycc's 246 MiB compiler arena) answers 0.
 #   clicl — cli, but every 2097152-byte mmap#27 answers 0: the agnos cycc's copy of its command line
 #           (its first mmap, given an argument), else the heap's first chunk. CHANGELOG [6.7.20]
@@ -1392,6 +1393,7 @@ fn _st_envp(): i64 {
     return v;
 }
 
+var _st_tables_up = 0;   # clipp: the 8 MiB mapping was made
 fn _st_cli_answer(pid, mode, nr, k, regs): i64 {
     var a1 = load64(regs + 112);
     var a2 = load64(regs + 104);
@@ -1413,7 +1415,8 @@ fn _st_cli_answer(pid, mode, nr, k, regs): i64 {
         return syscall(3, a1);
     }
     if (nr == 27) {
-        if (a1 == 25165824 && _st_mode_is(mode, "clipp") == 1) { return 0; }
+        if (a1 == 8388608) { _st_tables_up = 1; }
+        elif (a1 == 2097152 && _st_tables_up == 1 && _st_mode_is(mode, "clipp") == 1) { return 0; }
         if (a1 == 257949696 && _st_mode_is(mode, "cliar") == 1) { return 0; }
         if (a1 == 2097152 && _st_mode_is(mode, "clicl") == 1) { return 0; }
         return _st_cli_mmap(pid, regs, a1);

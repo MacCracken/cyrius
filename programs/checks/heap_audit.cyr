@@ -30,8 +30,8 @@ fn _verify_heap_map(buf, n, anchor, byte_lit, human, region): i64 {
     return fail;
 }
 
-# `file` is the source `buf` holds, named in the failure: the input_buf row reads main.cyr, and its FAIL said "missing
-# from lex.cyr". CHANGELOG [6.7.20]
+# `file` is the source `buf` holds, named in the failure: a row that read main.cyr said "missing from lex.cyr".
+# CHANGELOG [6.7.20]
 fn _verify_inline(buf, n, pattern, region, file): i64 {
     var at = _find_str_from(buf, n, 0, pattern, strlen(pattern));
     if (at < 0) {
@@ -194,19 +194,15 @@ fn _cap_drift_gate(): i64 {
 
     var fail = 0;
 
-    # Cap 1: input_buf (24 MB; v6.5.39 relocated to the arena top + grown from 16 MB).
-    # v6.5.22 — RELOCATED from 0x00000 to the retired output_buf band at 0x4D9D000
-    # and raised 1 MB -> 16 MB. The 1 MB cap was consumer-blocking (sigil 1,084,265 B,
-    # mabda 1,259,999 B, drishti 1,403,806 B all refused), and it could not grow in
-    # place because 0x100000-0x18F830 is occupied. The inline literal moved with it:
-    # the read loops now bound on `_SRC_CAP`, not a bare 1048576.
-    fail = fail + _verify_heap_map(main_buf, main_n, "0x7400000 input_buf", "[25165824]", "24MB", "input_buf");
-    # ⚠ This inline check used to scan lex.cyr for ">= 1048576" and PASSED BY
-    # COINCIDENCE: the only such literal in lex.cyr is the TOKEN-COUNT cap at
-    # lex.cyr:240 (`if (tc >= 1048576)`), which has nothing to do with input_buf.
-    # It therefore never verified the region it was labelled for. Now it scans
-    # main.cyr for the actual read-loop bound.
-    fail = fail + _verify_inline(main_buf, main_n, "_SRC_CAP - bl", "input_buf", "src/main.cyr");
+    # Cap 1: preprocess_out (64 MiB and the 1 MiB behind it, 6.8.9). The limit stands once, in util.cyr, and the map's line
+    # holds the two together. (The row read a bound in lex.cyr that was the token count's until 6.5.22, and then main.cyr's
+    # read loop: the eight drivers have one, `_src_read`.)
+    var util_buf = alloc(main_cap);
+    var util_n = file_read_all(_root_path("src/common/util.cyr"), util_buf, main_cap);
+    if (util_n <= 0) { _check(label, 1); return 1; }
+    fail = fail + _verify_heap_map(main_buf, main_n, "0x7400000 preprocess_out", "[68157440]", "64 MiB", "preprocess_out");
+    fail = fail + _verify_inline(util_buf, util_n, "var _SRC_CAP = 67108864;", "preprocess_out", "src/common/util.cyr");
+    fail = fail + _verify_inline(util_buf, util_n, "var _SRC_TAIL = 1048576;", "preprocess_out", "src/common/util.cyr");
 
     # Cap 2: tok_names / identifier buffer (8 MB, v6.5.40 — relocated to the arena top and
     # grown from 512 KB; it was the third wall behind the 8 MB preprocess ceiling).
@@ -223,7 +219,7 @@ fn _cap_drift_gate(): i64 {
 
     if (fail == 0) {
         _p("  "); _p(ANSI_GREEN); _p("PASS"); _p(ANSI_RESET);
-        println(": cap-drift — input_buf (24MB) + tok_names (8MB) + str_data (2MB) all in sync");
+        println(": cap-drift — preprocess_out (64 MiB) + tok_names (8MB) + str_data (2MB) all in sync");
     }
     _check(label, fail);
     return fail;

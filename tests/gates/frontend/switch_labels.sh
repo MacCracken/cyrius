@@ -34,7 +34,7 @@
 # mutant: the_copy_is_asked src/frontend/parse/switch.cyr _sw_empty "if (_gk_on == 1) {" => "if (_gk_on == 9) {" -> "E21 (x86"
 # mutant: copies_share_a_mark src/frontend/parse/switch.cyr _sw_empty "a = _gk_c0;\n            ci = _gk_at(_gk_cb, ci - a);" => "ci = _gk_at(_gk_cb, ci - _gk_c0);" -> "E22 (x86"
 # mutant: size_of_t_is_an_error src/frontend/parse/switch.cyr _sw_of_t "{ r = 1; t = _cex_group(S, t + 1); }" => "{ t = _cex_group(S, t + 1); }" -> "E23 (x86"
-# mutant: character_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "if (load8(S + 0x459D000 + o) == 39) {" => "if (0 == 1) {" -> "E25 (x86"
+# mutant: character_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "if (load8(S + 0x7400000 + o) == 39) {" => "if (0 == 1) {" -> "E25 (x86"
 # mutant: escape_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "{ q = o + 4; }" => "{ q = o + 3; }" -> "E26 (x86"
 # mutant: labels_at_once src/frontend/parse/switch.cyr _sw_labels "k = _ce_extent(S, a);" => "k = _sw_colon(S, a - 1);" -> "E27 (x86"
 # mutant: cut_unsaid src/frontend/parse/fn/call_args.cyr _src_span_nm "    if (wp == lim) { wp = _fsn_lit(S, lim - 1, \" ..\", lim + 8); }" => "" -> "E28 (x86"

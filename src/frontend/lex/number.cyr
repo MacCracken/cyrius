@@ -20,7 +20,7 @@ fn LEXHEX(S, p): i64 {
     while (go == 1) {
         if (p >= GBL(S)) { go = 0; }
         if (go == 1) {
-            var c = load8(S + 0x459D000 + p);
+            var c = load8(S + 0x7400000 + p);
             # Underscore separator (e.g. 0xDEAD_BEEF) — skip silently.
             if (c == 95) { p = p + 1; }
             else {
@@ -52,7 +52,7 @@ fn LEXOCT(S, p): i64 {
     while (go == 1) {
         if (p >= GBL(S)) { go = 0; }
         if (go == 1) {
-            var c = load8(S + 0x459D000 + p);
+            var c = load8(S + 0x7400000 + p);
             if (c == 95) { p = p + 1; }
             else {
                 var od = 0 - 1;
@@ -267,7 +267,7 @@ fn _flit_scan(S, p0, pe): i64 {
     var i = 0 - 1;
     var p = p0;
     while (p < pe) {
-        var c = load8(S + 0x459D000 + p);
+        var c = load8(S + 0x7400000 + p);
         if (c >= 48) { if (c <= 57) {
                 i = i + 1;
                 if (c != 48) { return i; }
@@ -283,7 +283,7 @@ fn _flit_last(S, p0, pe): i64 {
     var last = 0 - 1;
     var p = p0;
     while (p < pe) {
-        var c = load8(S + 0x459D000 + p);
+        var c = load8(S + 0x7400000 + p);
         if (c >= 48) { if (c <= 57) {
                 i = i + 1;
                 if (c != 48) { last = i; }
@@ -312,7 +312,7 @@ fn _flit_bits(S, p0, pe, fd, nd): i64 {
     var p = p0;
     var i = 0 - 1;
     while (p < pe) {
-        var c = load8(S + 0x459D000 + p);
+        var c = load8(S + 0x7400000 + p);
         if (c >= 48) { if (c <= 57) {
                 i = i + 1;
                 if (i >= i0) { if (i <= iu) { _bn_muladd(a, 10, c - 48); } }
@@ -342,14 +342,14 @@ fn _lex_u64_ovf10(v, d): i64 {
 fn _lex_exp_at(S, p): i64 {
     var bl = GBL(S);
     if (p + 1 >= bl) { return 0; }
-    var c = load8(S + 0x459D000 + p);
+    var c = load8(S + 0x7400000 + p);
     if (c != 101 && c != 69) { return 0; }
     p = p + 1;
-    c = load8(S + 0x459D000 + p);
+    c = load8(S + 0x7400000 + p);
     if (c == 43 || c == 45) { p = p + 1; }
-    while (p < bl && load8(S + 0x459D000 + p) == 95) { p = p + 1; }
+    while (p < bl && load8(S + 0x7400000 + p) == 95) { p = p + 1; }
     if (p >= bl) { return 0; }
-    c = load8(S + 0x459D000 + p);
+    c = load8(S + 0x7400000 + p);
     if (c >= 48 && c <= 57) { return 1; }
     return 0;
 }
@@ -361,7 +361,7 @@ fn _lex_exp_at(S, p): i64 {
 fn _lex_exp_chk(S, p0, p, dot): i64 {
     if (dot == 1) {
         if (p >= GBL(S)) { return 0; }
-        if (load8(S + 0x459D000 + p) != 46) { return 0; }
+        if (load8(S + 0x7400000 + p) != 46) { return 0; }
         p = p + 1;
     }
     if (_lex_exp_at(S, p) == 1) {
@@ -373,7 +373,7 @@ fn _lex_exp_chk(S, p0, p, dot): i64 {
 # Lex decimal number
 fn LEXDEC(S, p): i64 {
     var p0 = p;
-    var c = load8(S + 0x459D000 + p);
+    var c = load8(S + 0x7400000 + p);
     var val = c - 48;
     var nd = 1;
     var ovf = 0;
@@ -382,7 +382,7 @@ fn LEXDEC(S, p): i64 {
     while (go == 1) {
         if (p >= GBL(S)) { go = 0; }
         if (go == 1) {
-            c = load8(S + 0x459D000 + p);
+            c = load8(S + 0x7400000 + p);
             # Underscore separator (e.g. 1_000_000) — skip silently.
             if (c == 95) { p = p + 1; }
             elif (c >= 48) {
@@ -397,9 +397,9 @@ fn LEXDEC(S, p): i64 {
     _lex_exp_chk(S, p0, p, 0);
     _lex_exp_chk(S, p0, p, 1);
     # Float literal: digits.digits
-    if (p < GBL(S)) { if (load8(S + 0x459D000 + p) == 46) {
+    if (p < GBL(S)) { if (load8(S + 0x7400000 + p) == 46) {
             var np = p + 1;
-            if (np < GBL(S)) { var nc = load8(S + 0x459D000 + np);
+            if (np < GBL(S)) { var nc = load8(S + 0x7400000 + np);
                 if (nc >= 48) { if (nc <= 57) {
                         p = np;
                         var fd = 0;
@@ -407,7 +407,7 @@ fn LEXDEC(S, p): i64 {
                         while (fgo == 1) {
                             if (p >= GBL(S)) { fgo = 0; }
                             if (fgo == 1) {
-                                c = load8(S + 0x459D000 + p);
+                                c = load8(S + 0x7400000 + p);
                                 if (c >= 48) { if (c <= 57) { fd = fd + 1; p = p + 1; }
                                     else { fgo = 0; } }
                                 else { fgo = 0; }
@@ -433,13 +433,13 @@ fn LEXDEC(S, p): i64 {
 
 # Lex a number starting at p, return new p
 fn LEXNUM(S, p): i64 {
-    var c = load8(S + 0x459D000 + p);
+    var c = load8(S + 0x7400000 + p);
     if (c == 48) {
         if (p + 1 < GBL(S)) {
-            if (load8(S + 0x459D000 + p + 1) == 120) {
+            if (load8(S + 0x7400000 + p + 1) == 120) {
                 return LEXHEX(S, p + 2);
             }
-            if (load8(S + 0x459D000 + p + 1) == 111) {
+            if (load8(S + 0x7400000 + p + 1) == 111) {
                 return LEXOCT(S, p + 2);
             }
         }

@@ -14,12 +14,10 @@
 # been UNDONE. An OBJECT-like `#define` was fine, which is why this stood: the feature worked
 # in every small test with no `#ifdef` under it.
 #
-# THE ROOT CAUSE is a buffer contract, not the macro logic. The preprocessor has two buffers:
-# input_buf at `S+_SRCB` and preprocess_out at `S+0x459D000`, and the heap map's rule is
-# "passes write to preprocess_out and copy BACK here". PP_IFDEF_PASS does NOT copy back; it
-# leaves `S+_SRCB` holding its own INPUT, truncated to the 1 MB helper window. PP_MACRO_PASS —
-# whose ONLY entry condition is `_pp_macro_count > 0` — reads `S+_SRCB` and writes
-# preprocess_out, so running it REPLACED the filtered source with the unfiltered one, and
+# THE ROOT CAUSE is a buffer contract, not the macro logic. Each pass reads one buffer and writes the other, and
+# PP_MACRO_PASS reads what stands at `S+_SRCB`. PP_IFDEF_PASS did not copy its output there; it
+# left its own INPUT, truncated to a 1 MB helper window. So PP_MACRO_PASS —
+# whose ONLY entry condition is `_pp_macro_count > 0` — REPLACED the filtered source with the unfiltered one, and
 # threw away everything past 1 MB while it was at it. Fix: PP_SYNC_SRCB (src/frontend/lex/pp/macro.cyr).
 #
 # EXPECTED VALUES are computed a DIFFERENT WAY from the actual. Rows A/B/E/F compare against

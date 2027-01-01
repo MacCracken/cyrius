@@ -128,7 +128,7 @@ if (_ts_emit_js_mode == 1) {
     # flag: past 16 MiB the offset wrapped into the flag, so text came from the wrong place and a
     # plain fn read as async (`let zzz = 42;` -> `let aaa = aa;`, exit 0). At most 2^24 - 1 bytes
     # keeps every offset and every length (a token as long as the source) in 24 bits. --lex-ts /
-    # --parse-ts decode no span and keep the 24 MiB source cap. CHANGELOG [6.7.20]
+    # --parse-ts decode no span and keep the source's own limit. CHANGELOG [6.7.20]
     if (bl > 16777215) {
         _ew("error: --emit-js: the source is ", 32);
         PRNUM(bl);

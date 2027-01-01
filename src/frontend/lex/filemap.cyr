@@ -27,7 +27,7 @@ var _fm_tab = 0;       # the entries' base: S + 0x71A040 until `_fm_room` moves 
 var _fm_cap = 1024;    # how many fit there
 var _fm_str_pos = 0;   # where the next name goes, from S + 0x721000
 var _fm_str_gap = 0 - 1;   # where the first band's names end, once the second holds some (-1: it holds none)
-# v6.4.60 (DX diagnostics): byte offset into preprocess_out (S+0x459D000) of the
+# v6.4.60 (DX diagnostics): byte offset into preprocess_out (S+0x7400000) of the
 # CURRENT token, set at the top of the LEX loop body and read by ADDTOK, which
 # packs it into the high 32 bits of the tok_lines word (line stays in the low 32).
 # The error emitters recover it via GTOFF() to derive the column + source-excerpt.
@@ -106,7 +106,7 @@ fn FM_BUILD(S): i64 {
     _fm_str_gap = 0 - 1;
     _fm_tab = S + 0x71A040;
     _fm_cap = 1024;
-    var buf = S + 0x459D000;
+    var buf = S + 0x7400000;
     var bl = GBL(S);
     var line = 1;
     var pos = 0;

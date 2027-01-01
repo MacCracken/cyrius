@@ -134,26 +134,7 @@ include "src/common/heap_regions.cyr"
 
 # A TypeScript mode's `<file>` argument, else stdin. CHANGELOG [6.7.15]
 include "src/frontend/ts/driver_input.cyr"
-# Read input (1 MB input_buf)
-var bl = 0;
-var done = 0;
-while (done == 0) {
-    var n = syscall(SYS_READ, _input_fd, S + _SRCB + bl, _SRC_CAP - bl);
-    if (n <= 0) { done = 1; }
-    else {
-        bl = bl + n;
-        if (bl >= _SRC_CAP) {
-            var probe[1];
-            var pn = syscall(SYS_READ, _input_fd, &probe, 1);
-            if (pn > 0) {
-                syscall(SYS_WRITE, 2, "error: input exceeds the 24MB source buffer
-", 44);
-                syscall(SYS_EXIT, 1);
-            }
-            done = 1;
-        }
-    }
-}
+var bl = _src_read(S, _input_fd);
 if (_input_fd != 0) { syscall(SYS_CLOSE, _input_fd); }
 SBL(S, bl);
 # The TypeScript modes run here and exit; a cyrius compile passes through. CHANGELOG [6.7.15]

@@ -319,11 +319,11 @@ fn _slit_ptype(S, ti, o): i64 {
     var a = GTOFF(S, ti);
     var b = GTOFF(S, o);
     while (b > a) {
-        var c = load8(S + 0x459D000 + b - 1);
+        var c = load8(S + 0x7400000 + b - 1);
         if (c != 32 && c != 9 && c != 10) { break; }
         b = b - 1;
     }
-    _ew(S + 0x459D000 + a, b - a);
+    _ew(S + 0x7400000 + a, b - a);
     return 0;
 }
 # `&` takes a name. Anything else (`&(x)`, `&5`, `&*p`) is "expected identifier" once, at that token, and the

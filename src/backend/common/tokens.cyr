@@ -112,7 +112,7 @@ fn _asm_tok_text(S, ti): i64 {
         var e = off;
         var go = 1;
         while (go == 1) {
-            var c = load8(S + 0x459D000 + e);
+            var c = load8(S + 0x7400000 + e);
             go = 0;
             if (c >= 48) { if (c <= 57) { go = 1; } }
             if (c >= 65) { if (c <= 90) { go = 1; } }
@@ -121,7 +121,7 @@ fn _asm_tok_text(S, ti): i64 {
             if (go == 1) { e = e + 1; }
         }
         if (e == off) { e = off + 1; }
-        _ew(S + 0x459D000 + off, e - off);
+        _ew(S + 0x7400000 + off, e - off);
     }
     _ew("'", 1);
     return 0;

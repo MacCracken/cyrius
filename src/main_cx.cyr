@@ -311,26 +311,7 @@ _codebuf_cap = 3145728;
 # the writers' refusal is its cap. tests/gates/memory/heapmap.sh. CHANGELOG [6.6.20] [6.7.20]
 _fixup_base = S + 0x150B000;
 
-# Read input (256KB, v3.4.19 — see src/main.cyr for rationale)
-var bl = 0;
-var done = 0;
-while (done == 0) {
-    var n = syscall(SYS_READ, 0, S + _SRCB + bl, _SRC_CAP - bl);
-    if (n <= 0) { done = 1; }
-    else {
-        bl = bl + n;
-        if (bl >= _SRC_CAP) {
-            var probe[1];
-            var pn = syscall(SYS_READ, 0, &probe, 1);
-            if (pn > 0) {
-                syscall(SYS_WRITE, 2, "error: input exceeds the 24MB source buffer
-", 44);
-                syscall(SYS_EXIT, 1);
-            }
-            done = 1;
-        }
-    }
-}
+var bl = _src_read(S, 0);
 SBL(S, bl);
 
 # Preprocess includes

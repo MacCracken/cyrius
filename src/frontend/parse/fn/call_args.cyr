@@ -263,7 +263,7 @@ fn _src_span_nm(S, a, e, dflt): i64 {
 fn _ssn_put(S, wp, o, q, lim): i64 {
     while (o < q) {
         if (wp >= lim) { return wp; }
-        store8(S + 0xEC00000 + wp, load8(S + 0x459D000 + o));
+        store8(S + 0xEC00000 + wp, load8(S + 0x7400000 + o));
         wp = wp + 1;
         o = o + 1;
     }
@@ -278,20 +278,20 @@ fn _ssn_tok_end(S, i, o, nx): i64 {
     if (TOKTYP(S, i) == 30) {
         q = o + 1;
         while (q < nx) {
-            var cs = load8(S + 0x459D000 + q);
+            var cs = load8(S + 0x7400000 + q);
             if (cs == 34) { return q + 1; }
             if (cs == 92) { q = q + 1; }
             q = q + 1;
         }
         return nx;
     }
-    if (load8(S + 0x459D000 + o) == 39) {   # one byte or one escape: the lexer refuses the rest
-        if (load8(S + 0x459D000 + o + 1) == 92) { q = o + 4; } else { q = o + 3; }
+    if (load8(S + 0x7400000 + o) == 39) {   # one byte or one escape: the lexer refuses the rest
+        if (load8(S + 0x7400000 + o + 1) == 92) { q = o + 4; } else { q = o + 3; }
         if (q <= nx) { return q; }
         return nx;
     }
     while (q < nx) {
-        var c = load8(S + 0x459D000 + q);
+        var c = load8(S + 0x7400000 + q);
         if (c == 32 || c == 9 || c == 10 || c == 13 || c == 35) { return q; }
         q = q + 1;
     }
