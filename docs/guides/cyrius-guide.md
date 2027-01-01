@@ -7737,7 +7737,9 @@ addresses (`for p in s..s + 3`), and an element of 8 bytes: an `i64[N]` is how a
 A number written out prints too, `println(42)` and `println(0)` (6.8.9; the first was refused, the second crashed). A float is
 refused, here and for every `cstring` parameter: `fmt_float(x, 2)` prints one. A fn of your own gets the same treatment when its
 first parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined: `f(0)` and `f(NUL)` with
-`const NUL = 0;` both go to `f_int`. To hand such an f no string, pass a name that is declared one: `var s: cstring = 0; f(s);`.
+`const NUL = 0;` both go to `f_int`. That fn has to take a number: beside `fn parse_int(s: cstring)`, which reads one out of a text,
+`parse(0)` and `parse(k)` call `parse` (6.8.9; with an integer k the second called `parse_int`). To hand such an f no string, pass a
+name that is declared one: `var s: cstring = 0; f(s);`.
 ⚠ Through 6.8.8 `f(0)` was that no string, so the compiler warns at a 0 when the body of f asks for it (`s == 0`, `!s`, `if (s)`):
 write `f_int(0)` for the number. Where there is no `_int` fn, 0 is the null of a `cstring`, and any other whole number written out
 is refused.

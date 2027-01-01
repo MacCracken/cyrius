@@ -1228,6 +1228,13 @@ fn _ik_arg(S): i64 {
     if (TOKTYP(S, a) == 2) { if (_od_arg_kind(S) == 8) { return 1; } }
     return _ik_val(S, a, _arg_next(S, a));
 }
+# ⛔ 6.8.9 — ONLY AN `_int` SIBLING THAT TAKES A NUMBER IS ONE. `parse(s: cstring)` beside `parse_int(s: cstring)`, which reads a number out of a
+# text, is no such pair: `parse(0)`, no text, would call parse_int, and `parse(k)` did since 6.0.3, `parse(NUL)` since 6.8.8. 1 = the first
+# parameter of `t` has no type or a number's; 0 = it is a cstring, a `Str`, another struct or a pointer. CHANGELOG [6.8.9]
+fn _ik_takes(S, t): i64 {
+    if (_pm_cstr(t, 0) != 0 || GFPSID(S, t, 0) != 0) { return 0; }
+    return 1 - _pptr_param(S, t, 0);
+}
 # ⛔ 6.8.9 — `f(0)` FOR AN f THAT ASKS FOR NULL IS SAID. Through 6.8.8 it called f with no text, and where f's body tests its parameter against 0
 # that was right; now it is the number 0 for f_int (`t`), and nothing else shows it. The literal at token `k`; an f with no such test crashed on
 # a 0, so `println(0)` says nothing. CHANGELOG [6.8.9]

@@ -49,6 +49,9 @@
 # mutant: a_float_is_passed src/frontend/parse/expr/stamp.cyr _bx_pcmpe_arg "    _csf_arg(S, fi, ord, t, en);" => "" -> "a float to cstring param, 1.5"
 # mutant: a_float_operand_is_passed src/frontend/parse/fn/call_agg.cyr _op_rhs "    _csf_arg(S, fi, 1, rb, er);" => "" -> "a float operand for a cstring"
 # mutant: an_f32_is_passed src/frontend/parse/fn/call_args.cyr _csf_arg "    elif (st == F32_TYID) { w = \"an f32\"; w3 = 1; }\n" => "" -> "a float to cstring param, h"
+# mutant: a_reader_of_numbers_is_a_sibling src/frontend/parse/fn/call.cyr _fnc_int_sib "    if (_ik_takes(S, t) == 0) { return 0 - 1; }" => "" -> "an _int sibling that takes a cstring"
+# mutant: a_reader_through_a_pointer_is_a_sibling src/frontend/parse/fn/call_kind.cyr _ik_takes "    return 1 - _pptr_param(S, t, 0);" => "    return 1;" -> "an _int sibling that takes a *u8"
+# mutant: a_reader_of_a_struct_is_a_sibling src/frontend/parse/fn/call_kind.cyr _ik_takes " || GFPSID(S, t, 0) != 0" => "" -> "an _int sibling that takes a Str"
 # mutant: null_is_not_said src/frontend/parse/fn/call.cyr _fnc_int_sib "    if (_ik_lit(S, GTI(S)) == 1) { _ik_null(S, fi, t, _ie_pe - 1); }\n" => "" -> "ask(0), and ask's body is if (s == 0)"
 # mutant: null_is_said_of_any_number src/frontend/parse/fn/call_kind.cyr _ik_null "TOKVAL(S, k) != 0 || " => "" -> "... the two ways it names"
 # mutant: null_is_said_of_any_base src/frontend/parse/fn/call_kind.cyr _ik_null " || _ik_tests(S, fi) == 0" => "" -> "... a base that never asks"
@@ -203,6 +206,19 @@ fn data_int(a: i64): i64 { return 22; }
 '
 check "literal 42, with an _int sibling" 22 "$(run "$SIB"'fn main(): i64 { return want(42); }')"
 check "literal 0, with an _int sibling"  22     "$(run "$SIB"'fn main(): i64 { return want(0); }')"
+# 6.8.9: a sibling whose first parameter is no number is none: parse_int reads a number out of a text, and parse(0), no text, called it.
+for t in cstring Str '*Str' '*u8' '*P' P; do
+    check "an _int sibling that takes a $t" "11 0 0" "$(run 'include "lib/string.cyr"
+struct P { a: i64; }
+struct Str { data: *u8; len: i64; }
+const NUL = 0;
+fn parse(s: cstring): i64 { if (s == 0) { return 11; } return 12; }
+fn parse_int(s: '"$t"'): i64 { return 22; }
+fn at0(k: i64): i64 { if (parse(NUL) != 11 || parse(k) != 11 || parse(k + 0) != 11) { return 33; } return parse(0); }
+fn main(): i64 { return at0(0); }
+syscall(60, main());
+') $(grep -c '^warning:' "$D/p.err" || true) $(grep -c '^error:' "$D/p.err" || true)"
+done
 check "a base that returns no i64"       11     "$(run "$SIB"'fn go(x: i64): i64 { return data(x + 1); } fn main(): i64 { return go(1); }')"
 check "... nor its 0"                    11     "$(run "$SIB"'fn main(): i64 { return data(0); }')"
 # 6.8.9: a float is refused by name, with a sibling and without one: its bits were read as the text's address (rc 139).
