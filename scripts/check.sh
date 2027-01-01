@@ -4135,9 +4135,9 @@ _chk_gate "$ROOT/tests/gates/platform/native_region_literal_warns.sh"
 # carries at most one chain per class (733 inline at the slot open).
 _chk_gate "$ROOT/tests/gates/platform/emacho_sysxlat_fold.sh"
 
-# 6.6.18 (XLAT-4) — the pre-commit hook refuses an un-folded build/cycc-native-aarch64: a COPY of
-# scripts/hooks/pre-commit in a throwaway `git init` (6.7.11: the bound is 1.10x build/cycc, under 700K–3M).
-_chk_gate "$ROOT/tests/gates/toolchain/precommit_arm_size_band.sh"
+# 6.6.20 (RS-05) — the pre-commit hook refuses a foreign, cut-short or wrong-architecture compiler, and judges the staged
+# blob: a COPY of scripts/hooks/pre-commit in a throwaway `git init`. (6.8.8: no size is held against another one.)
+_chk_gate "$ROOT/tests/gates/toolchain/precommit_staged_artifact.sh"
 
 # 6.7.17 — the native TLS 1.3 server's key_share loop is O(shares) (CYRIUS-2026-0037): a 16 KB
 # ClientHello of 1,610 shares on the last of 4,025 groups costs at most 5x the CPU of one share
