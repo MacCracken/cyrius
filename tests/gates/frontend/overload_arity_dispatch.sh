@@ -46,6 +46,8 @@
 # mutant: a_float_element_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_elem "    if (_ek_lt(d) != 0) { return 0; }\n" => "" -> "E22: an f32 element is no integer"
 # mutant: a_literal_is_routed src/frontend/parse/fn/call_kind.cyr _ik_arg "    if (_ik_lit(S, a) == 1) { return 0; }\n" => "" -> "literal 0, with an _int sibling"
 # mutant: any_base_is_routed src/frontend/parse/fn/call.cyr _fnc_int_sib "    if (GFRS(S, fi) != 0 - 8) { return 0 - 1; }\n" => "" -> "a base that returns no i64"
+# mutant: a_parameter_of_t_is_a_text src/frontend/parse/expr/stamp.cyr _bx_tp_kind "    if (c < 0 && c > 0 - 8) { return 6; }\n" => "" -> "println(x) in a generic"
+# mutant: a_parameter_of_i64_is_a_number src/frontend/parse/expr/stamp.cyr _bx_tp_kind "c > 0 - 8) { return 6; }" => "c > 0 - 9) { return 6; }" -> "G6: of two, each its own"
 # mutant: an_empty_value_without_end src/frontend/parse/fn/call_kind.cyr _ik_one "            if (e == a + 2) { return 0; }" => "" -> "an empty value, ()"
 # mutant: a_wrapped_literal_is_passed src/frontend/parse/fn/call_kind.cyr _check_int_lit_cstring_arg "    if (TOKTYP(S, lt) != 1) { if (TOKTYP(S, lt) != 10) { return 0; } }" => "    if (TOKTYP(S, lt) != 1) { return 0; }" -> "literal (42) to cstring param"
 set -e
@@ -434,6 +436,16 @@ syscall(60, m(41));
 ' > "$D/f.cyr"
 ( cd "$ROOT" && "$CC" < "$D/f.cyr" > "$D/f.bin" 2> /dev/null ) || true
 chmod +x "$D/f.bin"
+printf '%s' 'include "lib/syscalls.cyr"
+include "lib/string.cyr"
+fn show<T>(x: T): i64 { println(x); return 0; }
+show<i32>(7);
+show<i64>("text");
+syscall(60, 0);
+' > "$D/t.cyr"
+( cd "$ROOT" && "$CC" < "$D/t.cyr" > "$D/t.bin" 2> /dev/null ) || true
+chmod +x "$D/t.bin"
+check "println(x) in a generic, x: T at an i32 (6.8.9) and at an i64" "7 text " "$( (ulimit -c 0; "$D/t.bin") 2> /dev/null | tr '\n' ' ' || true)"
 check "println of the five filed forms" "0 1 5 11 42 -41 " "$( (ulimit -c 0; "$D/f.bin") 2> /dev/null | tr '\n' ' ' || true)"
 
 echo ""
