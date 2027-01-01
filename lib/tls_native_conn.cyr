@@ -692,7 +692,8 @@ fn _tn_alert_disposition(level, desc, len): i64 {
 
 # A handshake read site's content type `ct` (a plaintext record's outer type, or an opened
 # record's inner type) against the type the handshake needs next (`want`): TLS_OK, else the ctx
-# failed with TLS_ERR_ALERT for an alert (any alert aborts a handshake, whatever its level) and
+# failed with TLS_ERR_ALERT for an alert (any alert aborts a handshake, whatever its level; the TLS 1.2 client has passed
+# over one warning about the name before it asks, _tn_12_name_warning) and
 # TLS_ERR_BAD_RECORD for anything else. `body` is what the record held, `n` bytes: the alert's number is in it.
 fn _tn_hs_expect_ct(ctx, ct, want, body, n): i64 {
     if (ct == want) { return TLS_OK; }

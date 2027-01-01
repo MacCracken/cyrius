@@ -300,7 +300,7 @@ A server's hook asks for one with `tls_set_verify(handle, mode, 0)`, and install
 |---|---|---|---|
 | `TLS_ERR_IO` | -12 | The socket failed, or it closed without the peer's close message, so data may be missing | both |
 | `TLS_ERR_TIMEOUT` | -22 | A [deadline or an idle timeout](#deadline-and-idle-timeout) passed, or the socket's own timeout (`sock_set_recv_timeout` / `sock_set_send_timeout`) (6.7.21), in a handshake too | both |
-| `TLS_ERR_ALERT` | -17 | The peer sent an alert: any but a warning-level close_notify or user_canceled. A write that the socket refuses looks for one that had arrived before (6.7.22) — not over a transport of your own, on Windows after a reset, nor on an agnos kernel before 1.57.18 | both |
+| `TLS_ERR_ALERT` | -17 | The peer sent an alert: any but a warning-level close_notify or user_canceled, and in a TLS 1.2 handshake [one warning about the name](#why-it-failed) (6.8.9). A write that the socket refuses looks for one that had arrived before (6.7.22) — not over a transport of your own, on Windows after a reset, nor on an agnos kernel before 1.57.18 | both |
 | `TLS_ERR_PROTOCOL` | -19 | The peer broke the protocol; or a call on a ctx that is not connected, is closed, or, for a write, has failed. On libssl any failure without a code of its own, a record that does not authenticate among them. On native also 32 records in one read, or 33 key updates (6.7.18), without data between | both |
 | `TLS_ERR_INVALID_PARAM` | -10 | `maxlen <= 0`, or `len < 0`. The connection goes on (6.8.3) | both |
 | `TLS_ERR_CERT_INVALID` | -6 | The peer's certificate does not chain to a trusted root, or is not in its dates. From the handshake only | both; libssl since 6.8.8, it was -19 |
@@ -533,6 +533,11 @@ themselves, so a program that asks uses the two halves. On a bare native ctx the
 | A second try, and the server has TLS 1.3 | `TLS_ERR_ALERT` with 86, or `TLS_ERR_VERSION` | the same |
 | The clock cannot be read | `TLS_ERR_CLOCK` | not told: OpenSSL reads the clock itself, and to a wrong one a certificate is out of its dates |
 | The socket, or the time | `TLS_ERR_IO`, `TLS_ERR_TIMEOUT` | the same |
+
+**A server that does not know the name.** It may send the alert unrecognized_name (112) at the warning level and go on (RFC
+6066 §3), as older servers do. A TLS 1.2 client passes over one such alert in front of the ServerHello (6.8.9; libssl
+always did), and the certificate must be the host's as ever. A second one, one at the fatal level, one that comes later and
+one that answers a TLS 1.3 hello end the handshake with `TLS_ERR_ALERT`, and `tls_get_peer_alert` is 112.
 
 ⚠ An alert is the peer's word only once the handshake is over. Until then the reads take one in the clear too, behind
 the ServerHello as well, because a peer that fails there may have no keys yet: anyone on the way can have written it, and

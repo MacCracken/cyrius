@@ -14,6 +14,9 @@
 #       version: a client with TLS 1.3 alone read handshake_failure (40), one with TLS 1.1 got a TLS 1.2 ServerHello
 #   C   the client: whom the call is for, the bytes of its hello
 #   T   whole handshakes, client and server, and somebody between them
+#   N   6.8.9: a server that warns that it does not know the name (unrecognized_name, 112, RFC 6066 §3) and goes on. ⛔ The
+#       TLS 1.2 client took the warning for a refusal. issues/archived/2026-12-31-a-warning-unrecognized-name-ends-our-
+#       tls-handshake.md
 #   E   a handshake that fails always says why: each allocation of one refused in turn
 #   W   lib/tls.cyr's verbs over the native backend, with the four failures of voyager's filing (the certificate, its
 #       name, the version, the clock), which all looked the same. The libssl backend: crypto/tls_libssl_reasons.tcyr
@@ -299,6 +302,10 @@ var _t_logn: i64[2];
 var _t_rc: i64[2];                                     # how each ended: TLS_OK or a TLS_ERR_*
 var _t_ctx: i64[2];
 var _t_cut = 0;                                        # somebody between them (_t_between)
+var _t_put = 0;                                        # what stands in front of the server's first record (_t_in_front),
+var _t_putn = 0;                                       # and how many bytes of it
+var _t_split = 0;                                      # ... or behind so many bytes of its first message
+var _t_host = "localhost";
 _t_log[0] = alloc(_FB_ROOM);
 _t_log[1] = alloc(_FB_ROOM);
 
@@ -308,9 +315,28 @@ fn _t_between(side): i64 {
     var m = _t_log[side] + 5;
     if (side == 0 && _t_cut >= 1 && _tn_be16_r(m + 41 + 12) == 0x5600) { _tn_be16_w(m + 41 + 12, 0x5A5A); }
     if (side == 1 && _t_cut == 2) { store64(m + 4 + 2 + 24, 0x1122334455667788); }
+    if (side == 1 && _t_putn > 0) { _t_in_front(_t_log[1], _t_logn[1]); }
+    return 0;
+}
+# The server's log `p`, `n` bytes: _t_put in front of it, or, with _t_split, its first record cut into two and _t_put
+# between them.
+fn _t_in_front(p, n): i64 {
+    var at = 0;
+    if (_t_split > 0) {
+        var whole = _tn_be16_r(p + 3);
+        at = 5 + _t_split;
+        memmove(p + at + 5, p + at, n - at);
+        tls_native_record_write_header(p, TLS_CT_HANDSHAKE, 0x0303, _t_split);
+        tls_native_record_write_header(p + at, TLS_CT_HANDSHAKE, 0x0303, whole - _t_split);
+        n = n + 5;
+    }
+    memmove(p + at + _t_putn, p + at, n - at);
+    memcpy(p + at, _t_put, _t_putn);
+    _t_logn[1] = n + _t_putn;
     return 0;
 }
 
+var _t_read = 0;                                       # how many bytes the client took
 fn _t_side(side, ver, again, kind, mark): i64 {
     _fb_in = _t_log[1 - side];
     _fb_inn = _t_logn[1 - side];
@@ -319,12 +345,13 @@ fn _t_side(side, ver, again, kind, mark): i64 {
     _fb_outn = 0;
     _fb_seed = 100 + side;
     if (side == 0) {
-        var c = tls_native_new_client("localhost", 9);
+        var c = tls_native_new_client(_t_host, strlen(_t_host));
         _t_ctx[0] = c;
         tls_native_set_ca_bundle(c, _fb_cert, 406, 1);
         tls_native_set_version_range(c, ver, ver);
         if (again == 1) { tls_native_set_fallback(c); }
         _t_rc[0] = tls_native_connect(c, 0);
+        _t_read = _fb_at;
     } else {
         _fb_mark = mark;
         if (mark != 0) { tls_native_set_entropy(&_fb_marking); }
@@ -427,6 +454,65 @@ _t_cut = 2;
 assert_eq(_t_talk(TLS_VERSION_1_2, 1, _FB_BOTH, 0), TLS_ERR_AUTHN,
   "T11 the random changed too: its signature is wrong");
 _t_cut = 0;
+
+# ================================================================
+test_group("N: a warning that the server does not know the name, before its ServerHello");
+# ================================================================
+# A client of `ver` and a server with TLS 1.2, which sends the `n` bytes of `rec` first. What the handshake answers.
+fn _t_warned(ver, rec, n): i64 {
+    _t_put = rec;
+    _t_putn = n;
+    var r = _t_talk(ver, 0, _FB_12, 0);
+    _t_putn = 0;
+    return r;
+}
+# ... refused with TLS_ERR_ALERT, the number `num` told, and `took` bytes of the server's read.
+fn _t_warned_row(ver, rec, n, num, took, name): i64 {
+    assert_eq(_t_warned(ver, rec, n), TLS_ERR_ALERT, name);
+    assert_eq(tls_native_get_peer_alert(_t_ctx[0]), num, "  the alert's number is told");
+    return assert_eq(_t_read, took, "  and nothing is read behind it");
+}
+var _N_WARN = "\x15\x03\x03\x00\x02\x01\x70";
+assert_eq(_t_warned(TLS_VERSION_1_2, _N_WARN, 7), TLS_OK, "N1 one warning 112: the handshake finishes");
+assert_eq(_t_rc[1], TLS_OK, "N1 on the server too");
+assert_eq(tls_native_get_version(_t_ctx[0]), TLS_VERSION_1_2, "N1 TLS 1.2");
+assert_eq(tls_native_get_last_error(_t_ctx[0]), 0, "N1 no error");
+assert_eq(tls_native_get_peer_alert(_t_ctx[0]), 0, "N1 and no alert is told: it ended nothing");
+_t_host = "other.example";
+assert_eq(_t_warned(TLS_VERSION_1_2, _N_WARN, 7), TLS_ERR_CERT_HOSTNAME_MISMATCH,
+  "N2 a certificate for another name is refused as ever");
+_t_host = "localhost";
+_t_warned_row(TLS_VERSION_1_2, "\x15\x03\x03\x00\x02\x02\x70", 7, 112, 7, "N3 a fatal 112 ends the handshake");
+var _n_many = alloc(7 * 1000);
+var _n_i = 0;
+while (_n_i < 1000) { memcpy(_n_many + _n_i * 7, _N_WARN, 7); _n_i += 1; }
+_t_warned_row(TLS_VERSION_1_2, _n_many, 14, 112, 14, "N4 a second warning ends it");
+_t_warned_row(TLS_VERSION_1_2, _n_many, 7000, 112, 14, "N5 a thousand of them end it at the second");
+_t_split = 20;
+_t_warned_row(TLS_VERSION_1_2, _N_WARN, 7, 112, 32, "N6 one inside the ServerHello ends it");
+_t_split = 0;
+_t_warned_row(TLS_VERSION_1_3, _N_WARN, 7, 112, 7, "N7 one for a TLS 1.3 hello ends it: there a level says nothing");
+_t_warned_row(TLS_VERSION_1_2, "\x15\x03\x03\x00\x02\x01\x00", 7, 0, 7, "N8 a warning of another number ends it: close_notify");
+_t_warned_row(TLS_VERSION_1_2, "\x15\x03\x03\x00\x02\x01\x5a", 7, 90, 7, "N8 user_canceled");
+_t_warned_row(TLS_VERSION_1_2, "\x15\x03\x03\x00\x02\x01\x64", 7, 100, 7, "N8 no_renegotiation");
+_t_warned_row(TLS_VERSION_1_2, "\x15\x03\x03\x00\x02\x01\x71", 7, 113, 7, "N8 and 113");
+_t_warned_row(TLS_VERSION_1_2, "\x15\x03\x03\x00\x03\x01\x70\x00", 8, 0, 8, "N9 three bytes are no such warning");
+_t_warned_row(TLS_VERSION_1_2, "\x15\x03\x03\x00\x04\x01\x70\x01\x70", 9, 0, 9, "N9 nor are two in one record");
+# Behind the whole flight of the server the client waits for its ChangeCipherSpec.
+fn _t_late(side): i64 {
+    _t_put = _N_WARN;
+    _t_split = 0;
+    _t_talk(TLS_VERSION_1_2, 0, _FB_12, 0);
+    var p = _t_log[1];
+    var at = 0;
+    while (at < _t_logn[1] && (load8(p + at) & 0xFF) == TLS_CT_HANDSHAKE) { at = at + 5 + _tn_be16_r(p + at + 3); }
+    memmove(p + at + 7, p + at, _t_logn[1] - at);
+    memcpy(p + at, _N_WARN, 7);
+    _t_logn[1] = _t_logn[1] + 7;
+    return _t_side(0, TLS_VERSION_1_2, 0, _FB_12, 0);
+}
+assert_eq(_t_late(0), TLS_ERR_ALERT, "N10 one behind the server's flight ends it");
+assert_eq(tls_native_get_peer_alert(_t_ctx[0]), 112, "N10 with its number");
 
 # ================================================================
 test_group("E: a handshake that failed has a last error, whatever failed");
