@@ -570,7 +570,7 @@ fn _fe_st(p): i64 {
     if (load64(p + N_BK) != 2) {
         l = _fl(bv);
         # (all 8 bytes of an f32: not from there, its upper bits are 0 for who reads them)
-        if (l > 15 && l < 256 && (w == 4 || w == 8 && l < 32)) { return _fe_xea(0x3C911 + (8 - w) * 0x100, l & 15); }
+        if (l < 32 || w == 4) { if (l > 15 && l < 256 && w > 3) { return _fe_xea(0x3C911 + (8 - w) * 0x100, l & 15); } }
         if (l > 15) { _o_get(10, 1, bv); l = 10; }
     }
     elif (_z(Z_EA_B) == 16 && w == 2) { _o_movi(10, bv); l = 10; }   # no constant of two bytes: `_fx_behind`

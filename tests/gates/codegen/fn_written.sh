@@ -75,7 +75,7 @@
 # mutant: no_xmm_registers src/backend/x86/fn_write.cyr _fz_xkind "    if ((f & 3) != 2 " => "    if ((f & 3) != 3 " -> "V v_f64"
 # mutant: vectors_stay_in_memory src/backend/x86/fn_read.cyr _fz_ins "{ n = _fz_vecslot(w, _z(Z_G_DP)); }" => "{ n = 0; }" -> "V v_two"
 # mutant: vector_copied_into src/backend/x86/fn_read.cyr _fz_vecslot " && _fz_vover(s, d) == 0) {" => ") {" -> "B plain"
-# mutant: all_bytes_of_an_f32 src/backend/x86/fn_write.cyr _fe_st "(w == 4 || w == 8 && l < 32)" => "(w == 4 || w == 8)" -> "B plain"
+# mutant: all_bytes_of_an_f32 src/backend/x86/fn_write.cyr _fe_st "if (l < 32 || w == 4) { if (l > 15" => "if (w > 3) { if (l > 15" -> "B plain"
 # mutant: xmm_over_a_call src/backend/x86/fn_write.cyr _fz_xplace "_z(Z_NCL), s, e) == 1) { k = 10; }" => "_z(Z_NCL), s, e) == 1) { }" -> "B plain"
 # mutant: upper_half_of_an_f32 src/backend/x86/fn_write.cyr _fe_gx "        if (w == 0x1997E && d < 32) { return _fe_low32(d & 15, x); }\n" => "" -> "B plain"
 # mutant: vectors_that_share_a_place src/backend/x86/fixup.cyr _fz_whole "if (_fz_vfight() == 0) { return 1; }" => "return 1;" -> "B plain"
