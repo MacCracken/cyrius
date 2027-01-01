@@ -46,8 +46,11 @@ struct by value inside an `#inline` call*). Then at a `callptr(p, x)?` with p a 
 literal, or a value declared `: cstring`, that is stored in a `Str`, and at a handle that is given another struct's
 handle. Then at a `println` of a field that is declared `i64` and holds a text. Then at a build that sets `CYRIUS_IR`:
 it stops. And at patterns given to niyama (*The folds*). On agnos, at code that counted on a name's lookup failing at
-once. A program that reads `TLS_ERR_*` after a failed connection finds other numbers. Any other program computes what it
-did, in fewer instructions. E1 – E8 are the user's decisions, the b-numbers agent defaults (CHANGELOG [6.8.8]'s head).
+once. A program that reads `TLS_ERR_*` after a failed connection finds other numbers. Rarer, each below: an
+if-expression of addresses that goes into a struct, `t = &u;` with two `Str`s, arithmetic on `*(&pa)` of an array of
+pointers and its `*pa`, an operator's operand, `x - s` with a captured `Str` in a closure, a generic that takes an array
+of pointers, and code around `asm`. A program with none of these computes what it did, in fewer instructions. E1 – E8
+are the user's decisions, the b-numbers agent defaults (CHANGELOG [6.8.8]'s head).
 
 #### `?` on an `Option` (E8), between two enums (b14), and where the enum is not known (b5)
 
