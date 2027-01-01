@@ -2125,6 +2125,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/cross_os_legs_cx_parity.sh"
 # `[ -f ]`-guarded a copy of a README that never existed, so it silently shipped none.
 _chk_gate "$ROOT/tests/gates/toolchain/tarball_inputs_exist.sh"
 
+# 6.8.9 — the notice of each work that lib/ has code or a table from stands in the lib/ file and in LICENSE-THIRD-PARTY,
+# and every archive of a release has that file. Static.
+_chk_gate "$ROOT/tests/gates/toolchain/third_party_notices.sh"
+
 # 6.7.12 — both macOS tarballs ship every cyrius.cyml [release] scripts entry: the builders
 # hand-copied two of the three and left cyrius-watch.sh out. They now stage the list through
 # scripts/release-scripts.sh, which fails on a listed entry it cannot find (the user's D4).
