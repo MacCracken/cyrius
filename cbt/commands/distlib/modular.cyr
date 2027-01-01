@@ -158,8 +158,8 @@ fn _distlib_modular_emit(pkg_name, modules, mbuf, mlen): i64 {
         _aw_write(mfd, base, strlen(base));
         _aw_write(mfd, " (cyrius distlib --modular)\n\n", 29);
 
-        # v6.4.10: per-module read buffer raised 256KB → 1MB, cycc's input_buf then (it is
-        # 24 MB since) — distlib was rejecting modules the compiler compiles fine
+        # v6.4.10: per-module read buffer raised 256KB → 1MB, cycc's own limit then (it is
+        # 64 MiB since 6.8.9) — distlib was rejecting modules the compiler compiles fine
         # (shabdakosh's 283KB generated CMUdict). See distlib-per-module-read-cap proposal.
         var fbuf = alloc(1048576);
         var flen = file_read_all(mod_path, fbuf, 1048575);

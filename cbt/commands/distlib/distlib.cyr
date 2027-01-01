@@ -365,7 +365,7 @@ fn cmd_distlib(profile): i64 {
         # handles the include order, now with stdlib-before-deps
         # (v5.5.26 flip in cbt/build.cyr).
         # v5.7.36: per-module read buffer 64KB → 256KB (mabda hit the 64KB wall).
-        # v6.4.10: 256KB → 1MB (1048576), cycc's input_buf then (24 MB since) —
+        # v6.4.10: 256KB → 1MB (1048576), cycc's own limit then (64 MiB since 6.8.9) —
         # distlib was refusing modules the compiler compiles fine (shabdakosh's 283KB
         # generated CMUdict forced a manual shard). One-shot alloc in the short-lived
         # cbt process; the fail-loud guard is preserved at the new 1MB ceiling. A
@@ -732,7 +732,7 @@ fn _distlib_selfcheck(out_path, base): i64 {
     # (`cmd_check`, cbt/commands/check.cyr); distlib never got the same treatment.
     # ...and it is checked the way a CONSUMER actually uses it: through a
     # generated one-line entry that `include`s the bundle. Piping the bundle
-    # itself down stdin (what this used to do) also hit cycc's input_buf, 1 MB then (24 MB since)
+    # itself down stdin (what this used to do) also hit cycc's limit for stdin, 1 MB then (64 MiB since 6.8.9)
     # — sigil's main bundle passed 1 MB and reported `input exceeds 1MB buffer`
     # — whereas `include` is resolved by cycc from DISK and has no such cap. So
     # the stdin form was doubly wrong: it never ran, and had it run it would

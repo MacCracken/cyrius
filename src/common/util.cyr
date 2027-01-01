@@ -633,12 +633,9 @@ var _FLIT_CAP = 16384;
 # rounded that (0x3F800000; the nearest f32 is 0x3F800001). CHANGELOG [6.7.23]
 var _flit_b32 = 0;
 
-# Intern a float literal (its binary64 `bits`, its binary32 `b32`), returning its index (the token value). The lexer
-# refuses a file past the cap (`_flit_full`), a hard error rather than aliasing
-# slot 0, which is the v6.4.75 fn_table lesson (index N aliasing index 0 of the neighbour was a
-# SILENT miscompile, and silence is exactly what this whole fix is removing).
-# 6.7.23: a float CONST's value is interned here too, after the lexer's literals, and the table grows for it: past the cap
-# this answered -1, which no const asked, so its read loaded the 8 bytes before the table as its value, silently.
+# Intern a float literal (its binary64 `bits`, its binary32 `b32`), returning its index (the token value). The table has room
+# for `_FLIT_CAP` at first and doubles. 6.7.23: a float CONST's value is interned here too, after the lexer's literals. Until
+# 6.8.9 the lexer refused the 16,385th literal all the same, equal ones counted each time.
 fn FLIT_ADD(bits, b32): i64 {
     if (_flit_n >= _flit_slots) { _flit_grow(); }
     var i = _flit_n;

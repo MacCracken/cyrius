@@ -746,8 +746,7 @@ fn _iu_ent(kind, nt, en): i64 {
     _iu_ec = _iu_ec + 1;
     return _iu_nset(nm, 32, _iu_ec);
 }
-# A struct record; 1 + its index. Past the compiler's own cap of 1024 structs (REGSTRUCT) a program does not build,
-# so the table stops well above it and a later one is an unknown type.
+# A struct record; 1 + its index. The table grows; a program of more than 2047 structs (REGSTRUCT) does not build.
 fn _iu_struct(nm, br, fl, env, lt): i64 {
     _iu_st = _iu_fit(_iu_st, _iu_sn, &_iu_sc, 80);
     var r = _iu_st + _iu_sn * 80;
