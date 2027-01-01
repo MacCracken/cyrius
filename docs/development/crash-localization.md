@@ -77,9 +77,10 @@ A tail call leaves no frame: the function gives its own up and jumps (on x86_64
 `mov rsp, rbp; pop rbp; jmp target`), so the next frame up is its caller.
 
 **In an optimized build** (`cyrius build --release`, x86_64) a function that keeps its values in registers
-has no `push rbp; mov rbp, rsp`. A walk by `rbp` steps over it, so a caller can be missing from the trace. The
-address where the program stopped is right, and so is every frame that is shown. For a whole trace build
-once more with `--no-release`. On AGNOS every function has a frame.
+has no `push rbp; mov rbp, rsp`. A walk by `rbp` does not find the function that called it: of `a`, which calls
+`b`, which calls `c`, and c without a frame, the trace shows `c` and `a`. The address where the program
+stopped is right, and so is every frame that is shown. For a whole trace build once more with
+`--no-release`. On AGNOS every function has a frame.
 
 ## When you need more
 

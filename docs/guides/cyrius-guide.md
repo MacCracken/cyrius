@@ -5206,6 +5206,7 @@ both.)
 # cyrius.cyml declares deps — build auto-resolves them
 cyrius build src/main.cyr build/myapp   # resolves deps + compiles
 cyrius build -v src/main.cyr build/myapp # verbose (shows compiler, binary size)
+cyrius build --release src/main.cyr build/myapp   # an optimized build (6.8.8): see An optimized build
 cyrius deps                              # manually resolve deps
 cyrius deps -v                           # ...and list where each dependency came from
 cyrius deps --dry-run                    # each dependency and where it WOULD come from; writes nothing
@@ -7956,18 +7957,24 @@ Unset or empty is no rung, and any other value is refused by name: *CYRIUS_RELEA
 
 **Where it acts.** A program for x86_64 Linux, Intel macOS or AGNOS, with `--pie` too. Every other output takes the
 switch and is the plain build, without a message: aarch64, riscv64, Windows, UEFI, cx, and what has `kernel;`, `object;`
-or `shared;`. So one manifest serves all targets of a project. A function keeps its plain code, in an optimized build
-too, when it has an `asm` block, a `defer`, a `secret var`, a closure or an `await` in it, or is `#naked`; so do a few
-very large ones.
+or `shared;`. So one manifest serves all targets of a project.
+
+**What keeps its plain code** in an optimized build:
+
+- a function with an `asm` block, a `defer`, a `secret var`, a closure or an `await` in it, one that adds, subtracts or
+  compares a `u128`, a `#naked` one, and a few very large ones;
+- the statements at top level, for they are in no function. A program whose work is a loop at top level gains nothing:
+  put the loop into a function and call it.
 
 **What changes for who looks at the machine code:**
 
 - *An `asm` block that changes `rbx` or `r12` to `r15` has to give them back*, as it always had to: a caller keeps
   values in them more often now, so a block that forgets shows.
-- *A walk of the stack by `rbp`* (gdb without symbols, a crash handler) does not see a function without a frame. On
-  AGNOS every function has one, for its crash reports walk so.
+- *A walk of the stack by `rbp`* (gdb without symbols, a crash handler) misses the caller of each function that has no
+  frame. On AGNOS every function has one, for its crash reports walk so.
 - *What the language does not define* may come out otherwise: the bytes of a local array that nobody has written, the
-  address that a local has, and the order of the locals in the frame.
+  address that a local has, the order of the locals in the frame, and how much stack a call takes. Most functions take
+  less, some take more, so a recursion that only just fits a small thread's stack is worth a test.
 
 [A wiped key](#wiping-a-key) is gone by the same rules in both builds.
 

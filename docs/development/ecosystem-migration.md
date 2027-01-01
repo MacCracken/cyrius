@@ -284,14 +284,15 @@ how the four ways to ask for it rank: [*An optimized build*](../guides/cyrius-gu
 - ⚠ **A variable `CYRIUS_RELEASE` of your own**, a version number in a CI job for example, stops every compile:
   *CYRIUS_RELEASE must be 0 or 1 (or unset): 1.4*. Give it another name.
 - **What the program does is the same**: what it prints, its exit code, and where it traps. What the language does not
-  define may come out otherwise: the bytes of a local array that nobody has written, the address that a local has, and
-  the order of the locals in the frame.
+  define may come out otherwise: the bytes of a local array that nobody has written, the address that a local has, the
+  order of the locals in the frame, and how much stack a call takes (most functions less, some more).
+- **A loop at top level gains nothing.** Only functions are written again: put the loop into one.
 - **Around `asm` and C callbacks:** a function with an `asm` block keeps its plain code, and its parameters and locals
   stand where the guide says. But the functions round it hold values in `rbx` and `r12` to `r15` more often. A block, or
   a C function, that changes one of them and does not give it back was wrong before, and shows now.
 - **A function that needs no frame has no `push rbp; mov rbp, rsp` (b25).** A debugger without symbols, a profiler or a
-  handler that walks the stack by `rbp` does not see it: of 133 functions of `cyrfmt` 112 have none. On agnos every
-  function has one.
+  handler that walks the stack by `rbp` then misses the function that called it. Of 133 functions of `cyrfmt` 112 have
+  no frame. On agnos every function has one.
 - **A debugger that looks for a local in its slot may find nothing there:** it is in a register. So it was for the
   busiest locals of the plain build already.
 - **`k = 0;` promises what it promises in a plain build** (*Wiping a key*, above). A function that wipes, or that has a
