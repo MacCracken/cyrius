@@ -844,6 +844,7 @@ fn _asg_compound_op(S, cop, lt): i64 {
     var fa = _flt_spill(S, lt);
     _refuse_lossy_pair(S);   # 6.7.7 (T5b): `x += f();` combined the tag, every OP= place
     var cti = GTI(S);
+    if (_str_sid_cache != 0 - 2) { _strh_cop(S, cop); }   # 6.8.9: a `Str` is no number
     _sc_beg = 0 - 1;   # 6.7.17 (D15): only this value's own struct-call record may match
     PCMPE(S);
     _cop_fd = fd;   # 6.8.6: the instance a generic's first call compiled has field stores of its own

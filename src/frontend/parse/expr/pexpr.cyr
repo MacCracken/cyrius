@@ -222,8 +222,13 @@ fn _strh_rchk(S, ti0): i64 {
     } elif (t == 4) {   # `r -= s;`
         if (n != 0) { return 0; }
         t = TOKTYP(S, ti0 - 2);
-        if (t == 7) { if (TOKTYP(S, ti0 - 3) == 2 && TOKTYP(S, ti0 - 4) != 41) { if (_strh_adr(S, ti0 - 3, ti0 - 2) == 1) { return 0; } } }
-        elif (_gz_bin(t) != 2) { return 0; }
+        if (t == 7) {
+            if (_strh_at(S, ti0, GTI(S)) == 0) { return 0; }
+            t = _vsl_sbeg(S, ti0 - 2);
+            if (t < 0) { return 0; }
+            return _strh_dist(S, t, ti0 - 2, ti0);   # the whole place: `w.e -= s` is `w.e - s`
+        }
+        if (_gz_bin(t) != 2) { return 0; }
     } elif (t == 7) { if (un == 0) { return 0; } }
     elif (t != 37) { if (un == 1 || _gz_bin(t) != 2) { return 0; } }
     if (ti0 == _sop_rti) { if (n != 2 || _op_opd_cont(S, ti0, TOKTYP(S, GTI(S))) == 0) { return 0; } }   # `o * s`: an argument
@@ -234,9 +239,25 @@ fn _strh_rchk(S, ti0): i64 {
 fn _strh_sub(S, b, k): i64 {
     if (_panic + _syntax_only != 0 || _dyn_p2 == 0 || _STR_SID(S) <= 0) { return 0; }
     if (_strh_at(S, k + 1, GTI(S)) == 0) { return 0; }
+    return _strh_dist(S, b, k, k + 1);
+}
+# ... its right side, from token r, is a `Str`: refused where the left one is no address.
+fn _strh_dist(S, b, k, r): i64 {
     if (_strh_adr(S, b, k) == 1) { return 0; }
-    _strh_at(S, k + 1, GTI(S));
+    _strh_at(S, r, GTI(S));
     return _strh_say(S, _gth_dep(S, b, k));   # in a generic's base: at a T that is a `Str` it is a distance
+}
+# `t *= 2;` is `t * 2`: the place that `OP =` before the cursor writes is a `Str` in front of `* / % << >> >>>`. An inline one is refused as the
+# struct it is (`_asg_struct_refused`, `_dst_cop_err`).
+fn _strh_cop(S, cop): i64 {
+    if (_gz_bin(cop) != 2) { return 0; }
+    if (_panic + _syntax_only != 0 || _dyn_p2 == 0 || _STR_SID(S) <= 0) { return 0; }
+    var o = GTI(S) - 2;
+    var b = _vsl_sbeg(S, o);
+    if (b < 0) { return 0; }
+    if (_istr_at(S, b, o) != 0) { return 0; }
+    if (_strh_at(S, b, o) == 0) { return 0; }
+    return _strh_say(S, 0);
 }
 # The value [a, e) is a `Str`: 1 a handle, whose word is its header's address, 2 an inline one or `*p`, whose word is its bytes' (`_strh_a`,
 # `_strh_e` its span; of an if-expression the first branch's), else 0. A closure's copy of an inline one is refused wherever a word is wanted
