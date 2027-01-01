@@ -1731,6 +1731,8 @@ fn _fz_lift(S): i64 {
             len = DECODE_LEN(cb, p);
             if (len <= 0) { _fz_bail(34); }
             elif ((w & 0xFFFF) == 0xE0FF) { len = 2 + _fz_table(S, p + 2) * 4; }      # a switch's table is no code
+            # a `call .` whose stub is still to come is in a list (_msx_stub_site), dead or not
+            elif (o == 0xE8 && _fz_i32(p + 1) == 0 - 5) { _fz_bail(85); }
         } else {
             if ((w & 0xC7FDF9) == 0x858948) { len = _fz_slmov(p, w); }
             if (len == 0) {

@@ -35,6 +35,7 @@
 # mutant: a_vector_loops_counter src/backend/x86/fn_read.cyr _fz_bend "    if (_z(Z_VEC) != 0) {" => "    if (_z(Z_VEC) == 2) {" -> "L linux"
 # mutant: second_result_not_kept src/backend/x86/fn_read.cyr _fz_bend2 "FZ_GDX) < 0) { return 0; }" => "FZ_GDX) != 0) { return 0; }" -> "F r_meet"
 # mutant: number_at_run_time_is_a_call src/backend/x86/fn_read.cyr _fz_onereg "if (_fz_i32(q) == 0 - 5) { return _fz_bail(85); }" => "" -> "W m_number"
+# mutant: a_dead_number_at_run_time src/backend/x86/fn_read.cyr _fz_lift "            elif (o == 0xE8 && _fz_i32(p + 1) == 0 - 5) { _fz_bail(85); }\n" => "" -> "W m_dead"
 # mutant: a_shape_unlearned src/backend/x86/fn_read.cyr _fz_onem "    if (o == 0x69 || o == 0x6B) {" => "    if (o == 0x69) {" -> "L "
 # mutant: callee_run_unknown src/backend/x86/fn_read.cyr _fz_run1 "0x4DD3430F4DE38949" => "0x4DD3430F4DE38948" -> "C linux"
 # mutant: callee_run_spends_rcx src/backend/x86/fn_read.cyr _fz_run1 "_fz_copy(p, 22, 1, 5);" => "_fz_copy(p, 22, 1, 7);" -> "A a_callee"
@@ -181,6 +182,7 @@ fn in_three(a): i64 { if (a > 3) { return w_three(a); } return w_three(a + 9); }
 fn r_meet(a, b, c): i64 { var x, y = in_two(a); return x + y + b + c; }
 fn r_third(a, b, c, d, e): i64 { var x, y, z = in_three(a); return x + y + z + b + c + d + e; }
 fn m_number(n, a): i64 { return syscall(n, a); }
+fn m_dead(n, a): i64 { if (0x10 | 9) { return a; } return syscall(n, a); }
 fn r_and(a, b): i64 { if ((a > 1 && b > 2) || a == 7) { return 5; } return 6; }
 fn r_nested(a, b): i64 { if (a == 9 || ((a > 1 && (b > 2 || a == 7)) || b == 4)) { return 5; } return 6; }
 fn r_loop(a, b): i64 { var n = 0; while ((a > n && b > n) || n == 2) { n = n + 1; } return n; }
@@ -205,6 +207,9 @@ if [ "$g" = "reason 62, a coroutine" ]; then ok "W w_await: $g"; else bad "W w_a
 report wm "$T/w.cyr" CYRIUS_ASYNC=1 CYRIUS_MACHO=1 || bad "W: the program does not build for macOS: $(grep -v '^fz' "$T/wm.e" | sed -n 1p)"
 g="$(why wm m_number) / $(why w m_number)"
 if [ "$g" = "reason 85, a system call of macOS whose number is worked out when it runs / " ]; then ok "W m_number: on macOS, $g"; else bad "W m_number: '$g'"; fi
+# its stub is filled in when all fns are done, in code that nobody reaches too
+g="$(why wm m_dead) / $(why w m_dead)"
+if [ "$g" = "reason 85, a system call of macOS whose number is worked out when it runs / " ]; then ok "W m_dead: on macOS, $g"; else bad "W m_dead: '$g'"; fi
 report wn "$T/w.cyr" CYRIUS_ASYNC=1 CYRIUS_REGALLOC_AUTO_CAP=0 || bad "W: the program does not build without the register picker"
 g=$(why wn r_and)
 if [ "$g" = "reason 60, no register picker" ]; then ok "W r_and without a picker: $g"; else bad "W r_and without a picker: '$g'"; fi
