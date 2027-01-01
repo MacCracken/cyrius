@@ -139,7 +139,7 @@ fn _fz_xflags(): i64 {
 # With all of that said: 16 for a local that may have an xmm register, with all its 64 bits, 32 for an f32 there whose
 # upper bits nobody sees, 0 for another one.
 fn _fz_xkind(f): i64 {
-    if ((f & 3) != 2 || _z(Z_FLT) != 1 || (_z(Z_OFF) & FZO_XMM) != 0) { return 0; }
+    if ((f & 3) != 2 || _z(Z_FLT) != 1 || (_z(Z_OFF) & 32) != 0) { return 0; }
     if ((f & 76) == 0) { return 0; }
     if ((f & 72) != 0 || (f & 48) == 48) { return 16; }
     return 32;
@@ -1055,7 +1055,7 @@ fn _fe_gx(p, d): i64 {
         if (w == 0x1997E && d < 32) { return _fe_low32(d & 15, x); }
         return _fe_xrl(0x128, d & 15, x);
     }
-    if (d > 15 && (w == 0x5997E || (w & 255) == 0x11)) { return _fe_xrl(w, x, d); }
+    if (d > 15) { if (w == 0x5997E || (w & 255) == 0x11) { return _fe_xrl(w, x, d); } }
     var t = d;
     if (d > 15) { t = 11; }
     if ((w & 255) == 0x7E) { _fe_xrl(w, x, t); } else { _fe_xrl(w, t, x); }
@@ -1195,7 +1195,7 @@ fn _fe_run(i, e): i64 {
 # 1 when block h, a loop's head, can be written again in place of the jump back to it, so that the loop has one jump a
 # round: a few plain nodes and a branch out.
 fn _fz_rot(h): i64 {
-    if ((_z(Z_OFF) & FZO_ROT) != 0) { return 0; }
+    if ((_z(Z_OFF) & 1) != 0) { return 0; }
     var f = load64(_zb(h) + B_FIRST);
     var e = load64(_zb(h) + B_END);
     if (e <= f || e - f > 16) { return 0; }

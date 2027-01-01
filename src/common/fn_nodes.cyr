@@ -465,7 +465,7 @@ fn _fz_addr(k, v): i64 {
     if (k == 4) { _fz_met(v); return _fz_adis(4, 0, v); }
     if (k != 1) { _fz_mat(k, v); return _fz_adis(1, _rv(), 0); }
     _fz_adis(1, v, 0);
-    if ((_z(Z_OFF) & FZO_ADDR) != 0) { return 0; }
+    if ((_z(Z_OFF) & 2) != 0) { return 0; }
     var go = 6;
     while (go > 0) {
         go = go - 1;
@@ -622,7 +622,7 @@ fn _fz_div2k(want, ak, av, k): i64 {
 # does.
 fn _fz_div(want, ak, av, bk, bv): i64 {
     if (ak == 0 || bk == 0) { return _fz_bail(6); }
-    if (bk == 2 && (_z(Z_OFF) & FZO_POW2) == 0) {
+    if (bk == 2 && (_z(Z_OFF) & 8) == 0) {
         var k = _fz_pow2(bv);
         if (k == 0) {
             if (want == 1) { return _rset(2, 0); }
@@ -1416,7 +1416,7 @@ fn _fz_gloc(g): i64 {
     var e = load64(p + V_TO);
     var r = 0 - 1;
     var k = 3;
-    if ((_z(Z_OFF) & FZO_CALLER) == 0) {
+    if ((_z(Z_OFF) & 4) == 0) {
         if (_fz_clob(_fzs + Z_CLL, _z(Z_NCL), s, e) == 0) {
             var h = load64(p + V_HINT);
             if (h >= 0) { if (_fz_try(h, s, e) == 1) { r = h; } }

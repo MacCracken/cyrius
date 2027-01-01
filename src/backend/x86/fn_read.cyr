@@ -808,7 +808,7 @@ fn _fz_ins(p): i64 {
     if (_z(Z_WHY) != 0) { return 0; }
     _fz_addr(_rk(), _rv());
     if (_z(Z_WHY) != 0) { return 0; }
-    if ((w == 0x19910 || w == 0x110) && _z(Z_AD_K) == 4) { if (_fz_vecagain(w) == 1) { return q - p; } }
+    if (_z(Z_AD_K) == 4) { if (w == 0x19910 || w == 0x110) { if (_fz_vecagain(w) == 1) { return q - p; } } }
     n = _zn(_fz_mnd(FZ_XLD + _fz_insst(w), 0 - 1, 0, 0, _z(Z_G_RG)));
     store64(n + N_Y, w);
     if ((o | 1) != 0x2F) { return q - p; }
