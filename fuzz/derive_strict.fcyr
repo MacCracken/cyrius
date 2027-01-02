@@ -1,0 +1,293 @@
+# Fuzz: a document from outside through the readers that `#derive(.., strict)` writes (src/frontend/lex/pp/strict.cyr).
+#
+# A case is a random value of a type with every kind of field, written by its own writer, and the same text damaged: a
+# token taken out, doubled, swapped with another or replaced by one of another kind, an unknown member put in, blanks;
+# or its bytes (fz_mutate). Every text ends at a closed page (fz_edge), its NUL the last byte before it.
+#
+# Properties:
+#   (a) what the type wrote is read, and what was read is written as the same text: a strict type reads its own writer.
+#   (b) no fault and no read past the text. The reader with the reason and the one without agree. A reason is one of the
+#       eleven, its place inside the text, and its type's name one of the types'.
+#   (c) a text that is read, written, read and written is the same text the second time.
+#   (d) what the strict reader takes, bayan's tree parser takes too, a second opinion on what JSON is; and a plain twin of the
+#       type reads the same values from it. So a strict reader never reads more than a plain one, nor another value.
+# CHANGELOG [6.8.9]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/bayan.cyr"
+include "lib/json_why.cyr"
+include "fuzz/fz_driver.cyr"
+
+const FS_CASES = 12000;
+const FS_ROOM = 8192;
+
+#derive(Serialize, names = "Red, Green")
+enum Color { C_RED; C_GREEN; }
+
+#derive(Serialize, strict)
+struct Inner { tick: u64; x: i8; }
+#derive(Serialize, strict, names = "Fluid, Neo, N, V")
+enum Model: union { M_FLUID(); M_NEO(Inner); M_N(u16); M_V(Vec<i16>); }
+#derive(Serialize, array, strict)
+struct Pair { x: f64; y: f32; }
+#derive(Serialize, strict, matrix = mt(r, c))
+struct Item {
+    a: i64; b: u8; f: f64; g: bool; s: Str; k: cstring; n: Inner; v: Vec<i32>; w: u32[2]; vs: Vec<Inner>; c1: Color; ce: Vec<Color>;
+    m: Model; ms: Vec<Model>; p: Pair; mt: *i16; r: u8; c; vf: Vec<f64>; z;
+}
+#derive(Serialize, strict)
+struct Tree { it: Item; kids: Vec<Tree>; }
+
+# the plain twins
+#derive(Serialize)
+struct PInner { tick: u64; x: i8; }
+#derive(Serialize, names = "Fluid, Neo, N, V")
+enum PModel: union { PM_FLUID(); PM_NEO(PInner); PM_N(u16); PM_V(Vec<i16>); }
+#derive(Serialize, array)
+struct PPair { x: f64; y: f32; }
+#derive(Serialize, matrix = mt(r, c))
+struct PItem {
+    a: i64; b: u8; f: f64; g: bool; s: Str; k: cstring; n: PInner; v: Vec<i32>; w: u32[2]; vs: Vec<PInner>; c1: Color; ce: Vec<Color>;
+    m: PModel; ms: Vec<PModel>; p: PPair; mt: *i16; r: u8; c; vf: Vec<f64>; z;
+}
+#derive(Serialize)
+struct PTree { it: PItem; kids: Vec<PTree>; }
+
+var fs_name = "derive strict fuzz";
+var fs_doc = 0;              # the document at hand, and its length
+var fs_n = 0;
+var fs_read = 0;             # how many of the damaged ones were read: neither none nor all
+
+fn fs_fail(what: cstring): i64 {
+    println(fs_name);
+    println(what);
+    print(fs_doc, fs_n);
+    println("");
+    sys_exit(1);
+    return 0;
+}
+fn fs_word(): i64 {
+    var v = (fz_rand() << 49) ^ (fz_rand() << 34) ^ (fz_rand() << 19) ^ (fz_rand() << 4) ^ fz_rand();
+    return v >> fz_below(64);
+}
+fn fs_inner(p: *Inner): i64 {
+    p.tick = fs_word();
+    p.x = fs_word();
+    return 0;
+}
+fn fs_f64(): f64 {
+    var x: f64 = f64_from(fs_word());
+    var d: f64 = f64_from(1 + fz_below(1000));
+    return x / d;
+}
+fn fs_text(): i64 {
+    var i = fz_below(9);
+    if (i == 0) { return 0; }
+    if (i == 1) { return ""; }
+    if (i == 2) { return "a\"b\\c"; }
+    if (i == 3) { return "line\nz\t"; }
+    if (i == 4) { return "é😀"; }
+    if (i == 5) { return "]},{\"a\":1"; }
+    if (i == 6) { return "\x01\x1f"; }
+    return "plain";
+}
+fn fs_model(p: *Model): i64 {
+    var i = fz_below(4);
+    if (i == 0) { *p = M_FLUID(); }
+    if (i == 1) { var n: Inner; fs_inner(&n); *p = M_NEO(n); }
+    if (i == 2) { *p = M_N(fs_word() & 0xFFFF); }
+    if (i == 3) {
+        var v = vec_new();
+        for (var j = fz_below(3); j > 0; j -= 1) { vec_push(v, fz_below(65536) - 32768); }
+        *p = M_V(v);
+    }
+    return 0;
+}
+fn fs_item(p: *Item): i64 {
+    memset(p, 0, sizeof(Item));
+    p.a = fs_word();
+    if (fz_one_in(2) == 1) { p.a = 0 - p.a; }
+    p.b = fs_word();
+    p.f = fs_f64();
+    p.g = fz_below(2) == 1;
+    var t = fs_text();
+    if (t != 0) { p.s = str_from(t); }
+    p.k = fs_text();
+    var n: Inner;
+    fs_inner(&n);
+    p.n = n;
+    if (fz_one_in(4) == 0) { p.v = vec_new(); }
+    for (var i = fz_below(4); i > 0 && p.v != 0; i -= 1) { vec_push(p.v, (fs_word() & 0xFFFFFFFF) - 0x80000000); }
+    p.w[0] = fs_word();
+    p.w[1] = fz_below(9);
+    p.vs = vec_new();
+    for (var i = fz_below(3); i > 0; i -= 1) { var e = alloc(sizeof(Inner)); fs_inner(e); vec_push(p.vs, e); }
+    p.c1 = fz_below(2);
+    p.ce = vec_new();
+    for (var i = fz_below(3); i > 0; i -= 1) { vec_push(p.ce, fz_below(2)); }
+    var m: Model;
+    fs_model(&m);
+    p.m = m;
+    p.ms = vec_new();
+    for (var i = fz_below(3); i > 0; i -= 1) { var e = alloc(sizeof(Model)); fs_model(e); vec_push(p.ms, e); }
+    p.p.x = fs_f64();
+    p.p.y = f32_from(f64_from(fz_below(4000) - 2000) / 8.0);
+    p.r = fz_below(4);
+    p.c = fz_below(4);
+    if (p.r * p.c > 0) {
+        p.mt = alloc(p.r * p.c * 2);
+        for (var i = 0; i < p.r * p.c; i += 1) { p.mt[i] = fs_word(); }
+    }
+    p.vf = vec_new();
+    for (var i = fz_below(3); i > 0; i -= 1) { vec_push(p.vf, fs_f64()); }
+    p.z = fz_below(7) - 3;
+    return 0;
+}
+fn fs_tree(p: *Tree, lv): i64 {
+    var it: Item;
+    fs_item(&it);
+    p.it = it;
+    p.kids = vec_new();
+    if (lv > 2) { return 0; }
+    for (var i = fz_below(3); i > 0; i -= 1) { var e = alloc(sizeof(Tree)); fs_tree(e, lv + 1); vec_push(p.kids, e); }
+    return 0;
+}
+# T_to_json's text, a Str
+fn fs_write(wr, p): i64 {
+    var sb = str_builder_new();
+    fncall2(wr, p, sb);
+    return str_builder_build(sb);
+}
+
+# The bytes of fs_doc's token at i: a string, a run of other text, or one of `{}[]:,`; the position past it.
+fn fs_past(i): i64 {
+    var c = load8(fs_doc + i);
+    i = i + 1;
+    if (c == 34) {
+        while (i < fs_n && load8(fs_doc + i) != 34) { if (load8(fs_doc + i) == 92) { i = i + 1; } i = i + 1; }
+        if (i >= fs_n) { return fs_n; }
+        return i + 1;
+    }
+    if (c == 123 || c == 125 || c == 91 || c == 93 || c == 58 || c == 44) { return i; }
+    while (i < fs_n) {
+        c = load8(fs_doc + i);
+        if (c == 34 || c == 123 || c == 125 || c == 91 || c == 93 || c == 58 || c == 44) { return i; }
+        i = i + 1;
+    }
+    return i;
+}
+# The bytes [a, b) of the document replaced by the n at p.
+fn fs_splice(a, b, p, n): i64 {
+    if (fs_n - (b - a) + n > FS_ROOM - 8) { return 0; }
+    var t = alloc(fs_n - b + n + 1);
+    memcpy(t, p, n);
+    memcpy(t + n, fs_doc + b, fs_n - b);
+    memcpy(fs_doc + a, t, fs_n - b + n);
+    fs_n = a + n + fs_n - b;
+    return 0;
+}
+fn fs_piece(): i64 {
+    var i = fz_below(36);
+    if (i < 6) { return "null"; }
+    if (i == 6) { return "true"; } if (i == 7) { return "-0"; } if (i == 8) { return "1.0"; } if (i == 9) { return "1e3"; }
+    if (i == 10) { return "1e999"; } if (i == 11) { return "01"; } if (i == 12) { return "255"; } if (i == 13) { return "256"; }
+    if (i == 14) { return "-129"; } if (i == 15) { return "18446744073709551615"; } if (i == 16) { return "18446744073709551616"; }
+    if (i == 17) { return "9223372036854775808"; } if (i == 18) { return "-9223372036854775808"; } if (i == 19) { return "4294967296"; }
+    if (i == 20) { return "{}"; } if (i == 21) { return "[]"; } if (i == 22) { return "\"\""; } if (i == 23) { return "\"Red\""; }
+    if (i == 24) { return "\"\\ud800\""; } if (i == 25) { return "\"\\u0041\""; } if (i == 26) { return "[1,2]"; }
+    if (i == 27) { return "{\"z\":[1,{}]}"; } if (i == 28) { return " "; } if (i == 29) { return "abc"; } if (i == 30) { return "\"Fluid\""; }
+    if (i == 31) { return "{\"N\":7}"; } if (i == 32) { return "[[1,2],[3,4]]"; } if (i == 33) { return "\"\\u0000\""; } if (i == 34) { return "-1"; }
+    return "1";
+}
+fn fs_damage(): i64 {
+    var k = fz_below(9);
+    if (k > 6) { fs_n = fz_mutate(fs_doc, fs_n, FS_ROOM - 8); return 0; }
+    var at = fz_below(fs_n + 1);
+    var i = 0;
+    var e = 0;
+    while (e <= at && e < fs_n) { i = e; e = fs_past(e); }
+    if (k == 0) { return fs_splice(i, e, "", 0); }
+    if (k == 1) { var t = alloc(e - i + 1); memcpy(t, fs_doc + i, e - i); return fs_splice(e, e, t, e - i); }
+    if (k == 2) { return fs_splice(i, i, " \t\r\n", fz_below(5)); }
+    if (k == 3) { return fs_splice(e, e, "\"zz\":{\"q\":[1]},", 15); }
+    var w: cstring = fs_piece();
+    return fs_splice(i, e, w, strlen(w));
+}
+
+# fs_doc against the readers; 1 when it was read.
+fn fs_check(ar): i64 {
+    store8(fs_doc + fs_n, 0);
+    var t = fz_edge(ar, fs_doc, fs_n + 1);
+    var w: JsonWhy;
+    var p = Tree_from_json_why(t, &w);
+    if ((p == 0) != (Tree_from_json_str(t) == 0)) { fs_fail("the reader with the reason and the one without disagree"); }
+    if (p == 0) {
+        if (w.reason < 1 || w.reason > 11 || w.reason == JSON_WHY_MEMORY || w.reason == JSON_WHY_CHECK) { fs_fail("a refusal with no reason"); }
+        if (w.at < 0 || w.at > fs_n) { fs_fail("a reason whose place is not in the text"); }
+        if (w.of == 0) { fs_fail("a reason of no type"); }
+        fz_mix(w.reason);
+        fz_mix(w.at);
+        fz_mix_cstr(w.of);
+        fz_mix_cstr(w.field);
+        return 0;
+    }
+    if (w.reason != 0) { fs_fail("a reason for a text that was read"); }
+    var n = strlen(t);
+    if (bayan_json_v_parse_buf(t, n) == 0) { fs_fail("read, and bayan's tree parser refuses it"); }
+    var s = fs_write(&Tree_to_json, p);
+    var q = PTree_from_json_str(t);
+    if (q == 0) { fs_fail("read, and the plain reader refuses it"); }
+    if (str_eq(fs_write(&PTree_to_json, q), s) != 1) { fs_fail("read, and the plain reader reads other values"); }
+    q = Tree_from_json_str(str_data(s));
+    if (q == 0) { fs_fail("read and written, and not read again"); }
+    if (str_eq(fs_write(&Tree_to_json, q), s) != 1) { fs_fail("read, written and read again, and not the same"); }
+    fz_mix_bytes(str_data(s), str_len(s));
+    return 1;
+}
+
+fn fs_case(k): i64 {
+    var ar = fz_arena();
+    alloc_push(ar);
+    var v: Tree;
+    fs_tree(&v, 0);
+    var s = fs_write(&Tree_to_json, &v);
+    if (str_len(s) < FS_ROOM - 8) {
+        fs_n = str_len(s);
+        memcpy(fs_doc, str_data(s), fs_n);
+        if (fs_check(ar) != 1) { fs_fail("not what the type's own writer wrote"); }
+        store8(fs_doc + fs_n, 0);
+        if (str_eq(fs_write(&Tree_to_json, Tree_from_json_str(fs_doc)), s) != 1) { fs_fail("read back as another value"); }
+        for (var d = 0; d < 4; d += 1) {
+            memcpy(fs_doc, str_data(s), str_len(s));
+            fs_n = str_len(s);
+            for (var i = fz_below(3); i >= 0; i -= 1) { fs_damage(); }
+            fs_read = fs_read + fs_check(ar);
+        }
+    }
+    alloc_pop();
+    return 0;
+}
+# The last case, in the process that ran the others: both answers were seen.
+fn fs_seen(k): i64 {
+    if (k == FS_CASES) {
+        if (fs_read < FS_CASES / 100 || fs_read > FS_CASES * 4) { fs_fail("nearly every damaged text was read, or none"); }
+        fz_mix(fs_read);
+        return 0;
+    }
+    return fs_case(k);
+}
+
+fn main(): i64 {
+    alloc_init();
+    fs_doc = alloc(FS_ROOM);
+    return fz_run(fs_name, FS_CASES + 1, &fs_seen);
+}
+var r = main();
+sys_exit(r);

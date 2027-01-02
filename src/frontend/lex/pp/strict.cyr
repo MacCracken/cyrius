@@ -1,0 +1,800 @@
+# LEXER — pp: `#derive(Deserialize, strict)`, a reader that refuses a document that does not fit its type.
+# ================================================================
+# ⛔ 6.8.9 — A READER THAT SAYS NO. The plain readers leave a field 0 that the document lacks, or that it holds in
+# another shape, and a program cannot tell it from a real 0. With `strict` on its derive line (Serialize's or
+# Deserialize's) a type is read only from a JSON document (RFC 8259) that holds every field, each once and each as a
+# value that its type can hold, with nothing but blanks around it. Any other text is the reader's 0. Names that the
+# type does not have are passed over. What serde's derive refuses is refused; the guide's table ("A reader that
+# refuses what does not fit") has the few places where the two differ.
+#
+# THE USER'S TWO RULES (2027-01-01). A strict type holds strict types only: the build stops and names the field and
+# its type (PP_DST_CHECK). `null` is read for a `Str` and a `cstring` alone, as 0. A plain type may hold a strict one,
+# whose value is then read strictly where it stands.
+#
+# WHAT IS WRITTEN for a type T: `T_from_json_str(text)`; `T_from_json_why(text, w)`, the same and the reason at `w`,
+# five words (lib/json_why.cyr has the struct and the reasons' names); with `validate` `T_try_from_json_str(text)`;
+# the reader below them, `_T_from_json_ks`; and `_T_from_json_in(text)`, by which a plain holder's pairs form reads
+# the value. There is no `T_from_json(pairs)`: bayan's pairs have lost what stood around the object and between its
+# members.
+#
+# HOW. One walk. A key's field is found as in the plain scanner (`_cy_json_key`), its arm is one call of its kind's
+# `_cy_st_<kind>(json, _p, ptr + off, ..)`, which answers the position past the value or a negative refusal, and the
+# walk goes on there. At most one `if` a field (PP_DFKIND's note: the x86 jump-target cap). A key that stands twice is
+# refused, so the object held every field exactly when as many known keys came as the type has fields: nothing keeps a
+# list of them. ⚠ THE WORD BEHIND THE VALUE: a strict reader allocates its value 8 bytes longer and stores there how
+# many bytes of the text it took. The holder goes on behind them, and the entry looks there for what stands behind the
+# document. So whoever calls `_T_from_json_ks` of a strict type gets a value of its own, never a place inside another
+# one.
+#
+# A REFUSAL is a negative number: -1 .. -11 the reason (lib/json_why.cyr), and from an array -(16 * d + reason), d the
+# bytes from the array's first to the element that was refused. `_cy_st_no` notes the first one in the decode's key
+# set, whose keys nobody reads any more: +24 the mark (1 a key twice or a refused table, the plain helpers' own; 2 the
+# type's check; 3 a refusal), +32 the reason, +40 where in the text, +48 the type's name, +56 the names' table and +64
+# the field's number in it, -1 for none. So a nested type's refusal is told and not its holder's. CHANGELOG [6.8.9]
+
+# 1 when the construct being expanded asks for it.
+fn _pp_dstrict(): i64 {
+    return (_pp_dopt >> 7) & 1;
+}
+# 1 when registration `r` (1-based) did.
+fn PP_DERIVE_STRICT_AT(r): i64 {
+    return (load64(_pp_derive_opt + (r - 1) * 8) >> 7) & 1;
+}
+# 1 when the type named at `tn` has a strict reader: its last `#derive`'s, or that of an enum derived below.
+fn PP_DERIVE_STRICT(tn): i64 {
+    var r = PP_DERIVE_LAST(tn);
+    if (r > 0) { return PP_DERIVE_STRICT_AT(r); }
+    r = _pp_dfwd_at(tn);
+    if (r == 0) { return 0; }
+    return (load64(r + 8) >> 7) & 1;
+}
+# ` _<T>_from_json_in` for a strict type, `<T>_from_json_str` for any other: by which a plain holder reads a value of
+# type `tn` out of its text. A strict type's own entry would look at what stands behind the value, which is the rest
+# of the holder.
+fn PP_DERIVE_TEXTF(out, op, tn): i64 {
+    if (PP_DERIVE_STRICT(tn) == 1) {
+        op = op + PP_EMIT_STR(out, op, "_");
+        op = op + PP_EMIT_STR(out, op, tn);
+        return op + PP_EMIT_STR(out, op, "_from_json_in");
+    }
+    op = op + PP_EMIT_STR(out, op, tn);
+    return op + PP_EMIT_STR(out, op, "_from_json_str");
+}
+
+# A strict type holds strict types only. A plain enum needs no word of its own: its value is a variant's name or it is
+# refused. A type that only another file of the project has stands down in lint (`_pp_dunseen`).
+fn PP_DST_CHECK(S, fc): i64 {
+    var i = 0;
+    while (i < fc) {
+        if (PP_DFIELD_SHADOW(S, i) == 0) {
+            var t = PP_DFT(S, i);
+            var k = PP_DFKIND(S, i);
+            var need = 0;
+            if (k == 8) { need = PP_CSEQ(t, "u128") == 0; }   # a u128 field is the parser's to refuse
+            if (k == 2) { if (PP_DST_EK(S, i, k) == 8) { PP_DVEC_ELNAME(0, t); t = _pp_dvel; need = 1; } }
+            if (k >= 11) { need = PP_DARR_FAM(S, i) == 131072; }
+            if (need == 1) { if (PP_DERIVE_STRICT(t) + _pp_dunseen(t) == 0) { PP_DST_BAD(S, i, t); } }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+fn PP_DST_BAD(S, fi, tn): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dline_at);
+    if (_pp_decl_un == 1) { PRSTR("#derive(.., strict): variant '"); } else { PRSTR("#derive(.., strict): field '"); }
+    PRSTR(PP_DFN(S, fi));
+    PRSTR("' of ");
+    PRSTR(_pp_dsn);
+    PRSTR(" holds ");
+    if (PP_DST_BUILTIN(tn) == 1) {   # a `Vec<f32>`: a `#derive` on its element is no cure
+        PRSTR(PP_DFT(S, fi));
+        PRSTR(", which no derive reads -- a Vec is one of integers, of f64 or of a type with a #derive of its own\n");
+        _die(1);
+    }
+    PRSTR(tn);
+    PRSTR(", which has no strict reader -- give ");
+    PRSTR(tn);
+    PRSTR(" a #derive(.., strict) of its own, above this one\n");
+    _die(1);
+    return 0;
+}
+# 1 when `tn` is a type of the language, which no `#derive` line can stand above.
+fn PP_DST_BUILTIN(tn): i64 {
+    if (_tn_scalar(load64(tn)) != 0) { return 1; }
+    return _pp_dword_in(tn, "bool Str cstring u128 ");
+}
+
+# The kind of field `fi`'s element (of a `Vec`, an array, a matrix), or of the field itself, `k` PP_DFKIND's: 3 a
+# float, 5 an integer, 6 a bool, 8 a struct or an inline enum, 9 a plain enum.
+fn PP_DST_EK(S, fi, k): i64 {
+    if (k == 1) { return 5; }
+    if (k == 2) {
+        var v = _pp_vec_elem(S, PP_DFT(S, fi));
+        if (v == 200) { return 3; }
+        if (v < 300) { return 5; }
+        if (PP_DVEC_ENUM(S, fi) == 1) { return 9; }
+        return 8;
+    }
+    if (k >= 11) {
+        var b = PP_DARR_FAM(S, fi);
+        if (b == 131072) { return 8; }
+        if (b == 65536) { return 6; }
+        if (b == 32768 || b == 67108864) { return 3; }
+        return 5;
+    }
+    return k;
+}
+# 1 when integer field `fi` is a u8 .. u64.
+fn PP_DST_UNS(S, fi): i64 {
+    if (PP_DFIELD_U64(S, fi) == 1) { return 1; }
+    if (PP_DFIELD_BITS(S, fi) == 64) { return 0; }
+    return PP_DFIELD_ZX(S, fi);
+}
+
+# The helpers' families, each once a compilation: bit 2^(50 + n) of PP_DERIVE_FAM. parse/fn/def.cyr `_dl_dname_strict`
+# has their names.
+fn PP_DST_ONE(out, op, n): i64 {
+    var b = 1 << (50 + n);
+    if ((_pp_dkind_done & b) != 0) { return op; }
+    _pp_dkind_done = _pp_dkind_done | b;
+    PP_DERIVE_FAM_ADD(b);
+    if (n == 0) {
+        op = PP_DST_H_TEXT(out, op);
+        op = PP_DST_H_NUM(out, op);
+        op = PP_DST_H_VAL(out, op);
+        op = PP_DST_H_NO(out, op);
+        op = PP_DST_H_TOP(out, op);
+        op = PP_DST_H_OBJ(out, op);
+        op = PP_DST_H_DONE(out, op);
+        return PP_DST_H_INT(out, op);
+    }
+    if (n == 1) { return PP_DST_H_FLT(out, op); }
+    if (n == 2) { return PP_DST_H_STR(out, op, "tstr", "str_json_unescape"); }
+    if (n == 3) { return PP_DST_H_STR(out, op, "tcstr", "str_json_unescape_cstr"); }
+    if (n == 4) { return PP_DST_H_ARR(out, op); }
+    if (n == 5) { return PP_DST_H_VEC(out, op); }
+    if (n == 6) { return PP_DST_H_REC(out, op); }
+    if (n == 7) { return PP_DST_H_RECVEC(out, op); }
+    if (n == 8) { return PP_DST_H_RECARR(out, op); }
+    if (n == 9) { return PP_DST_H_MAT(out, op); }
+    if (n == 10) { return PP_DST_H_MATREC(out, op); }
+    if (n == 11) { return PP_DST_H_TAG(out, op); }
+    return PP_DST_H_ENUM(out, op);
+}
+# What the construct's fields need, so a program calls only the library's functions that its fields ask for.
+fn PP_DST_SHARED(S, out, op, fc): i64 {
+    op = PP_DSKIP_SHARED(out, op);
+    op = PP_DST_ONE(out, op, 0);
+    var i = 0;
+    while (i < fc) {
+        if (PP_DFIELD_SHADOW(S, i) == 0) {
+            var k = PP_DFKIND(S, i);
+            var ek = PP_DST_EK(S, i, k);
+            if (ek == 3) { op = PP_DST_ONE(out, op, 1); }
+            if (ek == 9) { op = PP_DST_ONE(out, op, 12); }
+            if (k == 4) { op = PP_DST_ONE(out, op, 2); }
+            if (k == 7) { op = PP_DST_ONE(out, op, 3); }
+            if (k >= 11) { op = PP_DST_ONE(out, op, 4); }
+            if (k == 2) { op = PP_DST_ONE(out, op, 5); }
+            if (k == 12) { op = PP_DST_ONE(out, op, 9); }
+            if (ek == 8) {
+                op = PP_DST_ONE(out, op, 6);
+                if (k == 2) { op = PP_DST_ONE(out, op, 7); }
+                if (k == 11) { op = PP_DST_ONE(out, op, 8); }
+                if (k == 12) { op = PP_DST_ONE(out, op, 10); }
+            }
+        }
+        i = i + 1;
+    }
+    if (_pp_darray() == 1) { op = PP_DST_ONE(out, op, 4); }   # its walk is an inline array's
+    if (_pp_decl_un == 1) { op = PP_DST_ONE(out, op, 11); }
+    return op;
+}
+
+# `&_cy_st_<kind>, x, y`: an element's reader by address and its two arguments (`ek` PP_DST_EK's).
+fn PP_DST_EL(S, out, op, fi, k, ek): i64 {
+    if (ek == 6) { return op + PP_EMIT_STR(out, op, "&_cy_st_bool, 0, 0"); }
+    if (ek == 9) {
+        PP_DVEC_ELNAME(0, PP_DFT(S, fi));
+        op = op + PP_EMIT_STR(out, op, "&_cy_st_enum, &_");
+        op = op + PP_EMIT_STR(out, op, _pp_dvel);
+        return op + PP_EMIT_STR(out, op, "_from_json_val, 0");
+    }
+    var w = PP_DFIELD_BITS(S, fi);
+    var u = PP_DST_UNS(S, fi);
+    if (k == 2) {   # a Vec's slot is a word whatever its element is
+        w = _pp_vec_elem(S, PP_DFT(S, fi));
+        if (w == 65 || w == 200) { w = 64; }
+        u = 2 + (load8(PP_DFT(S, fi) + 4) == 117);
+    }
+    if (ek == 3) { op = op + PP_EMIT_STR(out, op, "&_cy_st_flt, "); u = 0; } else { op = op + PP_EMIT_STR(out, op, "&_cy_st_int, "); }
+    op = op + PP_EMIT_INT(out, op, w);
+    op = op + PP_EMIT_STR(out, op, ", ");
+    return op + PP_EMIT_INT(out, op, u);
+}
+# `, &_<T>_from_json_ks, _kset, _dd + <lv>`: a struct element's, `lv` levels below the object.
+fn PP_DST_RD(out, op, tn, lv): i64 {
+    op = op + PP_EMIT_STR(out, op, ", &_");
+    op = op + PP_EMIT_STR(out, op, tn);
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks, _kset, _dd + ");
+    return op + PP_EMIT_INT(out, op, lv);
+}
+# `_cy_st_<name>`'s end for a field of kind `k`.
+fn PP_DST_KNAME(k): i64 {
+    if (k == 3) { return "flt"; }
+    if (k == 4) { return "tstr"; }
+    if (k == 6) { return "bool"; }
+    if (k == 7) { return "tcstr"; }
+    if (k == 9) { return "enum"; }
+    if (k == 2) { return "vec"; }
+    if (k == 11) { return "arr"; }
+    if (k == 12) { return "mat"; }
+    return "int";
+}
+# Field `fi`'s arm: `_p = _cy_st_<kind>(json, _p, ptr + off, ..);`.
+fn PP_DST_FIELD(S, out, op, fi): i64 {
+    var k = PP_DFKIND(S, fi);
+    var ek = PP_DST_EK(S, fi, k);
+    var tn = PP_DFT(S, fi);
+    if (k == 8) { return PP_DST_NEST(S, out, op, fi); }
+    op = op + PP_EMIT_STR(out, op, "_p = _cy_st_");
+    op = op + PP_EMIT_STR(out, op, PP_DST_KNAME(k));
+    if (ek == 8) { op = op + PP_EMIT_STR(out, op, "s"); }
+    op = op + PP_EMIT_STR(out, op, "(json, _p, ptr + ");
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    if (k == 1 || k == 5 || k == 3) {
+        op = op + PP_EMIT_STR(out, op, ", ");
+        op = op + PP_EMIT_INT(out, op, PP_DFIELD_BITS(S, fi));
+        op = op + PP_EMIT_STR(out, op, ", ");
+        if (k == 5) { op = op + PP_EMIT_INT(out, op, PP_DST_UNS(S, fi)); } else { op = op + PP_EMIT_STR(out, op, "0"); }
+    }
+    if (k == 6) { op = op + PP_EMIT_STR(out, op, ", 0, 0"); }
+    if (k == 9) {
+        op = op + PP_EMIT_STR(out, op, ", &_");
+        op = op + PP_EMIT_STR(out, op, tn);
+        op = op + PP_EMIT_STR(out, op, "_from_json_val, 0");
+    }
+    if (k == 12) {
+        var mi = PP_DFIELD_MAT(fi) - 1;
+        op = PP_DMAT_CNT(S, out, op, _pp_dmat_at(mi, 56));
+        op = PP_DMAT_CNT(S, out, op, _pp_dmat_at(mi, 64));
+    }
+    if (k == 11) { op = op + PP_EMIT_STR(out, op, ", "); op = op + PP_EMIT_INT(out, op, PP_DFIELD_ARR(fi)); }
+    if (k >= 11) { op = op + PP_EMIT_STR(out, op, ", "); op = op + PP_EMIT_INT(out, op, PP_DARR_STRIDE(S, fi)); }
+    if (ek == 8) {
+        if (k == 2) {
+            PP_DVEC_ELNAME(0, tn);
+            op = PP_DST_RD(out, op, _pp_dvel, 2);
+            op = op + PP_EMIT_STR(out, op, ", ");
+            op = op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(_pp_dvel));
+        }
+        if (k == 11) { op = PP_DST_RD(out, op, tn, 2); }
+        if (k == 12) { op = PP_DST_RD(out, op, tn, 3); }
+    } elif (k == 2 || k >= 11) {
+        op = op + PP_EMIT_STR(out, op, ", ");
+        op = PP_DST_EL(S, out, op, fi, k, ek);
+        if (k == 12) { op = op + PP_EMIT_STR(out, op, ", _dd + 3"); }
+    }
+    return op + PP_EMIT_STR(out, op, ");\n");
+}
+# A nested struct's or inline enum's: `_p = _cy_st_nest(_p, ptr + off, _T_from_json_ks(json + _p, _kset, _dd + 1),
+# <its bytes>);`.
+fn PP_DST_NEST(S, out, op, fi): i64 {
+    op = op + PP_EMIT_STR(out, op, "_p = _cy_st_nest(_p, ptr + ");
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    op = op + PP_EMIT_STR(out, op, ", _");
+    op = op + PP_EMIT_STR(out, op, PP_DFT(S, fi));
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json + _p, _kset, _dd + 1), ");
+    op = op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(PP_DFT(S, fi)));
+    return op + PP_EMIT_STR(out, op, ");\n");
+}
+
+# `T_from_json_str(text)`, `T_from_json_why(text, w)`, with `validate` `T_try_from_json_str(text)`; then
+# `_T_from_json_in(text)`, and `_T_from_json_ks` up to its `(`.
+fn PP_DST_ENTRY(out, op, size, vis): i64 {
+    op = PP_DST_ENTRY1(out, op, vis, "_from_json_str(json) {\n", "return ", size, ";\n}\n");
+    op = PP_DST_ENTRY1(out, op, vis, "_from_json_why(json, w) {\n", "return _cy_st_why(json, ", size, ", &_kb, w);\n}\n");
+    if ((_pp_dopt & 8) != 0) {
+        op = PP_DST_ENTRY1(out, op, vis, "_try_from_json_str(json) {\n", "var _q = ", size, ";\nif (_q != 0) { return Ok(_q); }\n");
+        op = op + PP_EMIT_STR(out, op, "if (load64(&_kb + 24) == 2) { return Err(load64(&_kb + 16)); }\nreturn Err(0 - 1);\n}\n");
+    }
+    op = PP_DST_HEAD(out, op, vis, "fn _");
+    op = op + PP_EMIT_STR(out, op, "_from_json_in(json) {\nvar _kb[1056];\n_cy_jkinit(&_kb);\nreturn _");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, &_kb, 1);\n}\n");
+    return PP_DST_HEAD(out, op, vis, "fn _");
+}
+fn PP_DST_HEAD(out, op, vis, pre): i64 {
+    op = op + PP_EMIT_STR(out, op, vis);
+    op = op + PP_EMIT_STR(out, op, pre);
+    return op + PP_EMIT_STR(out, op, _pp_dsn);
+}
+# One entry: its key set, and between `ret` and `tail` the decode, `size` bytes, held against the document's end.
+fn PP_DST_ENTRY1(out, op, vis, head, ret, size, tail): i64 {
+    op = PP_DST_HEAD(out, op, vis, "fn ");
+    op = op + PP_EMIT_STR(out, op, head);
+    op = op + PP_EMIT_STR(out, op, "var _kb[1056];\n_cy_jkinit(&_kb);\n");
+    op = op + PP_EMIT_STR(out, op, ret);
+    op = op + PP_EMIT_STR(out, op, "_cy_st_top(json, _");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, &_kb, 1), ");
+    op = op + PP_EMIT_INT(out, op, size);
+    op = op + PP_EMIT_STR(out, op, ", &_kb, \"");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "\")");
+    return op + PP_EMIT_STR(out, op, tail);
+}
+# The refusal `code` of the field number `fi`, at byte `at`: `_cy_st_no(_kset, <code>, "T", _nm, <fi>, json + <at>)`.
+fn PP_DST_NO(out, op, code, fi, at): i64 {
+    op = op + PP_EMIT_STR(out, op, "_cy_st_no(_kset, ");
+    op = op + PP_EMIT_STR(out, op, code);
+    op = op + PP_EMIT_STR(out, op, ", \"");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "\", _nm, ");
+    op = op + PP_EMIT_STR(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, ", json + ");
+    op = op + PP_EMIT_STR(out, op, at);
+    return op + PP_EMIT_STR(out, op, ")");
+}
+# A reader's end: the type's own check, which a refusal names the type for, and the bytes that the value took.
+fn PP_DST_RET(out, op, size, end): i64 {
+    if ((_pp_dopt & 8) != 0) {
+        op = op + PP_EMIT_STR(out, op, "var _ck = ");
+        op = op + PP_EMIT_STR(out, op, _pp_dvalid);
+        op = op + PP_EMIT_STR(out, op, "(ptr);\nif (_ck != 0) { return _cy_st_ck(_kset, _ck, \"");
+        op = op + PP_EMIT_STR(out, op, _pp_dsn);
+        op = op + PP_EMIT_STR(out, op, "\", json); }\n");
+    }
+    op = op + PP_EMIT_STR(out, op, "store64(ptr + ");
+    op = op + PP_EMIT_INT(out, op, size);
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_STR(out, op, end);
+    return op + PP_EMIT_STR(out, op, ");\nreturn ptr;\n}\n");
+}
+# The names of the fields that have a key, `_cy_json_key`'s table: number j in it is the j-th such field.
+fn PP_DST_NAMES(S, out, op, fc): i64 {
+    op = op + PP_EMIT_STR(out, op, "var _nm = \"");
+    var i = 0;
+    while (i < fc) {
+        if (_pp_decl_un == 1) { op = PP_DST_NAME(out, op, PP_DVNAME(S, i)); }
+        elif (PP_DFIELD_SHADOW(S, i) == 0) { op = PP_DST_NAME(out, op, PP_DFN(S, i)); }
+        i = i + 1;
+    }
+    return op + PP_EMIT_STR(out, op, "\";\n");
+}
+fn PP_DST_NAME(out, op, p): i64 {
+    var n = 0;
+    while (load8(p + n) != 0) { n = n + 1; }
+    op = PP_DKLEN(out, op, n);
+    return op + PP_EMIT_STR(out, op, p);
+}
+
+# The reader of a struct: an object, or (`array`) an array of its fields in order. `_vs` is the byte that a refusal is
+# told for, `_fi` the field, -1 for the value as a whole.
+fn PP_DST_BODY(S, out, op, fc, size, vis): i64 {
+    op = PP_DST_ENTRY(out, op, size, vis);
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, _kset, _dd) {\nvar _p = 0;\nvar ptr = _cy_st_new(json, _kset, ");
+    if (_pp_darray() == 1) { op = op + PP_EMIT_STR(out, op, "91, _dd > "); } else { op = op + PP_EMIT_STR(out, op, "123, _dd > "); }
+    # an array field stands one level below, and a document always has it: a level less is left
+    op = op + PP_EMIT_INT(out, op, PP_DJV_CAP() - (PP_DHAS_VEC(S, fc) | PP_DHAS_KIND(S, fc, 11) | PP_DHAS_KIND(S, fc, 12)));
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_INT(out, op, size);
+    op = op + PP_EMIT_STR(out, op, ", \"");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "\", &_p);\nif (ptr == 0) { return 0; }\n");
+    op = PP_DST_NAMES(S, out, op, fc);
+    op = PP_DMAT_DECL(S, out, op, fc);
+    op = op + PP_EMIT_STR(out, op, "var _vs = 0;\nvar _fi = 0 - 1;\n");
+    if (_pp_darray() == 1) { return PP_DST_ROW(S, out, op, fc, size); }
+    op = op + PP_EMIT_STR(out, op, "var _k0 = load64(_kset);\nvar _km = 0;\nvar _nf = 0;\nvar _ks = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "_p = _cy_st_first(json, _p);\nwhile (_p > 0) {\nif (load8(json + _p) == 125) { break; }\n");
+    op = op + PP_EMIT_STR(out, op, "_vs = _p;\n_ks = _p + 1;\n_p = _cy_st_str(json, _ks);\nif (_p < 0) { break; }\n");
+    op = op + PP_EMIT_STR(out, op, "_fi = _cy_json_key(json + _ks, _p - _ks, _nm);\n");
+    op = op + PP_EMIT_STR(out, op, "_p = _cy_st_key(json, _ks, _p, _kset, _k0, &_km);\nif (_p < 0) { break; }\n_vs = _p;\n");
+    op = op + PP_EMIT_STR(out, op, "if (_fi < 0) { _p = _cy_st_val(json, _p, _dd); } else { _nf = _nf + 1; }\n");
+    var i = 0;
+    var n = 0;
+    while (i < fc) {
+        if (PP_DFIELD_SHADOW(S, i) == 0) {
+            op = op + PP_EMIT_STR(out, op, "if (_fi == ");
+            op = op + PP_EMIT_INT(out, op, n);
+            op = op + PP_EMIT_STR(out, op, ") { ");
+            op = PP_DST_FIELD(S, out, op, i);
+            op = op + PP_EMIT_STR(out, op, "}\n");
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    op = op + PP_EMIT_STR(out, op, "if (_p < 0) { break; }\n_vs = _p;\n_fi = 0 - 1;\n_p = _cy_st_next(json, _p);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (_p < 0) { return ");
+    op = PP_DST_NO(out, op, "_p", "_fi", "_vs");
+    op = op + PP_EMIT_STR(out, op, "; }\nif (_cy_st_done(_kset, _k0, _nf, ");
+    op = op + PP_EMIT_INT(out, op, n);
+    op = op + PP_EMIT_STR(out, op, ", \"");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "\", _nm, json) == 0) { return 0; }\n");
+    return PP_DST_RET(out, op, size, "_p + 1");
+}
+# ... in the array form: element n is the n-th field, and as many as there are fields.
+fn PP_DST_ROW(S, out, op, fc, size): i64 {
+    var i = 0;
+    var n = 0;
+    while (i < fc) {
+        if (PP_DFIELD_SHADOW(S, i) == 0) {
+            op = op + PP_EMIT_STR(out, op, "_p = _cy_st_row(json, _p, ");
+            op = op + PP_EMIT_INT(out, op, n);
+            op = op + PP_EMIT_STR(out, op, ", &_fi, &_vs);\nif (_p >= 0) { ");
+            op = PP_DST_FIELD(S, out, op, i);
+            op = op + PP_EMIT_STR(out, op, "}\n");
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    op = op + PP_EMIT_STR(out, op, "_p = _cy_st_row(json, _p, 0 - 1, &_fi, &_vs);\nif (_p < 0) { return ");
+    op = PP_DST_NO(out, op, "_p", "_fi", "_vs");
+    op = op + PP_EMIT_STR(out, op, "; }\n");
+    return PP_DST_RET(out, op, size, "_p");
+}
+# The reader of an `enum E: union`: `_cy_st_tag` judges the tag, the payload is read as a field of its type is.
+fn PP_DST_TAG(S, out, op, fc, size, vis): i64 {
+    op = PP_DST_ENTRY(out, op, size, vis);
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, _kset, _dd) {\n");
+    op = PP_DST_NAMES(S, out, op, fc);
+    op = op + PP_EMIT_STR(out, op, "var _vs = 0;\nvar _pl = 0;\nvar _vi = _cy_st_tag(json, _kset, _nm, \"");
+    var i = 0;
+    while (i < fc) {
+        op = op + PP_EMIT_INT(out, op, PP_DTAG_HAS(S, i));
+        i = i + 1;
+    }
+    op = op + PP_EMIT_STR(out, op, "\", _dd, \"");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "\", &_vs, &_pl);\nif (_vi < 0) { return 0; }\nvar _p = _vs;\nvar ptr = _cy_st_mem(_kset, ");
+    op = op + PP_EMIT_INT(out, op, size);
+    op = op + PP_EMIT_STR(out, op, ", \"");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "\", json);\nif (ptr == 0) { return 0; }\n");
+    i = 0;
+    while (i < fc) {
+        op = op + PP_EMIT_STR(out, op, "if (_vi == ");
+        op = op + PP_EMIT_INT(out, op, i);
+        op = op + PP_EMIT_STR(out, op, ") { store64(ptr, ");
+        op = PP_DVCONST(S, out, op, i);
+        op = op + PP_EMIT_STR(out, op, ");\n");
+        if (PP_DTAG_HAS(S, i) == 1) { op = PP_DST_FIELD(S, out, op, i); }
+        op = op + PP_EMIT_STR(out, op, "}\n");
+        i = i + 1;
+    }
+    op = op + PP_EMIT_STR(out, op, "if (_p < 0) { return ");
+    op = PP_DST_NO(out, op, "_p", "_vi", "_vs");
+    op = op + PP_EMIT_STR(out, op, "; }\nif (_pl == 1) { _p = _cy_st_tend(json, _p); }\nif (_p < 0) { return ");
+    op = PP_DST_NO(out, op, "_p", "0 - 1", "0");
+    op = op + PP_EMIT_STR(out, op, "; }\n");
+    return PP_DST_RET(out, op, size, "_p");
+}
+
+# ---- The helpers' text. `bp` is where the reader at hand began, a position `p` counts from there.
+#
+# `_cy_st_ws(bp, p)`: past the blanks at p. `_cy_st_str(bp, i)`: the `"` that closes the string whose body starts at
+# i, -1 for a control byte, an escape JSON does not have, half a surrogate pair, bytes that are no UTF-8 or the text's
+# end.
+fn PP_DST_H_TEXT(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_ws(bp, p) {\nvar c = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "while (c == 32 || c == 10 || c == 13 || c == 9) { p = p + 1; c = load8(bp + p); }\n");
+    op = op + PP_EMIT_STR(out, op, "return p;\n}\npublic fn _cy_st_str(bp, i) {\nvar c = 0;\nvar h = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (1 == 1) {\nc = load8(bp + i);\nif (c == 34) { return i; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c < 32) { return 0 - 1; }\nif (c == 92) {\nc = load8(bp + i + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 117) {\nh = _cy_jkhex(bp + i + 2);\ni = i + 6;\n");
+    op = op + PP_EMIT_STR(out, op, "if (h < 0 || (h >= 56320 && h <= 57343)) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (h >= 55296 && h <= 56319) {\nif (load8(bp + i) != 92) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + i + 1) != 117) { return 0 - 1; }\nh = _cy_jkhex(bp + i + 2);\n");
+    op = op + PP_EMIT_STR(out, op, "if (h < 56320 || h > 57343) { return 0 - 1; }\ni = i + 6;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "} elif (c == 34 || c == 92 || c == 47 || c == 98 || c == 102 || c == 110 || c == 114 || c == 116) { i = i + 2; }\n");
+    op = op + PP_EMIT_STR(out, op, "else { return 0 - 1; }\n} elif (c < 128) { i = i + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "else { h = _cy_jku8(bp, i + 4, i); if (h == 0) { return 0 - 1; } i = i + h; }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "return 0 - 1;\n}\n");
+    return op;
+}
+# `_cy_st_num(bp, p)`: past the JSON number at p; -2 when none starts there, -1 when it breaks off.
+# `_cy_st_mkey(bp, p)`: past a member's name and its `:`, at the value.
+fn PP_DST_H_NUM(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_num(bp, p) {\nvar c = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 45) { p = p + 1; c = load8(bp + p); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c < 48 || c > 57) { return 0 - 2; }\np = p + 1;\nvar z = c;\n");
+    op = op + PP_EMIT_STR(out, op, "c = load8(bp + p);\nif (z == 48) { if (c >= 48 && c <= 57) { return 0 - 1; } }\n");
+    op = op + PP_EMIT_STR(out, op, "while (c >= 48 && c <= 57) { p = p + 1; c = load8(bp + p); }\nif (c == 46) {\n");
+    op = op + PP_EMIT_STR(out, op, "p = p + 1;\nc = load8(bp + p);\nif (c < 48 || c > 57) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "while (c >= 48 && c <= 57) { p = p + 1; c = load8(bp + p); }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 101 || c == 69) {\np = p + 1;\nc = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 43 || c == 45) { p = p + 1; c = load8(bp + p); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c < 48 || c > 57) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "while (c >= 48 && c <= 57) { p = p + 1; c = load8(bp + p); }\n}\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_mkey(bp, p) {\nif (load8(bp + p) != 34) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_st_str(bp, p + 1);\nif (p < 0) { return p; }\n");
+    op = op + PP_EMIT_STR(out, op, "return _cy_jvcolon(bp, p + 1);\n}\n");
+    return op;
+}
+# `_cy_st_val(bp, p, dd)`: past the JSON value at p, whatever it is, inside an object at level `dd`; -11 for one
+# nested past the cap (PP_DJV_CAP), -1 for no JSON. The kind of each open level is a bit of `kb`, 1 an object.
+fn PP_DST_H_VAL(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_val(bp, p, dd) {\nvar kb[16];\nvar d = 0;\nvar c = 0;\nvar m = 0;\nvar lim = ");
+    op = op + PP_EMIT_INT(out, op, PP_DJV_CAP());
+    op = op + PP_EMIT_STR(out, op, " - dd;\nif (lim > 128) { lim = 128; }\nwhile (1 == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "c = load8(bp + p);\nif (c == 123 || c == 91) {\nif (d >= lim) { return 0 - 11; }\n");
+    op = op + PP_EMIT_STR(out, op, "m = 1 << (d & 7);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 123) { store8(&kb + (d >> 3), load8(&kb + (d >> 3)) | m); }\n");
+    op = op + PP_EMIT_STR(out, op, "else { store8(&kb + (d >> 3), load8(&kb + (d >> 3)) & (255 - m)); }\nd = d + 1;\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_st_ws(bp, p + 1);\nif (load8(bp + p) != c + 2) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 123) { p = _cy_st_mkey(bp, p); if (p < 0) { return 0 - 1; } }\ncontinue;\n");
+    op = op + PP_EMIT_STR(out, op, "}\n");
+    op = op + PP_EMIT_STR(out, op, "} elif (c == 34) { p = _cy_st_str(bp, p + 1); if (p < 0) { return 0 - 1; } p = p + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 116) { if (memeq(bp + p, \"true\", 4) == 0) { return 0 - 1; } p = p + 4; }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 102) { if (memeq(bp + p, \"false\", 5) == 0) { return 0 - 1; } p = p + 5; }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 110) { if (memeq(bp + p, \"null\", 4) == 0) { return 0 - 1; } p = p + 4; }\n");
+    op = op + PP_EMIT_STR(out, op, "else { p = _cy_st_num(bp, p); if (p < 0) { return 0 - 1; } }\nwhile (1 == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (d == 0) { return p; }\np = _cy_st_ws(bp, p);\nc = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "m = (load8(&kb + ((d - 1) >> 3)) >> ((d - 1) & 7)) & 1;\nif (c == 44) {\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_st_ws(bp, p + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (m == 1) { p = _cy_st_mkey(bp, p); if (p < 0) { return 0 - 1; } }\nbreak;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (c != 93 + 32 * m) { return 0 - 1; }\nd = d - 1;\np = p + 1;\n}\n}\n");
+    op = op + PP_EMIT_STR(out, op, "return 0 - 1;\n}\n");
+    return op;
+}
+# `_cy_st_no(ks, code, ty, nm, i, at)` notes the decode's first refusal (the head of this file), at the first byte
+# from `at` on that is no blank, and answers 0, the reader's failure. "Another kind of value" is said of a value: what
+# is no JSON at all is told as that, which takes one walk of it. `_cy_st_ck(ks, r, ty, at)`: the answer r of the
+# type's own check, where the plain reader's `T_try_from_json_str` finds it too.
+fn PP_DST_H_NO(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_no(ks, code, ty, nm, i, at) {\nvar v = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (load64(ks + 24) > 1) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (code < 0 - 15) { at = at + ((0 - code) >> 4); code = 0 - ((0 - code) & 15); }\nat = at + _cy_st_ws(at, 0);\n");
+    op = op + PP_EMIT_STR(out, op, "if (code == 0 - 2) { v = _cy_st_val(at, 0, 0); if (v < 0) { code = v; } }\n");
+    op = op + PP_EMIT_STR(out, op, "store64(ks + 24, 3);\nstore64(ks + 32, 0 - code);\nstore64(ks + 40, at);\n");
+    op = op + PP_EMIT_STR(out, op, "store64(ks + 48, ty);\nstore64(ks + 56, nm);\nstore64(ks + 64, i);\nreturn 0;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_ck(ks, r, ty, at) {\nif (load64(ks + 24) > 1) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "store64(ks + 16, r);\nstore64(ks + 24, 2);\nstore64(ks + 32, 10);\nstore64(ks + 40, at + _cy_st_ws(at, 0));\n");
+    op = op + PP_EMIT_STR(out, op, "store64(ks + 48, ty);\nstore64(ks + 64, 0 - 1);\nreturn 0;\n}\n");
+    return op;
+}
+# `_cy_st_mem(ks, n, ty, at)`: n zeroed bytes and the word behind them, 0 when they are refused. `_cy_st_new(bp, ks,
+# o, deep, n, ty, pp)`: the value of a struct whose text opens with the byte `o`, and the position past it at `pp`; 0
+# for another kind of value, which is its holder's to tell, and for a level past the cap (`deep`). `_cy_st_top(bp, q,
+# n, ks, ty)`: the document decoded to q, held against its end. `_cy_st_why(bp, q, ks, w)`: q, and the refusal at w
+# (JsonWhy; the field's name is a copy).
+fn PP_DST_H_TOP(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_mem(ks, n, ty, at) {\nvar q = alloc(n + 8);\n");
+    op = op + PP_EMIT_STR(out, op, "if (q == 0) { return _cy_st_no(ks, 0 - 6, ty, \"\", 0 - 1, at); }\nmemset(q, 0, n + 8);\nreturn q;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_new(bp, ks, o, deep, n, ty, pp) {\nif (bp == 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var p = _cy_st_ws(bp, 0);\nif (load8(bp + p) != o) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (deep == 1) { return _cy_st_no(ks, 0 - 11, ty, \"\", 0 - 1, bp + p); }\n");
+    op = op + PP_EMIT_STR(out, op, "store64(pp, p + 1);\nreturn _cy_st_mem(ks, n, ty, bp + p);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_top(bp, q, n, ks, ty) {\nif (bp == 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var p = 0;\nif (q != 0) { p = load64(q + n); }\np = bp + _cy_st_ws(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (q == 0) { return _cy_st_no(ks, 0 - 2, ty, \"\", 0 - 1, p); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(p) != 0) { return _cy_st_no(ks, 0 - 9, ty, \"\", 0 - 1, p); }\nreturn q;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_why(bp, q, ks, w) {\nmemset(w, 0, 40);\nif (q != 0) { return q; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (bp == 0) { store64(w, 1); return 0; }\nstore64(w, load64(ks + 32));\n");
+    op = op + PP_EMIT_STR(out, op, "store64(w + 8, load64(ks + 40) - bp);\nstore64(w + 24, load64(ks + 48));\n");
+    op = op + PP_EMIT_STR(out, op, "if (load64(ks + 24) == 2) { store64(w + 32, load64(ks + 16)); }\nvar i = load64(ks + 64);\n");
+    op = op + PP_EMIT_STR(out, op, "if (i < 0) { return 0; }\nvar s = load64(ks + 56);\nvar n = 0;\nvar h = 0;\nwhile (1 == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "n = load8(s) - 48;\nh = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (n > 44) { h = (h + n - 45) * 32; s = s + 1; n = load8(s) - 48; }\nn = n + h;\n");
+    op = op + PP_EMIT_STR(out, op, "if (i == 0) { store64(w + 16, str_cstr_from_buf(s + 1, n)); return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "s = s + 1 + n;\ni = i - 1;\n}\nreturn 0;\n}\n");
+    return op;
+}
+# The walk of an object. `_cy_st_first(bp, p)`: past its `{`, at its first name or its `}`. `_cy_st_next(bp, p)`: past
+# a value, at the next name or the `}`. `_cy_st_key(bp, s, e, ks, k0, m)`: the name at [s, e) into the object's keys
+# (`_cy_jkadd`, `m` its map) and the value behind its `:`; -7 when the object has the name already, -6 when the table
+# was not given the memory to grow: `_cy_jkadd` marks both alike, and only a name that it took is counted.
+fn PP_DST_H_OBJ(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_first(bp, p) {\np = _cy_st_ws(bp, p);\nvar c = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 34 || c == 125) { return p; }\nreturn 0 - 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_next(bp, p) {\np = _cy_st_ws(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "var c = load8(bp + p);\nif (c == 125) { return p; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c != 44) { return 0 - 1; }\np = _cy_st_ws(bp, p + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 34) { return 0 - 1; }\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_key(bp, s, e, ks, k0, m) {\nvar c = load64(ks);\n");
+    op = op + PP_EMIT_STR(out, op, "store64(m, _cy_jkadd(ks, k0, load64(m), bp + s, e - s));\n");
+    op = op + PP_EMIT_STR(out, op, "if (load64(ks + 24) != 0) { if (load64(ks) == c) { return 0 - 6; } return 0 - 7; }\n");
+    op = op + PP_EMIT_STR(out, op, "return _cy_jvcolon(bp, e + 1);\n}\n");
+    return op;
+}
+# `_cy_st_done(ks, k0, nf, n, ty, nm, at)`: 1 when the object whose keys start at entry k0 had no name twice and the
+# `nf` known ones are all `n`. Past 32 names a pair is found by a sort, as `_cy_jkdone` does it, here with its place.
+# Which field is missing is looked up after the refusal alone, in ONE walk of the keys with a bit a field: who sends
+# the text chooses how many keys there are, and a walk a field took 3.7 s for 344 KB and 250 fields.
+fn PP_DST_H_DONE(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_done(ks, k0, nf, n, ty, nm, at) {\nvar c = load64(ks);\nvar m = c - k0;\n");
+    op = op + PP_EMIT_STR(out, op, "store64(ks, k0);\nvar t = load64(ks + 8);\nif (t == 0) { t = ks + 32; }\nt = t + k0 * 32;\n");
+    op = op + PP_EMIT_STR(out, op, "var i = 0;\nvar x = 0;\nif (m > 32) {\nx = alloc(m * 16);\n");
+    op = op + PP_EMIT_STR(out, op, "if (x == 0) { return _cy_st_no(ks, 0 - 6, ty, nm, 0 - 1, at); }\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < m) { store64(x + i * 8, t + i * 32); i = i + 1; }\n_cy_jksort(x, x + m * 8, m);\ni = 1;\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < m) {\nif (_cy_jkcmp(load64(x + i * 8 - 8), load64(x + i * 8)) == 0) {\nt = load64(x + i * 8);\n");
+    op = op + PP_EMIT_STR(out, op, "i = _cy_json_key(load64(t), load64(t + 8), nm);\nreturn _cy_st_no(ks, 0 - 7, ty, nm, i, load64(t) - 1);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "i = i + 1;\n}\n}\nif (nf == n) { return 1; }\nvar has[32];\nmemset(&has, 0, 32);\n");
+    op = op + PP_EMIT_STR(out, op, "while (m > 0) {\ni = _cy_json_key(load64(t), load64(t + 8), nm);\n");
+    op = op + PP_EMIT_STR(out, op, "if (i >= 0) { store8(&has + (i >> 3), load8(&has + (i >> 3)) | (1 << (i & 7))); }\nt = t + 32;\nm = m - 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "i = 0;\nwhile (((load8(&has + (i >> 3)) >> (i & 7)) & 1) == 1) { i = i + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "return _cy_st_no(ks, 0 - 8, ty, nm, i, at);\n}\n");
+    return op;
+}
+# `_cy_st_int(bp, p, a, w, u)`: a whole number of w bits into `a`, u bit 0 an unsigned type, bit 1 a word whatever w is (a
+# Vec's slot). `1.0`, `1e3` and `-0` are floats, as for serde. And `_cy_st_bool`.
+fn PP_DST_H_INT(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_int(bp, p, a, w, u) {\nvar c = load8(bp + p);\nvar n = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 45) { n = 1; p = p + 1; c = load8(bp + p); }\nvar d = c - 48;\n");
+    op = op + PP_EMIT_STR(out, op, "if (d < 0 || d > 9) { return 0 - 2; }\nvar z = c;\nvar s = p;\nvar v = 0;\nvar q = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (d >= 0 && d <= 9) { q = v; v = v * 10 + d; p = p + 1; c = load8(bp + p); d = c - 48; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 46 || c == 101 || c == 69) { return 0 - 2; }\nvar k = p - s;\n");
+    op = op + PP_EMIT_STR(out, op, "if (k > 1) { if (z == 48) { return 0 - 1; } }\nif (k > 19) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (k > 20 || q < 0 || q > 1844674407370955161) { return 0 - 3; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (q == 1844674407370955161) { if (load8(bp + p - 1) > 53) { return 0 - 3; } }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (n == 1) {\nif (v == 0) { return 0 - 2; }\nif ((u & 1) == 1) { return 0 - 3; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (((v - 1) >> (w - 1)) != 0) { return 0 - 3; }\nif (k > 19) { return 0 - 3; }\n");
+    op = op + PP_EMIT_STR(out, op, "v = 0 - v;\n} else {\nk = w - 1 + (u & 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (k < 64) { if ((v >> k) != 0) { return 0 - 3; } }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (w == 64 || u > 1) { store64(a, v); }\nelif (w == 32) { store32(a, v); }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (w == 16) { store16(a, v); }\nelse { store8(a, v); }\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_bool(bp, p, a, x, y) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (memeq(bp + p, \"true\", 4) == 1) { store64(a, 1); return p + 4; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (memeq(bp + p, \"false\", 5) == 1) { store64(a, 0); return p + 5; }\n");
+    return op + PP_EMIT_STR(out, op, "return 0 - 2;\n}\n");
+}
+# `_cy_st_enum(bp, p, a, f, y)`: the value of the variant that a string names, f the enum's own `_E_from_json_val`.
+fn PP_DST_H_ENUM(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_enum(bp, p, a, f, y) {\nif (load8(bp + p) != 34) { return 0 - 2; }\n");
+    op = op + PP_EMIT_STR(out, op, "var e = _cy_st_str(bp, p + 1);\nif (e < 0) { return e; }\n");
+    return op + PP_EMIT_STR(out, op, "if (fncall2(f, bp + p, a) == 0) { return 0 - 4; }\nreturn e + 1;\n}\n");
+}
+# `_cy_st_flt(bp, p, a, w, u)`: a number into an f64 (w 64) or an f32, rounded once; -3 when the type holds only its
+# infinity.
+fn PP_DST_H_FLT(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_flt(bp, p, a, w, u) {\nvar e = _cy_st_num(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (e < 0) { return e; }\nvar v = 0;\nif (w == 32) {\n");
+    op = op + PP_EMIT_STR(out, op, "v = _f64_parse_n(bp + p, e - p, 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if ((v & 2139095040) == 2139095040) { return 0 - 3; }\nstore32(a, v);\n} else {\n");
+    op = op + PP_EMIT_STR(out, op, "v = _f64_parse_n(bp + p, e - p, 0);\n");
+    op = op + PP_EMIT_STR(out, op, "if (((v >> 52) & 2047) == 2047) { return 0 - 3; }\nstore64(a, v);\n}\nreturn e;\n}\n");
+    return op;
+}
+# `_cy_st_<sfx>(bp, p, a)`: a string into a `Str` (`fname` str_json_unescape) or a cstring field, `null` as 0. A
+# cstring ends at its first NUL, so a text with a U+0000 in it is refused as one that the type cannot hold.
+fn PP_DST_H_STR(out, op, sfx, fname): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_");
+    op = op + PP_EMIT_STR(out, op, sfx);
+    op = op + PP_EMIT_STR(out, op, "(bp, p, a) {\nif (load8(bp + p) == 110) { if (memeq(bp + p, \"null\", 4) == 0) { return 0 - 1; } ");
+    op = op + PP_EMIT_STR(out, op, "store64(a, 0); return p + 4; }\nif (load8(bp + p) != 34) { return 0 - 2; }\n");
+    op = op + PP_EMIT_STR(out, op, "p = p + 1;\nvar e = _cy_st_str(bp, p);\nif (e < 0) { return e; }\n");
+    if (load8(sfx + 1) == 99) {
+        op = op + PP_EMIT_STR(out, op, "var i = p;\nwhile (i < e) { if (load8(bp + i) == 92) { if (load8(bp + i + 1) == 117) { ");
+        op = op + PP_EMIT_STR(out, op, "if (_cy_jkhex(bp + i + 2) == 0) { return 0 - 3; } } i = i + 1; } i = i + 1; }\n");
+    }
+    op = op + PP_EMIT_STR(out, op, "store64(a, ");
+    op = op + PP_EMIT_STR(out, op, fname);
+    return op + PP_EMIT_STR(out, op, "(bp + p, e - p));\nif (load64(a) == 0) { return 0 - 6; }\nreturn e + 1;\n}\n");
+}
+# An array. `_cy_st_at(bp, p, i)`: at element i, past element i - 1; -5 when the array ends before it.
+# `_cy_st_close(bp, p)`: past the `]`, -5 when another element stands there. `_cy_st_row(bp, p, i, fi, vs)`: the same
+# two for a type in the array form, i -1 its end: the field and the byte that a refusal is told for, the array's first
+# and no field for its length. `_cy_st_arr(bp, p, a, n, w, f, x, y)`: n elements of w bytes to `a`, each by f(bp, p,
+# a, x, y).
+fn PP_DST_H_ARR(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_at(bp, p, i) {\np = _cy_st_ws(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 93) { return 0 - 5; }\nif (i == 0) { return p; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 44) { return 0 - 1; }\nreturn _cy_st_ws(bp, p + 1);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_close(bp, p) {\np = _cy_st_ws(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 93) { return p + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 44) { return 0 - 5; }\nreturn 0 - 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_row(bp, p, i, fi, vs) {\nif (p < 0) { return p; }\nvar q = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (i < 0) { q = _cy_st_close(bp, p); } else { q = _cy_st_at(bp, p, i); }\n");
+    op = op + PP_EMIT_STR(out, op, "store64(fi, i);\nstore64(vs, q);\n");
+    op = op + PP_EMIT_STR(out, op, "if (q < 0) { store64(fi, 0 - 1); store64(vs, p); if (q == 0 - 5) { store64(vs, 0); } }\nreturn q;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_arr(bp, p, a, n, w, f, x, y) {\nif (load8(bp + p) != 91) { return 0 - 2; }\n");
+    op = op + PP_EMIT_STR(out, op, "var o = p;\nvar s = 0;\nvar i = 0;\np = p + 1;\nwhile (i < n) {\n");
+    op = op + PP_EMIT_STR(out, op, "s = _cy_st_at(bp, p, i);\nif (s < 0) { return s; }\n");
+    op = op + PP_EMIT_STR(out, op, "p = fncall5(f, bp, s, a, x, y);\nif (p < 0) { return p - (s - o) * 16; }\na = a + w;\ni = i + 1;\n");
+    op = op + PP_EMIT_STR(out, op, "}\nreturn _cy_st_close(bp, p);\n}\n");
+    return op;
+}
+# `_cy_st_vec(bp, p, a, f, x, y)`: an array of any length into a fresh Vec, its handle to `a`.
+fn PP_DST_H_VEC(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_vec(bp, p, a, f, x, y) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 91) { return 0 - 2; }\nvar v = vec_new();\n");
+    op = op + PP_EMIT_STR(out, op, "if (v == 0) { return 0 - 6; }\nvar e = 0;\nvar o = p;\nvar s = 0;\nvar c = 44;\np = _cy_st_ws(bp, p + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 93) { store64(a, v); return p + 1; }\nwhile (c == 44) {\n");
+    op = op + PP_EMIT_STR(out, op, "e = 0;\ns = p;\np = fncall5(f, bp, p, &e, x, y);\nif (p < 0) { return p - (s - o) * 16; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (vec_push_a(default_alloc(), v, e) < 0) { return 0 - 6; }\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_st_ws(bp, p);\nc = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 44) { p = _cy_st_ws(bp, p + 1); }\n}\nif (c != 93) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "store64(a, v);\nreturn p + 1;\n}\n");
+    return op;
+}
+# A struct that is held, q its decoded value of n bytes, the bytes it took behind them: `_cy_st_nest(p, a, q, n)`
+# copies it to `a`. As an element, `c` its reader, the key set, the level and n: `_cy_st_own` copies it, `_cy_st_ref`
+# stores its address (a Vec's slot). -2 when q is 0: the value was no object, or its own reader has noted why.
+fn PP_DST_H_REC(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_nest(p, a, q, n) {\nif (q == 0) { return 0 - 2; }\n");
+    op = op + PP_EMIT_STR(out, op, "memcpy(a, q, n);\nreturn p + load64(q + n);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_ref(bp, p, a, c, y) {\n");
+    op = op + PP_EMIT_STR(out, op, "var q = fncall3(load64(c), bp + p, load64(c + 8), load64(c + 16));\n");
+    op = op + PP_EMIT_STR(out, op, "if (q == 0) { return 0 - 2; }\nstore64(a, q);\n");
+    op = op + PP_EMIT_STR(out, op, "return p + load64(q + load64(c + 24));\n}\npublic fn _cy_st_own(bp, p, a, c, y) {\n");
+    op = op + PP_EMIT_STR(out, op, "return _cy_st_nest(p, a, fncall3(load64(c), bp + p, load64(c + 8), load64(c + 16)), load64(c + 24));\n");
+    op = op + PP_EMIT_STR(out, op, "}\n");
+    return op;
+}
+# `_cy_st_vecs(bp, p, a, f, ks, dd, n)` and `_cy_st_arrs(bp, p, a, k, n, f, ks, dd)`: a Vec and an array of k structs
+# of n bytes.
+fn PP_DST_H_RECVEC(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_vecs(bp, p, a, f, ks, dd, n) {\nvar c[32];\nstore64(&c, f);\n");
+    op = op + PP_EMIT_STR(out, op, "store64(&c + 8, ks);\nstore64(&c + 16, dd);\nstore64(&c + 24, n);\n");
+    return op + PP_EMIT_STR(out, op, "return _cy_st_vec(bp, p, a, &_cy_st_ref, &c, 0);\n}\n");
+}
+fn PP_DST_H_RECARR(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_arrs(bp, p, a, k, n, f, ks, dd) {\nvar c[32];\nstore64(&c, f);\n");
+    op = op + PP_EMIT_STR(out, op, "store64(&c + 8, ks);\nstore64(&c + 16, dd);\nstore64(&c + 24, n);\n");
+    return op + PP_EMIT_STR(out, op, "return _cy_st_arr(bp, p, a, k, n, &_cy_st_own, &c, 0);\n}\n");
+}
+# `_cy_st_mat(bp, p, a, <rows' count>, <columns'>, w, f, x, y, dd)`: a matrix (lex/pp/matrix.cyr) whose elements stand
+# at level dd. Its first walk takes every row as JSON and counts: all of one length, the counts set, and only then the
+# block, r * c elements that the text has, so a short document asks for no large one. `_cy_st_len(bp, p, dd, e)`: the
+# elements of the array at p, its end at `e`. `_cy_st_cnt(a, m, s, v)`: `_cy_mat_cnt`'s text, whose family is the
+# plain readers'.
+fn PP_DST_H_MAT(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_len(bp, p, dd, e) {\nvar n = 0;\np = _cy_st_ws(bp, p + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 93) { store64(e, p + 1); return 0; }\nwhile (1 == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_st_val(bp, p, dd - 1);\nif (p < 0) { return p; }\nn = n + 1;\np = _cy_st_ws(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 93) { store64(e, p + 1); return n; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 44) { return 0 - 1; }\np = _cy_st_ws(bp, p + 1);\n}\nreturn 0 - 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_cnt(a, m, s, v) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (load64(s) != 0) { return load64(s) == v + 1; }\nif (v > m) { return 0; }\nstore64(s, v + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (m < 256) { store8(a, v); } elif (m < 65536) { store16(a, v); }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (m < 4294967296) { store32(a, v); } else { store64(a, v); }\nreturn 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_mat(bp, p, a, ra, rm, rs, ca, cm, cs, w, f, x, y, dd) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 91) { return 0 - 2; }\nvar o = p;\nvar r = 0;\nvar c = 0;\nvar n = 0;\nvar e = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_st_ws(bp, p + 1);\nif (load8(bp + p) == 93) { e = p + 1; }\nwhile (e == 0) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 91) { return 0 - 2 - (p - o) * 16; }\nif (dd - 1 > ");
+    op = op + PP_EMIT_INT(out, op, PP_DJV_CAP());
+    op = op + PP_EMIT_STR(out, op, ") { return 0 - 11; }\nn = _cy_st_len(bp, p, dd, &e);\n");
+    op = op + PP_EMIT_STR(out, op, "if (n < 0) { return n - (p - o) * 16; }\nif (r == 0) { c = n; }\nif (n != c) { return 0 - 5 - (p - o) * 16; }\n");
+    op = op + PP_EMIT_STR(out, op, "r = r + 1;\np = _cy_st_ws(bp, e);\ne = 0;\nn = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (n == 93) { e = p + 1; } elif (n != 44) { return 0 - 1; } else { p = _cy_st_ws(bp, p + 1); }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (_cy_st_cnt(ra, rm, rs, r) == 0) { return 0 - 5; }\nif (r == 0) { return e; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (_cy_st_cnt(ca, cm, cs, c) == 0) { return 0 - 5; }\nif (c == 0) { return e; }\n");
+    op = op + PP_EMIT_STR(out, op, "var b = alloc(r * c * w);\nif (b == 0) { return 0 - 6; }\nmemset(b, 0, r * c * w);\nstore64(a, b);\n");
+    op = op + PP_EMIT_STR(out, op, "p = o + 1;\nn = 0;\nvar s = 0;\nwhile (n < r) {\ns = _cy_st_at(bp, p, n);\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_st_arr(bp, s, b, c, w, f, x, y);\nif (p < 0) { return p - (s - o) * 16; }\nb = b + c * w;\n");
+    return op + PP_EMIT_STR(out, op, "n = n + 1;\n}\nreturn e;\n}\n");
+}
+fn PP_DST_H_MATREC(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_mats(bp, p, a, ra, rm, rs, ca, cm, cs, n, f, ks, dd) {\n");
+    op = op + PP_EMIT_STR(out, op, "var c[32];\nstore64(&c, f);\nstore64(&c + 8, ks);\nstore64(&c + 16, dd);\nstore64(&c + 24, n);\n");
+    return op + PP_EMIT_STR(out, op, "return _cy_st_mat(bp, p, a, ra, rm, rs, ca, cm, cs, n, &_cy_st_own, &c, 0, dd);\n}\n");
+}
+# `_cy_st_tag(bp, ks, nm, pl, dd, ty, vs, pw)`: the variant of the value at bp, `"W"`, `{"W":null}` or
+# `{"V":<payload>}`, `pl` a `1` for each that has a payload: its number in `nm`; at `pw` 1 when a payload follows, at
+# `vs` where, or the byte past the value. -1 for a refusal, noted but for a value that is neither a string nor an
+# object, its holder's to tell. `_cy_st_tend(bp, p)`: past the `}` behind the payload, -2 when another member stands
+# there.
+fn PP_DST_H_TAG(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_tag(bp, ks, nm, pl, dd, ty, vs, pw) {\nif (bp == 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "var o = _cy_st_ws(bp, 0);\nvar p = o;\nif (load8(bp + o) == 123) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (dd > ");
+    op = op + PP_EMIT_INT(out, op, PP_DJV_CAP());
+    op = op + PP_EMIT_STR(out, op, ") { _cy_st_no(ks, 0 - 11, ty, nm, 0 - 1, bp + o); return 0 - 1; }\np = _cy_st_ws(bp, o + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 34) { _cy_st_no(ks, 0 - 2, ty, nm, 0 - 1, bp + o); return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "} elif (load8(bp + o) != 34) { return 0 - 1; }\nvar e = _cy_st_str(bp, p + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (e < 0) { _cy_st_no(ks, 0 - 1, ty, nm, 0 - 1, bp + p); return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "var i = _cy_json_key(bp + p + 1, e - p - 1, nm);\n");
+    op = op + PP_EMIT_STR(out, op, "if (i < 0) { _cy_st_no(ks, 0 - 4, ty, nm, 0 - 1, bp + p); return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "var w = load8(pl + i) - 48;\nvar r = 0 - 2;\nif (p == o) {\nif (w == 0) { store64(vs, e + 1); return i; }\n} else {\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_jvcolon(bp, e + 1);\nif (p < 0) { p = o; } elif (w == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "w = load8(bp + p);\nif (dd < ");
+    op = op + PP_EMIT_INT(out, op, PP_DJV_CAP());
+    op = op + PP_EMIT_STR(out, op, " || (w != 91 && w != 123)) { store64(vs, p); store64(pw, 1); return i; }\nr = 0 - 11;\n");
+    op = op + PP_EMIT_STR(out, op, "} elif (memeq(bp + p, \"null\", 4) == 1) {\ne = _cy_st_ws(bp, p + 4);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + e) == 125) { store64(vs, e + 1); return i; }\np = o;\n}\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (p == o) { _cy_st_no(ks, r, ty, nm, 0 - 1, bp + o); } else { _cy_st_no(ks, r, ty, nm, i, bp + p); }\nreturn 0 - 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_st_tend(bp, p) {\np = _cy_st_ws(bp, p);\n");
+    return op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 125) { return 0 - 2; }\nreturn p + 1;\n}\n");
+}

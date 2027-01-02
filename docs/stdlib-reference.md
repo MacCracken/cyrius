@@ -1850,6 +1850,26 @@ Log lines with a level (TRACE, DEBUG, INFO, WARN, ERROR, FATAL), written by the 
 | `log_info_int` | `log_info_int(msg, key, val)` | Log with integer key=value at INFO level |
 
 
+### json_why.cyr (6.8.9)
+
+Why a strict reader of `#derive` refused a document. `T_from_json_why(text, w)`, which the derive writes for a type with `strict`
+([the guide](guides/cyrius-guide.md#a-reader-that-refuses-what-does-not-fit-strict-689)), stores the first refusal at `w`, a
+`JsonWhy`, and here is the record with a line of text of it. The reader itself needs no include. Includes: str.
+
+| Name | What it is |
+|------|-----------|
+| `struct JsonWhy` | `reason` (0 when the document was read), `at` the byte of the text, `field` and `of` the field's name and its type's (`cstring`s; `field` is 0 when the value as a whole is meant), `answer` the type's own check's, for `JSON_WHY_CHECK` |
+| `json_why_text(w, sb) → 0` | Append `w` to a string builder: `Step.tick: a value that its type cannot hold, at byte 8` |
+
+| Reason | | Reason | |
+|---|---|---|---|
+| `JSON_WHY_SYNTAX` (1) | no JSON at this place | `JSON_WHY_TWICE` (7) | a name that the object has already |
+| `JSON_WHY_KIND` (2) | another kind of value than the field's | `JSON_WHY_MISSING` (8) | the document has no such field |
+| `JSON_WHY_RANGE` (3) | a number or a text that the type cannot hold | `JSON_WHY_BEHIND` (9) | something behind the document |
+| `JSON_WHY_VARIANT` (4) | a name that no variant has | `JSON_WHY_CHECK` (10) | the type's own check (`validate`) refused it |
+| `JSON_WHY_LENGTH` (5) | an array of another length | `JSON_WHY_DEPTH` (11) | more than 128 levels |
+| `JSON_WHY_MEMORY` (6) | a refused allocation | | |
+
 ### protobuf.cyr
 
 The wire format of proto3, written and read by hand: no `.proto` files, no generated code. Encoding appends to a `str_builder`;

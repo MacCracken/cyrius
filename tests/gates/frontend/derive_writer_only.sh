@@ -164,9 +164,9 @@ echo "C — contradictions and repeats"
 BOTH="$(at 1)(Serialize, writer) and #derive(Deserialize) contradict each other on dwT -- the first asks for no reader, the second for one"
 refused C1 "with #derive(Deserialize) below it" "$BOTH" '#derive(Serialize, writer)\n#derive(Deserialize)\nstruct dwT { a; }\n'
 refused C1 "... and above it, on an enum" "$BOTH" '#derive(Deserialize)\n#derive(Serialize, writer)\nenum dwT { dA; }\n'
-refused C2 "as an option of Deserialize" "error:<source>:$((NH + 1)):22: #derive(Deserialize): unknown option 'writer' (it takes validate)" '#derive(Deserialize, writer)\nstruct dwT { a; }\n'
+refused C2 "as an option of Deserialize" "error:<source>:$((NH + 1)):22: #derive(Deserialize): unknown option 'writer' (it takes validate and strict)" '#derive(Deserialize, writer)\nstruct dwT { a; }\n'
 refused C3 "written twice" "error:<source>:$((NH + 1)):28: #derive(Serialize): option 'writer' is given twice" '#derive(Serialize, writer, writer)\nstruct dwT { a; }\n'
-refused C4 "another option beside it" "error:<source>:$((NH + 1)):28: #derive(Serialize): unknown option 'reader' (it takes writer, array, names, validate, serde_floats and matrix)" '#derive(Serialize, writer, reader)\nstruct dwT { a; }\n'
+refused C4 "another option beside it" "error:<source>:$((NH + 1)):28: #derive(Serialize): unknown option 'reader' (it takes writer, array, names, validate, strict, serde_floats and matrix)" '#derive(Serialize, writer, reader)\nstruct dwT { a; }\n'
 
 echo "D — a refused derived declaration"
 NB="a \`struct\` declaration belongs to the declaration section at top level, not inside a fn body"

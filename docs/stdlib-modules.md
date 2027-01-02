@@ -1,6 +1,6 @@
 # Standard Library — Module Index
 
-What there is in `lib/`: 118 files, and 11 in `lib/unicode/` (at 6.8.8: `ls lib/*.cyr | wc -l`). Every one is named
+What there is in `lib/`: 119 files, and 11 in `lib/unicode/` (at 6.8.9: `ls lib/*.cyr | wc -l`). Every one is named
 below. How to call a module is in [`stdlib-reference.md`](stdlib-reference.md).
 
 A program takes a module with `include "lib/<name>.cyr"`, or a project names it in `[deps] stdlib` of its
@@ -90,6 +90,7 @@ Matrices, powers and the other trigonometric functions are ganita's, a [folded l
 | `unicode/categories`, `unicode/casefold`, `unicode/normalize` | Categories, case, and the four normal forms, of Unicode 18.0.0 |
 | `unicode/properties` | Alphabetic, white space, numbers, cased (6.7.23) |
 | `unicode/utf8` | A strict UTF-8 decoder (6.7.23) |
+| `json_why` | Why a strict `#derive` reader refused a document, as a record and as a line of text (6.8.9) |
 | `protobuf` | The wire format of proto3 |
 | `log` | Log lines with a level |
 

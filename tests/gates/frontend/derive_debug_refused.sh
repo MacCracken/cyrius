@@ -144,7 +144,7 @@ refused O4 "given twice" 1 "28: #derive(Debug): option 'name' is given twice" "#
 refused O5 "... on two lines" 2 "1: #derive(Debug): option 'name' is given twice, on this line and on one above it" "#derive(Debug, name = \"a\")\n#derive(Debug, name = \"b\")\n$S"
 refused O6 "on an enum" 1 "1: #derive(Debug, name) applies to a struct; E is an enum, whose text is its variant's name" "#derive(Debug, name = \"a\")\nenum E { A; }\n$END"
 refused O7 "a Serialize's option" 1 "16: #derive(Debug): unknown option 'array' (it takes name)" "#derive(Debug, array)\n$S"
-refused O7 "Debug's, of Serialize" 1 "20: #derive(Serialize): unknown option 'name' (it takes writer, array, names, validate, serde_floats and matrix)" "#derive(Serialize, name = \"a\")\n$S"
+refused O7 "Debug's, of Serialize" 1 "20: #derive(Serialize): unknown option 'name' (it takes writer, array, names, validate, strict, serde_floats and matrix)" "#derive(Serialize, name = \"a\")\n$S"
 refused O8 "two derives in one line" 1 "16: #derive(Debug): one derive a line -- write #derive(Serialize) on a line of its own" "#derive(Debug, Serialize)\n$S"
 
 echo "L — what Debug alone brings"

@@ -92,8 +92,8 @@ fn _pp_dopt_bad(p, n): i64 {
         return 0;
     }
     _pp_dline_say(": unknown option '", p, n);
-    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array, names, validate, serde_floats and matrix)\n"); }
-    elif (load64(&_pp_dl) == 2) { PRSTR(" (it takes validate)\n"); }
+    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array, names, validate, strict, serde_floats and matrix)\n"); }
+    elif (load64(&_pp_dl) == 2) { PRSTR(" (it takes validate and strict)\n"); }
     elif (load64(&_pp_dl) == 8) { PRSTR(" (it takes name)\n"); }
     else { PRSTR(" (it takes none)\n"); }
     return 0;
@@ -424,12 +424,17 @@ fn _pp_dwriter_both(S): i64 {
     return 0;
 }
 
-# `writer` beside `validate = ..` (D25): there is no reader for the check to run in. Refused by name (agent default).
-fn _pp_dvalid_none(S): i64 {
+# `writer` beside `validate = ..` (D25), or beside `strict` (6.8.9): there is no reader for the check to run in, or to be
+# strict. Refused by name (agent default), `opt` the other option and `what` it asks of a reader.
+fn _pp_dwriter_none(S, opt, what): i64 {
     _pp_err_head(S, _pp_dline_base, _pp_dline_at);
-    PRSTR("#derive: writer and validate contradict each other on ");
+    PRSTR("#derive: writer and ");
+    PRSTR(opt);
+    PRSTR(" contradict each other on ");
     _pp_dsname(S);
-    PRSTR(" -- the first asks for no reader, the second checks what one decoded\n");
+    PRSTR(" -- the first asks for no reader, the second ");
+    PRSTR(what);
+    PRSTR("\n");
     _die(1);
     return 0;
 }
@@ -1472,7 +1477,14 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
         if (is_enum > _pp_decl_un) {
             _pp_dopt_kind(S, _pp_dvalid_w, "validate) applies to a struct or an `enum E: union`; ", " is a plain enum\n");
         }
-        if (_pp_dwriter() == 1) { _pp_dvalid_none(S); }
+        if (_pp_dwriter() == 1) { _pp_dwriter_none(S, "validate", "checks what one decoded"); }
+    }
+    if (_pp_dstrict() == 1) {   # 6.8.9
+        if (is_enum > _pp_decl_un) {
+            var w = 1 + ((kinds & 1) == 0);   # the word it may stand behind
+            _pp_dopt_kind(S, w, "strict) applies to a struct or an `enum E: union`; ", " is a plain enum\n");
+        }
+        if (_pp_dwriter() == 1) { _pp_dwriter_none(S, "strict", "says what one refuses"); }
     }
     var struct_start = decl_at;
     while (struct_start > 0) { if (load8(src_base + struct_start - 1) == 10) { break; } struct_start = struct_start - 1; }
@@ -1965,6 +1977,7 @@ fn _pp_dlocal(n): i64 {
                 while (CCLASS(load8(n + i)) == 2) { i = i + 1; }
                 if (load8(n + i) == 0) { return 1; }
             } } }
+    if (_pp_dstrict() == 1) { if (_pp_dword_in(n, "_nm _pl ") == 1) { return 1; } }   # 6.8.9: strict.cyr PP_DST_TAG's
     return _pp_dword_in(n, "ptr sb a json _rc _dfb _t _e _kset _dd _vs _p _vok _ck ");
 }
 # 1 = the NUL-terminated `n` is one of `w`'s words, each followed by a blank.

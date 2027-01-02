@@ -41,6 +41,7 @@ lib/hashseed.cyr 1/1
 lib/heap.cyr 21/21
 lib/http.cyr 6/6
 lib/io.cyr 41/43
+lib/json_why.cyr 1/1
 lib/keccak.cyr 2/2
 lib/log.cyr 12/12
 lib/math.cyr 58/58

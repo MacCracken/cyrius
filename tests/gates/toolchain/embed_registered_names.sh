@@ -199,6 +199,9 @@ file src/main.cyr "${SBV}"'#derive(Serialize, writer)\nenum E: union { EA(i64); 
 refused B25 E_to_json_a E_to_json_a src/main.cyr "an inline enum's codec"
 refused B26 EA EA src/main.cyr "... and its constructor"
 builds B27 E_from_json_str 5 "... the reader it does not write is free"
+file src/main.cyr "${SBV}"'fn str_builder_add_int(sb, n): i64 { return 0; }\nfn str_builder_add_int_a(a, sb, n): i64 { return 0; }\nfn alloc(n) { return 0; }\nfn memset(a, b, n) { return 0; }\nfn memeq(a, b, n) { return 0; }\nfn str_cstr_from_buf(p, n) { return 0; }\n#derive(Serialize, strict)\nstruct S { x; }\nsyscall(60, S_from_json_len());\n'
+refused B29 S_from_json_why S_from_json_why src/main.cyr "a strict type's second reader"
+builds B30 S_from_json 5 "... the pairs form that it does not have is free"
 file src/main.cyr '#derive(Debug)\nstruct S { x; }\nsyscall(60, 0);\n'
 refused B28 S_debug S_debug src/main.cyr "a #derive(Debug) fn"
 file src/main.cyr 'syscall(60, 0);\n'
@@ -253,5 +256,5 @@ manifest test.embed LEAFK; cli test tests/t.tcyr
 WHY=$TWICE; named C18 test.embed LEAFK LEAFK "$LK" "[test.embed], by cyrius test"; WHY=$REPLACED
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -eq 82 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 82"; exit 1; }
+[ "$GATE_ROWS" -eq 84 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 84"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: an [embed] NAME is compared with the names the compiler registers"

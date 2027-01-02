@@ -3454,8 +3454,9 @@ included: those are 0 handles, which `vec_len` faults on, so test one first. (`T
 - a refused allocation: the struct's own, a nested field's, a `Vec`'s, a string's copy.
 
 What both still read: bytes before the object and after its `}`, a missing or doubled comma, a bare value that is no
-JSON (`{"n":abc}`), an escape JSON does not define, and an unknown key's object, whose strings and closers are checked
-but not its members.
+JSON (`{"n":abc}`), or that only begins like one (`truex` is true in a `bool`, `1.5.5` is 1.5 in an `f64`, `12abc` is 12 in an
+integer), an escape JSON does not define, and an unknown key's object, whose strings and closers are checked but not its members.
+**To refuse all of this**, and a missing or a wrong value with it, a type takes [`strict`](#a-reader-that-refuses-what-does-not-fit-strict-689).
 
 ### A `Vec` and an array field
 
@@ -3541,6 +3542,75 @@ without the option, and the outer struct's check sees it. The check may change t
 [inline enum](#derive-serialize-on-an-inline-enum-6723) takes the option too; it is refused on a plain enum, beside `writer`,
 and when given twice.
 
+### A reader that refuses what does not fit: `strict` (6.8.9)
+
+A plain reader fills in: a key that is not there, a text where a number belongs and a `null` all read 0, and a program cannot
+tell that from a real 0 ([what the decoders do](#what-the-decoders-do-with-a-document)). For settings that is what one wants. For
+a saved game or a message from another machine, `#derive(Deserialize, strict)`, or the same option of `Serialize`, has the
+type's reader take a document only when it fits:
+
+```cyrius
+include "lib/json_why.cyr"      # only for the reason
+
+#derive(Serialize)
+#derive(Deserialize, strict)
+struct Step { tick: u64; x: i64; }
+
+fn load_step(text: cstring): *Step {
+    var w: JsonWhy;
+    var p: *Step = Step_from_json_why(text, &w);    # Step_from_json_str(text) without the reason
+    if (p == 0) {
+        var sb = str_builder_new();
+        json_why_text(&w, sb);
+        str_println(str_builder_build(sb));
+    }
+    return p;
+}
+# {"x":3}                       Step.tick: missing, at byte 0
+# {"tick":"seven","x":3}        Step.tick: another kind of value, at byte 8
+# {"tick":-7,"x":3}             Step.tick: a value that its type cannot hold, at byte 8
+# {"tick":7,"x":3} and more     Step: something behind the document, at byte 17
+```
+
+**What is read:** a JSON document (RFC 8259, nothing looser) that holds every field of the type, each once and each as a value
+that its type can hold, with nothing but blanks around it. Names that the type does not have are passed over, whatever they
+hold, as long as it is JSON. Everything else is 0. That is what serde's derive does; the last column has where the two differ.
+
+| The field | Read | Refused | serde |
+|---|---|---|---|
+| any | | not in the document; there twice; its name written with an escape (`"\u0074ick"`) | takes the escape, and a name twice that the type does not have |
+| integers, a pointer, an untyped field (as an `i64`) | a whole number in the type's range | `"7"`, `null`, `true`; `1.0`, `1e3` and `-0`, which are floats; `300` into a `u8`, `-7` into a `u64` | |
+| `f64`, `f32` | any JSON number | `null`; one whose value would be infinite, `1e999`, or `1e39` into an `f32` | an `f32` of `1e39` is infinite |
+| `bool` | `true`, `false` | `1`, `"true"`, `null` | |
+| `Str`, `cstring` | a string; **`null`, as 0** | `7`; an escape that JSON does not define; half a surrogate pair; a U+0000 into a `cstring` | `null` into an `Option<String>` alone |
+| a struct | an object that fits | `null`, an array, anything else | an array of its fields |
+| `Vec<T>` | an array, an empty one too | `null`; one element that does not fit | |
+| `T[N]`, a type with `array`, a `matrix` | an array of that length | another length; rows that differ; one element that does not fit | |
+| a plain enum | a variant's name, as it is written | any other; `null`; a number | `{"Red":null}`, a name with an escape |
+| an inline enum | as [below](#derive-serialize-on-an-inline-enum-6723) | a payload that does not fit | |
+
+- **What holds a strict type, and what it holds.** A strict type holds strict types only, in a field, a `Vec`, an array, a matrix
+  and a payload: the build stops and names the field and its type. (A plain enum needs no word: a strict type takes a variant's
+  name or refuses.) A plain type may hold a strict one. Its own fields read as ever, and where the strict type's value stands it is
+  read strictly: one that does not fit refuses the whole document.
+- **A strict type reads what its own writer wrote,** but for four values that have no JSON form: an `f64` or an `f32` that is NaN or
+  infinite, an enum's value or a tag that no variant has (each is written `null`), and a text that is no UTF-8. And it refuses two
+  that the plain reader refuses too: a value of more than 128 levels, and a matrix whose block is 0 beside one that has a block and
+  shares its counts.
+- **There is no default for a field.** A program that reads older files too, which lack a newer field, keeps a plain type for them.
+- **The fns:** `T_from_json_str(text)`, `T_from_json_why(text, w)`, and with `validate` `T_try_from_json_str(text)`, whose `Err` is the
+  check's answer or -1. There is **no `T_from_json(pairs)`**: `bayan_json_parse`'s pairs have lost what stood around the object, so
+  the call is an undefined function. A type of a library that takes the option loses it for the library's users.
+- **The reason** is a `JsonWhy` of [`lib/json_why.cyr`](../stdlib-reference.md#json_whycyr-689): the reason (`JSON_WHY_MISSING`,
+  `JSON_WHY_RANGE` ..), the byte, the field's name and its type's, and the answer of the type's own check. It is the first refusal,
+  and in nested types the innermost field: `Inner.x` for `{"n":{"tick":1}}`, not the way to it. In an array the byte is the element's.
+- ⚠ **A text ends at its first NUL**, as every C string does, for these readers and for the plain ones. What stands behind a NUL in a
+  file or in a message is not seen, so a program that knows how many bytes it was given compares that with `strlen(text)`.
+- Refused by name: `strict` beside `writer`, on a plain enum, given twice, and on `accessors` or `Debug`.
+
+A strict reader does as much work as the plain one on a document of two numbers, and a third less on one of 4 KB: it walks a nested
+object once, where the plain reader walks it once more for each level around it. Refusing costs about what reading does.
+
 ### serde_json's float text: `serde_floats` (6.7.23)
 
 A derived writer prints an `f64` through `bayan_f64_to_json`, and an `f32` widened to an
@@ -3590,7 +3660,7 @@ private
 #derive(Serialize, writer)
 public struct Reading { id: i64; value: f64; }
 
-# refuses a document the derived reader would fill with zeros
+# a reader of its own, for a form of the document that no derive reads
 public fn Reading_from_json_str(text): i64 { return parse_reading(text); }
 ```
 
@@ -3626,7 +3696,8 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
   returns -1 when that grow is refused (0 otherwise) where `E_to_json` ends the process.
 - **`E_from_json_str(json)`** returns `Ok(value)` or `Err(-1)`, so it composes with `?`. It
   accepts a quoted JSON value (`"OVERLAY"`) or a bare name (`OVERLAY`), which lets the same fn
-  read a config string as well as a value lifted out of a document. A NULL `json` is `Err(-1)`.
+  read a config string as well as a value lifted out of a document. A NULL `json` is `Err(-1)`. What stands behind the
+  name's closing quote is not looked at, and a quoted name without one (`"OVERLAY` and the text's end) is taken.
 
 A derived struct's decoders read a field typed with the enum by name too, without that Result: what names no
 variant is 0 ([above](#what-a-field-may-be)).
@@ -3694,8 +3765,9 @@ struct Body { id; model: ConstitutiveModel; layers: Vec<ConstitutiveModel>; }
 - A decoded value is what the constructor builds: the payload's unused bytes are 0. A tag no variant has (`load64` of
   memory nobody set) is written `null`, which no reader takes back.
 - **The options:** `names` gives the variants the names the document uses, `writer` leaves out the reader, `validate` runs a
-  check on the decoded E and adds `E_try_from_json_str`, and `serde_floats` covers the payloads that are an `f64`, an `f32` or a
-  `Vec<f64>`. `array` and `matrix` are a struct's, and `#derive(accessors)` too.
+  check on the decoded E and adds `E_try_from_json_str`, `serde_floats` covers the payloads that are an `f64`, an `f32` or a
+  `Vec<f64>`, and [`strict`](#a-reader-that-refuses-what-does-not-fit-strict-689) has the payload fit its type and nothing stand
+  around the value. `array` and `matrix` are a struct's, and `#derive(accessors)` too.
 
 A boxed or `: stack` enum with a payload has no codec: the build stops and names `enum E: union`.
 
@@ -3718,11 +3790,12 @@ struct P { x; }
 # error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize, accessors and Debug
 ```
 
-`Serialize` takes six options: [`writer`](#the-writer-alone-writer-6723),
+`Serialize` takes seven options: [`writer`](#the-writer-alone-writer-6723),
 [`array`](#a-struct-as-a-json-array-array-6723), [`names = ".."`](#derive-serialize-on-an-enum-v6531),
 [`validate = T_check`](#a-check-of-your-own-validate-6723),
+[`strict`](#a-reader-that-refuses-what-does-not-fit-strict-689),
 [`serde_floats`](#serde_jsons-float-text-serde_floats-6723) and
-[`matrix = block(rows, cols)`](#a-matrix-matrix-6723). `Deserialize` takes `validate`, `Debug` takes `name = ".."`
+[`matrix = block(rows, cols)`](#a-matrix-matrix-6723). `Deserialize` takes `validate` and `strict`, `Debug` takes `name = ".."`
 ([the type's name in its text](#derive-debug-6723)), and `accessors` takes none. Refused the same
 way: an option a derive does not have (`#derive(Serialize, arry)`) or one given twice (`matrix` alone may repeat, once a
 block), two derives in one line (`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a
@@ -7788,6 +7861,7 @@ The modules that most programs meet. [stdlib-modules.md](../stdlib-modules.md) l
 | `lib/io.cyr` | files: `file_open`, `file_read`, `file_write`, `file_close`, `file_read_all`, and the portable `x*` set (below) |
 | `lib/fmt.cyr` | numbers as text: `fmt_int`, `fmt_hex`, `fmt_hex0x`, `fmt_bool`, `fmt_byte` |
 | `lib/float_text.cyr` | the exact text of a float: `fmt_float_fixed(sb, x, 2)`, `fmt_float_exp(sb, x, 3)`; the shortest: `fmt_float_debug`, `fmt_float_display`, `fmt_float_serde`; `fmt_f32_*` |
+| `lib/json_why.cyr` | why a [`strict`](#a-reader-that-refuses-what-does-not-fit-strict-689) `#derive` reader refused a document: `JsonWhy`, the `JSON_WHY_*` reasons, `json_why_text(w, sb)` (6.8.9) |
 | `lib/args.cyr` | the command line: `args_init`, `argc`, `argv` |
 | `lib/chrono.cyr`, `lib/chrono_tz.cyr` | time in UTC; local time: `tz_load`, `tz_offset_at`, `tz_date_at`, `tz_epoch_from_local` |
 | `lib/fnptr.cyr` | `fncall0` .. `fncall8` ([Function Pointers](#function-pointers)) |

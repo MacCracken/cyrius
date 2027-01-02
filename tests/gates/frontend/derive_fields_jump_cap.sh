@@ -41,6 +41,8 @@
 #               a variant; `t_no` has one payload and 255 variants of none. Each variant's document there and back.
 #   `d_<kind>` (6.7.23, D29): the same struct under `#derive(Debug)` alone, and (a kind a variant carries) an `enum E: union` of
 #               256 variants of it: the text of both forms, every field's, every variant's.
+#   `s_<kind>` (6.8.9): the same under `#derive(Serialize, strict)`, whose reader has an `if` a field and one call in it: a whole
+#               document there and back, one without its last field refused, `{}` refused.
 #   i16[2], f32[2], bool[2], pt[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_RELEASE=1), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
@@ -94,7 +96,8 @@ else echo "  SKIP: the PE rows' runs (wine not installed; the PE builds are stil
 #   ty  the field's type; z the zero's text; V / W cyrius statements appending field i's value to `sb` as the
 #   document holds it (V) and as `T_to_json` writes it back (W, V when unset); isv 1 on a `Vec` row.
 gen() {
-    k=$1; mid=$2
+    k=$1; mid=$2; st=0; SX=''
+    case $k in s_*) st=1; SX=', strict'; k=${k#s_} ;; esac
     case $k in t_*) gen_tag "${k#t_}" "$mid"; return ;; d_*) gen_dbg "${k#d_}"; return ;; esac
     W=''
     isv=0
@@ -104,8 +107,9 @@ gen() {
         big=255; CNT='    n;\n'
         i=0; while [ "$i" -lt "$big" ]; do OB="$OB, matrix = v$i(n, n)"; [ "$i" -lt "$mid" ] && OM="$OM, matrix = v$i(n, n)"; i=$((i + 1)); done
     fi
-    arr=0; FORM=Serialize; PB="&Big_from_json"; PM="&Mid_from_json"
-    [ "$k" = rb ] && { arr=1; FORM="Serialize, array"; PB=0; PM=0; }
+    arr=0; none='{}'; FORM="Serialize$SX"; PB="&Big_from_json"; PM="&Mid_from_json"
+    [ "$k" = rb ] && { arr=1; none='[]'; FORM="Serialize, array$SX"; PB=0; PM=0; }
+    [ "$st" = 1 ] && { PB=0; PM=0; }
     case $k in
         un)   ty='';              z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
         i64)  ty=': i64';         z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
@@ -154,11 +158,12 @@ gen() {
               V='str_builder_add_cstr(sb, "[{\"x\":"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",\"y\":1},{\"x\":2,\"y\":3}]");' ;;
     esac
     [ -n "$W" ] || W=$V
+    [ "$st" = 1 ] && V=$W   # a strict Str takes no number
     zq=$(printf '%s' "$z" | sed 's/"/\\"/g')
     for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
     case $k in en|ve) printf '#derive(Serialize)\nenum ev { EA = 3; EB = 7; }\n' ;; esac
-    printf '#derive(Serialize)\nstruct pt { x; y; }\n'
-    case $k in nr|rb|vr|ar) printf '#derive(Serialize, array)\nstruct pr { x; y; }\n' ;; esac
+    printf '#derive(Serialize%s)\nstruct pt { x; y; }\n' "$SX"
+    case $k in nr|rb|vr|ar) printf '#derive(Serialize, array%s)\nstruct pr { x; y; }\n' "$SX" ;; esac
     [ "$k" = as ] || [ "$k" = ar ] || printf '#derive(accessors)\n'   # an array of structs has no accessor (6.7.22)
     printf '#derive(%s)\nstruct Big {\n' "$FORM$OB"; printf "$CNT"
     i=0; while [ "$i" -lt "$big" ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
@@ -216,8 +221,8 @@ fn empties(p, n): i64 {
 # one struct of n fields: its scanner \`ds\`, pairs form \`dp\` and writer \`enc\`; the failure codes from \`r\` + 1, and
 # (a Vec row) the empty-vec codes from \`rv\` + 1
 fn run(n, ds, dp, enc, r, rv): i64 {
-    if ($arr == 1) {   # the array form: no pairs form, no missing key
-        if (fncall1(ds, "[]") != 0) { return r + 1; }
+    if ($arr + $st > 0) {   # the array form, a strict type: no pairs form, no missing key
+        if (fncall1(ds, "$none") != 0) { return r + 1; }
         if (fncall1(ds, str_data(doc(n - 1, 0, 0))) != 0) { return r + 2; }
         if (same(back(enc, fncall1(ds, str_data(doc(n, 0, 0)))), doc(n, 1, 0)) != 1) { return r + 3; }
         return 0;
@@ -256,7 +261,7 @@ EOF
 gen_tag() {
     tmid=$2
     for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
-    printf '#derive(Serialize)\nstruct pt { x; y; }\n'
+    printf '#derive(Serialize%s)\nstruct pt { x; y; }\n' "$SX"
     case $1 in
         no)   t=''; v='' ;;
         f32)  t='f32'; v='0.5' ;;
@@ -268,7 +273,7 @@ gen_tag() {
     esac
     for e in "Big 256 b" "Mid $tmid m"; do
         set -- $e
-        printf '#derive(Serialize)\nenum %s: union {\n' "$1"
+        printf '#derive(Serialize%s)\nenum %s: union {\n' "$SX" "$1"
         i=0; while [ "$i" -lt "$2" ]; do
             if [ "$i" -eq 0 ] && [ -z "$t" ]; then printf '    %s0(f64);\n' "$3"; else printf '    %s%d(%s);\n' "$3" "$i" "$t"; fi
             i=$((i + 1))
@@ -469,10 +474,11 @@ row d_vv 256 'Debug of Vec<Vec<pt>>'
 row d_ai 256 'Debug of i16[2]'
 row d_as 256 'Debug of pt[2]'
 row d_tup 256 'Debug of a tuple'
+for k in un i8 u64 f64 f32 bool str cstr nest en vi vf vp vr ve ai af ab as ar nr rb mx t_no t_str t_nest t_vp; do row s_$k 128 "strict, $k"; done
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 192 ]; then bad "the rows reached $total verdicts (want 192: 48 rows x 4 legs)"; fi
+if [ "$total" -ne 300 ]; then bad "the rows reached $total verdicts (want 300: 75 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
