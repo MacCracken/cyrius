@@ -140,7 +140,9 @@
 # mutant: arrays_of_two_modules_are_one src/frontend/parse/decl/vector.cyr _arr_gdecl "    while (d >= 0) {" => "    while (0 == 1) {" -> "EL+m (x86"
 # mutant: array_goes_by_the_name_here src/frontend/parse/decl/vector.cyr _arr_gdecl "    var wn = _mod_wname(S, nm);" => "    var wn = nm;" -> "EL+n (x86"
 # mutant: inline_body_is_the_callers src/frontend/parse/decl/vector.cyr _arr_elem_toks "        if (a0 < 0 || a0 > n) { a0 = 0; }" => "        if (a0 < 0) { a0 = 0; }" -> "EL+f (x86"
-# mutant: no_global_is_one_before_the_first src/frontend/parse/decl/vector.cyr _arr_gelem_toks "    if (vi < 0) { return 0; }\n" => "" -> "EL+e (x86"
+# 6.8.9: the next one left the question out, and the word before the table was in a page that is not there. The compiler's blocks stand
+# elsewhere now and it is a 0, so that changed nothing: it reads far in front of the table.
+# mutant: no_global_has_a_descriptor src/frontend/parse/decl/vector.cyr _arr_gelem_toks "    if (vi < 0) { return 0; }\n" => "    if (vi < 0) { vi = 0 - 268435456; }\n" -> "EL+e (x86"
 # mutant: every_array_is_looked_for src/frontend/parse/decl/vector.cyr _arr_gelem_toks "    if (_arr_gdesc(S, vi) != 0x80) { return 0; }\n" => "" -> "N3"
 # mutant: arrays_element_is_no_receiver src/frontend/parse/pair_scan.cyr _tok_ta_addr "    if (r <= 0) { return _tok_ta_garr(S, a, i, at); }" => "    if (r <= 0) { return 0; }" -> "EL+d (x86"
 # mutant: binding_read_again src/frontend/parse/fn/generic.cyr _ibm_ask "    if (load64(r) == k && " => "    if (0 == 1 && load64(r) == k && " -> "N1"
