@@ -219,8 +219,8 @@ fn _strh_rchk(S, ti0): i64 {
     var un = 1 - _tok_opnd_end(TOKTYP(S, ti0 - 2));   # 1 = that operator is a unary one: `*s`, `&s`, `-s`
     if (n == 2) {
         if (un == 1) { if (t == 8 || t == 27) { return 0; } }
-    } elif (t == 4) {   # `r -= s;`
-        if (n != 0) { return 0; }
+    } elif (t == 4) {   # `r -= s;`, and not `r -= s == t;`, which compares
+        if (TOKTYP(S, GTI(S)) != 5 && TOKTYP(S, GTI(S)) != 11) { return 0; }
         t = TOKTYP(S, ti0 - 2);
         if (t == 7) {
             if (_strh_at(S, ti0, GTI(S)) == 0) { return 0; }

@@ -505,6 +505,7 @@ fn _spi_psrc(S, ft, fnm): i64 {
     }
     ps = _ppd_bad(S, a, e, ft, 1);
     if (ps <= 0) { return 0; }
+    if (_pa_d == 1 && _spi_chain_has(S, ft, ps) == 1) { return 0; }   # an if of two handles of 8 bytes is the struct (6.7.11), further down here
     var b = _pa_b;
     var nm = _istr_vpnm(S);
     if (_spi_first_str(S, ft) == 1) { return 0; }   # the leaf a `Str`, or a `*Z`: it judges the value itself
