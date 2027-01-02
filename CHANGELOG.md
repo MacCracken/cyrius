@@ -32,7 +32,8 @@ And the answers of 2027-01-01 to the release's twelve questions ("Yes, all", the
   `cstring` alone.
 - **Q4** mabda's tests run on an AMD and an NVIDIA card before its tag. They ran on 2027-01-01, on an AMD Cezanne and an
   NVIDIA TU116: 21 programs through wgpu on each, 86 of the 89 native ones on AMD and 17 of the 23 on NVIDIA, all green. The
-  nine others need the display or the card node.
+  nine others need the display or the card node. One row that the first NVIDIA run failed is gone: it asked what a NaN becomes
+  as a whole number, and SPIR-V leaves that open.
 - **Q5** sandhi's jar takes a cookie for a whole domain only when the program gives it a check for public suffixes.
 - **Q6** vani speaks to PipeWire itself, in a module with a file of its own ("it can be a module like vani-pipewire").
   Its rule "Direct ALSA ioctls only" stays for the rest of vani.
