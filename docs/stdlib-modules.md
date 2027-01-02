@@ -1,6 +1,6 @@
 # Standard Library — Module Index
 
-What there is in `lib/`: 119 files, and 11 in `lib/unicode/` (at 6.8.9: `ls lib/*.cyr | wc -l`). Every one is named
+What there is in `lib/`: 120 files, and 11 in `lib/unicode/` (at 6.8.9: `ls lib/*.cyr | wc -l`). Every one is named
 below. How to call a module is in [`stdlib-reference.md`](stdlib-reference.md).
 
 A program takes a module with `include "lib/<name>.cyr"`, or a project names it in `[deps] stdlib` of its
@@ -129,8 +129,8 @@ All else is sigil's, a [folded library](#folded-libraries).
 
 ## Folded libraries
 
-Twelve libraries have repositories of their own. Their released files are copied into `lib/` byte for byte, bayan's in
-two files. Which version is here is in [ecosystem.md](ecosystem.md).
+Twelve libraries have repositories of their own. Their released files are copied into `lib/` byte for byte, bayan's and
+vani's in two files each. Which version is here is in [ecosystem.md](ecosystem.md).
 
 | Module | What it is for |
 |---|---|
@@ -145,6 +145,7 @@ two files. Which version is here is in [ecosystem.md](ecosystem.md).
 | `sankoch` | Compression |
 | `sigil` | Cryptography, signatures, X.509 |
 | `vani` | Audio |
+| `vani-pipewire` | Audio through the desktop's sound server, PipeWire or PulseAudio, on Linux (6.8.9) |
 | `yantra` | Tests of user interfaces: browsers and phones |
 | `yukti` | Hardware enumeration |
 

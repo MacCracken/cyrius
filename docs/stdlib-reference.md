@@ -1525,6 +1525,25 @@ Dense matrices of f64 values, stored row by row, and their decompositions. They 
 The fold also has the scalar functions `lib/math.cyr` does not: `ganita_f64_pow`, `_hypot`, `_cbrt`, `_tan`, `_asin`, `_acos`, `_atan2`,
 `_sinh`, `_cosh`, `_tanh`, `_asinh`, `_acosh`, `_atanh`, correctly rounded ones (`…_cr`), an f32 set, `ganita_fibonacci` and `ganita_binomial`.
 
+**For a formula that is rounded once** (6.8.9) there are the steps below the correctly rounded functions. A number is held in two or three
+f64s, the largest first; their exact sum is the number. `…_dd` gives two parts and `…_td` three, before any rounding, and
+`ganita_f64_sum3_cr` rounds at the end. These take and give values of type `f64`, not their bits. The file says beside each how close it
+is, and for which arguments:
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `ganita_f64_two_sum` / `_two_prod` | `(a, b) → (s, e)` | a + b, or a · b, rounded, and what that lost: s + e is the exact value. `_fast_two_sum` is the cheaper sum for \|a\| ≥ \|b\| |
+| `ganita_f64_sum3_cr` | `ganita_f64_sum3_cr(a, b, c) → f64` | The f64 nearest to a + b + c, for every a, b and c |
+| `ganita_f64_sum2_odd` | `ganita_f64_sum2_odd(a, b) → f64` | a + b rounded to odd, to be rounded again to fewer bits |
+| `ganita_f64_ln_dd` · `_exp_dd` · `_sin_dd` · `_cos_dd` | `(x) → (h, l)` · `(x0, x1) → (h, l)` | The function in two parts, the argument of the last three in two as well (`0.0` for no second part) |
+| `ganita_f64_ln_td` · `_log2_td` · `_expm1_td` · `_exp_td` | `(x) → (h, m, l)` · `(x0, x1, x2) → (h, m, l)` | In three parts; `_exp_td` takes three |
+| `ganita_f64_sincos_td` | `ganita_f64_sincos_td(x0, x1, x2, out) → 0/-2` | The sine at `out[0..2]` and the cosine at `out[3..5]`, for `out: *f64` |
+| `ganita_td_add` / `_mul` / `_div` | `(a0, a1, a2, b0, b1, b2) → (h, m, l)` | Two numbers of three parts |
+| `ganita_td_add_f64` / `_mul_f64` | `(a0, a1, a2, d) → (h, m, l)` | One of them an f64 |
+| `ganita_td_sqrt` / `_norm` | `(a0, a1, a2) → (h, m, l)` | The root; the same number with its parts set apart again |
+
+**Matrices:**
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `ganita_mat_new` | `ganita_mat_new(rows, cols) → m/0` | A zero-filled rows×cols matrix; 0 for a size that is not positive or cannot be had |
@@ -1588,6 +1607,13 @@ the text that base64, CSV and the hex functions take, is a C string.
 
 `enum JsonError { JsonIoErr; JsonParseErr; JsonOther; }`.
 
+**Where a value stands** in the text (6.8.9), for a message about a field: of a value that `bayan_json_v_parse` and its kin made,
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `bayan_json_v_pos` / `bayan_json_v_end` | `(v) → offset/-1` | Its first byte, and the one just past its last; quotes and brackets are a part of it. -1 for a value made by hand, or from YAML or TOML |
+| `bayan_json_v_obj_key_pos` | `bayan_json_v_obj_key_pos(v, i, buf, len) → offset/-1` | The name of an object's i-th pair, in the text `buf` that was parsed |
+
 **TOML**, a file as a vec of sections, the first of them the pairs above every `[table]`:
 
 | Function | Signature | Description |
@@ -1601,6 +1627,14 @@ the text that base64, CSV and the hex functions take, is a C string.
 
 `enum TomlError { TomlIoErr; TomlParseErr; TomlOther; }`.
 
+**Writing TOML** (6.8.9), from a tree: one that `bayan_toml_v_parse` or `bayan_json_v_parse` read, or that a program builds with
+`bayan_json_v_obj_new` and its kin. Values come before tables; comments and the spelling of what was read are not kept:
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `bayan_toml_v_build` | `bayan_toml_v_build(v) → Str/0` | The document's text. 0 for what TOML cannot say (a null, a name twice, more than 128 levels), with the reason in `bayan_toml_v_last_error()` |
+| `bayan_toml_v_datetime_new` | `bayan_toml_v_datetime_new(text) → v/0` | A date or a time out of a `Str`, for such a tree; 0 when it is none of TOML's four forms |
+
 **CYML**, a TOML header and a Markdown body, as in vidya's files:
 
 | Function | Signature | Description |
@@ -1608,6 +1642,9 @@ the text that base64, CSV and the hex functions take, is a C string.
 | `bayan_cyml_parse` | `bayan_cyml_parse(data, len) → doc/0` | Parse the `len` bytes at `data`; 0 for a negative `len` or no memory |
 | `bayan_cyml_parse_file_r` | `bayan_cyml_parse_file_r(path) → Result<doc, CymlError>` | Read and parse a file; `CymlIoErr` when it cannot be read |
 | `bayan_cyml_doc_entry_count` / `bayan_cyml_doc_entry` | `(doc) → n` · `(doc, i) → entry` | The entries; `bayan_cyml_entry_header` / `_body` and their `_len` read one |
+| `bayan_cyml_doc_new` / `bayan_cyml_entry_new` | `() → doc/0` · `(header, header_len, body, body_len) → entry/0` | A document and an entry of one's own; the texts are kept by their address |
+| `bayan_cyml_doc_set_header` / `_set_entries` | `(doc, p, len) → 0/-1` · `(doc, entries, n) → 0/-1` | Its header, and an array of `n` entries (6.8.9) |
+| `bayan_cyml_doc_build` | `bayan_cyml_doc_build(doc) → Str/0` | The file's text (6.8.9). 0 when a header or a body holds a line that the parser takes for its own; `bayan_cyml_doc_check(doc, &at)` says why, and of which entry |
 
 `enum CymlError { CymlIoErr; CymlOther; }`.
 
@@ -2529,13 +2566,14 @@ These modules are other repositories' libraries, copied into `lib/<name>.cyr` by
 
 | Module | Folded dep | Domain |
 |--------|-----------|--------|
-| `lib/sandhi.cyr` | sandhi | HTTP/1.1 and HTTP/2, JSON-RPC, service discovery, TLS policy |
+| `lib/sandhi.cyr` | sandhi | HTTP/1.1 and HTTP/2, a cookie jar (6.8.9), JSON-RPC, service discovery, TLS policy |
 | `lib/sigil.cyr` | sigil | Cryptography: hashes, AEAD, signatures, X.509. Native TLS and the signing of releases use it |
 | `lib/sakshi.cyr` | sakshi | Tracing / structured logging |
 | `lib/patra.cyr` | patra | Storage |
 | `lib/sankoch.cyr` | sankoch | Compression |
 | `lib/yukti.cyr` | yukti | Hardware enumeration |
 | `lib/vani.cyr` | vani | Audio (ALSA PCM + ring buffer + mixer) |
+| `lib/vani-pipewire.cyr` | vani (its second file) (6.8.9) | Playing through the desktop's sound server on Linux, PipeWire or PulseAudio — `vani_pipewire_*`; elsewhere its open answers `VANI_PIPEWIRE_UNSUPPORTED`. Not in `lib/vani.cyr`, with which it shares no name |
 | `lib/niyama.cyr` | niyama | Regex (5 engines: bre / re2 / pcre / fuzzy / vim) |
 | `lib/mabda.cyr` | mabda | GPU / compute (AMD-native) |
 | `lib/bayan.cyr` | bayan | Data formats + big-int (json / toml / cyml / csv / base64 / yaml / markdown / time zones / round-trip f64 ↔ decimal / bigint `u256` / u128); `bayan_*` |

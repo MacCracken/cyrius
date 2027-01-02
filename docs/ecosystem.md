@@ -18,7 +18,7 @@ a *fold*.
 
 | Lib | First in Cyrius; this version in (commit, date, its own Cyrius) | Source tag | What it is |
 |-----|-----------|------------|--------|
-| `lib/sandhi.cyr` | 5.7.0; 6.8.9 (`8711072`, 2027-01-01, pin 6.8.8) | sandhi 1.15.0 | HTTP and services: a client for HTTP/1.1 and HTTP/2 with a connection pool, a server for HTTP/1.1, JSON-RPC, service discovery, and a policy for TLS. |
+| `lib/sandhi.cyr` | 5.7.0; 6.8.9 (`8711072`, 2027-01-01, pin 6.8.8) | sandhi 1.15.0 | HTTP and services: a client for HTTP/1.1 and HTTP/2 with a connection pool and a cookie jar, a server for HTTP/1.1, JSON-RPC, service discovery, and a policy for TLS. |
 | `lib/vani.cyr` | 5.8.0; 6.8.9 (`2306a8b`, 2027-01-01, pin 6.8.8) | vani 1.3.7 | Audio: playback, capture and the mixer, straight to ALSA on Linux, and on AGNOS. On Windows every open is refused. |
 | `lib/vani-pipewire.cyr` | 6.8.9; 6.8.9 (`2306a8b`, 2027-01-01, pin 6.8.8) | vani-pipewire 1.3.7 | vani's second file: playing through the desktop's sound server, PipeWire or PulseAudio, on Linux. It needs nothing of the first. |
 | `lib/sakshi.cyr` | 5.8.65; 6.8.9 (`5069aa2`, 2027-01-01, pin 6.8.8) | sakshi 2.7.5 | Logs and traces: levels, spans with their times, output to stderr, a file, a ring in memory or a Chrome trace, and over UDP on Linux. |
@@ -30,7 +30,7 @@ a *fold*.
 | `lib/mabda.cyr` | 6.0.45; 6.8.8 (`238ebf3`, 2026-12-30, pin 6.8.7) | mabda 4.5.8 | GPU: drawing and compute, through wgpu-native, and without it on AMD and NVIDIA cards under Linux. |
 | `lib/bayan.cyr` | 6.1.25; 6.8.9 (`f0374da`, 2027-01-01, pin 6.8.8) | bayan 1.11.12 | Data formats and large numbers: JSON, TOML, CYML, YAML, CSV, base64, Markdown, time zones, 128-bit and 256-bit integers. |
 | `lib/bayan-pdf.cyr` | 6.7.22; 6.8.9 (`f0374da`, 2027-01-01, pin 6.8.8) | bayan-pdf 1.11.12 | bayan's second file: writing and reading PDF, text extraction, page layout, TrueType fonts. It needs nothing of the first. |
-| `lib/ganita.cyr` | 6.1.26; 6.8.9 (`8274800`, 2027-01-01, pin 6.8.8) | ganita 1.6.2 | Mathematics: matrices, solvers and decompositions, elementary functions, most of them in a correctly rounded form too, exact sums. |
+| `lib/ganita.cyr` | 6.1.26; 6.8.9 (`8274800`, 2027-01-01, pin 6.8.8) | ganita 1.6.2 | Mathematics: matrices, solvers and decompositions, elementary functions, most of them in a correctly rounded form too, exact sums, and steps in two and three f64s for a formula that is rounded once. |
 | `lib/yantra.cyr` | 6.2.26; 6.8.7 (`1ef2fca`, 2026-12-29, pin 6.8.6) | yantra 1.3.6 | Tests of user interfaces: browsers over WebDriver and Chrome's protocol, phones over Appium. |
 
 `fold_table_matches_vendored.sh` fails when a version here is not the one in `lib/`, and other gates take the list of the

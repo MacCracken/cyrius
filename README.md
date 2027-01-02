@@ -180,7 +180,7 @@ Twelve larger libraries are part of it. Bring one in with `include "lib/<name>.c
 | `patra` | a SQL database in one file | `sandhi` | HTTP/1.1 and HTTP/2 clients, an HTTP server, JSON-RPC |
 | `sigil` | signatures, X.509, encryption | `niyama` | regular expressions, five engines |
 | `bayan` | JSON, TOML, YAML, CSV, big integers; PDF in `bayan-pdf` | `mabda` | GPU |
-| `ganita` | linear algebra | `vani` | audio |
+| `ganita` | linear algebra | `vani` | audio; through PipeWire or PulseAudio in `vani-pipewire` |
 | `yukti` | finding the hardware in a machine | `yantra` | UI testing |
 
 Each has a repository of its own. [This table](docs/ecosystem.md#the-twelve-libraries) has their versions.
