@@ -34,6 +34,9 @@
 #   SH+ ... into a global, through `*(&t)` and a `*Str`, in a for step, captured, in a generic, at top level; each branch a call, a method, a
 #       field, a `*Str`, `&u`, an inline `u`, `*p`, another if. `a` and `u` in one if, and two inline ones: u's data pointer went into t.data
 #   IR  `return if (c) { &a } else { p };` from a fn of a struct of 8 bytes or less is the struct (6.8.8), as `return &a;`: its address before
+#   LP+f ... but `l + q`, a struct VALUE l in front, is the operator fn's result and no pointer (6.8.9): an element `W { l + q, 9 }`, right
+#       through 6.8.8, was refused, with q another struct's pointer too, and an if of two such sums of 8 bytes crashed; `w.s = **pp + q;` kept one
+#       word of the sum, `w.s = l + qz;` was refused and `w.s = if (c) { l + q } else { .. };` crashed, all three before 6.8.9 too
 #   OS  `o - *u` with an operator fn that takes a `Str` is `S_sub(o, *u)` (6.8.8): it passed the data word as the header
 #   OA  an operator's right operand is made into its fn's argument (6.8.8, the agent default b18): `o + "abcd"` with a `Str` parameter and
 #       `o * t`, t a tuple, were refused where the call takes them, and `o - &s` into a `dyn Tr` passed the address for the dyn (SIGSEGV)
@@ -127,6 +130,7 @@
 # mutant: if_through_a_str_pointer_is_its_bytes src/frontend/parse/deref_store.cyr _dst_stra "    _ie_hwant(S, a, e);" => "" -> "SH+c (x86"
 # mutant: pointer_element_is_a_word src/frontend/parse/decl/struct_lit.cyr _spi_src "    rd = _spi_psrc(S, ft, fnm);\n" => "    rd = 0;\n" -> "LP (x86"
 # mutant: pointer_globals_name_is_a_word src/frontend/parse/decl/struct_lit.cyr _spi_src "{ return _spi_psrc(S, ft, fnm); }" => "{ return 0; }" -> "LP+a (x86"
+# mutant: sum_of_two_structs_is_a_pointer src/frontend/parse/decl/handle.cyr _hl_psid "            if (_hl_opstr(S, a, k) == 1) { return 0; }\n" => "" -> "LP+f (x86"
 # mutant: leafs_pointer_name_is_refused src/frontend/parse/decl/struct_lit.cyr _spi_src "return _spi_named(S, ft, GTI(S) - 1);" => "return 1;" -> "LP+c (x86"
 # mutant: leafs_wrapped_name_is_refused src/frontend/parse/decl/struct_lit.cyr _spi_src "{ return _spi_named(S, ft, st); }" => "{ return 1; }" -> "LP+c (x86"
 # mutant: str_leafs_pointer_name_is_refused src/frontend/parse/decl/struct_lit.cyr _spi_named "if (ps != _STR_SID(S) || d != 1 || _spi_first_str(S, ft) == 0) { return 1; }" => "return 1;" -> "LP+d (x86"
@@ -810,6 +814,34 @@ struct OS { v: WS; k: i64; }
 var U: Str = Str { "abcd", 4 };
 fn m(p: *Str): i64 { var a = OS { p, 1, 2 }; var b = OS { &U, 1, 2 }; var c = OS { (p), 1, 2 }; var d = OS { p + 0, 1, 2 }; return a.v.s.len + b.v.s.len + c.v.s.len + d.v.s.len; }
 syscall(60, m(&U));'
+she LP+f 126 "a struct value in front of a + makes a sum of two structs, whatever stands behind it: an element (refused, or SIGSEGV), a field, a branch" 'struct P { a: i64; b: i64; }
+struct Q { a: i64; }
+struct Z { u: i64; v: i64; }
+struct W { s: P; n: i64; }
+struct V { q: Q; n: i64; }
+fn P_add(x: *P, y: *P): P { var r = P { x.a + y.a, x.b + y.b }; return r; }
+fn Q_add(x: *Q, y: *Q): Q { var r = Q { x.a + y.a }; return r; }
+fn P_mul(x: *P, k: i64): P { var r = P { x.a * k, x.b * k }; return r; }
+fn mk(x: *P): P { return *x; }
+fn P_sub(x: *P, y: *Z): P { var r = P { x.a - y.u, x.b - y.v }; return r; }
+struct O { a: i64; b: i64; }
+struct N { o: O; n: i64; }
+fn O_add(x: *O, y: *Z): O { var r = O { x.a + y.u, x.b + y.v }; return r; }
+fn m(c: i64): i64 {
+    var l = P { 1, 2 }; var g = P { 3, 4 }; var q: *P = &g; var pp: **P = &q; var z = Z { 1, 1 }; var qz: *Z = &z;
+    var w = W { l + q, 5 }; var x = W { mk(&l) + q + q, 6 }; var y = W { (*q) * 2 + q, 7 }; var i = W { 0 + q, 8 };   # 4 6, 7 10, 9 12, 3 4
+    var r = w.s.b + x.s.b + y.s.b + i.s.b + i.n;              # 40
+    w.s = **pp + q; r += w.s.b;                                # 48
+    var o = O { 2, 3 }; var n = N { o + qz, 9 }; r += n.o.b;   # 52: a pointer to another struct behind it
+    n.o = n.o + qz; r += n.o.b;                                # 57
+    var k = Q { 5 }; var h = Q { 9 }; var pk: *Q = &k;
+    var v = V { k + pk, 1 }; r += v.q.a;                       # 67
+    v.q = if (c) { k + pk } else { h + pk }; r += v.q.a;       # 77
+    var u = V { if (c) { h + pk } else { k + pk }, 1 }; r += u.q.a;   # 91
+    var f = |zz| { var e = W { l + q, zz }; return e.s.b + e.n; };
+    return r + fncall1(f, 29);                                 # 126
+}
+syscall(60, m(1));'
 
 # ── OS ── a `Str` operand by its dereference
 opstr() {   # <id> <what> <the body of m>: 56
@@ -1328,7 +1360,7 @@ if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor t
 else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
 
 echo
-floor=1123   # 159 programs on 7 targets, 5 compiles in seconds
+floor=1130   # 160 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

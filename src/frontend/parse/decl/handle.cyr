@@ -3713,6 +3713,15 @@ fn _hl_dx_src(S): i64 {
 # balanced parentheses, or pointer arithmetic on one (`p + n`, `n + p`, `p - n`), or (6.7.14) a dereference
 # `*E` of a `**S` (`_hl_dref_psid`) — else 0: an untyped value, a `*i64`, a struct value, `&x`, an index, a
 # generic call, or a shape this reader does not type.
+# ⛔ 6.8.9: and `l + q` with a struct VALUE l on the left, which is `P3_add(l, q)`'s result and no pointer: it was read as q. `W { l + q, 9 }`,
+# right through 6.8.8, was refused once a literal's element asked here, and `w.s = if (c) { l + q } else { .. };` copied from the number that
+# the sum is (SIGSEGV, older). CHANGELOG [6.8.9]
+fn _hl_opstr(S, a, k): i64 {
+    var c = _hl_cp;
+    var t = _ssv_lty(S, a, k);
+    _hl_cp = c;
+    return t > 0;
+}
 fn _hl_psid(S, a, e): i64 {
     a = _ie_unparen(S, a, e);
     e = _ie_pe;
@@ -3722,7 +3731,8 @@ fn _hl_psid(S, a, e): i64 {
         var r = _hl_psid(S, k + 1, e);
         if (TOKTYP(S, k) == 6 || TOKTYP(S, k) == 113) {
             var l = _hl_psid(S, a, k);
-            if (l > 0) { return l; }
+            if (l > 0 || r <= 0) { return l; }
+            if (_hl_opstr(S, a, k) == 1) { return 0; }
             return r;
         }
         if (r > 0) { return 0; }   # `p - q` is a distance, no pointer
