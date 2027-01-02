@@ -436,10 +436,14 @@ error:<source>:1:52: undefined variable 'zz' (missing include or enum?)"
 # `# mutant: M-NS7`.
 np5 NS27 "a body nested past 256 levels says why" "fn gg<T>(x: T): i64 { var q = x.a; $(awk 'BEGIN { for (i = 0; i < 260; i++) printf "if (1) { " }')$(awk 'BEGIN { for (i = 0; i < 260; i++) printf "} " }') return q; }
 $MN" "error:<source>:1:2308: nesting too deep (over 256 levels — truncated or hostile source)"
-# NS28 (6.8.1, D4): with no room in the 1,024-struct table for the body check's own structs, a never-called body is read
+# NS28 (6.8.1, D4): with no room in the struct table for the body check's own structs, a never-called body is read
 # for its syntax alone, as NS1-NS26's were in 6.8.0: a shape's refusal is said all the same, and nothing more
-# in a statement the skip reported. `# mutant:` M-NS3 / M-NS5 / M-NH1.
-np5 NS28 "a full struct table: a shape's refusal is said" "$(awk 'BEGIN { for (i = 0; i < 1010; i++) printf "struct S%d { a; } ", i }')
+# in a statement the skip reported. The program has every struct that the table holds, a number the compiler gives
+# (CYRIUS_STATS=1): 1,010 written here left room from 6.8.9 on, where the table holds 2,047, and the row read nothing of
+# this. `# mutant:` M-NS3 / M-NS5 / M-NH1. CHANGELOG [6.8.9]
+SMAX=$(printf 'syscall(60, 0);\n' | CYRIUS_STATS=1 timeout 60 "$CC" 2>&1 > /dev/null | sed -n 's|^ *structs: *[0-9]* / \([0-9][0-9]*\)$|\1|p') || true
+[ "${SMAX:-0}" -ge 1000 ] || { echo "  FAIL: NS28: the compiler does not say how many structs it holds: '$SMAX'"; fail=$((fail + 1)); SMAX=1000; }
+np5 NS28 "a full struct table: a shape's refusal is said" "$(awk -v n="$SMAX" 'BEGIN { for (i = 0; i < n; i++) printf "struct S%d { a; } ", i }')
 fn gg<T>(x: T): i64 { var q = x.a; var h = |x| { (x).a; return 1; }; if (q) { break; } var f = |a: i64| a; return q; }
 $MN" "error:<source>:2:55: no struct type in scope for 'x'; a '.field' access needs its struct declaration (missing include?)
 error:<source>:2:86: break outside a loop or switch
