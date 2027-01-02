@@ -1,6 +1,10 @@
-# A TLS 1.2 server that warns *unrecognized_name* (112) before its ServerHello ends our handshake
+# A TLS 1.2 server that warns *unrecognized_name* (112) before its ServerHello ends our handshake — RESOLVED
 
-**Status:** 🟡 **OPEN** — run with 6.8.7 and with 6.8.8's tree against OpenSSL 4.1.1, 2026-12-31: the native backend refuses
+**Status:** ✅ **RESOLVED in 6.8.9** (commit 97b3d3785): as proposed. One alert of two bytes, at the warning level and with the number 112, in front of the ServerHello of a TLS 1.2
+handshake, is passed over. A second one, a fatal one, one behind the ServerHello, one in TLS 1.3 and every other number end the handshake as before, and the certificate has to be the host's. The program
+above connects against OpenSSL 4.1.1. Rows N1 to N3 of tests/gates/platform/tls_fallback_openssl.sh, and group N of tests/tcyr/crossos/tls_native_fallback.tcyr on the five machines.
+CHANGELOG [6.8.9].
+Was: 🟡 **OPEN** — run with 6.8.7 and with 6.8.8's tree against OpenSSL 4.1.1, 2026-12-31: the native backend refuses
 the server with both, and OpenSSL's own client connects.
 **Placement:** 6.8.9 (agent default, 2026-12-31: beside sandhi 1.15.0, which makes the second try with TLS 1.2)
 **Discovered:** 2026-12-31, by the review of 6.8.8's second try with TLS 1.2
@@ -54,4 +58,4 @@ The libssl backend, for that server.
 
 The program above connects, and is refused when the certificate is another host's. A second 112, a fatal one, one behind the
 ServerHello, and one in TLS 1.3 end the handshake. Rows in `tests/gates/platform/tls_fallback_openssl.sh` or beside it, and a
-line in [the contract](../lib-tls-contract.md).
+line in [the contract](../../lib-tls-contract.md#why-it-failed).

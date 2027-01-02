@@ -3558,7 +3558,7 @@ struct Step { tick: u64; x: i64; }
 
 fn load_step(text: cstring): *Step {
     var w: JsonWhy;
-    var p: *Step = Step_from_json_why(text, &w);    # Step_from_json_str(text) without the reason
+    var p: Step = Step_from_json_why(text, &w);     # Step_from_json_str(text) without the reason
     if (p == 0) {
         var sb = str_builder_new();
         json_why_text(&w, sb);

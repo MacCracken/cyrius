@@ -106,10 +106,10 @@ and `_b` for two that you do not use.
 value, so it is refused. Write `var tag, val = f();`, test the tag (`is_ok(tag)`) and use `val`.
 `f()?` goes on with the value, and returns an `Err`, or an `Option`'s `None` (6.8.8), to the caller.
 
-### "`?` cannot tell whether a call through a variable gives an Option or a Result"
-The two have their good case on different tags, and what `callptr(p, x)` gives is not known while the program is compiled
-(6.8.8). Call the function by its name or as `callptr(&f, x)?`, or bind both. For a box, name it first:
-`var r = callptr(p, x); var v = r?;`.
+### "`?` cannot tell whether a call through a variable gives .."
+An `Option` or a `Result`, says one message, a pair or the address of a box, says the other (6.8.9). What `callptr(p, x)` gives
+is not known while the program is compiled. Call the function by its name or as `callptr(&f, x)?`, or bind both values,
+`var t, v = callptr(p, x);`. For a box, name it first: `var r = callptr(p, x); var v = r?;`.
 
 ### "`?` would hand a `None` out of 'g', which gives another enum"
 An `Option`'s `None` and a `Result`'s `Ok` have the same tag, so the caller would read the one as the other (6.8.8). Bind
@@ -120,7 +120,17 @@ both, and return a case of the enum that the function gives:
 Text in quotes is the address of its bytes, and a `Str` is a header with an address and a length. As an argument for a
 `: Str` parameter a literal is wrapped for you. Anywhere else write `str_from("..")` (6.8.8), or declare the variable
 `: cstring` when you want the bytes. *'p' is a cstring, the address of its bytes, no 'Str'* says the same of a value that is
-declared `: cstring`: write `str_from(p)`.
+declared `: cstring`, as an argument too (6.8.9): write `str_from(p)`.
+
+### "'s' is the address of its Str's header here"
+A `Str` is no number, so `x - s` and `s * 2` are refused (6.8.9). You meant its length, `s.len`, or its bytes, `s.data`.
+
+### "an operator passes no struct over 8 bytes to a parameter without a type"
+`p + q` calls `P2_add(p, q)`, and that function has to say what it takes (6.8.9): write `fn P2_add(a: *P2, b: *P2)`, and read
+`a.y` in it. With `a: *P2` an older `load64(a + 8)` reads another place.
+
+### "cannot pass an f64 to cstring parameter 's' of 'println'"
+A float is no text. `fmt_float(x, 2)` prints one.
 
 ### "CYRIUS_IR=3: these passes are gone"
 The variable is set where the build runs: in a shell profile, a script or a CI job. Take it out (6.8.8). An optimized
@@ -131,17 +141,21 @@ Both names ask for an [optimized build](cyrius-guide.md#an-optimized-build) sinc
 another name, and write a comment that is the one word as `# release`.
 
 ### The compiler's tables
-`cyrius capacity --check src/main.cyr` says how full each table is. These grow as they need to, up to:
+A program can have so much of each thing, its libraries included:
 
-| Table | At most |
+| What | At most |
 |---|---|
+| source, without the lines that hold only a comment | 64 MiB (6.8.9; 24 before) |
 | functions | 131,072 |
 | globals, enum members and arrays outside functions | 1,048,576 |
-| places to be filled in with an address (*fixups*) | 67,108,864 |
+| structs, enums | 2,047 and 4,095 |
+| text in string literals | 8 MiB |
 | machine code | 64 MiB |
 
-For bytecode (`--target=cx`) the last two do not grow: 1,048,576 places and 4 MiB of code. A program that is too large
-has to be split into parts that are compiled apart.
+`cyrius capacity src/main.cyr` shows how full each table is, and a compile warns at 85 %: *warning: structs at 86% (1770/2047):
+a program that has more than that is refused*. [The guide](cyrius-guide.md#build-tool--dependencies) has the whole list. For
+bytecode (`--target=cx`) the code may take 4 MiB. A program that is too large has to be split into parts that are compiled
+apart.
 
 ### The program exits with the wrong number
 On Linux and macOS an exit code keeps 8 bits: 300 is seen as 44. Print a larger number, with `println_int(n)`.

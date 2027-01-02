@@ -1,6 +1,11 @@
-# The notices of the math that the stdlib is ported from are missing
+# The notices of the math that the stdlib is ported from are missing — RESOLVED
 
-**Status:** 🟡 **OPEN** — a condition of two licenses, no wrong value. Read in 6.8.8's tree, 2027-01-01.
+**Status:** ✅ **RESOLVED in 6.8.9** (commits 6ab676f11, 511cd13b6, 359c414e6, 23b3e8998, 8e5883165): the notices stand in `lib/math.cyr` in front of the code that they belong to, and in `lib/unicode`'s tables.
+`LICENSE-THIRD-PARTY` has each text and names the functions, for a program to take along, in the repository and in every archive of a release. ganita's notices came with its 1.6.2, mabda's with its 4.6.0.
+The look through the rest of `lib/` (ask 4) found Go's and RapidJSON's parts in the decimal reader of `lib/math.cyr`, Unicode's data, and eleven places in sigil, sankoch and bayan: their texts are in the file
+now, and the comments come with [their next releases](../2027-01-01-three-folds-have-no-notices-in-their-source.md). Arm's first line is "2018-2026" today, and that is the one used.
+Gate toolchain/third_party_notices.sh. CHANGELOG [6.8.9].
+Was: 🟡 **OPEN** — a condition of two licenses, no wrong value. Read in 6.8.8's tree, 2027-01-01.
 **Placement:** 6.8.9 (the user, 2027-01-01: "Yes, in 6.8.9"). No code changes: comments in one file, one new file, two sentences in the docs.
 **Discovered:** 2027-01-01 while nidhi took shravan 2.12.11, which got the notices of libopus, FFmpeg and others that day.
 **Severity:** Low. It concerns every program that holds `f64_sin`, `f64_cos`, `f64_ln`, `f64_exp` or what stands on them.

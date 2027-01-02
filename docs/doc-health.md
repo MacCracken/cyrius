@@ -57,7 +57,7 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 
 | Document | State | Read whole | Known gaps |
 |---|---|---|---|
-| [`CLAUDE.md`](../CLAUDE.md) | 🟡 Stale in part | 6.8.3 | The rules are the user's; only the facts were checked. Its *Project Structure* lacks `src/backend/x86/compact`. |
+| [`CLAUDE.md`](../CLAUDE.md) | 🟡 Stale in part | 6.8.3 | The rules are the user's; only the facts were checked. Its *Project Structure* lacks `src/backend/x86/compact` and `src/frontend/lex/pp/strict`. |
 | [`CHANGELOG.md`](../CHANGELOG.md) | ✅ Fresh | — | The record of what shipped since 6.0.0. Written at each release, never rewritten. The entries before it are in [`development/archive/CHANGELOG-v1-5.md`](development/archive/CHANGELOG-v1-5.md). |
 | [`architecture/cyrius.md`](architecture/cyrius.md) | ✅ Fresh | 6.8.7 | `driver_list_once.sh` holds its source layout to the tree. |
 | [`architecture/package-format.md`](architecture/package-format.md) | ✅ Fresh | 6.8.7 | The zugot recipe is another repository's format and was not checked. |
@@ -99,5 +99,5 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 |---|---|---|
 | [`audit/2026-10-08-security-ledger.md`](audit/2026-10-08-security-ledger.md) | ✅ Fresh | Every ledger id and the next free one. The commit that spends an id moves it. |
 | `audit/*.md` but the ledger | 📄 Dated | The audits, the last full one of 2026-10-22. Ids found later are appended to it. |
-| `development/issues/`, `development/proposals/` | 📄 Dated | One file an open item, with its placement. Each was run or read on 6.8.7 or 6.8.8; its status is checked against the code again when its release opens. |
+| `development/issues/`, `development/proposals/` | 📄 Dated | One file an open item, with its placement. Each was run or read on 6.8.7, 6.8.8 or 6.8.9; its status is checked against the code again when its release opens. |
 | `development/archive/`, `audit/archived/`, `development/issues/archived/`, `development/proposals/archived/` | 📦 Archived | Frozen. Paths and figures in them are those of their time. |

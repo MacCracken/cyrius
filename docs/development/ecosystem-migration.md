@@ -36,6 +36,136 @@ does or builds; never a per-repo worklist.*
 
 ## 6.8.x — the RISC-V minor
 
+### 6.8.9
+
+Look first at each operator function whose parameter has no type, `fn P2_add(a, b)`: for a struct over 8 bytes `p + q` stops
+compiling, and the body needs another look when you declare the type. Then at a `cstring` that is passed for a `Str`, at
+arithmetic with a `Str` where its length was meant, and at a `println` of a float. Then at `callptr(p, x)?` with p a variable:
+it is refused in most programs now, for `lib/io.cyr`, net, process, bayan and others bring `lib/result.cyr`. **Some things change
+without an error** (*Computes something else*): `Item { &head, 5 }` where the first field is a struct that points at its own
+kind, `f(0)` where there is an `f_int`, an if-expression of two `Str`s, and three rarer ones. A script that looks for a message
+about the compiler's limits finds other words. A program with none of these gives the bytes that it gave, but for what the folds
+changed. Every line that is refused compiled before with no message or a warning, and most of them crashed or gave a wrong
+number. Q1 – Q12 and the letters a to m are the user's decisions, d1 – d10 agent defaults (CHANGELOG [6.8.9]'s head).
+
+#### Stops compiling
+
+In the order of how likely a program is to have it. Of 3,501 sources here (cyrius, the folds, vidya's examples) eleven have the
+first row, one the third and one the fourth, all tests of cyrius's own, and none has another. ⚠ = it could give what was meant.
+Each right side compiles on 6.8.8 too and gives the same there, but for the last one.
+
+| Written so | The message | Write |
+|---|---|---|
+| ⚠ `p + q` with `fn P2_add(a, b)` and a P2 of more than 8 bytes, on either side; an inline `Str` counts as one (Q1, d1) | *an operator passes no struct over 8 bytes to a parameter without a type - 'p' is the struct 'P2', passed to parameter 'a' of 'P2_add': declare it 'a: P2' or 'a: \*P2', and read its fields* | `fn P2_add(a: *P2, b: *P2): i64 { return a.y + b.y; }`. ⚠ Read the fields: `load64(a + 8)` of the old body compiles with `a: *P2` and is eight whole structs further |
+| `tl(p)` with `p: cstring` and `fn tl(s: Str)`, `o.m(p)`, `o + p`, and `p + 1` wherever a `Str` is wanted (d, d5) | *'p' is a cstring, the address of its bytes, no 'Str' (a {data, len} header): write str_from(p)* | `tl(str_from(p))`, `str_from(p + 1)`. `tl("abcd")` is wrapped as before |
+| ⚠ `x - s`, `s * 2`, `s *= 2;`, `-s`, `r -= s;` and the others with `/ % << >>`, s a `Str` (Q2, d2) | *'s' is the address of its Str's header here - write `s.len` or `s.data`, or `(s + 0)` for that address* | `s.len` or `s.data`, which one you meant. The distance from an address in a name without a type, which was right: `x - (s + 0)` |
+| `println(1.5)`, `println(x)` with an `f64` or `f32`, and a float for any `cstring` parameter (Q8, d4) | *cannot pass an f64 to cstring parameter 's' of 'println' - a float is no text: fmt_float(x, 2) prints one, fmt_float_fixed(sb, x, 2) writes its text* | `fmt_float(x, 2); println("");` |
+| ⚠ `callptr(p, x)?`, `fncall1(p, x)?` with p a variable, in a program that has a `: stack` enum; and `via(p, x)?` where via only hands such a call on (Q9) | *`?` cannot tell whether a call through a variable gives a pair or the address of a box - call the fn by its name or as `&f`, or bind what it gives: `var tag, val = f();`, or `var b = f();` and `b?`* | a pair: `var t, v = callptr(p, x);` · a box: `var b = callptr(p, x); var v = b?;` · `callptr(&f, x)?` |
+| `take(f)`, f a float by its name, a field or a call, and the parameter a tuple (Q9) | *cannot pass an f64 to tuple parameter 'y' (i64, i64) of 'S_mul' - it takes a tuple* | the tuple, `take((f64_to(f), 2))` |
+| ⚠ `Item { &head, &head, 5 }` with `struct Link { next: *Link; prev: *Link; }` (Q7) | *an element too many: '&head' fills all of 'l', for the struct that it points at is copied - for the address in its first field write `var w = &head;` and `w`* | `var w = &head; Item { w, w, 5 }` |
+| `MT { &z, 1 }`, the first field a struct T and z another struct (Q7) | *cannot copy '&z' into a struct field of a different struct type: 't'* | the T that is meant; `var w = &z; MT { w, 1 }` for the address |
+| `var h: *P2 = *p;` with `p: *P3`; `var h: *P2 = mk();` with mk giving a struct of 8 bytes or less; `var h: *P2 = t + 1;`, `pst = t + 1;` with an operator that gives one (c, d5) | *cannot initialise 'h: \*P2' from '\*p', which is the struct 'P3' - declare 'h: \*P3' or bind a field* | `var h: *P3 = p;`, or the field that holds the address, `var h: *P2 = p.a;` (it warns where the field is an `i64`) |
+| `var q: *C = if (c) { h } else { k };` with two handles of a struct C of 8 bytes or less; as an argument, an element of a literal, a `return` (d6) | *an if expression branch cannot be a struct value where a '\*C' is wanted: struct 'C' - branch on a pointer (..)* | `var ph: *C = h; var pk: *C = k; var q: *C = if (c) { ph } else { pk };` |
+| `tp(a)` with `p: *Str` and `var a: i64[2];` or another array of numbers (e) | *cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name is its first element; pass &a for its address* | `tp(&a)` |
+| `p - q` with `fn P3_sub(x: i64, y: P3)` and a P3 of more than 8 bytes; with `x: bool` a struct of any size (f, d5) | *a struct value cannot be passed to an integer parameter - 'p' is the struct 'P3', passed to parameter 'x' of 'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields* | `x: P3`, and its fields in the body |
+| `h2(pa, pz)` with `fn h2<T>(x: *T, y: *T)` and the names of two arrays of pointers to different structs (b) | *cannot pass 'pz' to a parameter of a different struct type in a call to 'h2<S>'* | two type parameters, `<T, U>`. On 6.8.8 such a name ran each at an `i64` |
+
+What stays as it was: a struct of 8 bytes or less is its word for an untyped parameter, an `impl`'s `self` needs no type, and the
+call by name, `P2_add(p, q)`, passes the first word to an untyped parameter. With a `Str`: `s + 8`, `s & 7`, comparing, `!s`, and the
+distance `t - s` from another `Str`, a `cstring`, a `*u8`, `&x`.
+
+#### Computes something else
+
+- ⚠ **`Item { &head, 5 }` copies `head` (Q7).** With `struct Link { next: *Link; }` and `struct Item { l: Link; n: i64; }` the
+  address went into `l.next`, and now `l` is a copy of `head`. The compiler warns: *'&head' copies the 'Link' into 'l' (6.8.9): it was
+  the address in the field 'next' before - write `head` for the copy, or for the address `var w = &head;` and `w`*. **It says
+  nothing where the field is an `i64` or has no type**, `struct Node { next; }`. On every pin: `var w = &head; Item { w, 5 }` for the
+  address. `MT { &t2, 1 }` with a T that holds data is the same line and copies now too, which is what it looked like.
+- **`f(0)` calls `f_int` where the program has one (Q8)**, for an `f(s: cstring): i64` of your own too. Through 6.8.8 it was f with a
+  null. Write `var s: cstring = 0; f(s);` for "no text", and `f_int(0)` for the number: both are right on every pin. The compiler
+  warns when f asks for a 0 in its body.
+- **`t = if (c) { a } else { b };` of `Str`s, into a `Str` that holds its own text and length, copies the one it chooses (Q7).** It put an
+  address into `t.data`, kept `t.len` and warned. Nothing has to be changed, and the warning goes.
+- **`parse(k)` with an integer k calls `parse` beside `fn parse_int(s: cstring)` (d4)**, for that one takes a text. It called `parse_int`.
+  Whoever wants that writes `parse_int(k)`.
+- **With `var pa: *S[2];` `o = pa;`, `w.s = pa;` and `take(pa)` for an S of 8 bytes or less copy the struct that the first pointer
+  points at (a).** The address went into the first field, or was read as the struct. To keep the address in a field:
+  `o.a = load64(&pa);`. In a generic `hs(pa)` runs at S (b); it ran at an `i64`.
+- **`p + u` with an inline `Str` u and a parameter declared a number or a pointer passes the address of its bytes (d1)**, as the call
+  does. It was the address of the `Str`.
+- **What works now and did not:** `println(42)` and `println(0)`; `println(x)` in a generic at an `i8`, `i16` or `i32`; `MT { &t2, 1 }` with a T of
+  more than one field, which was *missing struct field in initializer*; `return pa;` from a function that gives an S.
+
+#### The source limits
+
+Nothing that compiled is refused. [The guide](../guides/cyrius-guide.md#build-tool--dependencies) has the table of every limit.
+
+- **A program that was split, or that left libraries out, to stay below 24 MiB** need not any more: 64 MiB with every file taken in,
+  and lines that hold only a comment do not count, but in the entry file.
+- **New words, for a script that looks for them:**
+
+  | Through 6.8.8 | 6.8.9 |
+  |---|---|
+  | `input exceeds the 24MB source buffer`, `expanded source exceeds 24MB (..)`, `#ref expansion exceeds 24MB` | `the program is N bytes of source with its includes, and the limit is 67108864`; `.. is more than 536870912 bytes ..` for a text that goes on and on |
+  | `token limit exceeded: needed 4194305, cap is 4194304` | the same words, 33554432 |
+  | `string data buffer full (2MB limit)` | `string data overflow (8388608 bytes at most)` |
+  | `enum table full (1024)`, `too many struct definitions (max 1024)`, `struct field pool exhausted (8192 max)`, `too many top-level consts (max 16384)` | 4095, 2047, 32768, 65536 |
+  | `too many distinct float literals`, `include-once table full (256 files)` | gone: no limit |
+  | `cannot allocate 1 GiB output buffer`, `cannot map the preprocessor's 24 MiB source buffer` | `cannot map N bytes for the output`, `.. for the source` and others (the system refused it; check `ulimit -v`) |
+
+- **`cyrius capacity --json` has more keys**, 20 where it had 7. The seven old ones are as they were. `--check` fails for a table that
+  it did not know before, when that one is 85 % full.
+- **An ordinary compile warns there as well:** `warning: structs at 86% (1770/2047): a program that has more than that is refused`. The
+  older warnings (*string_data*, the identifiers and others) have this form too; *identifier buffer* is `identifiers`.
+- **Less memory:** where a `ulimit -v`, a container or a Windows machine refused the 1.8 GB that a compile asked for, it is about 530
+  MiB now, and a small program compiles under `ulimit -v 400000`.
+- **A `#ref` file over 16 KB is read whole.** A program that had one saw undefined names, or a wrong number at the cut.
+
+#### New, for the asking
+
+- **`#derive(Deserialize, strict)`** or `#derive(Serialize, strict)`, for a type whose reader shall refuse a document that does not fit
+  it (Q3). Nothing changes without the word. A program that reads a document, writes it back and compares the two to be sure of it
+  can write `strict` instead. Three things to know: a strict type may hold strict types only, else the build stops and names the
+  field; `T_from_json(pairs)` is not there for it, so **a library that adds the word to a public type takes that function from its
+  users**; and a field has no default, so a type that reads older files too, which lack a newer field, stays plain. The reason:
+  `T_from_json_why(text, &w)` with `lib/json_why.cyr`, a new module to list in `[deps]`.
+- **`map_free_a(a, m)`** for a table that a program gave back by hand, `map_entries(m)` and then the header.
+- **`tls_get_version(ctx)`**, for a program that kept the version of its own try, or asked libssl by `tls_dlsym("SSL_version")`.
+
+#### The command line, and TLS
+
+- **`cyrius check --with-deps src/win.cyr`, a file that the entry takes in only for another system, ends with exit 0 (h)** and
+  `parsed: src/win.cyr`, not `ok:`. 6.8.8 ended with exit 1. A syntax error in it is an error; a name that it takes from elsewhere
+  is none. `--win` beside it checks the file whole.
+- **`cyrius distlib <profile>`** of a package that is itself one of the folds names the name that the profile leaves open. It ended in
+  *duplicate fn* and *no symbol is missing*.
+- **A TLS 1.2 server that warns that it does not know the host's name** is connected to on the native backend, as on libssl. It was
+  `TLS_ERR_ALERT`, number 112. Another host's certificate is refused as before.
+
+#### The folds
+
+All twelve are on 6.8.8 and new. What a program meets:
+
+- **sandhi 1.15.0.** A program that sets none of the new options sends the same requests. ⚠ The options record has 152 bytes where it had
+  96, and a response 88 where it had 56: who makes one by hand takes `SANDHI_HTTP_OPT_STRUCT_SIZE`, or `sandhi_http_options_new`. What
+  a program did by itself and can drop now: following redirects to know where a page is from (`sandhi_http_url(r)`), a lookup of its
+  own on agnos, a table of cookies (`sandhi_cookie_jar_new`, `sandhi_http_options_cookies`). ⚠ Without a check for public suffixes the
+  jar keeps a cookie for the host that set it, so a login that spans two hosts of a site needs `sandhi_cookie_jar_suffix_check` (Q5).
+- **vani 1.3.7.** `lib/vani.cyr` is as it was. Playing beside PipeWire or PulseAudio is `lib/vani-pipewire.cyr`, a module of its own: list
+  `vani-pipewire` in `[deps] stdlib`. Ask it first, and the card when it answers that there is no server.
+- **bayan 1.11.12, ganita 1.6.2:** only new names.
+- **mabda 4.6.0** <<MABDA>>
+- **yantra 1.3.7** <<YANTRA>>
+- **sakshi 2.7.5, sigil 3.16.5, niyama 1.3.1, patra 1.17.10, sankoch 2.10.8, yukti 2.5.5:** no answer and no name changes. Six
+  private names of niyama are gone, `_nfa_slot` and `_fuzzy_end_slot` among them.
+
+#### The notices
+
+`LICENSE-THIRD-PARTY` is new, in the repository and in every release archive: the notices of the works that parts of `lib/math.cyr`,
+`lib/unicode`, ganita, mabda, sigil, sankoch and bayan come from. A compiled program has no comments, so a program that uses one of
+them and goes to others takes the sections of that file with it. Nothing else changes: the comments in `lib/math.cyr` and the tables
+are new, the code is not. A bounds-checked build (`CYRIUS_BOUNDS=1`) names new line numbers of `lib/math.cyr`.
+
 ### 6.8.8
 
 Look first at each `?` behind a call that gives an `Option`: it goes on with the `Some` now, and returns the `None`; and
@@ -138,16 +268,17 @@ could give what was meant. Each right side compiles on 6.8.7 too and gives the s
 | ⚠ the same, `t - s` with `var t = s;`: the distance of two addresses, where t has no type | the same | `var t: Str = s;`, and `t - s` is read as before |
 
 What a captured `Str`'s name is elsewhere stays: `s == 0`, `f(s)`, `s + 8`, `var a = s;`, and an operator function that
-takes it. ⚠ In FRONT of the operator, `s * 2`, and in a function that is no closure, `x - s` still computes with the
-address and says nothing. No source of the folds and of vidya's examples stops compiling for a row of this table.
+takes it. ⚠ On 6.8.8 `s * 2`, with the name in front, and `x - s` in a function that is no closure still compute with the
+address and say nothing. 6.8.9 refuses them everywhere, in other words (*.. write `s.len` or `s.data` ..*).
+No source of the folds and of vidya's examples stops compiling for a row of this table.
 
 #### Computes something else, with no message
 
 - **`o = if (c) { &o2 } else { &o3 };` copies the struct (E1)**, into a name, a field, `*p`, a global, a parameter. It
   put the address in o's first field. A program that kept an address there writes `o.a = if (c) { &o2 } else { &o3 };`,
   which is right on every pin. `var x: S = if ..` is still a handle, and a handle on the left still rebinds. With `Str`
-  handles in the branches and an inline `Str` on the left the whole stays one word, with its warning: write
-  `if (c) { t = a; } else { t = b; }`.
+  handles in the branches and an inline `Str` on the left the whole stays one word, with its warning, until 6.8.9, which
+  copies the one it chooses. Right on every pin: `if (c) { t = a; } else { t = b; }`.
 - **`return if (c) { &a } else { p };` from a function of a struct of 8 bytes or less** gives the struct; it gave the
   address.
 - **`t = &u;` with two inline `Str`s copies the header (b6), and so does `*p = &u;` with `p: *Str` (b19)**, also with an
@@ -187,10 +318,11 @@ address and says nothing. No source of the folds and of vidya's examples stops c
   6.8.7. Declare it, `var n: i64 = 5;`. An element of 8 bytes (`a[i]` of an `i64[N]`) still has to be
   `println_int(a[i])`: `println` takes the number for an address and crashes. So do `for i in lo..hi` with both ends
   untyped, a getter that `#derive(accessors)` writes for an `i64` field, an operator of two structs that is declared
-  `: i64`, `println(0)`, `println(1.5)` and an `f64`.
+  `: i64`, `println(0)`, `println(1.5)` and an `f64`. (6.8.9 prints the 0 and refuses the floats.)
 - **A function `f(s: cstring): i64` beside an `f_int(n: i64)`** is routed the same way, wherever `f_int` stands.
   `f(x + 1)` called f with the number as its text and calls `f_int` now. ⚠ `f(NUL)` with `const NUL = 0;` goes to
-  `f_int` too. Write the literal, `f(0)`, for the NULL of a text.
+  `f_int` too. For the NULL of a text write `var s: cstring = 0; f(s);`. The literal, `f(0)`, is one through 6.8.8 alone: it
+  calls `f_int` from 6.8.9 on.
 
 #### A struct by value inside an `#inline` call (x86_64, 6.8.0 to 6.8.7)
 
@@ -312,8 +444,9 @@ how the four ways to ask for it rank: [*An optimized build*](../guides/cyrius-gu
   - a module that only a second program or a test includes exits 1 when it reads a variable of another module,
     *undefined variable 'LIMIT'*. A function of another module is a warning. Check the program that includes it instead;
   - a file that the entry includes only for another system exits 1: *src/win.cyr was not checked: src/main.cyr includes
-    it only under an `#if` that is off for this target (--no-redirect checks it by itself)* (b52). In a CI loop over
-    `src/*.cyr` name the target for such a file, `cyrius check --win --with-deps src/win.cyr`, or leave it out;
+    it only under an `#if` that is off for this target (--no-redirect checks it by itself)* (b52). From 6.8.9 on
+    it is parsed by itself, `parsed: src/win.cyr`, exit 0. On 6.8.8, in a CI loop over
+    `src/*.cyr`, name the target for such a file, `cyrius check --win --with-deps src/win.cyr`, or leave it out;
   - a file under a condition of your own, `#ifdef MINE`, goes through the entry and is parsed by itself too, so a syntax
     error in it is an error (b58).
 - **A bare `cyrius` compiles with the `cycc` in its own folder.** Nothing changes where `~/.cyrius/bin` is in PATH, but

@@ -60,6 +60,8 @@ Every other target takes the option and gives the plain build. The guide:
 - No page of a program is both writable and executable. `CYRIUS_WX=0` turns that off.
 - **x86_64** is the machine that Cyrius is developed on. `lib/dynlib.cyr`, `lib/fdlopen.cyr` and the libssl backend of
   `lib/tls.cyr` work here only. The library's own TLS works on every platform of the table above.
+- **Sound** goes straight to the card (`lib/vani.cyr`), or through the desktop's sound server, PipeWire or PulseAudio, which
+  holds the card on most desktops (`lib/vani-pipewire.cyr`, 6.8.9). Elsewhere the open of the second answers -38.
 - **aarch64** has a release of its own. x86_64 Linux builds for it with `--aarch64`.
 - **riscv64** has a release of its own since 6.8.4, with every program that the aarch64 one has. x86_64 Linux builds for it
   with `--riscv64` since 6.8.2, and runs what it built under `qemu-riscv64`. The base instruction set has no vectors, so a
@@ -95,8 +97,8 @@ The operating system that is written in Cyrius.
   answers -38.
 - Threads run at the same time on AGNOS 1.58.0 and later. On an older one a thread's body runs inside `thread_create`;
   `THREADS_CONCURRENT` says which.
-- Names are looked up since 6.8.8, over the kernel's datagram calls. So far that has run against a fake kernel, not on
-  AGNOS.
+- Names are looked up since 6.8.8, over the kernel's datagram calls, and by sandhi since 6.8.9. So far that has run against a
+  fake kernel, not on AGNOS.
 
 ### UEFI applications
 
