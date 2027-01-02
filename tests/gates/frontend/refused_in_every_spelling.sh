@@ -170,6 +170,10 @@
 # mutant: declared_wider_struct_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            wide = 1;\n" => "" -> "DPn (x86"
 # mutant: declared_wider_dereference_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, b) == 8) { wide = 1; }" => "if (TOKTYP(S, b) == 8) { wide = 0; }" -> "DP (x86"
 # mutant: a_calls_result_as_a_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, pe - 1) != 11 || TOKTYP(S, b) == 8) { PRSTR(\"*\"); }" => "PRSTR(\"*\");" -> "DPt (x86"
+# mutant: an_operators_result_is_a_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "    else { sa = _ppd_opv(S, b, p); }" => "" -> "DPo t + 1 (x86"
+# mutant: an_operators_result_is_a_strs_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "    else { sa = _ppd_opv(S, b, p); }" => "    elif (kind == 0) { sa = _ppd_opv(S, b, p); }" -> "PSo (x86"
+# mutant: an_if_of_operators_results_is_an_address src/frontend/parse/types/ptr_ann.cyr _ie_svals "{ if (_ppd_opv(S, a, p) != ds) { return 0; } }" => "{ return 0; }" -> "IVe (x86"
+# mutant: an_operators_pointer_is_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_opv "    var r = GFRS(S, ofi);" => "    var r = ls;" -> "K32 (x86"
 # mutant: arrays_name_is_a_strs_address src/frontend/parse/fn/call_args.cyr _sarg_byval_small "{ _arr_parg(S, fi, argc, st); }" => "{ }" -> "AQ (x86"
 # mutant: byte_pointers_first_is_a_strs_address src/frontend/parse/fn/call_args.cyr _sarg_byval_small " || _pa_ael(S) == 0) {" => ") {" -> "AQ var a: *u8[2] (x86"
 # mutant: struct_pointers_array_loses_its_words src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_anm_pw(S, st, GTI(S)) == 0 || _pa_ael(S) == 0) {" => "if (1 == 1) {" -> "AQe (x86"
@@ -177,14 +181,10 @@
 # mutant: left_operand_is_any_bool src/frontend/parse/expr/term.cyr _op_lhs_word "if (_pbool_get(fi, 0) == 1) {" => "if (fi < 0) {" -> "OLb (x86"
 # mutant: left_operand_hides_the_default src/frontend/parse/expr/term.cyr _op_lhs_word " || _pd_row(fi) != 0) {" => ") {" -> "OLp (x86"
 # mutant: left_operand_has_no_way_out src/frontend/parse/expr/term.cyr _op_lhs_word "    _ssc_ol = 1;" => "" -> "OL (x86"
-# mutant: an_if_of_handles_is_an_address src/frontend/parse/types/ptr_ann.cyr _ppd_say "            if (_ie_sval(S, ti, e, ds) == 1) { return 1; }\n" => "" -> "IV (x86"
+# mutant: an_if_of_handles_is_an_address src/frontend/parse/types/ptr_ann.cyr _ppd_say "{ if (_ie_sval(S, ti, e, ds) == 1) { return 1; } }" => "{ }" -> "IV (x86"
 # mutant: an_if_of_handles_is_an_argument src/frontend/parse/types/ptr_ann.cyr _pa_chk "if (_ie_sval(S, a, e, sp) == 1) { return 1; }" => "" -> "IVa (x86"
 # mutant: an_if_of_inline_structs_is_an_address src/frontend/parse/types/ptr_ann.cyr _ie_svals "if (_hl_dinl(S, a, pe) != ds) { if (_hl_dstar_e(S, a, pe, 0) != ds) { return 0; } }" => "return 0;" -> "IVc (x86"
-# mutant: an_operators_result_is_a_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "    else { sa = _ppd_opv(S, b, p); }" => "" -> "DPo t + 1 (x86"
-# mutant: an_operators_result_is_a_strs_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "    else { sa = _ppd_opv(S, b, p); }" => "    elif (kind == 0) { sa = _ppd_opv(S, b, p); }" -> "PSo (x86"
-# mutant: an_if_of_operators_results_is_an_address src/frontend/parse/types/ptr_ann.cyr _ie_svals "{ if (_ppd_opv(S, a, p) != ds) { return 0; } }" => "{ return 0; }" -> "IVe (x86"
-# mutant: an_operators_pointer_is_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_opv "    var r = GFRS(S, ofi);" => "    var r = ls;" -> "K32 (x86"
-# mutant: an_if_that_is_copied_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "if (kind == 0 || kind == 5 || (kind == 2 && dn == 0)) {" => "if (kind >= 0) {" -> "K31 (x86"
+# mutant: an_if_that_is_copied_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "if (dd == 1 && mk == 1) {" => "if (dd == 1) {" -> "K31 (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
