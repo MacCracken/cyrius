@@ -899,7 +899,7 @@ else
     # Each builder compiles with the build/cycc of the root it sits in: a scratch copy of what it
     # reads, holding the compiler under test.
     TBR="$T/tbroot"; mkdir -p "$TBR/build"
-    cp -r scripts src lib cbt programs VERSION LICENSE cyrius.cyml "$TBR/"
+    cp -r scripts src lib cbt programs VERSION LICENSE LICENSE-THIRD-PARTY cyrius.cyml "$TBR/"
     cp "$CC" "$TBR/build/cycc" && chmod +x "$TBR/build/cycc"
     TBP=""
     for k in macos-arm64 macos-x86 windows linux-riscv64; do

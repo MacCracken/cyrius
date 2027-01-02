@@ -46,7 +46,7 @@ cp scripts/cyriusly "$WORK/$STAGE/scripts/"
 chmod +x "$WORK/$STAGE/scripts/cyriusly"
 cp -r programs/cyrius-init-templates "$WORK/$STAGE/programs/"
 sh scripts/release-lib.sh "$WORK/$STAGE/lib" > /dev/null
-cp VERSION LICENSE scripts/install.sh "$WORK/$STAGE/"
+cp VERSION LICENSE LICENSE-THIRD-PARTY scripts/install.sh "$WORK/$STAGE/"
 
 mkdir -p "$OUT_DIR"
 ( cd "$WORK" && tar czf "$STAGE.tar.gz" "$STAGE" && sha256sum "$STAGE.tar.gz" > "$STAGE.tar.gz.sha256" )

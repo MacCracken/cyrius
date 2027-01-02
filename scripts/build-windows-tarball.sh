@@ -102,7 +102,7 @@ cp -r programs/cyrius-init-templates "$WORK/$STAGE/programs/"
 
 # The native installer + metadata.
 cp scripts/install.ps1 "$WORK/$STAGE/" 2>/dev/null || true
-cp VERSION LICENSE "$WORK/$STAGE/"
+cp VERSION LICENSE LICENSE-THIRD-PARTY "$WORK/$STAGE/"
 
 mkdir -p "$OUT_DIR"
 ( cd "$WORK" && tar czf "$STAGE.tar.gz" "$STAGE" && sha256sum "$STAGE.tar.gz" > "$STAGE.tar.gz.sha256" )

@@ -140,7 +140,7 @@ fi
 
 # ⛔ 6.7.7 — THE TARBALL IS ONE TOP-LEVEL DIRECTORY. release.yml packs "$STAGE" =
 # cyrius-<v>-x86_64-linux/ (bin/, lib/, programs/cyrius-init-templates/, scripts/cyriusly, VERSION,
-# LICENSE, install.sh). This script untarred it straight into $CYRIUS_HOME and then linked
+# the two LICENSE files, install.sh). This script untarred it straight into $CYRIUS_HOME and then linked
 # $CYRIUS_HOME/versions/<v>/bin/* — a layout no release has had — so every real install left the
 # tree at $CYRIUS_HOME/cyrius-<v>-x86_64-linux/ and failed "cycc not found"; the gates that ran it
 # fed it a fabricated versions/<v>/ tarball. It is unpacked in the private staging dir now and its

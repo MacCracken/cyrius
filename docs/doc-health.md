@@ -34,6 +34,7 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 | Document | State | Read whole | Known gaps |
 |---|---|---|---|
 | [`README.md`](../README.md) | ✅ Fresh | 6.8.7 | Its sizes are rounded on purpose, so a release changes none of it. The install line for Windows was read, not run. |
+| [`LICENSE-THIRD-PARTY`](../LICENSE-THIRD-PARTY) | ✅ Fresh | 6.8.9 | `third_party_notices.sh` compares it with the comments in `lib/`. Each text was compared with its source on 2027-01-01. |
 | [`guides/cyrius-guide.md`](guides/cyrius-guide.md) | ✅ Fresh | 6.8.7 | Each release checks the sections it changes, and `guide_examples_compile.sh` compiles the examples. What it says of macOS, AGNOS, real Windows and a kernel on a board was read in the source, not run. |
 | [`guides/tutorial.md`](guides/tutorial.md) | ✅ Fresh | 6.8.7 | — |
 | [`guides/faq.md`](guides/faq.md) | ✅ Fresh | 6.8.7 | — |

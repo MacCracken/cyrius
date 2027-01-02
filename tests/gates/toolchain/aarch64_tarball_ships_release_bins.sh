@@ -121,7 +121,7 @@ NB=$(echo $EXPB | wc -w)
 # ── a scratch checkout holding what the steps read ──
 CO="$W/co"
 mkdir -p "$CO/build" "$W/bhome" "$W/btmp" "$W/stub"
-cp "$ROOT/cyrius.cyml" "$ROOT/VERSION" "$ROOT/LICENSE" "$CO/"
+cp "$ROOT/cyrius.cyml" "$ROOT/VERSION" "$ROOT/LICENSE" "$ROOT/LICENSE-THIRD-PARTY" "$CO/"
 cp "$CC" "$CO/build/cycc"   # tracked, so every checkout has the x86_64 compiler too
 for d in scripts lib programs cbt src; do cp -R "$ROOT/$d" "$CO/$d"; done
 

@@ -1367,6 +1367,10 @@ Scalar f64 and f32 functions with Rust's and C's answers, integer gcd and lcm, c
 Every value is the **bit pattern** of a float in an i64 (an `f32_*` function's: binary32 bits in the low 32). Includes: cpuid. The
 powers, the hyperbolic and the other trigonometric functions are in the ganita fold ([below](#ganita-linear-algebra)).
 
+The sine, cosine, arctangent and the logarithms are ported from FreeBSD's msun, the exponentials from Arm's optimized-routines, and
+the reading of a decimal number has parts of Go's strconv and a table of RapidJSON's. Their notices stand in the file. A compiled
+program has no comments: [`LICENSE-THIRD-PARTY`](../LICENSE-THIRD-PARTY) has the same texts for it, and those for the other parts of `lib/`.
+
 **The software versions of the float builtins.** `f64_sin` and `f64_cos` call `_f64_sin_polyfill` and `_f64_cos_polyfill` of this file
 on every target, so a program that uses them includes it. `f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2` and `f64_atan` do so on aarch64,
 riscv64 and the cx bytecode target, and run x87 instructions on x86_64.
@@ -1903,7 +1907,7 @@ pattern (`double`); `float` narrows and widens internally. Includes: string, str
 
 Unicode 18.0.0 (6.7.23), in five modules, each to be included by itself. Code points are plain integers; the `str_*`
 functions take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` and `str`. The files with a leading `_` hold their
-tables and the decoder, and are no API.
+tables and the decoder, and are no API. The tables are made from Unicode's data files, and each has Unicode's notice in front.
 
 UTF-8 is read strictly (6.7.23), as the Unicode Standard's table 3-7 has it and Rust's
 `String::from_utf8_lossy` does: an overlong form, a surrogate, a value past U+10FFFF and a character

@@ -1,0 +1,764 @@
+WHAT THE CYRIUS STANDARD LIBRARY HAS FROM OTHERS
+
+Cyrius is licensed under the GNU General Public License, version 3 (the file LICENSE). Some functions of its standard
+library, lib/, are ported from the works below, or have a table from one of them. This file names the functions, and it
+has each work's copyright lines and license text as the source has them, read on 2027-01-01.
+
+Each notice also stands in the library file, as a comment in front of the code that it belongs to. A section that says
+"Not in the file yet." is the exception: sigil, sankoch and bayan are libraries with a repository of their own, and
+lib/ has the files that they released. The comment comes into the file with the library's next release. Until then the
+notice stands only here.
+
+A compiled program has no comments, and this file is made to go along with a program. Sun's notice asks that it is
+preserved. The MIT license asks to be included in all copies or substantial portions. The BSD licenses ask to be
+reproduced in the documentation or other materials that come with a binary. Unicode's asks to appear with the data or
+in the documentation. Adobe's words on the font metrics ask that all copyright notices are retained. The notices of
+bzip2 and of puff ask to stay in the source, and ask for nothing beside a binary.
+
+tests/gates/toolchain/third_party_notices.sh reads this file: a section begins with "lib/<file>.cyr: " over a line of
+dashes, "Not in the file yet." stands on a line of its own, and every line of a notice has four spaces in front.
+
+
+lib/math.cyr: f64_ln, f64_log2
+------------------------------
+From fdlibm 5.3 by Sun Microsystems, in FreeBSD's copy: github.com/freebsd/freebsd-src, lib/msun/src.
+License: Sun's own notice (SunPro in the SPDX list).
+Functions: _f64_ln_polyfill, _f64_log2_polyfill and the _f64_log_* functions that they call.
+
+In e_log.c, e_log2.c and k_log.h:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+
+lib/math.cyr: f64_sin, f64_cos, f64_sin_cos, f64_atan
+-----------------------------------------------------
+From fdlibm 5.3 by Sun Microsystems, in FreeBSD's copy, as above.
+License: Sun's own notice (SunPro in the SPDX list).
+Functions: _f64_sin_polyfill, _f64_cos_polyfill, _f64_atan_polyfill, _f64_rem_pio2, _f64_k_sin, _f64_k_cos and the
+_f64_trig_* functions. ganita's ganita_f64_tan calls _f64_rem_pio2 too.
+
+In s_sin.c, s_cos.c and s_atan.c:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunPro, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+In k_sin.c, k_cos.c, k_rem_pio2.c and e_rem_pio2.c:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+e_rem_pio2.c has one more line under it:
+
+    Optimized by Bruce D. Evans.
+
+
+lib/math.cyr: f64_exp, f64_exp2
+-------------------------------
+From Arm's optimized-routines: github.com/ARM-software/optimized-routines, math/exp.c, math/exp2.c and math/exp_data.c
+(below math/scalar/ since November 2026).
+License: MIT. Arm gives a choice, MIT or Apache-2.0 WITH LLVM-exception.
+Functions: _f64_exp_polyfill, _f64_exp2_polyfill, _f64_exp_scale and the table _F64_EXP_T.
+
+The copyright line of the three files, and then that of Arm's LICENSE file with the license:
+
+    Copyright (c) 2018-2026, Arm Limited.
+
+    Copyright (c) 1999-2022, Arm Limited.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+
+lib/math.cyr: f64_parse, f64_parse_n, f64_parse_ok, f32_parse, f32_parse_n, f32_parse_ok
+----------------------------------------------------------------------------------------
+Two works. The first is RapidJSON: github.com/Tencent/rapidjson, include/rapidjson/internal/diyfp.h.
+License: MIT.
+What: the table _F64P_POW10_SIG, and the product _f64p_mul_hi.
+
+From its license.txt, the copyright line and the MIT part:
+
+    Copyright (C) 2015 THL A29 Limited, a Tencent company, and Milo Yip.  All rights reserved.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+The second is the strconv package of Go: github.com/golang/go, decimal.go and atof.go.
+License: BSD with three clauses.
+Functions: _f64p_exact and the _f64p_dec_* functions.
+
+Go's LICENSE file:
+
+    Copyright 2009 The Go Authors.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are
+    met:
+
+       * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+       * Redistributions in binary form must reproduce the above
+    copyright notice, this list of conditions and the following disclaimer
+    in the documentation and/or other materials provided with the
+    distribution.
+       * Neither the name of Google LLC nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+    A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+    OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+    LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+    DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+    THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+lib/unicode/_*_data.cyr: every table
+------------------------------------
+From the Unicode Character Database, version 18.0.0, by Unicode, Inc.: www.unicode.org/Public/18.0.0/ucd.
+License: Unicode License V3.
+What: the tables of _cased_data.cyr, _casefold_data.cyr, _categories_data.cyr, _normalize_data.cyr and
+_properties_data.cyr. A program has them that uses casefold.cyr, categories.cyr, normalize.cyr or properties.cyr of
+lib/unicode, or lib/niyama.cyr. programs/gen_unicode_data.cyr makes them, with the notice.
+
+www.unicode.org/license.txt:
+
+    UNICODE LICENSE V3
+
+    COPYRIGHT AND PERMISSION NOTICE
+
+    Copyright © 1991-2027 Unicode, Inc.
+
+    NOTICE TO USER: Carefully read the following legal agreement. BY
+    DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+    SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+    TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+    DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of data files and any associated documentation (the "Data Files") or
+    software and any associated documentation (the "Software") to deal in the
+    Data Files or Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, and/or sell
+    copies of the Data Files or Software, and to permit persons to whom the
+    Data Files or Software are furnished to do so, provided that either (a)
+    this copyright and permission notice appear with all copies of the Data
+    Files or Software, or (b) this copyright and permission notice appear in
+    associated Documentation.
+
+    THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+    KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+    THIRD PARTY RIGHTS.
+
+    IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+    BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+    OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+    WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+    ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+    FILES OR SOFTWARE.
+
+    Except as contained in this notice, the name of a copyright holder shall
+    not be used in advertising or otherwise to promote the sale, use or other
+    dealings in these Data Files or Software without prior written
+    authorization of the copyright holder.
+
+
+lib/ganita.cyr: ganita_f64_sinh, _cosh, _tanh, _asinh, _acosh, _atanh, _pow, _tan, _fmod
+----------------------------------------------------------------------------------------
+From fdlibm 5.3 by Sun Microsystems, in FreeBSD's copy, as above.
+License: Sun's own notice, in four forms.
+Functions: those named, with _gn_expm1, _gn_log1p, _gn_k_tan and the _gn_pow_* functions that they call.
+
+In s_expm1.c, s_log1p.c, s_tanh.c, s_asinh.c and s_tan.c:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunPro, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+In e_sinh.c, e_cosh.c, e_acosh.c, e_atanh.c and e_fmod.c:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+In e_pow.c:
+
+    Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+In k_tan.c:
+
+    Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+And from the Cephes Math Library by Stephen L. Moshier (netlib.org/cephes, tanh.c of release 2.8, June 2000, "Copyright
+1984, 1995, 2000 by Stephen L. Moshier"): the six coefficients of ganita_f64_tanh_fast below 0.625. Its readme says "What
+you see here may be used freely but it comes with no support or guarantee." and names no notice to keep.
+
+
+lib/mabda.cyr: mabda_bc7_encode, mabda_bc7_decode
+-------------------------------------------------
+From DirectXTex by Microsoft: github.com/microsoft/DirectXTex, DirectXTex/BC6HBC7.cpp.
+License: MIT.
+What: the tables of partitions and anchors (g_aPartitionTable and g_aFixUp), entries 0 to 319 of _bc7_init.
+
+Its LICENSE file:
+
+    MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE
+
+
+lib/mabda.cyr: the native backends for AMD and NVIDIA
+-----------------------------------------------------
+From Mesa: gitlab.freedesktop.org/mesa/mesa.
+License: MIT.
+What, with the copyright lines of the source files:
+
+_native_block256_2d: a table of src/amd/addrlib/src/core/addrlib2.cpp. native_gfx9_vs_late_alloc_derive and
+native_gfx9_compute_topo_derive: src/amd/common/ac_shader_util.c and ac_gpu_info.c.
+
+    Copyright (C) 2007-2026 Advanced Micro Devices, Inc. All rights reserved.
+    Copyright 2012 Advanced Micro Devices, Inc.
+    Copyright © 2017 Advanced Micro Devices, Inc.
+
+native_sdma_build_copy_tiled: src/amd/common/ac_cmdbuf_sdma.c.
+
+    Copyright 2012 Advanced Micro Devices, Inc.
+    Copyright 2025 Valve Corporation
+
+The classes and latencies of _s75_raw and the SM75_LAT_* numbers: src/nouveau/compiler/nak/sm75_instr_latencies.rs.
+
+    Copyright © 2025 Red Hat.
+
+native_nv_bl_block_h_log2: src/nouveau/nil/tiling.rs.
+
+    Copyright © 2024 Collabora, Ltd.
+
+The license of all of them (Mesa's licenses/MIT):
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+lib/sigil.cyr: SHA-256 with the SHA instructions of an x86_64 processor
+-----------------------------------------------------------------------
+From Linux, written by Intel: github.com/torvalds/linux, arch/x86/crypto/sha256_ni_asm.S.
+License: BSD with three clauses. The file gives a choice, that or the GNU General Public License, version 2.
+Function: _sha_ni_compress_one. The instructions of its 64 rounds are those of the file, in the same order.
+Not in the file yet.
+
+The BSD part of the notice in the file:
+
+    BSD LICENSE
+
+    Copyright(c) 2015 Intel Corporation.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions
+    are met:
+
+      * Redistributions of source code must retain the above copyright
+        notice, this list of conditions and the following disclaimer.
+      * Redistributions in binary form must reproduce the above copyright
+        notice, this list of conditions and the following disclaimer in
+        the documentation and/or other materials provided with the
+        distribution.
+      * Neither the name of Intel Corporation nor the names of its
+        contributors may be used to endorse or promote products derived
+        from this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+    A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+    OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+    LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+    DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+    THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+lib/sankoch.cyr: brotli
+-----------------------
+From Google's brotli: github.com/google/brotli, c/common, c/dec and c/enc (v1.2.0).
+License: MIT.
+What: the dictionary _brotli_dict_bin (dictionary.bin), the prefixes and suffixes of the transforms in _brd_init_tables
+(transform.c), _brd_build (huffman.c), and the functions of the encoder, _bre_*, whose comments name google/brotli, such
+as _bre_set_depth, _bre_huff_depths and _bre_rle_opt (entropy_encode.c).
+Not in the file yet.
+
+Its LICENSE file:
+
+    Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+
+lib/sankoch.cyr: bzip2
+----------------------
+From bzip2 and libbzip2 1.0.8 by Julian Seward: sourceware.org/bzip2, randtable.c, decompress.c, huffman.c and
+compress.c.
+License: bzip2's own, a BSD license with four clauses.
+What: the table _bz_rnums, _bz_make_tables, _bz_get_mtf, _bz_decode_block, _bze_make_lengths, _bze_assign_codes,
+_bze_gen_mtf and _bze_send_mtf.
+Not in the file yet.
+
+Its LICENSE file:
+
+    This program, "bzip2", the associated library "libbzip2", and all
+    documentation, are copyright (C) 1996-2019 Julian R Seward.  All
+    rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions
+    are met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+
+    2. The origin of this software must not be misrepresented; you must
+       not claim that you wrote the original software.  If you use this
+       software in a product, an acknowledgment in the product
+       documentation would be appreciated but is not required.
+
+    3. Altered source versions must be plainly marked as such, and must
+       not be misrepresented as being the original software.
+
+    4. The name of the author may not be used to endorse or promote
+       products derived from this software without specific prior written
+       permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS
+    OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+    ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+    DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
+    GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+    INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+    WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+    NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+    Julian Seward, jseward@acm.org
+    bzip2/libbzip2 version 1.0.8 of 13 July 2019
+
+
+lib/sankoch.cyr: zstd
+---------------------
+From Zstandard by Meta: github.com/facebook/zstd, lib/compress/zstd_opt.c and lib/compress/fse_compress.c (v1.5.7).
+License: BSD with three clauses. The files give a choice, that or the GNU General Public License, version 2.
+Functions: the encoder's parser for levels 7 to 9 (the _zo_* functions), _ze_fse_ctable, _ze_fse_init, _ze_fse_encode,
+_ze_fse_write_ncount and _ze_fse_encode_weights.
+Not in the file yet.
+
+Its LICENSE file:
+
+    BSD License
+
+    For Zstandard software
+
+    Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without modification,
+    are permitted provided that the following conditions are met:
+
+     * Redistributions of source code must retain the above copyright notice, this
+       list of conditions and the following disclaimer.
+
+     * Redistributions in binary form must reproduce the above copyright notice,
+       this list of conditions and the following disclaimer in the documentation
+       and/or other materials provided with the distribution.
+
+     * Neither the name Facebook, nor Meta, nor the names of its contributors may
+       be used to endorse or promote products derived from this software without
+       specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+    ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+    ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+    (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+    LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+    ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+lib/sankoch.cyr: DEFLATE, a code longer than the fast table
+-----------------------------------------------------------
+From puff by Mark Adler: github.com/madler/zlib, contrib/puff/puff.c.
+License: zlib's.
+Functions: the tables that _huff_build makes for the slow path, the slow path of _huff_decode, and _inflate_long.
+Not in the file yet.
+
+The notice in puff.h, which puff.c names:
+
+    Copyright (C) 2002-2013 Mark Adler, all rights reserved
+    version 2.3, 21 Jan 2013
+
+    This software is provided 'as-is', without any express or implied
+    warranty.  In no event will the author be held liable for any damages
+    arising from the use of this software.
+
+    Permission is granted to anyone to use this software for any purpose,
+    including commercial applications, and to alter it and redistribute it
+    freely, subject to the following restrictions:
+
+    1. The origin of this software must not be misrepresented; you must not
+       claim that you wrote the original software. If you use this software
+       in a product, an acknowledgment in the product documentation would be
+       appreciated but is not required.
+    2. Altered source versions must be plainly marked as such, and must not be
+       misrepresented as being the original software.
+    3. This notice may not be removed or altered from any source distribution.
+
+    Mark Adler    madler@alumni.caltech.edu
+
+
+lib/bayan.cyr: bayan_f64_to_json
+--------------------------------
+From RapidJSON, and from dtoa-benchmark by the same author: github.com/Tencent/rapidjson,
+include/rapidjson/internal/dtoa.h and diyfp.h; github.com/miloyip/dtoa-benchmark, src/milo/dtoa_milo.h.
+License: MIT.
+What: the table _D_POW10_SIG, _d_mul_hi, _d_grisu_round, _d_digit_gen, _d_grisu2 and _d_prettify.
+Not in the file yet.
+
+From dtoa-benchmark's license.txt, whose text is the one below:
+
+    Copyright (C) 2014 Milo Yip
+
+From RapidJSON's license.txt, the copyright line and the MIT part:
+
+    Copyright (C) 2015 THL A29 Limited, a Tencent company, and Milo Yip.  All rights reserved.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+
+lib/bayan.cyr: Markdown
+-----------------------
+From commonmark.js and cmark-gfm: github.com/commonmark/commonmark.js, lib/blocks.js and lib/inlines.js;
+github.com/github/cmark-gfm, extensions/autolink.c and table.c.
+License: BSD with two clauses.
+Functions: the walk over the lines (_mp_*), the reading inside a line (_mi_*), and the links that are written without
+brackets (_mi_url_match, _mi_www_match, _md_al_*, _md_email_text).
+Not in the file yet.
+
+The first part of both license files, which is for these files:
+
+    Copyright (c) 2014, John MacFarlane
+
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+        * Redistributions of source code must retain the above copyright
+          notice, this list of conditions and the following disclaimer.
+
+        * Redistributions in binary form must reproduce the above
+          copyright notice, this list of conditions and the following
+          disclaimer in the documentation and/or other materials provided
+          with the distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+    A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+    OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+    LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+    DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+    THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+lib/bayan.cyr: the character classes and the case folding of Markdown
+---------------------------------------------------------------------
+From the Unicode Character Database, as the tables of lib/unicode.
+License: Unicode License V3.
+What: _MDU_CLS, _MDU_RUN and _MDU_MULTI.
+Not in the file yet.
+
+www.unicode.org/license.txt:
+
+    UNICODE LICENSE V3
+
+    COPYRIGHT AND PERMISSION NOTICE
+
+    Copyright © 1991-2027 Unicode, Inc.
+
+    NOTICE TO USER: Carefully read the following legal agreement. BY
+    DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+    SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+    TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+    DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of data files and any associated documentation (the "Data Files") or
+    software and any associated documentation (the "Software") to deal in the
+    Data Files or Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, and/or sell
+    copies of the Data Files or Software, and to permit persons to whom the
+    Data Files or Software are furnished to do so, provided that either (a)
+    this copyright and permission notice appear with all copies of the Data
+    Files or Software, or (b) this copyright and permission notice appear in
+    associated Documentation.
+
+    THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+    KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+    THIRD PARTY RIGHTS.
+
+    IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+    BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+    OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+    WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+    ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+    FILES OR SOFTWARE.
+
+    Except as contained in this notice, the name of a copyright holder shall
+    not be used in advertising or otherwise to promote the sale, use or other
+    dealings in these Data Files or Software without prior written
+    authorization of the copyright holder.
+
+
+lib/bayan.cyr: the named characters of HTML
+-------------------------------------------
+From the HTML Standard of the WHATWG: html.spec.whatwg.org/entities.json.
+License: the standard is under CC BY 4.0, and what is taken into source code under BSD with three clauses.
+What: the 2,125 names of _MD_ENT_0 to _MD_ENT_17, with their characters.
+Not in the file yet.
+
+The head of the standard's LICENSE file, and the BSD text at its end:
+
+    Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+
+    This work is licensed under a Creative Commons Attribution 4.0 International
+    License. To the extent portions of it are incorporated into source code,
+    such portions in the source code are licensed under the BSD 3-Clause License instead.
+
+    BSD 3-Clause License
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this
+       list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright notice,
+       this list of conditions and the following disclaimer in the documentation
+       and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its
+       contributors may be used to endorse or promote products derived from
+       this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+lib/bayan-pdf.cyr: the widths of the letters in ten fonts
+---------------------------------------------------------
+From Adobe's font metrics for the 14 core fonts of PDF, by way of groff.
+License: Adobe's own words in the file that comes with them.
+What: the ten tables _PDF_W_*. Only the widths are taken, and they are written in another form.
+Not in the file yet.
+
+In the four files of Helvetica, the four of Times, in Symbol.afm and in ZapfDingbats.afm:
+
+    Copyright (c) 1985, 1987, 1989, 1990, 1997 Adobe Systems Incorporated.  All Rights Reserved.
+    Copyright (c) 1985, 1987, 1989, 1990, 1993, 1997 Adobe Systems Incorporated.  All Rights Reserved.
+    Copyright (c) 1985, 1987, 1989, 1990, 1997 Adobe Systems Incorporated. All rights reserved.
+    Copyright (c) 1985, 1987, 1988, 1989, 1997 Adobe Systems Incorporated. All Rights Reserved.
+
+In the file that comes with them:
+
+    This file and the 14 PostScript(R) AFM files it accompanies may be used, copied,
+    and distributed for any purpose and without charge, with or without modification,
+    provided that all copyright notices are retained; that the AFM files are not
+    distributed without this file; that all modifications to this file or any of
+    the AFM files are prominently noted in the modified file(s); and that this
+    paragraph is not modified. Adobe Systems has no responsibility or obligation
+    to support the use of the AFM files.
+
+
+lib/bayan-pdf.cyr: the names of glyphs
+--------------------------------------
+From the Adobe Glyph List: github.com/adobe-type-tools/agl-aglfn, glyphlist.txt.
+License: BSD with three clauses.
+What: 400 entries of it, in _PDF_AGL_0 and _PDF_AGL_1.
+Not in the file yet.
+
+The notice in the file:
+
+    Copyright 2002-2019 Adobe (http://www.adobe.com/).
+
+    Redistribution and use in source and binary forms, with or
+    without modification, are permitted provided that the
+    following conditions are met:
+
+    Redistributions of source code must retain the above
+    copyright notice, this list of conditions and the following
+    disclaimer.
+
+    Redistributions in binary form must reproduce the above
+    copyright notice, this list of conditions and the following
+    disclaimer in the documentation and/or other materials
+    provided with the distribution.
+
+    Neither the name of Adobe nor the names of its contributors
+    may be used to endorse or promote products derived from this
+    software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+    CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+    INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+    MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+    CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+    NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+    LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+    HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+    CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+    OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -172,7 +172,7 @@ jobs:
           cp -r programs/cyrius-init-templates "$STAGE/programs/"
 
           sh scripts/release-lib.sh "$STAGE/lib"
-          cp VERSION LICENSE "$STAGE/"
+          cp VERSION LICENSE LICENSE-THIRD-PARTY "$STAGE/"
           cp scripts/install.sh "$STAGE/"
 
           tar czf "${STAGE}.tar.gz" "$STAGE"
@@ -276,7 +276,7 @@ jobs:
           cp -r programs/cyrius-init-templates "$STAGE/programs/"
 
           sh scripts/release-lib.sh "$STAGE/lib"
-          cp VERSION LICENSE "$STAGE/"
+          cp VERSION LICENSE LICENSE-THIRD-PARTY "$STAGE/"
           cp scripts/install.sh "$STAGE/"
 
           tar czf "${STAGE}.tar.gz" "$STAGE"
