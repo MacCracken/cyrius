@@ -42,7 +42,9 @@
 #   V  (6.8.6) a `Vec<..>` type argument is the word i64 is. It was no type, so its instance was named by the count of
 #      fixups in front of the caller, read as a place among the names: a copy that met its own bytes had no end, and the
 #      compiler died (V1: 94 to 96 stores in front, rc 139). V2: such a call makes no instance of its own (`szof$ct`,
-#      `szof$zeof`: another one for each caller). V4: a `Vec<..>` with no good element is refused once,
+#      `szof$zeof`: another one for each caller). Since 6.8.9 the word in front of the structs' names is one that nothing
+#      writes, a 0, so without the rule the instance is named by the program's first word in every caller (`szof$struct`)
+#      and its copy ends: V2 is red then and V1 is not. V4: a `Vec<..>` with no good element is refused once,
 #      in source order, though the look-ahead of pass 1 reads the list too. V5 (6.8.8): in a program with a `: stack` enum
 #      the pass over the bodies (`_ensure_pair_flags`) reads a generic's parameter type while another fn is the current
 #      one: its own `T` is known there. T's file declares no such enum, and since 6.8.8 that pass does not run without one
@@ -69,7 +71,7 @@
 #   M3  (2026-10-18) `_targ_inst` always mints       -> RED E1-E5 on every leg (refused "a different struct type")
 #       (the 6.7.15 fix reverted)                     and N E (26 rows); call_site_callee_spelling.sh N4c
 #   M4  (2026-10-18) `_targ_inst` without `_bnd_sbase` -> RED E6 (BUILT: the base's bound unchecked)
-# mutant: vec_unbound src/frontend/parse/fn/generic.cyr _parse_one_type_arg "            _c1 = 0 - 8;" => "" -> "V1"
+# mutant: vec_unbound src/frontend/parse/fn/generic.cyr _parse_one_type_arg "            _c1 = 0 - 8;" => "" -> "V2 "
 # mutant: vec_unresolved src/frontend/parse/fn/generic.cyr _targs_resolvable "if (_vec_ann_at(S, i) == 0) {" => "if (1 == 1) {" -> "T x86:"
 # mutant: vec_any_elem src/frontend/parse/fn/generic.cyr _targ_vec_tok "    if (t != 2) { return 0; }" => "    return 1;" -> "T x86:"
 # mutant: vec_unread src/frontend/parse/fn/generic.cyr _targ_vec "    if (_vec_ann_list(S, 0 - 1) < 0) { _ta_refd = 1; }" => "" -> "V4"
