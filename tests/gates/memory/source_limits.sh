@@ -128,6 +128,8 @@ derive() {
 }
 derive 47 "accessors Debug" 1 60000 > i.cyr
 refused "I long field names" i.cyr 109000000 110000000
+derive 47 "Serialize,strict" 1 60000 > i.cyr
+refused "I long field names, a strict reader" i.cyr 109000000 111000000
 derive 40 accessors 200000 1 > i.cyr
 refused "I a long struct name" i.cyr 142000000 143000000
 

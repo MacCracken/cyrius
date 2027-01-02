@@ -533,7 +533,8 @@ fn _pp_derive_line(S, base, ip, dip, bl, out, op): i64 {
         }
     }
     # What it writes is bounded by the names alone, and a name may be of any length: each of the construct's text up to 9
-    # times, and the declared one up to 3 times for each of 256 members. `_PP_ROOM` holds the rest. CHANGELOG [6.8.9]
+    # times, and the declared one up to 3 times for each of 256 members. `_PP_ROOM` holds the rest. A strict reader keeps
+    # below that: a member's name 7 times, the declared one 20 times in all. CHANGELOG [6.8.9]
     var end = _pp_dspan(base, ip, bl);
     _pp_dkind(base, dip, bl);   # the record of this line again: the span's walk read the ones below it
     if (end > ip) { out = _ppo_room(S, op, bl - ip + _PP_ROOM + 16 * (end - ip) + 4096 * _pp_dh_nl); }
