@@ -343,7 +343,7 @@ EOF
 for f in $FILES; do
     if grep -q "^include \"$f\"" "$T/l.cyr"; then ok; continue; fi
     case $f in
-        lib/bayan-pdf.cyr) sed -i 's/^struct Qstring/include "lib\/bayan-pdf.cyr"\n&/' "$T/l.cyr"; ok ;;
+        lib/bayan-pdf.cyr | lib/json_why.cyr | lib/vani-pipewire.cyr) sed -i "s|^struct Qstring|include \"$f\"\n&|" "$T/l.cyr"; ok ;;
         lib/sbi.cyr)       # an `ecall` of RISC-V's: beside the struct alone
             printf 'include "lib/sbi.cyr"\nstruct Qstring { a; b; c; }\nfn f(s: Qstring): i64 { return s.b; }\nfn main(): i64 { var s = Qstring { 1, 42, 3 }; return f(s); }\nsyscall(60, main());\n' > "$T/sbi.cyr"
             for d in $ALL; do [ "$(drv "$d" backend)" != riscv64 ] || alike "L $f" "$d" "$T/sbi.cyr" 42; done ;;
