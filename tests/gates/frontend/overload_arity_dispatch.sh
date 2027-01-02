@@ -530,6 +530,15 @@ syscall(60, 0);
 ( cd "$ROOT" && "$CC" < "$D/t.cyr" > "$D/t.bin" 2> /dev/null ) || true
 chmod +x "$D/t.bin"
 check "println(x) in a generic, x: T at an i32 (6.8.9) and at an i64" "7 text " "$( (ulimit -c 0; "$D/t.bin") 2> /dev/null | tr '\n' ' ' || true)"
+for x in "f64>(1.5)" "f32>(1.5)" "f64>(0.0)"; do
+    got=$(run 'include "lib/syscalls.cyr"
+include "lib/string.cyr"
+fn show<T>(x: T): i64 { println(x); return 0; }
+show<'"$x"';
+syscall(60, 0);
+')
+    check "println(x) in a generic, show<$x: refused, a float is no text" "NOEMIT 1" "$got $(grep -c "^error:<source>:3:33: cannot pass an ${x%%>*} to cstring parameter 's' of 'println' - a float is no text" "$D/p.err" || true)"
+done
 check "println of the filed forms, 42 and 0 (6.8.9) among them" "0 1 5 11 42 -41 42 0 " "$( (ulimit -c 0; "$D/f.bin") 2> /dev/null | tr '\n' ' ' || true)"
 
 echo ""
