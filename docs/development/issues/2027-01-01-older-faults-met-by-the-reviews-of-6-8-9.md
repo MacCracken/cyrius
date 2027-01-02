@@ -1,9 +1,9 @@
 # Older faults that the reviews of 6.8.9 met: a sum at top level, a sum into a pointer field, and some ways to end the compiler with signal 11
 
-**Status:** 🟡 **OPEN** — 1 to 5 were run with 6.8.8 and with 6.8.9's tree on x86_64, 2027-01-01: both do the same. The rest is from the reviews' reports.
+**Status:** 🟡 **OPEN** — 1 to 6 were run with 6.8.8 and with 6.8.9's tree on x86_64, 2027-01-01: both do the same. The rest is from the reviews' reports.
 **Placement:** 6.8.10 (agent default, 2027-01-01: 6.8.9's list was closed when these were met)
-**Discovered:** 2027-01-01, by the reviews of 6.8.9's parts and of the whole
-**Severity:** Medium for 1 and 2 (a wrong value and a crash, with no message); low for the others
+**Discovered:** 2027-01-01, by the reviews of 6.8.9's parts and of the whole, and by its generated programs (4)
+**Severity:** Medium for 1, 2 and 4 (a wrong value or a crash, with no message); low for the others
 **Affects:** cycc 6.8.8 and 6.8.9, and older
 
 ## Summary
@@ -47,15 +47,38 @@ fn main(): i64 {
 **3. A generic takes T from an if-expression of two pointers as an i64.** `fn sz<T>(x: *T): i64 { return sizeof(T); }` gives 16 for `sz(p)` and 8
 for `sz(if (c) { p } else { q })`. A generic that reads a field is refused there.
 
+**4. In a closure an if-expression with a captured array of pointers as a branch stores an address where the struct belongs**, whichever
+branch is taken. Exits **0**; 1 would be right.
+
+```cyrius
+struct S { a: i64; }
+struct W { q: S; }
+fn t(): i64 {
+    var g = S { 3 };
+    var p: *S = &g;
+    var pa: *S[2];
+    store64(&pa, p);
+    var f = |c| { var w = W { if (c) { p } else { pa } }; return w.q.a == 3; };
+    return fncall1(f, 1);
+}
+syscall(60, t());
+```
+
+`w.q = if ..;` and `*bp = if ..;` do the same, at 8, 16 and 24 bytes, on x86_64, aarch64, riscv64, cx and Windows, and `b = if ..;` too, with the
+warning *assigning non-pointer to typed pointer*. `var b: S = if ..;`, an argument, and two pointers in the branches are right. In a function and at top level
+the line is refused: *an if expression branch cannot be a vector, u128 or slice value*. Read, not tried: `_ie_wide_name` in
+`src/frontend/parse/ctrl.cyr` asks of a local whether it has two words or more, and of a closure's captured name only whether it is a vector. To
+refuse it there as in a function changes what compiles. To copy the struct, as `w.q = pa;` does since 6.8.9, would be the other way, in both places.
+
 ## The compiler ends with signal 11
 
-**4. After an error that it has printed.** `return "text";` in a function that returns a struct over 16 bytes and holds another string literal:
+**5. After an error that it has printed.** `return "text";` in a function that returns a struct over 16 bytes and holds another string literal:
 the error is right, and then the compiler crashes.
 
-**5. Very long names.** Seven functions whose names have 1.1 million letters, and a use of the last one. `LEXID` in `src/frontend/lex/lex.cyr` asks
+**6. Very long names.** Seven functions whose names have 1.1 million letters, and a use of the last one. `LEXID` in `src/frontend/lex/lex.cyr` asks
 whether a name begins inside the 8 MiB for names, and not whether it ends there. A few lines.
 
-**6. Little memory** (from the reviews). A compile that runs out of memory late can end so in place of being refused by name, for most of the
+**7. Little memory** (from the reviews). A compile that runs out of memory late can end so in place of being refused by name, for most of the
 compiler's `alloc` calls do not ask: under `ulimit -v` of about 275,000 to 400,000 KiB. And a self-compile under 520,000 to 542,500 KiB is refused
 though it passes below that, for the heap takes 256 MiB first when it can.
 
@@ -65,6 +88,8 @@ though it passes below that, for the heap takes 256 MiB first when it can.
 - `cyrius capacity` does not show two limits, 64 `use` aliases and 16 `#define` names.
 - The name of an `i64[N]` passed for a `p: Str` compiles and crashes.
 - `show(i)` with `i: i32` runs a generic at an `i64`, so a `println(x)` in it reads a text.
+- `println(p - q)` crashes where the operator's function is declared `: i64`, and so does `println((l + m).b)`: what an operator gives is no number to
+  `println`, as the guide says. `println(P_sub(&p, &q))` and `var d: i64 = p - q; println(d);` print it.
 - `var q: *S = mk();`, where `mk` gives an S of 8 bytes or less, warns and crashes at `q.a`.
 - `getsockopt` has no name in `lib/syscalls`: `lib/net.cyr`, `lib/tls.cyr` and `lib/vani-pipewire.cyr` spell its number.
 - `cyrius distlib` takes what an optional dependency includes as met for every user of the bundle (`cbt/commands/distlib/unit.cyr`). mabda goes
@@ -74,4 +99,4 @@ though it passes below that, for the heap takes 256 MiB first when it can.
 
 ## Ask
 
-1 and 2 first. Each repair gets its row, and 4 to 6 end with a message and exit 1.
+1, 2 and 4 first. Each repair gets its row, and 5 to 7 end with a message and exit 1.

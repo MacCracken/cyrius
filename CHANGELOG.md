@@ -259,16 +259,19 @@ as an optimized build now. Your program's own `cyrius build --release` optimizes
 
 ### Filed
 
-Three issues, all for later releases:
+Four issues, all for later releases:
 - [More questions on what a few spellings
   mean](docs/development/issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md), six of them, for 6.8.10: an
   if-expression of two inline `Str`s where a handle is made, a number in a `cstring`'s place, `println(str_cstr(s))`, and
   others.
 - [Older faults that the reviews met](docs/development/issues/2027-01-01-older-faults-met-by-the-reviews-of-6-8-9.md), for
   6.8.10: at top level `callptr(&f, p) + q` adds two numbers where an operator's function was meant, `e.p = l + q;` into a
-  pointer field crashes, and some ways to end the compiler with signal 11. None is new in 6.8.9.
+  pointer field crashes, an if-expression in a closure can store an address where a struct belongs, and some ways to end
+  the compiler with signal 11. None is new in 6.8.9.
 - [sigil, sankoch and bayan have no notices in their
   source](docs/development/issues/2027-01-01-three-folds-have-no-notices-in-their-source.md), for 6.8.11.
+- Joshua's, which came after the list was closed: [a hash table that cannot grow refuses an entry, although there is
+  room](docs/development/issues/2027-01-01-a-table-that-cant-grow-refuses-what-has-room.md). It has no release yet.
 
 Closed: [the source limits](docs/development/issues/archived/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md),
 [the four forms](docs/development/issues/archived/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md) and [the
