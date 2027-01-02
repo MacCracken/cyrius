@@ -25,7 +25,7 @@
 # (a prior `= 0` read as "no constant" — fixed in the compiler, see global_redeclaration_one_definition.sh
 # W / XF — and a same-value pair is silent by design, the two-files-one-global rule), found only by
 # the 6.7.11 distlib census; sankoch 2.8.7 renamed its side `_bre_ovf`. This gate looked at four folds.
-#   axis 3  the fold list is DERIVED from docs/ecosystem.md's folded-distlib table (floor 13 files): every
+#   axis 3  the fold list is DERIVED from docs/ecosystem.md's folded-distlib table (floor 14 files): every
 #           fold compiles together after the prelude, in table order and reversed, rc 0, with no
 #           collision / mixed-return warning located in any fold.
 #   axis 4  census: a top-level `var` or `fn` name declared by TWO folds is a collision whatever its
@@ -134,7 +134,7 @@ for f in $FOLDS; do
     NF=$((NF + 1))
     [ -f "lib/$f.cyr" ] || { echo "FAIL: fold-namespace-collisions: docs/ecosystem.md names lib/$f.cyr, which is missing"; fail=1; }
 done
-if [ "$NF" -lt 13 ]; then echo "FAIL: fold-namespace-collisions: docs/ecosystem.md's fold table gave $NF fold files (floor 13) — the reader matched too little"; exit 1; fi
+if [ "$NF" -lt 14 ]; then echo "FAIL: fold-namespace-collisions: docs/ecosystem.md's fold table gave $NF fold files (floor 14) — the reader matched too little"; exit 1; fi
 FALT=$(printf '%s\n' $FOLDS | paste -sd'|' -)
 REV=""
 for f in $FOLDS; do REV="$f $REV"; done

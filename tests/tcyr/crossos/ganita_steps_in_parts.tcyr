@@ -1,0 +1,101 @@
+# ganita_steps_in_parts.tcyr — numbers held in two and three f64s, ganita 1.6.1's public steps (folded 6.8.9)
+#
+# ganita promises the same bits on every target: nothing in these steps may be fused, widened or put in
+# another order, and its own CI runs them on real hardware of one kind only. The values are from exact
+# arithmetic (python's fractions and decimal, 120 digits). A result in parts is held to its bound and not
+# to its bits: a later ganita may move those. CHANGELOG [6.8.9]
+include "lib/ganita.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+fn _bits(x: f64): i64 { return load64(&x); }
+
+fn _f64(b): f64 {
+    var x: f64 = 0.0;
+    store64(&x, b);
+    return x;
+}
+
+# 1 when h + m + l is within 2^-k of r0 + r1 + r2, each given by its bits.
+fn _near(h: f64, m: f64, l: f64, r0, r1, r2, k): i64 {
+    var a, b, c = ganita_td_add(h, m, l, -_f64(r0), -_f64(r1), -_f64(r2));
+    var d: f64 = ganita_f64_sum3_cr(a, b, c);
+    return f64_abs(d) < _f64((1023 - k) << 52);
+}
+
+fn without_error(): i64 {
+    test_group("a sum and a product, and what each of them loses");
+    var s, e = ganita_f64_two_sum(0.1, 0.2);
+    assert_eq(_bits(s), 0x3FD3333333333334, "0.1 + 0.2");
+    assert_eq(_bits(e), 0xBC80000000000000, "loses 2^-55");
+    s, e = ganita_f64_fast_two_sum(1.0, _f64(0x3C30000000000000));
+    assert_eq(_bits(s) == 0x3FF0000000000000 && _bits(e) == 0x3C30000000000000, true, "1 + 2^-60 is its two parts");
+    var p, q = ganita_f64_two_prod(0.1, 0.1);
+    assert_eq(_bits(p), 0x3F847AE147AE147C, "0.1 * 0.1");
+    assert_eq(_bits(q), 0xBC2EB851EB851EB8, "loses this much");
+
+    test_group("three f64s, rounded once");
+    var half: f64 = _f64(0x3CA0000000000000);
+    var less: f64 = _f64(0x3950000000000000);
+    assert_eq(_bits(ganita_f64_sum3_cr(1.0, half, less)), 0x3FF0000000000001, "1 + 2^-53 + 2^-106 is above the tie");
+    var top: f64 = _f64(0x7FEFFFFFFFFFFFFF);
+    assert_eq(_bits(ganita_f64_sum3_cr(top, top, -top)), 0x7FEFFFFFFFFFFFFF, "a part of a sum may be past the largest f64");
+    assert_eq(_bits(ganita_f64_sum2_odd(-top, _f64(0x7CA8000000000000))), 0xFFEFFFFFFFFFFFFD, "rounded to odd");
+    return 0;
+}
+
+fn three_parts(): i64 {
+    test_group("steps on three f64s");
+    var a, b, c = ganita_td_div(1.0, 0.0, 0.0, 3.0, 0.0, 0.0);
+    a, b, c = ganita_td_mul_f64(a, b, c, 3.0);
+    a, b, c = ganita_td_add_f64(a, b, c, -1.0);
+    assert_eq(f64_abs(ganita_f64_sum3_cr(a, b, c)) < _f64(0x36A0000000000000), true, "1 / 3 * 3 - 1 is below 2^-149");
+    a, b, c = ganita_td_sqrt(2.0, 0.0, 0.0);
+    a, b, c = ganita_td_mul(a, b, c, a, b, c);
+    a, b, c = ganita_td_norm(a, b, c);
+    assert_eq(_near(a, b, c, 0x4000000000000000, 0, 0, 148), 1, "the square of the root of 2");
+    return 0;
+}
+
+fn not_rounded(): i64 {
+    test_group("a function before it is rounded, in two parts");
+    var h, l = ganita_f64_ln_dd(10.0);
+    assert_eq(_near(h, l, 0.0, 0x40026BB1BBB55516, 0xBCAF48AD494EA3E9, 0xB949EBAE3AE0260C, 65), 1, "ln 10");
+    h, l = ganita_f64_exp_dd(1.0, 0.0);
+    assert_eq(_near(h, l, 0.0, 0x4005BF0A8B145769, 0x3CA4D57EE2B1013A, 0xB92618713A31D3E2, 67), 1, "e");
+    h, l = ganita_f64_sin_dd(1.0, 0.0);
+    assert_eq(_near(h, l, 0.0, 0x3FEAED548F090CEE, 0x3C406374F484E288, 0xB8E879AEC35DDD9A, 66), 1, "sin 1");
+    h, l = ganita_f64_cos_dd(1.0, 0.0);
+    assert_eq(_near(h, l, 0.0, 0x3FE14A280FB5068C, 0xBC8B71EDCC9344BC, 0xB92C85ACBB918AED, 66), 1, "cos 1");
+    h, l = ganita_f64_sin_dd(1.0, _f64(0x7FF8000000000000));
+    assert_eq(h != h, true, "a second part that is no number gives a NaN");
+
+    test_group("and in three");
+    var x, y, z = ganita_f64_ln_td(10.0);
+    assert_eq(_near(x, y, z, 0x40026BB1BBB55516, 0xBCAF48AD494EA3E9, 0xB949EBAE3AE0260C, 133), 1, "ln 10 again");
+    x, y, z = ganita_f64_log2_td(10.0);
+    assert_eq(_near(x, y, z, 0x400A934F0979A371, 0x3CA7F2495FB7FA6D, 0x394FB699B2D8ABFC, 133), 1, "log2 10");
+    x, y, z = ganita_f64_expm1_td(_f64(0x3EB0000000000000));
+    assert_eq(_near(x, y, z, 0x3EB00000800002AB, 0xBB5552AAAAA22222, 0xB7C6C16BAEBAEADF, 153), 1, "e^(2^-20) - 1");
+    var sc: f64[6];
+    assert_eq(ganita_f64_sincos_td(0.5, 0.0, 0.0, &sc), 0, "sin and cos of a half");
+    var good = _near(sc[0], sc[1], sc[2], 0x3FDEAEE8744B05F0, 0xBC5789B43C9B027D, 0x38FED9992F45B4FD, 136);
+    assert_eq(good, 1, "the sine");
+    good = _near(sc[3], sc[4], sc[5], 0x3FEC1528065B7D50, 0xBC8892111312E828, 0xB91499EAA6A65316, 135);
+    assert_eq(good, 1, "the cosine");
+
+    test_group("a formula that is rounded once: the cube root of 3 as e^(ln 3 / 3)");
+    x, y, z = ganita_f64_ln_td(3.0);
+    x, y, z = ganita_td_div(x, y, z, 3.0, 0.0, 0.0);
+    x, y, z = ganita_f64_exp_td(x, y, z);
+    assert_eq(_bits(ganita_f64_sum3_cr(x, y, z)), 0x3FF7137449123EF6, "is the nearest f64");
+    return 0;
+}
+
+without_error();
+three_parts();
+not_rounded();
+
+var r = assert_summary();
+syscall(SYS_EXIT, r);

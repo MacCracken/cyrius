@@ -90,9 +90,9 @@ MISMATCH=$(awk '$2 != $3' "$W/foldres" | wc -l | tr -d ' ')
 
 # ── axis 2: anti-vacuous — the gate actually inspected a plausible number of rows ────
 # Without this, a table-shape change (or a regex that stops matching) makes the gate pass
-# while checking NOTHING. 13 files of 12 folds since 6.7.22 (bayan ships two); it moves only with a
+# while checking NOTHING. 14 files of 12 folds since 6.8.9 (bayan and vani ship two); it moves only with a
 # real change in the fold set.
-[ "$NROWS" -ge 13 ] || fail "only $NROWS fold rows parsed (expected >= 13) — the table shape or the parser changed"
+[ "$NROWS" -ge 14 ] || fail "only $NROWS fold rows parsed (expected >= 14) — the table shape or the parser changed"
 
 # ── axis 3: nothing was skipped for want of a header format ─────────────────────────
 [ "$UNPARSED" -eq 0 ] || fail "$UNPARSED fold row(s) unparsed — a header format is unhandled, which is how the last audit undercounted"

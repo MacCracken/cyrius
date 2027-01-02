@@ -1,0 +1,79 @@
+# bayan_toml_cyml_written.tcyr — TOML and CYML are written, and a JSON value has its place: bayan 1.11.12 (folded 6.8.9)
+#
+# bayan's own CI runs its suite on x86_64, and a part of it under an emulator. Every text here is written out by
+# hand from TOML 1.0.0 and the shape that bayan promises: values first, then the tables, each under its whole
+# name. CHANGELOG [6.8.9]
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# What the tree v is written as: the text, or why not.
+fn _w(v): i64 {
+    var s: Str = bayan_toml_v_build(v);
+    return if (s != 0) { str_data(s) } else { bayan_toml_v_last_error() };
+}
+
+fn _json(doc: cstring): i64 { return bayan_json_v_parse_buf(doc, strlen(doc)); }
+
+fn toml(): i64 {
+    test_group("a tree is written as TOML");
+    assert_streq(_w(_json("{\"b\":1,\"t\":{\"x\":[1,{\"k\":true}]},\"p\":[{\"x\":1},{}],\"a.b\":\"s\\n\"}")),
+        "b = 1\n\"a.b\" = \"s\\n\"\n\n[t]\nx = [1, { k = true }]\n\n[[p]]\nx = 1\n\n[[p]]\n",
+        "values, a table, a list of tables");
+    assert_streq(_w(_json("{\"f\":[1.0,-0.0,0.1,1e+21,1.7976931348623157e+308,5e-324],\"i\":-9223372036854775808}")),
+        "f = [1.0, -0.0, 0.1, 1e+21, 1.7976931348623157e+308, 5e-324]\ni = -9223372036854775808\n",
+        "the shortest digits of a float, and the smallest integer");
+    var o = bayan_json_v_obj_new();
+    bayan_json_v_obj_set(o, str_from("day"), bayan_toml_v_datetime_new(str_from("2027-01-01")));
+    bayan_json_v_obj_set(o, str_from("inf"), bayan_json_v_float_new(0xFFF0000000000000));
+    assert_streq(_w(o), "day = 2027-01-01\ninf = -inf\n", "a date made by hand, and an infinity");
+    var back = bayan_json_v_obj_get_by_cstr(bayan_toml_v_parse(bayan_toml_v_build(o)), "day");
+    assert_eq(bayan_toml_v_datetime_kind(back), TOML_DT_DATE, "the date is read back as one");
+    assert_eq(bayan_toml_v_datetime_new(str_from("2027-02-29")), 0, "a day that there is not");
+
+    test_group("what TOML cannot say is refused");
+    assert_streq(_w(_json("{\"a\":{\"b\":[1,null]}}")), "TOML has no null", "a null");
+    assert_eq(bayan_toml_v_last_error_pos(), 13, "and where it stands in the JSON text");
+    assert_streq(_w(_json("[1]")), "the root is not a table", "a list");
+    return 0;
+}
+
+fn places(): i64 {
+    test_group("where a JSON value stands in its text");
+    var doc: cstring = " {\"n\" : -7, \"s\": \"a\\\"b\"}";
+    var v = _json(doc);
+    var n = bayan_json_v_obj_get_by_cstr(v, "n");
+    var s = bayan_json_v_obj_get_by_cstr(v, "s");
+    assert_eq(bayan_json_v_pos(v), 1, "the object begins at 1");
+    assert_eq(bayan_json_v_end(v), strlen(doc), "and ends with the text");
+    assert_eq(bayan_json_v_pos(n) * 100 + bayan_json_v_end(n), 810, "-7 is the bytes 8 and 9");
+    assert_eq(bayan_json_v_pos(s) * 100 + bayan_json_v_end(s), 1723, "a string, its quotes and its escape");
+    assert_eq(bayan_json_v_obj_key_pos(v, 1, doc, strlen(doc)), 12, "the second name");
+    assert_eq(bayan_json_v_pos(bayan_json_v_int_new(1)), 0 - 1, "a value made by hand has no place");
+    return 0;
+}
+
+fn cyml(): i64 {
+    test_group("a CYML document is written");
+    var v = vec_new();
+    vec_push(v, bayan_cyml_entry_new("id = 1", 6, "A", 1));
+    vec_push(v, bayan_cyml_entry_new("id = 2", 6, 0, 0));
+    var d = bayan_cyml_doc_new();
+    assert_eq(bayan_cyml_doc_set_header(d, "n = 2", 5), 0, "its header");
+    assert_eq(bayan_cyml_doc_set_entries(d, load64(v), vec_len(v)), 0, "its entries");
+    var t: Str = bayan_cyml_doc_build(d);
+    assert_streq(str_data(t), "n = 2\n\n[[entries]]\nid = 1\n---\nA\n\n[[entries]]\nid = 2\n", "the text");
+    assert_eq(bayan_cyml_doc_entry_count(bayan_cyml_parse(str_data(t), str_len(t))), 2, "is read back");
+    bayan_cyml_doc_set_header(d, "[[entries]]", 11);
+    assert_eq(bayan_cyml_doc_build(d), 0, "a header that holds the parser's own line is refused");
+    assert_streq(bayan_cyml_doc_check(d, 0), "a header holds an [[entries]] line", "and why");
+    return 0;
+}
+
+toml();
+places();
+cyml();
+
+var r = assert_summary();
+syscall(SYS_EXIT, r);

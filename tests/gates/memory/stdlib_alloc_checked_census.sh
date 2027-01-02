@@ -26,7 +26,7 @@
 #
 # AXES
 #   1  the detector, self-tested on a fixture with every shape above (exact hit set)
-#   2  anti-vacuous floors: fold files excluded >= 13 (6.7.22: bayan ships two), files scanned >= 80, alloc sites >= 150
+#   2  anti-vacuous floors: fold files excluded >= 14 (bayan and vani ship two), files scanned >= 80, alloc sites >= 150
 #      (200 until 6.6.13, when the native TLS client's 45 raw `alloc(` sites moved to the
 #      ctx-allocator choke point `_tn_alloc(` — still zero-checked, no longer this census's
 #      shape: 238 -> 193; 6.6.20 made `alloc_via(` / `_tn_alloc(` / `_tn_alloc_a(` its shape
@@ -207,7 +207,7 @@ sort "$W/fxhits" > "$W/fxgot"
 cmp -s "$W/fxgot" "$W/fxwant" || { _fail "axis 1: the detector's hits on the fixture are not the planted eight:"; diff "$W/fxwant" "$W/fxgot" | sed 's/^/      /'; }
 
 echo "axis 2: anti-vacuous floors"
-[ "$NF" -ge 13 ] || _fail "axis 2: only $NF vendored fold files read from docs/ecosystem.md (floor 13) — the fold table moved?"
+[ "$NF" -ge 14 ] || _fail "axis 2: only $NF vendored fold files read from docs/ecosystem.md (floor 14) — the fold table moved?"
 while read -r f; do [ -f "$f" ] || _fail "axis 2: the fold table names $f, which is not in lib/"; done < "$W/folds"
 [ "$NS" -ge 80 ] || _fail "axis 2: only $NS first-party lib files scanned (floor 80)"
 [ "$NA" -ge 150 ] || _fail "axis 2: only $NA alloc sites in the scanned files (floor 150)"

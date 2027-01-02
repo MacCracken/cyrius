@@ -1,0 +1,97 @@
+# tests/tcyr/crossos/vani_pipewire_beside_vani.tcyr — vani's second file, lib/vani-pipewire.cyr
+#
+# Both files of vani in one program, on every target. On Linux a whole conversation with the server's side of it in this
+# file, over a sys_socketpair: the opening, 4,800 frames of sound, the end. Everywhere else the open answers that there
+# is no such server. ⛔ On Linux no row may call vani_pipewire_open with good arguments: the verification hosts are real
+# machines, and it would open a stream at the sound server of whoever runs the tests. CHANGELOG [6.8.9]
+
+include "lib/vani.cyr"
+include "lib/vani-pipewire.cyr"
+include "lib/assert.cyr"
+
+#ifdef CYRIUS_TARGET_LINUX
+var far = 0 - 1;                # the server's end
+
+fn hex(c): i64 {
+    if (c >= 'a') { return c - 'a' + 10; }
+    return c - '0';
+}
+
+# One message of the server: the head, and the bytes that `text` spells.
+fn say(text: cstring): i64 {
+    var b[200];
+    memset(&b, 0, 200);
+    var n = strlen(text) / 2;
+    store8(&b + 3, n);
+    store32(&b + 4, 0xFFFFFFFF);
+    var i = 0;
+    while (i < n) {
+        store8(&b + 20 + i, hex(load8(text + i * 2)) * 16 + hex(load8(text + i * 2 + 1)));
+        i = i + 1;
+    }
+    return sys_write(far, &b, 20 + n);
+}
+
+fn heard(buf, n): i64 {
+    return sys_recvfrom(far, buf, n, 0x40, 0, 0);          # MSG_DONTWAIT
+}
+
+fn test_conversation(): i64 {
+    var fds[8];
+    assert_eq(sys_socketpair(1, 1, 0, &fds), 0, "a pair of sockets");
+    far = load32(&fds + 4);
+    var buf = alloc(20000);
+    var s = _vpw_open_fd(load32(&fds), 48000, 2, SND_PCM_FORMAT_S16_LE, "cyrius", 0, 0);
+    assert(s > 0, "a stream that is not ready yet");
+    assert_eq(vani_pipewire_state(s), 0, "and says so");
+    assert_eq(heard(buf, 1000), 296, "who we are");
+    say("4c000000024c000000004c00000017");
+    assert_eq(vani_pipewire_avail(s), 0, "no room yet");
+    assert(heard(buf, 1000) > 0, "our name");
+    say("4c000000024c000000014c00000021");
+    vani_pipewire_avail(s);
+    assert(heard(buf, 1000) > 0, "what we want to play");
+    say("4c000000024c000000024c000000074c0000002a4c00004b004c004000004c00004b004c000026004c00000f0061" +
+        "03020000bb806d0201024c000000004e30550000000000000000664201504e");
+    assert_eq(vani_pipewire_avail(s), 4800, "a tenth of a second is wanted");
+    heard(buf, 1000);
+    var i = 0;
+    while (i < 19200) {
+        store8(buf + i, i * 7);
+        i = i + 1;
+    }
+    assert_eq(vani_pipewire_write(s, buf, 5000), 4800, "and no more is taken");
+    memset(buf, 0, 20000);
+    assert_eq(heard(buf, 20000), 19220, "a head and every byte");
+    var wrong = 0;
+    i = 0;
+    while (i < 19200) {
+        if (load8(buf + 20 + i) != ((i * 7) & 255)) { wrong = wrong + 1; }
+        i = i + 1;
+    }
+    assert_eq(wrong, 0, "each the one that was written");
+    sys_close(far);
+    assert_eq(vani_pipewire_avail(s), VANI_PIPEWIRE_GONE, "the server went");
+    vani_pipewire_close(s);
+    assert_eq(vani_pipewire_avail(s), VANI_PIPEWIRE_INVALID, "closed");
+    return 0;
+}
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    #ifdef CYRIUS_TARGET_LINUX
+    test_conversation();
+    assert_eq(vani_pipewire_open(48000, 3, 2, "a", 0, 0), VANI_PIPEWIRE_INVALID, "three channels");
+    #endif
+    #ifndef CYRIUS_TARGET_LINUX
+    assert_eq(vani_pipewire_open(48000, 2, 2, "a", 0, 100), VANI_PIPEWIRE_UNSUPPORTED, "no such server here");
+    #endif
+    assert_eq(vani_pipewire_write(VANI_PIPEWIRE_UNSUPPORTED, 0, 1), VANI_PIPEWIRE_INVALID, "an error is no stream");
+    assert_streq(vani_pipewire_err_name(VANI_PIPEWIRE_UNSUPPORTED), "not on this system", "in words");
+    assert_eq(audio_write_nb(0, 0, 1) < 0, true, "vani's other file is there too");
+    return assert_summary();
+}
+
+var r = main();
+sys_exit(r);

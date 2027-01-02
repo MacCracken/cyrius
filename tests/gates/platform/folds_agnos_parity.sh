@@ -86,7 +86,7 @@ fold_deps() {
         vani)   echo "sakshi patra yukti" ;;
         sandhi) echo "sakshi sigil" ;;
         yukti)  echo "sakshi patra" ;;
-        sankoch|sakshi|bayan|bayan-pdf|ganita|niyama) echo "" ;;   # bayan-pdf names nothing of bayan
+        sankoch|sakshi|bayan|bayan-pdf|ganita|niyama|vani-pipewire) echo "" ;;   # bayan-pdf names nothing of bayan, nor vani-pipewire of vani
         *) echo "UNDECLARED" ;;
     esac
 }
@@ -266,11 +266,11 @@ case " $(_folds_reached sandhi) " in
 esac
 
 # v6.6.6: a FLOOR on what was actually checked — a run that checked (nearly) nothing must not
-# read as PASS. Since 6.6.19 there is no SKIP: every fold file in the table is checked (13 of 13).
+# read as PASS. Since 6.6.19 there is no SKIP: every fold file in the table is checked (14 of 14).
 # Mutation (6.6.6): build/cycc replaced by `exit 1` in a scratch copy -> this gate FAILs "0/12
 # checked"; the 6.6.5 gate PASSed the same run. TMPDIR=/nonexistent and a chmod-555 TMPDIR -> FAIL.
-if [ "$checked" -lt 13 ]; then
-    echo "FAIL: folds-agnos-parity — only $checked/$NFOLDS fold files were checked (floor 13) — the harness, not the folds, is broken"
+if [ "$checked" -lt 14 ]; then
+    echo "FAIL: folds-agnos-parity — only $checked/$NFOLDS fold files were checked (floor 14) — the harness, not the folds, is broken"
     exit 1
 fi
 

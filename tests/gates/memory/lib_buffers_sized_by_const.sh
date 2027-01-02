@@ -233,7 +233,7 @@ echo "axis 4 — no stale 'array size must be a literal' claim in cyrius's own l
 # the thirteenth fold file, lib/bayan-pdf.cyr, was graded as cyrius's own). CHANGELOG [6.7.22]
 FOLDF=$(sed -n 's/^| `\(lib\/[^`]*\.cyr\)` |.*/\1/p' docs/ecosystem.md)
 NFOLD=$(printf '%s\n' "$FOLDF" | grep -c . || true)
-[ "$NFOLD" -ge 13 ] || _fail "docs/ecosystem.md's fold table gave $NFOLD fold files (floor 13) — the reader matched too little"
+[ "$NFOLD" -ge 14 ] || _fail "docs/ecosystem.md's fold table gave $NFOLD fold files (floor 14) — the reader matched too little"
 for f in $FOLDF; do [ -f "$f" ] || _fail "docs/ecosystem.md's fold table names $f, which is not in lib/"; done
 OWN=$(ls lib/*.cyr | grep -vxF "$FOLDF")
 STALE=$(grep -nE 'must be a (LITERAL|literal)' $OWN 2>/dev/null || true)
