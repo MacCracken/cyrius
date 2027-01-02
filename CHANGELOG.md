@@ -147,7 +147,8 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
   of any. An ordinary compile warns there. A few small limits are not in it, such as 64 `use` aliases.
 - **`#derive(Deserialize, strict)`, or the same word on `Serialize` (Q3; joshua's request).** The reader refuses a document
   in which a field is missing, a text or a `null` stands where a number belongs, a number does not fit its type, or something
-  follows the end. A plain reader takes each of these, the first three as 0, and a program cannot tell that from a real 0.
+  follows the end. A plain reader takes each of these, a missing field and a text as 0, and a program cannot tell that from
+  a real 0.
   `T_from_json_why(text, &w)` and the new `lib/json_why.cyr` say what it was:
   `Step.tick: a value that its type cannot hold, at byte 8`. A strict type has no `T_from_json(pairs)`. Without the word
   every program keeps its bytes. Over 6,000,000 damaged documents it gives the answer of serde, the Rust library, for all but
@@ -220,7 +221,7 @@ as an optimized build now. Your program's own `cyrius build --release` optimizes
 
 - **The guide** has *A reader that refuses what does not fit: `strict`*, *A `Str` is no number*, and a table of every limit
   of a program, under `cyrius capacity`. It says what each of the answers above means in its own place. It said that a
-  program has at most 256 files.
+  program has at most 256 files. The FAQ has the limits that a program meets first, and four of the new messages.
 - **`lib/math.cyr` and the tables of `lib/unicode`** have the notices of the works that they are ported from or made of, in
   front of the code that each belongs to. No code changed.
 - [ADR-003](docs/adr/003-fixed-heap-layout.md) says which of the compiler's buffers have a mapping of their own, and when
