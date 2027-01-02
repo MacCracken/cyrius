@@ -98,12 +98,12 @@ fn mk3(a, b, c): P3 { var p: P3; p.x = a; p.y = b; p.z = c; return p; }
 fn mk2(a, b): P2 { var p: P2; p.x = a; p.y = b; return p; }
 
 fn Acc_mk(self, n): Acc { var t: Acc; t.a = n; t.b = n + 1; t.c = n + 2; return t; }
-fn Acc_add(l, r): Acc { var t: Acc; t.a = load64(l) + load64(r); t.b = 0; t.c = 0; return t; }
+fn Acc_add(l: *Acc, r: *Acc): Acc { var t: Acc; t.a = l.a + r.a; t.b = 0; t.c = 0; return t; }
 
 # 6.6.6 bite 16 review — a SCALAR-returning operator over P3, plus a call counter so the
 # anti-vacuous row below can assert that a POINTER-MODE (heap) local does NOT dispatch.
 var G_p3_add_calls = 0;
-fn P3_add(l, r): i64 { G_p3_add_calls = G_p3_add_calls + 1; return load64(l + 16) + load64(r + 16); }
+fn P3_add(l: *P3, r: *P3): i64 { G_p3_add_calls = G_p3_add_calls + 1; return l.z + r.z; }
 
 # ------------------------------------------------- (1) the parameter as ASSIGNMENT TARGET --
 # SUBJECT: `q = r`, the filed repro. Before 6.6.6 this SIGSEGV'd.

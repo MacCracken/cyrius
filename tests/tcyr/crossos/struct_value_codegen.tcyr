@@ -784,7 +784,7 @@ include "lib/overflow.cyr"
 struct KN { x; y; z; }
 struct K8 { v; }
 struct KW { n; s: KN; }
-fn KN_add(a, b): i64 { if (b == 10) { return 1; } return 50; }
+fn KN_add(a: *KN, b: *KN): i64 { if (b == 10) { return 1; } return 50; }
 fn K8_add(a, b): i64 { if (b == 10) { return 1; } return 50; }
 fn k_sub(): i64 { var s: KN = KN { 5, 6, 7 }; var n = 3; return n - s + 10; }
 fn k_add(): i64 { var s: KN = KN { 5, 6, 7 }; var n = 3; return n + s + 10; }
@@ -857,7 +857,7 @@ struct UWN { n; s: UN; }
 fn UP3_add(a: *UP3, b: *UP3): i64 { return a.x * 10 + b.x; }
 fn UPt_add(a: *UPt, b: *UPt): i64 { return a.x * 10 + b.x; }
 fn US8_add(a: US8, b: US8): i64 { return a.v * 100 + b.v; }
-fn UN_add(a, b): i64 { return b; }
+fn UN_add(a: *UN, b): i64 { return b; }
 fn UR_add(a: UR, b: UR): UR { var r: UR; r.v = a.v * 100 + b.v; return r; }
 fn u_24(): i64 { var s: UP3 = UP3 { 5, 6, 7 }; var t: UP3 = UP3 { 1, 1, 1 }; return -s + t; }
 fn u_24f(): i64 { var w: UW3 = UW3 { 0, 5, 6, 7 }; var t: UP3 = UP3 { 1, 1, 1 }; return -w.s + t; }

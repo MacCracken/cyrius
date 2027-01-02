@@ -300,7 +300,7 @@ A server's hook asks for one with `tls_set_verify(handle, mode, 0)`, and install
 |---|---|---|---|
 | `TLS_ERR_IO` | -12 | The socket failed, or it closed without the peer's close message, so data may be missing | both |
 | `TLS_ERR_TIMEOUT` | -22 | A [deadline or an idle timeout](#deadline-and-idle-timeout) passed, or the socket's own timeout (`sock_set_recv_timeout` / `sock_set_send_timeout`) (6.7.21), in a handshake too | both |
-| `TLS_ERR_ALERT` | -17 | The peer sent an alert: any but a warning-level close_notify or user_canceled. A write that the socket refuses looks for one that had arrived before (6.7.22) — not over a transport of your own, on Windows after a reset, nor on an agnos kernel before 1.57.18 | both |
+| `TLS_ERR_ALERT` | -17 | The peer sent an alert: any but a warning-level close_notify or user_canceled, and in a TLS 1.2 handshake [one warning about the name](#why-it-failed) (6.8.9). A write that the socket refuses looks for one that had arrived before (6.7.22) — not over a transport of your own, on Windows after a reset, nor on an agnos kernel before 1.57.18 | both |
 | `TLS_ERR_PROTOCOL` | -19 | The peer broke the protocol; or a call on a ctx that is not connected, is closed, or, for a write, has failed. On libssl any failure without a code of its own, a record that does not authenticate among them. On native also 32 records in one read, or 33 key updates (6.7.18), without data between | both |
 | `TLS_ERR_INVALID_PARAM` | -10 | `maxlen <= 0`, or `len < 0`. The connection goes on (6.8.3) | both |
 | `TLS_ERR_CERT_INVALID` | -6 | The peer's certificate does not chain to a trusted root, or is not in its dates. From the handshake only | both; libssl since 6.8.8, it was -19 |
@@ -482,6 +482,7 @@ while (serving) {
           tls_connect_complete / tls_accept_complete --> 0 --+
                                | 1                          | tls_get_last_error?
                         [connected ctx]                     | tls_get_peer_alert?
+                      tls_get_version?                      |
                       tls_write / tls_read (repeated)       |
                       tls_get_session? (libssl)             |
                                |                            |
@@ -502,6 +503,14 @@ while (serving) {
 - **A read or a write answers a code below 0**: the connection is over, but for the three codes named above. `tls_close`
   it.
 - **A session or early-data function that is not supported** answers the value of its row.
+
+### Which version it is
+
+`tls_get_version(ctx)` is 0x0304 for TLS 1.3 and 0x0303 for TLS 1.2, `TLS_VERSION_1_3` and `TLS_VERSION_1_2` where the native
+stack is built in (6.8.9). It is 0 until `tls_connect_complete` or `tls_accept_complete` has answered 1, and so for a handshake
+that failed: what the ServerHello named is no agreement, for nobody has signed it yet. It stays when the connection ends. It
+touches neither the socket nor libssl, and works on every thread; ctx 0 is `TLS_ERR_INVALID_PARAM`. A program that made a second
+try asks the ctx that connected.
 
 ### Why it failed
 
@@ -525,6 +534,11 @@ themselves, so a program that asks uses the two halves. On a bare native ctx the
 | The clock cannot be read | `TLS_ERR_CLOCK` | not told: OpenSSL reads the clock itself, and to a wrong one a certificate is out of its dates |
 | The socket, or the time | `TLS_ERR_IO`, `TLS_ERR_TIMEOUT` | the same |
 
+**A server that does not know the name.** It may send the alert unrecognized_name (112) at the warning level and go on (RFC
+6066 §3), as older servers do. A TLS 1.2 client passes over one such alert in front of the ServerHello (6.8.9; libssl
+always did), and the certificate must be the host's as ever. A second one, one at the fatal level, one that comes later and
+one that answers a TLS 1.3 hello end the handshake with `TLS_ERR_ALERT`, and `tls_get_peer_alert` is 112.
+
 ⚠ An alert is the peer's word only once the handshake is over. Until then the reads take one in the clear too, behind
 the ServerHello as well, because a peer that fails there may have no keys yet: anyone on the way can have written it, and
 a refusal of the version always comes before.
@@ -547,8 +561,8 @@ a refusal of the version always comes before.
 - Off the main thread every function refuses, without touching libssl, and the same call works on the main thread
   afterwards. `tls_read`, `tls_write`, `tls_set_deadline`, `tls_set_idle_timeout` and `tls_pending` answer
   `TLS_ERR_WRONG_THREAD`; `tls_set_alpn`, `tls_set_verify`, `tls_set_fallback`, the `tls_ctx_*` functions for roots and
-  certificates, `tls_write_early_data` and `tls_read_early_data` answer -1; `tls_get_last_error` and `tls_get_peer_alert`
-  answer as they do on the main thread; every other answers 0. A `tls_close` there frees nothing.
+  certificates, `tls_write_early_data` and `tls_read_early_data` answer -1; `tls_get_last_error`, `tls_get_peer_alert` and
+  `tls_get_version` answer as they do on the main thread; every other answers 0. A `tls_close` there frees nothing.
 - The main thread is the one whose id is the process's; in a forked child, the thread that lives on.
 - To tell, and to hold SIGPIPE, takes a few system calls for each call into libssl; native makes none of them.
 

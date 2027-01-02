@@ -522,6 +522,17 @@ fn map_clear(m): i64 {
     return 0;
 }
 
+# Give the map's table and then its header back to `a`, the Allocator they came from (a no-op
+# for the bump and arena Allocators, whose memory comes back at their reset): a map of any of the
+# three kinds of key. Keys and values are the caller's, as in map_delete; `m` is dead after it.
+# 0 for m == 0. Returns 0. CHANGELOG [6.8.9]
+fn map_free_a(a, m): i64 {
+    if (m == 0) { return 0; }
+    free_via(a, load64(m));
+    free_via(a, m);
+    return 0;
+}
+
 # Iterate entries. Calls fn(key, value) for each occupied entry.
 fn map_iter(m, fp): i64 {
     var entries = load64(m);

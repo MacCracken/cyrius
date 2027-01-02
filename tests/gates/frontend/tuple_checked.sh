@@ -686,7 +686,7 @@ refused4 r17y7 "2:27: $BOOLT" "R17y7: a float comparison, \`take(1.5 < 2.0)\`, i
 refused4 r17y8 "2:27: $F64T" "R17y8: \`take(1 + 1.5)\` is an f64 (the mix's result keeps the f64 type)" "${TW}fn f(): i64 { return take(1 + 1.5); }\nsyscall(60, f());\n"
 refused4 r17y9 "3:46: cannot pass an f64 to tuple parameter 't' (i64, i64) of 'X.take'" "R17y9: a method's tuple parameter, \`x.take(1.5)\`" 'struct X { v; }\nimpl X { fn take(self, t: (i64, i64)): i64 { return t.0 * 10 + t.1; } }\nfn f(): i64 { var x = X { 0 }; return x.take(1.5); }\nsyscall(60, f());\n'
 refused4 r17y10 "2:31: cannot pass an f64 to tuple parameter 't' (i64, i64) of 'take2'" "R17y10: the second argument, \`take2(1, 0.5)\`" 'fn take2(k, t: (i64, i64)): i64 { return t.0 * 10 + t.1 + k; }\nfn f(): i64 { return take2(1, 0.5); }\nsyscall(60, f());\n'
-exits4 r17y11 34 "R17y11: control — an \`f64\` const name \`take(F)\` compiles (a name is a word; compiled, not taken)" "const F = 1.5;\n${TW}fn f(x): i64 { var t: (i64, i64) = (3, 4); if (x == 0) { return take(F); } return take(&t); }\nsyscall(60, f(1));\n"
+refused4 r17y11 "3:70: $F64T" "R17y11: an \`f64\` const by its name, \`take(F)\` (6.8.9)" "const F = 1.5;\n${TW}fn f(x): i64 { var t: (i64, i64) = (3, 4); if (x == 0) { return take(F); } return take(&t); }\nsyscall(60, f(1));\n"
 refused4 r17y12 "2:27: $F64T" "R17y12: \`take(2 * 1.5)\`, an f64 on the right of \`*\`" "${TW}fn f(): i64 { return take(2 * 1.5); }\nsyscall(60, f());\n"
 refused4 r17y13 "2:27: $F64T" "R17y13: \`take(1 / 1.5)\`" "${TW}fn f(): i64 { return take(1 / 1.5); }\nsyscall(60, f());\n"
 refused4 r17y14 "2:27: $F64T" "R17y14: \`take(-(1 + 1.5))\`" "${TW}fn f(): i64 { return take(-(1 + 1.5)); }\nsyscall(60, f());\n"

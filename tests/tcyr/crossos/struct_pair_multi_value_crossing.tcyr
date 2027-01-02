@@ -57,7 +57,7 @@ fn pr_fwd(x) { return pr_loc(x); }
 impl Pr {
     fn m_loc(self, x): Pr { var q: Pr; q.a = x; q.b = x * 10 + 3; return q; }
 }
-fn Pr_add(l, r): Pr { var p: Pr; p.a = load64(l) + load64(r); p.b = load64(l + 8) + load64(r + 8); return p; }
+fn Pr_add(l: *Pr, r: *Pr): Pr { var p: Pr; p.a = l.a + r.a; p.b = l.b + r.b; return p; }
 fn pr_op(x): Pr { var l: Pr; l.a = x; l.b = x * 10; var r: Pr; r.a = 0; r.b = 3; return l + r; }
 fn pr_deep(x): Pr {
     var l0 = x + 0;

@@ -2134,6 +2134,7 @@ fn _ic_arg(S, fi, a, k): i64 {
         if (TOKTYP(S, a) == 2) { if (TOKTYP(S, a + 1) == 41) { return _ic_chain(S, a); } }
         if (TOKTYP(S, a) == 8) { return _ic_parith(S, a, _arg_next(S, a)); }   # 6.8.0 (a23): `sz(*pp)`, `pp: **S`
         if (TOKTYP(S, a) == 27) { var es = _ic_ael(S, a + 1); if (es > 0) { return _ic_pp_ok(S, es); } }   # 6.8.7: `width(&az)`
+        if (_gsc_name_end(S, a) == 1) { var aw = _amp_aw(S, a); if (aw != 0) { return _ic_pp_aw(S, a, aw, 2); } }   # 6.8.9: `hs(pa)`, pa an array of `*S`, as `hs(p)`
     }
     if (ptr == 0) { if (TOKTYP(S, a) == 8) { return _ic_deref(S, a); } }
     if (_icall_open_at(S, a) >= 0) { return _ic_known(S, a, ptr); }
@@ -2351,6 +2352,11 @@ fn _gsc_arg(S, a): i64 {
     if (nt == 10 || nt == 19) { return _gsc_call(S, a); }   # 6.7.11: + `gx(mk1<Pt>(p))`
     if (nt == 41) { return _gsc_chain(S, a); }
     if (_gsc_name_end(S, a) == 0) { return 0; }
+    if (_amp_aw(S, a) != 0) {   # 6.8.9: an array of `*Bx<X>`, by its name: its first element
+        var as = _pa_ael(S);
+        if (as <= 0 || _pa_d != 2) { return 0; }
+        return as;
+    }
     return _gsc_name(S, TOKVAL(S, a));
 }
 # ⛔ 6.7.11 — the two spellings the by-value struct check reads THROUGH bind T as their plain ones do:

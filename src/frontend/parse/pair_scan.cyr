@@ -1496,6 +1496,10 @@ fn _tok_sc_name(S, a, i, at, g, f): i64 {
     var d = _tok_name_decl(S, a, i, TOKVAL(S, at));
     if (d < 0) {
         if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, at); }   # 6.8.7: `&ga`, a global array of them
+        else {   # 6.8.9: `gpa`, one of `*Bx<X>`, by its name: its first element
+            d = _tok_garr(S, a, i, at);
+            if (d >= 0) { if (TOKTYP(S, d + 2) != 8 || TOKTYP(S, d + 3) == 8) { d = 0 - 1; } }
+        }
         if (d >= 0) { return _tok_sc_ann(S, d, g, f); }
         return _tsp_conc(S, _glob_name_sid(S, TOKVAL(S, at)), g, f);
     }

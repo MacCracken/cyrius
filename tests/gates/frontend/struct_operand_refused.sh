@@ -65,7 +65,7 @@
 # mutant: index_uncounted src/frontend/parse/expr/subscript.cyr _bck_creport "if (er == 1) { _err_n = _err_n + 1; }" => "" -> "S27 "
 # mutant: pointer_parameter_judged src/frontend/parse/fn/call_args.cyr _sfs_arg "    var ps = _pa_bv(S, fi, ord);" => "    var ps = GFPSID(S, fi, ord);" -> "K3 "
 # mutant: tag_said_twice src/frontend/parse/fn/call_args.cyr _sfs_arg "if (_eu_tagd(S, b) == 1) { return 1; }" => "" -> "S13 "
-# mutant: tuple_judged src/frontend/parse/fn/call_args.cyr _sfs_arg "if (_tup_is(S, ps) == 1) { return 0; }" => "" -> "K6 "
+# mutant: tuple_judged src/frontend/parse/fn/call_args.cyr _sfs_arg "        if (st != F64_TYID && st != F32_TYID) { return 0; }\n" => "" -> "K6 "
 # mutant: one_branch_is_enough src/frontend/parse/fn/call_args.cyr _sfs_ifc "if (_sfs_const(S, i + 1, c) == 0) { return 0; }" => "if (_sfs_const(S, i + 1, c) == 1) { return c + 1; }" -> "K2 "
 # mutant: if_operand_unread src/frontend/parse/fn/call_args.cyr _sfs_const "elif (t == 15) { b = _sfs_ifc(S, b); }" => "" -> "S19 "
 # mutant: float_compared_unread src/frontend/parse/fn/call_args.cyr _sfs_const "t == 1 || t == 61 ||" => "t == 1 ||" -> "S8 "
@@ -262,7 +262,7 @@ runs K3 "a *W parameter takes 0" "${V}${Y}return tp(0) + 5; $X"
 runs K4 "a number is the word of a struct of 8 bytes" "${V}${Y}return tn(4) + tn(K); $X"
 runs K5 "a string is an address, a string const's too" "${V}${Y}return tw(0, \"0123456701234567\\\\t\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\") + tw(0, KS) - 9; $X"
 runs K7 "a local that hides a bool const's name, in a closure too" "${V}fn tk(KB, n): i64 { return tw(n, KB); }\n${Y}var KB = &w; var K = &w; var EA = &w; var cap = 3;\nvar c = |x| tw(x, K) + cap; var g = |x| tw(x, KB) + cap; var h = |x| tw(x, EA) + cap; var k = |KB| tw(0, KB) + cap;\nif (tw(0, KB) + tw(0, (KB)) + (w + KB) + tk(&w, 0) != 36) { return 1; }\nif (fncall1(c, 0) + fncall1(g, 0) + fncall1(h, 0) + fncall1(k, &w) != 48) { return 2; } return 9; $X"
-runs K6 "a tuple parameter's own rule: a name is an address" "${V}var T0: (i64, i64) = (9, 1);\n${Y}var u = &T0; var K = &T0; if (n == 4) { i = tt(KF); i = tt(d); }\nreturn tt(u) + tt(K) - 9; $X"
+runs K6 "a tuple parameter's own rule: a name is an address" "${V}var T0: (i64, i64) = (9, 1);\n${Y}var u = &T0; var K = &T0;\nreturn tt(u) + tt(K) - 9; $X"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
 FLOOR=$((264 - SKIPS))

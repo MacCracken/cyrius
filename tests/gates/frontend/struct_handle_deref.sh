@@ -75,7 +75,7 @@
 #      ASSIGNMENT into a `*P3` — a local, a parameter, a global, a `*P3` field, through a `**P3` (`*pd = *p`), through
 #      a `***P3` (`**ppf = *p`), a handle's `*q` — copies the record into the pointee, as `h = l` does (6.7.11's ST-2;
 #      6.7.17's D14, the user's, for the field and the slots through a `**P3` / `***P3`); PK3 `var h: *P2 = *p;` of a
-#      `*P3` warns and takes the first word, PK4 / PK5 `W2 { *p, 1 }` and `idb(*p)` into a `*P2` are refused
+#      `*P3` is refused (6.8.9: it warned and took the first word), PK4 / PK5 `W2 { *p, 1 }` and `idb(*p)` into a `*P2` are refused
 #      (regression rows, green before).
 #   R  (a32, AGENT DEFAULT, the coordinator's, 2026-12-21) `return *p;` of a `*P3` — `*q` of a P3 handle, `**pp` of a
 #      `**P3` — from a fn returning a typed pointer that is no `*P3` is refused at its `*`, in the words the literal's
@@ -835,18 +835,7 @@ fn main(): i64 {
 }'
 runs PK2 42 "kept: an assignment into a *P3 (a local, a parameter, a global, a *P3 field, through a **P3, through a ***P3 (**ppf = *p); *q of a handle) copies the record into its pointee, as h = l (6.7.11's ST-2; 6.7.17's D14; a regression row)"
 psrc PK3 'fn main(): i64 { alloc_init(); var p: *P3 = mkp(); var h: *P2 = *p; return (h == 10) + 41; }'
-rows=$((rows + 1))
-for leg in $(legs); do
-    [ "$leg" = pe ] && [ "$WINE" -eq 0 ] && continue
-    compile "$leg" PK3
-    if [ "$crc" -ne 0 ] || [ ! -s "$T/PK3.$leg" ]; then bad "PK3 ($leg): did not build: $(grep '^error' "$T/PK3.$leg.err" | head -1 || true)"; continue; fi
-    nw=$(grep -c '^warning' "$T/PK3.$leg.err" || true)
-    if [ "$nw" -ne 1 ] || ! grep '^warning' "$T/PK3.$leg.err" | grep -qF "17:67: assigning non-pointer to typed pointer"; then
-        bad "PK3 ($leg): want one warning at 17:67 'assigning non-pointer to typed pointer': $(grep '^warning' "$T/PK3.$leg.err" | head -2 | tr '\n' ' ')"; continue; fi
-    execute "$leg" PK3
-    if [ "$got" = 42 ]; then ok "PK3 kept: var h: *P2 = *p; of a *P3 warns and takes the first word ($leg): exit 42"
-    else bad "PK3 ($leg): exit $got, want 42"; fi
-done
+refused PK3 "17:65: cannot initialise 'h: *P2' from '*p', which is the struct 'P3' - declare 'h: *P3' or bind a field" "var h: *P2 = *p; of a *P3 is refused, as h = *p; (6.8.9; a warning and the first word before)"
 psrc PK4 'struct W2 { p: *P2; n; }
 fn main(): i64 { alloc_init(); var p: *P3 = mkp(); var w: W2 = W2 { *p, 1 }; return 0; }'
 refused PK4 "cannot assign 'p: *P2' from '*p', which is the struct 'P3'" "kept: W2 { *p, 1 } of a *P3 into a *P2 element is refused (a regression row)"

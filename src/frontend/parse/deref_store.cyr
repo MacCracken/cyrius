@@ -51,6 +51,7 @@ fn _dst_stra(S, term, sid): i64 {
     STI(S, GTI(S) + 1);   # `=`
     var h = _HTEMP(S);
     _HTSTORE(S, h);
+    _ie_hwant(S, a, e);   # 6.8.9
     PCMPE(S);
     var v = _HTEMP(S);
     _HTSTORE(S, v);
@@ -826,6 +827,8 @@ fn _ssc_err(S, kind, x, y): i64 {
             PRSTR(": a struct value cannot be used as an integer");
         } elif (kind == 4) {
             PRSTR(": a struct value cannot be a variant's payload");
+        } elif (kind == 6) {
+            PRSTR(": an operator passes no struct over 8 bytes to a parameter without a type");
         } else {
             PRSTR(": a struct value cannot be passed to ");
             PRSTR(_vsc_pkind(x, y, kind));
@@ -841,7 +844,8 @@ fn _ssc_err(S, kind, x, y): i64 {
         }
         _sn_pr(S, _dsr_sid);   # 6.8.0: a generic struct's instance as written, `Bx<P3>` (it said `Bx$P3`)
         PRSTR("'");
-        if (kind == 1) { _vsc_pof(S, x, y); }
+        if (kind == 1 || kind == 6) { _vsc_pof(S, x, y); }
+        if (kind == 6 || _ssc_ol == 1) { _ssc_otail(S, x, y); }
         if (kind == 2) { _vsc_bname(S, x); }
         if (kind == 4) { _ssc_ptail(S, x); }
         if (kind == 5) { _ssc_gtail(x); }
@@ -852,6 +856,61 @@ fn _ssc_err(S, kind, x, y): i64 {
     }
     STI(S, sv);
     return 1;
+}
+# ⛔ 6.8.9 (the user's Q1, 2027-01-01) — AN OPERATOR PASSES NO STRUCT OVER 8 BYTES TO A PARAMETER WITHOUT A TYPE. `p - q` with `fn P3_sub(x, y)`
+# passed the address of a name, and the first word of a field, a call or `*r` on the right; the call by name passes the first word of each. Two
+# meanings of one parameter, with no message: it is refused, and the type is the cure. Argument `ord` of the operator fn `fi`, the operand
+# [t, cursor) just parsed. Not for an impl's `self`, which is a `*T`, nor where the fn has other than two parameters (that is the operator's own
+# error). 1 = refused. CHANGELOG [6.8.9]
+fn _ssc_unty(S, fi, ord, t): i64 {
+    if (fi < 0 || _panic + _syntax_only != 0) { return 0; }
+    if (L64(_fnt_params + fi * 8) != 2 || _pd_row(fi) != 0) { return 0; }
+    var k = _bx_ptok(S, fi, ord);
+    if (k < 0 || TOKTYP(S, k + 1) == 49) { return 0; }
+    if (_pps_uself(S, fi, ord) == 1) { return 0; }
+    if (_dsr_rec(S, t) == 0) {
+        if (ord == 0 && GFMETH(S, fi) != 0) { return 0; }   # `self` in an `impl Str`, which `_pps_uself` has not: its method call passes the address too
+        if (_ssc_ustr(S, t) == 0) { return 0; }
+    }
+    if (ord == 0 && _dsr_isv == 0) { if (GINFN(S) != 1) { return 0; } }   # a call's result on the left at top level: refused already, for it needs a frame
+    return _ssc_err(S, 6, fi, ord);
+}
+# ... and an inline `Str` is such a struct, by its name or as `*q`: `p + u` passed u's address, and `p + *q` and the call by name u's bytes, where
+# a struct's record (`_dsr_rec`) leaves a `Str` out. 1 = [t, cursor) is one, recorded as a struct's value. A handle is an address in all of them.
+fn _ssc_ustr(S, t): i64 {
+    var ss = _STR_SID(S);
+    if (ss <= 0) { return 0; }
+    var a = _ie_unparen(S, t, GTI(S));
+    var e = _ie_pe;
+    if (_istr_at(S, a, e) == 0) {
+        var c = _hl_cp;
+        t = _hl_dstar_e(S, a, e, 0);
+        _hl_cp = c;
+        if (t != ss) { return 0; }
+    }
+    _dsr_sid = ss;
+    _dsr_at = a;
+    _dsr_isv = 1;
+    _ssv_a = a;
+    _ssv_e = e;
+    return 1;
+}
+# 1 while an operator's left operand is judged as argument 0 of its fn (`_op_lhs_check`): the line ends in what to write,
+# ": declare it 'x: P3' or 'x: *P3', and read its fields" (`ord` the parameter of the operator fn `fi`). CHANGELOG [6.8.9]
+var _ssc_ol = 0;
+fn _ssc_otail(S, fi, ord): i64 {
+    var k = _bx_pname(S, fi, ord);
+    if (k < 0) { return 0; }
+    PRSTR(": declare it '");
+    PRSTR(S + 0xEC00000 + k);
+    PRSTR(": ");
+    _sn_pr(S, _dsr_sid);
+    PRSTR("' or '");
+    PRSTR(S + 0xEC00000 + k);
+    PRSTR(": *");
+    _sn_pr(S, _dsr_sid);
+    PRSTR("', and read its fields");
+    return 0;
 }
 # Kind 4's tail: ", passed to 'Ok' - carry a pointer to a record that outlives the call, or pack its bytes into an
 # integer" (`fi` the constructor). CHANGELOG [6.7.21]

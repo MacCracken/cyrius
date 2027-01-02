@@ -622,7 +622,9 @@ fn _fnc_int_sib(S, fi): i64 {
     var t = L64(_fnt_ovint + fi * 8) - 1;
     if (t < 0) { return 0 - 1; }
     if (_ik_arg(S) == 0) { return 0 - 1; }
+    if (_ik_takes(S, t) == 0) { return 0 - 1; }   # 6.8.9
     if (_OV_ARITY_OK(S, t, _CALL_ARGC_PEEK(S)) == 0) { return 0 - 1; }   # v6.5.1 — arity-gate the redirect
+    if (_ik_lit(S, GTI(S)) == 1) { _ik_null(S, fi, t, _ie_pe - 1); }
     return t;
 }
 # 6.8.8: the `_ptr` sibling that a call of an UNKNOWN name with an `&x` first is routed to, else -1. The name was entered in the fn table before

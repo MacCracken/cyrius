@@ -84,6 +84,7 @@ fn _bd_slots_init(): i64 {
     _bd_slot(&_fn_SSL_accept);
     _bd_slot(&_fn_SSL_get_error);
     _bd_slot(&_fn_SSL_pending);
+    _bd_slot(&_fn_SSL_version);
     _bd_slot(&_fn_ERR_clear_error);
     _bd_slot(&_fn_ERR_peek_last_error);
     _bd_slot(&_fn_SSL_get_verify_result);
@@ -157,6 +158,7 @@ fn test_null_handles(): i64 {
     _bd_mark(); _bd_row(tls_pending(0), TLS_ERR_INVALID_PARAM, 0, "tls_pending(0) -> TLS_ERR_INVALID_PARAM");
     _bd_mark(); _bd_row(tls_get_last_error(0), TLS_ERR_INVALID_PARAM, 0, "tls_get_last_error(0) -> TLS_ERR_INVALID_PARAM");
     _bd_mark(); _bd_row(tls_get_peer_alert(0), TLS_ERR_INVALID_PARAM, 0, "tls_get_peer_alert(0) -> TLS_ERR_INVALID_PARAM");
+    _bd_mark(); _bd_row(tls_get_version(0), TLS_ERR_INVALID_PARAM, 0, "tls_get_version(0) -> TLS_ERR_INVALID_PARAM");
     _bd_mark(); _bd_row(tls_set_fallback(0), 0 - 1, 0, "tls_set_fallback(0) -> -1");
     _bd_mark(); _bd_row(tls_get_alpn_selected(0, &b, 16), 0, 0, "tls_get_alpn_selected(0) -> 0");
     _bd_mark(); _bd_row(tls_get_peer_spki_der(0, &b, 16), 0, 0, "tls_get_peer_spki_der(0) -> 0");
@@ -216,6 +218,9 @@ fn test_native_ctx_libssl_active(): i64 {
     _bd_mark(); _bd_row(tls_get_last_error(c), TLS_ERR_ALERT, 0, "tls_get_last_error(native ctx) -> the native ctx's");
     _bd_mark(); _bd_row(tls_get_peer_alert(c), TLS_AD_UNKNOWN_CA, 0, "tls_get_peer_alert(native ctx) -> the native ctx's");
     store64(n + TLS_CTX_OFF_LAST_ERR, 0);
+    _bd_mark(); _bd_row(tls_get_version(c), 0, 0, "tls_get_version(native ctx, never connected) -> 0");
+    store64(c + _TLS_SHIM_OFF_NVERSION, TLS_VERSION_1_2);
+    _bd_mark(); _bd_row(tls_get_version(c), TLS_VERSION_1_2, 0, "tls_get_version(native ctx) -> its shim's +32");
     _bd_mark();
     var rr = tls_read(c, &b, 16);
     _bd_row(rr < 0, 1, 0, "tls_read(native ctx, never connected) -> a native error");
@@ -258,6 +263,7 @@ fn test_libssl_ctx_native_active(): i64 {
     store64(c + 32, 0);
     store64(c + _TLS_SHIM_OFF_IDLE, 0);
     store64(c + _TLS_SHIM_OFF_ALERT, 0);
+    store64(c + _TLS_SHIM_OFF_VERSION, 0);
     var b[32];
     _bd_spies_on();
     _bd_mark(); _bd_row(tls_ctx_set_session_new_cb(sctx, &_bd_cb), 0, 1, "tls_ctx_set_session_new_cb(SSL_CTX) reaches SSL_CTX_sess_set_new_cb (6.6.16: refused)");
@@ -285,6 +291,9 @@ fn test_libssl_ctx_native_active(): i64 {
     _bd_mark(); _bd_row(tls_get_last_error(c), TLS_ERR_ALERT, 0, "tls_get_last_error(libssl ctx) -> the shim's +32");
     _bd_mark(); _bd_row(tls_get_peer_alert(c), 48, 0, "tls_get_peer_alert(libssl ctx) -> the shim's +48");
     store64(c + 32, 0);
+    _bd_mark(); _bd_row(tls_get_version(c), 0, 0, "tls_get_version(libssl ctx, no handshake yet) -> 0");
+    store64(c + _TLS_SHIM_OFF_VERSION, TLS_VERSION_1_2);
+    _bd_mark(); _bd_row(tls_get_version(c), TLS_VERSION_1_2, 0, "tls_get_version(libssl ctx) -> the shim's +56");
     _bd_mark(); _bd_row(tls_read(c, &b, 16), TLS_ERR_IO, 0 - 1, "tls_read(libssl ctx) reaches SSL_read (a spied 0 maps to TLS_ERR_IO)");
     store64(c + 32, 0);
     _bd_mark(); _bd_row(tls_write(c, "w", 1), TLS_ERR_IO, 0 - 1, "tls_write(libssl ctx) reaches SSL_write");

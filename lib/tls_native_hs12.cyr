@@ -1750,6 +1750,21 @@ fn _tn_12_client_consume_flight(ctx, flight, flight_len): i64 {
     return pos + shd_msg_len;
 }
 
+# 1 if the record `rec` (`rl` bytes) is the alert unrecognized_name (112) at the warning level, and nothing
+# else. A server that does not know the name in a ClientHello may say so and go on (RFC 6066 §3): the TLS 1.2
+# client passes over one such record in front of the ServerHello. A second one, a fatal one, one of another
+# number or length, one behind the first byte of the ServerHello, and one that answers a TLS 1.3 hello, whose
+# alerts have no level that counts (RFC 8446 §6), end the handshake as every alert does (_tn_hs_expect_ct). The
+# name in the certificate is checked as ever, so the client goes on with no server that it did not ask for.
+# ⛔ 6.8.9 — WHY. Any alert ended the handshake (6.6.13), so a server that other clients reach could not be
+# reached, and a second try with TLS 1.2 (tls_native_set_fallback) goes to just such servers. CHANGELOG [6.8.9]
+fn _tn_12_name_warning(rec, rl): i64 {
+    if (rl != TLS_RECORD_HEADER_LEN + 2) { return 0; }
+    if ((load8(rec) & 0xFF) != TLS_CT_ALERT) { return 0; }
+    if ((load8(rec + TLS_RECORD_HEADER_LEN) & 0xFF) != TLS_ALERT_WARNING) { return 0; }
+    return (load8(rec + TLS_RECORD_HEADER_LEN + 1) & 0xFF) == TLS_AD_UNRECOGNIZED_NAME;
+}
+
 # Client-side TLS 1.2 handshake driver over a connected socket. Sends a
 # plaintext ClientHello, consumes the server flight, computes the ECDHE
 # shared secret + derives keys, sends ClientKeyExchange + ChangeCipherSpec
@@ -1781,9 +1796,14 @@ fn tls_native_connect_12(ctx, sock_fd): i64 {
     var flen = 0;
     var fdone = 0;
     var looked = 0;
+    var warned = 0;
     while (fdone == 0) {
         var rl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_REFUSE);
         if (rl < 0) { return _tn_read_fail(ctx, rl); }
+        if (flen == 0 && warned == 0 && _tn_12_name_warning(inbuf, rl) == 1) {
+            warned = 1;
+            continue;
+        }
         var paylen = rl - TLS_RECORD_HEADER_LEN;
         var hx_rec = _tn_hs_expect_ct(ctx, load8(inbuf) & 0xFF, TLS_CT_HANDSHAKE,
           inbuf + TLS_RECORD_HEADER_LEN, paylen);

@@ -28,7 +28,11 @@ fn _pa_chk(S, fi, k, a, e): i64 {
     if (sp <= 0) { sp = _pa_bv(S, fi, k); dp = 0; }
     if (sp <= 0) { return 0; }
     var dw = dp;
-    if (dw == 0) { dw = 1; }   # a by-value struct takes a `*S` of its own struct
+    if (dw == 0) {   # a by-value struct takes a `*S` of its own struct
+        dw = 1;
+        if (sp == _STR_SID(S)) { if (_csv_err(S, a, e) == 1) { return 1; } }   # 6.8.9: a `cstring` is no `Str` here either
+    }
+    elif (dw == 1) { if (_ie_sval(S, a, e, sp) == 1) { return 1; } }   # 6.8.9: an if value of a struct into a `*S`
     var sa = _pa_sid(S, a, e);
     if (sa <= 0) {   # 6.8.6: an if-expression whose branches differ, a handle no argument arm read
         if (dw == 1 && sp == _STR_SID(S)) { if (_strl_err(S, a, e) == 1) { return 1; } }   # 6.8.8: a branch that is a string literal
@@ -224,8 +228,12 @@ fn _strl_err(S, ti, e): i64 {
 }
 # ⛔ 6.8.8 (AGENT DEFAULT b16) — A VALUE DECLARED `: cstring` IS NO `Str` EITHER, for it is the same address: `var s: Str = p;` with `p: cstring`,
 # `s = w.c;`, `return name();` read the length out of the bytes, in silence. Refused where the literal is, with the same way out. What the
-# value is declared, its own declaration says: a variable's, a parameter's, a capture's, a field's, a fn's return type. An argument is not
-# asked, as a literal is none there. An untyped name (`var a = p;`) is a word that may be either. CHANGELOG [6.8.8]
+# value is declared, its own declaration says: a variable's, a parameter's, a capture's, a field's, a fn's return type. An untyped name
+# (`var a = p;`) is a word that may be either. CHANGELOG [6.8.8]
+# ⛔ 6.8.9 — AND NONE AS AN ARGUMENT (the user's rule of 2026-12-29: what one spelling refuses, every spelling refuses): `tl(p)` with `fn tl(s:
+# Str)` handed on the address as the header, so the length was wrong, with no message (`_pa_chk`). A literal there is still wrapped in
+# `str_from`, its text and its length are known. And `p + n`, `p - n` and `1 + p` are addresses in the same bytes, as `"ab" + 1` is one, in
+# every place. CHANGELOG [6.8.9]
 # 1 = the name at `noff` is the built-in type `cstring`, not a type of the program's.
 fn _csv_nm(S, noff): i64 {
     if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFFFFFFFF) != 0x676E6972747363) { return 0; }
@@ -259,7 +267,9 @@ fn _csv_is(S, a, e): i64 {
         if (TOKTYP(S, a) != 2) { return 0; }
         return _csv_name(S, TOKVAL(S, a));
     }
-    if (_gz_split(S, a, e) != 0 - 1) { return 0; }
+    var sp = _gz_split(S, a, e);
+    if (sp >= 0) { return _csv_sum(S, a, sp, e); }
+    if (sp != 0 - 1) { return 0; }
     if (TOKTYP(S, a) == 8) {   # `*(&p)` is p
         var n = _hl_dampn(S, a, e);
         if (n < 0) { return 0; }
@@ -284,6 +294,14 @@ fn _csv_is(S, a, e): i64 {
     if (ti <= 0) { return 0; }
     if (TOKTYP(S, ti + 1) != 49 || TOKTYP(S, ti + 2) != 2) { return 0; }
     return _csv_nm(S, TOKVAL(S, ti + 2));
+}
+# ... a sum [a, e) whose last operator is at sp: a cstring plus or minus what is none (`q - p` of two is a number), or a number plus one.
+fn _csv_sum(S, a, sp, e): i64 {
+    var t = TOKTYP(S, sp);
+    if (t != 6 && t != 7) { return 0; }
+    if (_csv_at(S, a, sp) >= 0) { return _csv_at(S, sp + 1, e) < 0; }
+    if (t == 7 || sp != a + 1 || TOKTYP(S, a) != 1) { return 0; }
+    return _csv_at(S, sp + 1, e) >= 0;
 }
 # ... of a variable, as the factor finds it: a local or a parameter, a capture, a global.
 fn _csv_name(S, noff): i64 {
@@ -312,6 +330,10 @@ fn _csv_cap(S, esl): i64 {
 # A string literal, or such a value, into a `Str` place that is no argument. 1 = refused.
 fn _strw_err(S, ti, e): i64 {
     if (_strl_err(S, ti, e) == 1) { return 1; }
+    return _csv_err(S, ti, e);
+}
+# ... such a value alone: an argument's literal is wrapped.
+fn _csv_err(S, ti, e): i64 {
     if (_syntax_only == 1 || _panic == 1) { return 0; }
     var a = _csv_at(S, ti, e);
     if (a < 0) { return 0; }
@@ -362,10 +384,14 @@ var _ppd_de = 0;
 fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     if (_syntax_only == 1) { return 0; }
     if (_panic == 1) { return 0; }
+    var mk = 0;   # 1 = a pointer is made here (6.8.9); an element of several values has its own refusal
+    if (kind == 0 || kind == 5) { mk = 1; } elif (kind == 2) { if (dn == 0) { mk = 1; } }
+    if (dd == 1 && mk == 1) { if (_ie_sval(S, ti, e, ds) == 1) { return 1; } }
     var sa = _ppd_bad(S, ti, e, ds, dd);
     if (sa <= 0) {
+        if (kind == 0) { return _ppd_sval(S, 0, ti, e, ds, dn); }
         if (dd != 1 || ds != _STR_SID(S)) { return 0; }
-        if (kind != 0 && kind != 1 && kind != 3) { return 0; }
+        if (kind != 1 && kind != 3) { return 0; }
         return _ppd_sval(S, kind, ti, e, ds, dn);
     }
     var h = _ppd_h;
@@ -398,16 +424,74 @@ fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     _gth_close(S, w);
     return 1;
 }
+# ⛔ 6.8.9 — AN IF VALUE OF A STRUCT IS NO `*S`, AT 8 BYTES OR LESS EITHER. A branch that is a handle, or an inline S, is the struct's value
+# (6.7.10's B7-1): `q = if (c) { h } else { k };` copies it into what q points at. Where a pointer is made, a declaration, an argument, a
+# literal's element, a `return`, there is no place for it, and its word was the pointer: `var q: *S = if (c) { h } else { k };` with an S of
+# 8 bytes crashed at `q.a`, for two handles with no message. A wider S is refused there (`_ie_big_err`). The value [ti, e) for a `*S` of the
+# struct `ds`: 1 = such an if, each of its branches the struct, refused at the first. CHANGELOG [6.8.9]
+fn _ie_sval(S, ti, e, ds): i64 {
+    if (e <= ti || ds <= 0 || ds >= 2048) { return 0; }
+    var a = _ie_unparen(S, ti, e);
+    if (TOKTYP(S, a) != 15) { return 0; }
+    if (_syntax_only == 1 || _panic == 1) { return 0; }
+    if (_dx_plain(S, ds) == 0 || STRUCTSZ(S, ds - 1) > 8) { return 0; }   # a `Str` handle is a word as it is
+    if (_ie_svals(S, a, _ie_pe, ds) == 0) { return 0; }
+    while (TOKTYP(S, a) == 15) {
+        var o = _pa_iopen(S, a);
+        a = _ie_unparen(S, o + 1, _pa_brace(S, o));
+    }
+    _tp_refd_at = a;
+    if (_tn_once(S, a) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": an if expression branch cannot be a struct value where a '");
+    _pa_tyname(S, ds, 1);
+    PRSTR("' is wanted: struct '");
+    _pa_tyname(S, ds, 0);
+    PRSTR("' - branch on a pointer (`&x`, or a `*T` value: `var p: ");
+    _pa_tyname(S, ds, 1);
+    PRSTR(" = h;` of a handle h)\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 1;
+}
+# 1 = each branch of the if [b, e), and of an if in one, is the struct `ds` by value: a handle, an inline one, a call, an operator's
+# result, `*p`.
+fn _ie_svals(S, b, e, ds): i64 {
+    if (_pa_iend(S, b) != e) { return 0; }
+    while (b < e) {
+        var o = _pa_iopen(S, b);
+        var c = _pa_brace(S, o);
+        var a = _ie_unparen(S, o + 1, c);
+        var pe = _ie_pe;
+        if (TOKTYP(S, a) == 15) { if (_ie_svals(S, a, pe, ds) == 0) { return 0; } }
+        else {
+            var p = _gz_split(S, a, pe);
+            if (p != 0 - 1) { if (_ppd_opv(S, a, p) != ds) { return 0; } }
+            elif (_hl_hdl(S, a, pe) != ds) { if (_hl_dinl(S, a, pe) != ds) { if (_hl_dstar_e(S, a, pe, 0) != ds) { return 0; } } }
+        }
+        b = c + 1;
+    }
+    return 1;
+}
 # ⛔ 6.8.8 — A STRUCT VALUE OF 8 BYTES OR LESS IS NO `*Str`: `pst = u;`, `w.pst = u;`, `*pp = u;`, `var p: *Str = u;` with u a `struct Q { a: i64; }`
 # stored u's word as the pointer, in silence, where they are refused into a `*S` (`_hl_psrc_copy`, `_sci_*`) and `take(u)` is into both; a
-# wider u is refused already (D106). In the places where the `*S` is: into a returned value and a literal's element it keeps its word, and a
-# declaration from a call or `*q` warns (6.8.0's a33, a34). 1 = refused. CHANGELOG [6.8.8]
+# wider u is refused already (D106). In the places where the `*S` is: into a returned value and a literal's element it keeps its word
+# (6.8.0's a33, a34). 1 = refused. CHANGELOG [6.8.8]
+# ⛔ 6.8.9 — A DECLARATION REFUSES WHAT THE ASSIGNMENT DOES (the user's rule of 2026-12-29: what one spelling refuses, every spelling
+# refuses): `var h: *P2 = *p;` with `p: *P3`, in every spelling of the dereference and at every size, kept p's first word as its address and
+# warned, where `h = *p;` is refused; so did a call that gives a struct of 8 bytes or less; and `var h: *Str = w;` of a wider struct's name
+# or field kept its first word, in a fn with no message. An operator's result too (`_ppd_opv`), `var h: *P2 = t + 1;`, and into a `*Str`
+# in each of the places above. CHANGELOG [6.8.9]
 fn _ppd_sval(S, kind, ti, e, ds, dn): i64 {
     if (e <= ti) { return 0; }
     var b = _ie_unparen(S, ti, e);
     var pe = _ie_pe;
     if (TOKTYP(S, b) == 15) {   # each branch
-        if (kind == 0 || _pa_iend(S, b) != pe) { return 0; }
+        if (_pa_iend(S, b) != pe) { return 0; }
         while (b < pe) {
             var o = _pa_iopen(S, b);
             var c = _pa_brace(S, o);
@@ -416,11 +500,24 @@ fn _ppd_sval(S, kind, ti, e, ds, dn): i64 {
         }
         return 0;
     }
-    if (kind == 0 && pe != b + 1) { if (TOKTYP(S, pe - 2) != 41) { return 0; } }   # a name, or a field
-    if (_gz_split(S, b, pe) != 0 - 1) { return 0; }
-    var sa = _hl_dinl(S, b, pe);
+    var p = _gz_split(S, b, pe);
+    var sa = 0;
+    if (p == 0 - 1) { sa = _hl_dinl(S, b, pe); }
+    else { sa = _ppd_opv(S, b, p); }
+    var wide = 0;   # 1 = no other refusal takes one over 8 bytes
+    var cure = kind == 0;   # 1 = the message ends in what to write
+    if (kind == 0 && p == 0 - 1) {
+        if (sa <= 0) { sa = _hl_dstar_e(S, b, pe, 0); }
+        if (TOKTYP(S, b) == 8) { wide = 1; }
+        elif (pe == b + 1 || TOKTYP(S, pe - 2) == 41) {   # a name, or a field
+            if (ds != _STR_SID(S)) { return 0; }   # the declaration's own refusal
+            wide = 1;
+            if (sa > 0) { cure = STRUCTSZ(S, sa - 1) > 8; }   # 6.8.8's message as it was
+        }
+    }
     if (sa <= 0 || sa == ds) { return 0; }
-    if (_dx_plain(S, sa) == 0 || STRUCTSZ(S, sa - 1) > 8) { return 0; }
+    if (_dx_plain(S, sa) == 0) { return 0; }
+    if (wide == 0 && STRUCTSZ(S, sa - 1) > 8) { return 0; }
     _tp_refd_at = b;
     var w = _ppd_hold(S, sa, ds);
     if (_tn_once(S, b) == 0) { return 1; }
@@ -434,12 +531,36 @@ fn _ppd_sval(S, kind, ti, e, ds, dn): i64 {
     PRSTR(S + 0xEC00000 + _src_span_nm(S, b, pe, TOKVAL(S, pe - 1)));
     PRSTR("', which is the struct '");
     _pa_tyname(S, sa, 0);
-    PRSTR("' - a struct value is no pointer to a different struct type\n");
+    if (cure == 1) {
+        PRSTR("' - declare '");
+        PRSTR(S + 0xEC00000 + dn);
+        PRSTR(": ");
+        if (p == 0 - 1) { if (TOKTYP(S, pe - 1) != 11 || TOKTYP(S, b) == 8) { PRSTR("*"); } }   # a call's result has no address
+        _pa_tyname(S, sa, 0);
+        PRSTR("' or bind a field\n");
+    } else {
+        PRSTR("' - a struct value is no pointer to a different struct type\n");
+    }
     _err_excerpt(S);
     STI(S, sv);
     _had_error = 1;
     _gth_close(S, w);
     return 1;
+}
+# The struct that the sum [b, ..) whose last operator stands at `p` is by value: what the operator fn of its left operand returns. 0: a
+# number, a pointer, a comparison (`p` -2), and the result of a generic operator fn that is a generic struct: its instance is known
+# only behind the parse. CHANGELOG [6.8.9]
+fn _ppd_opv(S, b, p): i64 {
+    if (p < 0) { return 0; }
+    var ls = _ssv_lty(S, b, p);
+    if (ls <= 0 || ls >= 2048) { return 0; }
+    if (_dyn_is(S, ls) == 1) { return 0; }
+    var ofi = _gs_op_fn(S, ls, p);
+    if (ofi < 0) { return 0; }
+    var r = GFRS(S, ofi);
+    if (r <= 0 || r >= 2048) { return 0; }
+    if (GFTP(S, ofi) != 0) { if (_ppd_gen(S, r) != 0) { return 0; } }
+    return r;
 }
 # ... held (`_gth_open`), when some T makes the two one struct. 6.8.6 (the user's D1 of 6.8.5: a generic is not judged
 # at an i64 that nothing calls it at): and the refusal of a struct passed by value, copied, stored in a field, written
@@ -1156,7 +1277,9 @@ fn _ic_pp_arg(S, a, d): i64 {
     if (_gen_arg_whole(S, a) == 0) { return 0 - 8; }
     var nt = TOKTYP(S, a + 1);
     if (nt == 10 || nt == 19) { return _ic_pp_deep(S, _fn_ret_ps(_gen_call_inst(S, a)), d); }
-    return _ic_pp_deep(S, _ic_pp_name(S, TOKVAL(S, a)), d);
+    var aw = _amp_aw(S, a);   # 6.8.9: an array of `**S`, by its name
+    if (aw == 0) { aw = _ic_pp_name(S, TOKVAL(S, a)); }
+    return _ic_pp_deep(S, aw, d);
 }
 # What a `*..*T` parameter of `d` stars binds from its argument's step word `w`: `d - 2` pointees down (`_pp_inner`,
 # one per star past two: a `***S`'s pin names a `**S`), the struct or scalar that pin names (`_ic_pp_sid`).

@@ -99,8 +99,8 @@ impl MB {
     fn mk7(self, a, b, c, d, e, f, g): P3 { var p: P3; p.x = load64(self) * 10000000 + a * 1000000 + b * 100000 + c * 10000 + d * 1000 + e * 100 + f * 10 + g; p.y = 0; p.z = p.x; return p; }
     fn mp7(self, a, b, c, d, e, f, g): P2 { var p: P2; p.x = 0; p.y = load64(self) * 10000000 + a * 1000000 + b * 100000 + c * 10000 + d * 1000 + e * 100 + f * 10 + g; return p; }
 }
-fn OV_add(a, b): OV { var p: OV; p.x = load64(a + 16) * 10 + load64(b + 16); p.y = 0; p.z = p.x; return p; }
-fn OW_add(a, b): OW { var p: OW; p.x = 0; p.y = load64(a + 8) * 10 + load64(b + 8); return p; }
+fn OV_add(a: *OV, b: *OV): OV { var p: OV; p.x = a.z * 10 + b.z; p.y = 0; p.z = p.x; return p; }
+fn OW_add(a: *OW, b: *OW): OW { var p: OW; p.x = 0; p.y = a.y * 10 + b.y; return p; }
 fn ON_add(a, b): OV { var p: OV; p.x = a * 10 + b; p.y = 0; p.z = p.x; return p; }
 fn hov(q: OV): i64 { return q.z; }
 fn how(q: OW): i64 { return q.y; }

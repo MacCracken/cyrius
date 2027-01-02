@@ -271,8 +271,8 @@
 # mutant: M-SWH1 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (GFTP(S, fi) != 0) { return 0; }\n    if (pk < 2) { return 0; }" -> "SWH0 the filed repro"
 # mutant: M-SWH2 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (pk < 2) { if (GFTP(S, fi) == 0) { return 0; } }" -> "SWHK6 "
 # mutant: M-SWHF src/frontend/parse/expr/stamp.cyr _bx_pscan "return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S)));" => "if (_bx_tkind(S, PEEKV(S)) == 2) { return 0; } return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S)));" -> "SWHF1 a plain fn"
-# mutant: M-SWHO1 src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }\n" => "" -> "SWHO1 an operator"
-# mutant: M-SWHO2 src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }" => "_ssc_arg(S, fi, 1, rb);" -> "SWHO11 "
+# mutant: M-SWHO1 src/frontend/parse/fn/call_agg.cyr _op_rhs "{ if (_ssc_arg(S, fi, 1, rb) == 0) { _ssc_unty(S, fi, 1, rb); } }" => "{ }" -> "SWHO1 an operator"
+# mutant: M-SWHO2 src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_err_n + _tsc_n == er) { if (_ssc_arg(" => "if (S != 0) { if (_ssc_arg(" -> "SWHO11 "
 #
 # SWW (6.8.4): a struct over 8 B into a parameter of another type of one word (its block, after SWHKO1).
 # mutant: M-SWW1 src/frontend/parse/expr/stamp.cyr _bx_wkind "    if (_tpn_kw(S, tnoff) == 60) { return 5; }\n" => "" -> "SWW C"

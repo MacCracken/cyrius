@@ -1,4 +1,5 @@
-# hashmap_rehash_frees.tcyr — 6.7.21: a map's rehash gives back the table it outgrows.
+# hashmap_rehash_frees.tcyr — 6.7.21: a map's rehash gives back the table it outgrows; 6.8.9: and map_free_a
+# the last two blocks.
 #
 # WHY. _map_rehash_a / _map_u64_rehash_a moved every live entry into a fresh alloc_via table and
 # never called free_via on the old one, so through an Allocator that frees (fl_allocator(),
@@ -8,7 +9,12 @@
 # entries are moved (a no-op on the bump heap and arenas). The stdlib pass, phase P2a
 # (docs/development/roadmap.md); CHANGELOG [6.7.21].
 #
+# 6.8.9: and nothing gave back the live table and the header (issues/archived/2027-01-01-a-hash-table-cant-be-given-back.md).
+#
 # Rows, for each key type (cstr, Str, u64):
+#   - map_free_a: after the 5,000 inserts it frees two blocks, the live table and then the header, and nothing that
+#     was granted stays allocated; through fl_allocator() both are back on their class lists; 0 for no map, freeing nothing;
+#     0 through an Allocator that frees nothing; through poison_allocator() no freed block is read or written
 #   - a counting Allocator over the freelist (over alloc() on cx, where fl_alloc answers 0 by
 #     design): 5,000 inserts ask 11 blocks (header + 10 tables) and free 9 — every outgrown table,
 #     each once, never the live one (0 before) — and every value answers;
@@ -24,7 +30,7 @@
 #     unchanged, an overwrite still served, after alloc_pop() it doubles.
 # MUTATION (6.7.21): _map_rehash_free_old's free_via removed -> the counting rows read 0 frees and
 # the fl_allocator / injection / no-EMPTY rows miss their free (RED); the free moved before the
-# move loop -> the poison rows read the fill where the values were.
+# move loop -> the poison rows read the fill where the values were. 6.8.9's are in tests/data/mutants/collections.txt.
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
@@ -141,6 +147,8 @@ var g_bad_frees = 0;
 var g_blocks: i64[64];
 var g_live: i64[64];
 var g_nblocks = 0;
+var g_freed0 = 0;    # the last two blocks handed to the Allocator's free
+var g_freed1 = 0;
 
 fn _rk_raw_alloc(size): i64 {
     #ifdef CYRIUS_TARGET_CX
@@ -177,6 +185,8 @@ fn _rk_va_realloc(state, old_ptr, old_size, new_size): i64 {
 # not passed on).
 fn _rk_va_free(state, ptr): i64 {
     g_frees = g_frees + 1;
+    g_freed0 = g_freed1;
+    g_freed1 = ptr;
     var i = 0;
     while (i < g_nblocks) {
         if (load64(&g_blocks + i * 8) == ptr) {
@@ -236,12 +246,29 @@ fn _rk_counting_rows(kind): i64 {
     assert_eq(_rk_live_blocks(), 2, "what stays allocated: the header and the live table");
     assert_eq(_rk_is_live(map_entries(m)), 1, "the live table was never freed");
     assert_eq(_rk_held(kind, m, keys, 0, 5000), 5000, "all 5,000 values answer after 9 moves");
+    var tab = map_entries(m);
+    assert_eq(map_free_a(ca, m), 0, "map_free_a -> 0");
+    assert_eq(g_frees, 11, "map_free_a frees two blocks");
+    assert_eq(g_freed0, tab, "the live table first");
+    assert_eq(g_freed1, m, "then the header");
+    assert_eq(g_bad_frees, 0, "each of them once");
+    assert_eq(_rk_live_blocks(), 0, "nothing stays allocated");
+    var nm = _rk_new_a(kind, ca);
+    var f0 = g_frees;
+    assert_eq(map_free_a(ca, nm), 0, "a map that holds nothing -> 0");
+    assert_eq(g_frees - f0, 2, "its two blocks too");
     return 0;
 }
 
 _rk_counting_rows(0);
 _rk_counting_rows(1);
 _rk_counting_rows(2);
+
+test_group("map_free_a: no map, and an Allocator that frees nothing");
+_rk_count_reset();
+assert_eq(map_free_a(ca, 0), 0, "map_free_a(a, 0) -> 0");
+assert_eq(g_frees, 0, "and frees nothing");
+assert_eq(map_free_a(default_alloc(), map_new()), 0, "the default Allocator: 0");
 
 # ---- a table with no EMPTY slot rebuilds at the same capacity into a fresh table ----
 # 12 live in 16, 8 deleted (counted), the other 4 slots tombstoned by hand (as majra relay.cyr
@@ -307,6 +334,14 @@ fn _rk_fl_rows(kind): i64 {
     assert_eq(fl_class_free_count(sz), listed + 1, "the 16-slot table it left is on its class list");
     assert_eq(fl_alloc(sz), old, "and fl_alloc hands that block out next");
     assert_eq(_rk_held(kind, m, keys, 0, 13), 13, "the 13 values moved with the map");
+    var t2 = map_entries(m);
+    sz = _rk_table_bytes(kind, 32);
+    listed = fl_class_free_count(sz);
+    var hl = fl_class_free_count(32);
+    map_free_a(fa, m);
+    assert_eq(fl_class_free_count(sz), listed + 1, "map_free_a: the 32-slot table is on its class list");
+    assert_eq(fl_class_free_count(32), hl + 1, "map_free_a: so is the 32-byte header");
+    assert_eq(fl_alloc(sz), t2, "and fl_alloc hands the table out next");
     return 0;
 }
 
@@ -354,8 +389,9 @@ fn _rk_poison_rows(kind): i64 {
     var m = _rk_new_a(kind, pa);
     assert_eq(_rk_fill_a(kind, pa, m, keys, 0, 5000), 0, "every insert returned 0");
     assert_eq(_rk_held(kind, m, keys, 0, 5000), 5000, "all 5,000 values answer");
+    map_free_a(pa, m);
     poison_sweep();
-    assert_eq(poison_violations() - v0, 0, "the sweep finds no write to a freed table");
+    assert_eq(poison_violations() - v0, 0, "the sweep finds no write to a freed table, map_free_a's among them");
     return 0;
 }
 

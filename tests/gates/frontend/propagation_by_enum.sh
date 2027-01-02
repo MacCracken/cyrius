@@ -18,10 +18,11 @@
 #   O+a ... one program, with an `Option`, a `Result`, an enum of its own and an `Option` whose `Some` has the tag 0: one answer; O+t with the tag 2
 #   P   refused by name: an `Either` (the agent default b5), and what cannot be known: a call through a variable, a fn that hands one on, two
 #       enums from one fn, a fn declared `: Option` that gives none, one declared `: Result` that gives an Option
+#   V   ... a call through a variable in a program with no Option and no Either too (6.8.9, the user's Q9): where it has a `: stack` enum the fn may
+#       give a pair, whose tag was read as the address of a box (SIGSEGV, compile rc 0). Without one every value is a box, and `?` goes on
 #   H   refused by name, at the `?`: a `None` that would leave a fn that gives another enum, whose caller read an `Ok` (the filed one's tag is
 #       0), and another enum's failing case out of a fn that gives an `Option`, which read as a `Some` (the agent default b14)
-#   K   control: a box by name, in a variable, a field, behind `*p` and `load64`; with no Option in the program a call through a variable
-#       is a box as before; an `Either` and an `Option` of the program's own that are none
+#   K   control: a box by name, in a variable, a field, behind `*p` and `load64`; an `Either` and an `Option` of the program's own that are none
 #   L   --syntax-only of one file (lint) says nothing of a fn that hands on what a sibling's fn gives, and refuses what it can see
 #
 # On real machines too: tests/tcyr/crossos/option_propagation.tcyr.
@@ -65,7 +66,10 @@
 # mutant: declared_option_is_a_box src/frontend/parse/pair_check.cyr _q_how "        return _q_no(3, fi);" => "        return 0;" -> "P+f (x86"
 # mutant: declaration_unasked src/frontend/parse/pair_check.cyr _q_how " && d != 0 - 17) { return r; }" => ") { return r; }" -> "P+g (x86"
 # mutant: name_is_enough src/frontend/parse/types/enum.cyr _enum_field_mem "        if (t == 14) { return 0; }" => "        if (t == 14) { return 1; }" -> "K (x86"
-# mutant: asked_with_no_option src/frontend/parse/pair_check.cyr _q_how "    if (_qk_on == 0) { return r; }\n" => "" -> "K+a (x86"
+# mutant: asked_with_no_option src/frontend/parse/pair_check.cyr _q_how "        return r;\n    }\n    var d = 0;" => "    }\n    var d = 0;" -> "V+k (x86"
+# mutant: variable_is_a_box_with_no_option src/frontend/parse/pair_check.cyr _q_how "        if (r == 0 && _enum_stk == 1 && (fl & 0x10000000) != 0) { return _q_no(7, fi); }\n" => "" -> "V (x86"
+# mutant: variable_is_refused_where_all_are_boxes src/frontend/parse/pair_check.cyr _q_how "r == 0 && _enum_stk == 1 && (fl" => "r == 0 && (fl" -> "V+k2 (x86"
+# mutant: variable_gives_an_option_everywhere src/frontend/parse/pair_check.cyr _q_ok "        if (why == 7) {" => "        if (why == 8) {" -> "V (x86"
 # mutant: dyn_names_no_enum src/frontend/parse/types/dyn_call.cyr _dyn_proto " | 256 | _enum_ann_kind(S, fi)" => " | 256" -> "O+a (x86): with lib/tagged.cyr's Result"
 # mutant: slot_gives_what_it_likes src/frontend/parse/types/dyn_call.cyr _dyn_enum_odd "                if (q != 0 && q != ek) { return m; }\n" => "" -> "P+h (x86"
 # mutant: name_is_an_option src/frontend/parse/pair_check.cyr _q_how "    if (d == 0 - 17 && _qk_opt == 0) { d = 0 - 18; }" => "" -> "K+e (x86"
@@ -726,6 +730,61 @@ P
     row "H+l $e" 12 "an Option whose Some has the tag 0 and a Result hand their failing cases on" < "$T/t"
 done
 
+# ── V ── a call through a variable with neither an Option nor an Either in the program
+PREO=$PRE
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+enum R: stack { Fine(v); Bad(e); }
+enum B { Go(v); No(e); }
+struct S { f: i64; }
+fn mk(n) { if (n > 5) { return Bad(9); } return Fine(n); }
+fn bx(n) { if (n) { return Go(n); } return No(9); }'
+BOXW=' gives a pair or the address of a box - call the fn by its name or as `&f`, or bind what it gives: `var tag, val = f();`, or `var b = f();` and `b?`'
+no V "return callptr(p, 3)?; the filed program, SIGSEGV before" "cannot tell whether a call through a variable$BOXW" 'fn f(p) { return callptr(p, 3)@@?; }
+syscall(60, f(&mk));'
+no V+a "... a statement, a closure held in a variable, a field, in a closure, in a generic" "cannot tell whether a call through a variable$BOXW" 'fn a(p) { callptr(p, 3)@@?; return Fine(1); }
+fn b() { var g = |x| mk(x); return Fine(fncall1(g, 3)@@? + 1); }
+fn c(s: S) { var v = callptr(s.f, 3)@@?; return Fine(v); }
+fn d(p) { var g = |x| { var v = fncall1(p, x)@@?; return Fine(v); }; return fncall1(g, 1); }
+fn e<T>(x: T, p) { var v = callptr(p, 3)@@?; return Fine(v); }
+fn m(): i64 { var a, b = e(1, &mk); return b; }
+syscall(60, m());'
+no V+b "... a fn that hands such a call on, above and below it, declared : Result or not" "cannot tell whether 'hand', which hands on a call through a variable,$BOXW" 'fn t(p, n) { var v = hand(p, n)@@?; return Fine(v); }
+fn hand(p, n) { return callptr(p, n); }
+fn u(p, n) { var v = hand(p, n)@@?; return Fine(v); }
+syscall(60, 0);'
+no V+c "... with lib/result.cyr" "cannot tell whether 'hand', which hands on a call through a variable,$BOXW" 'include "lib/result.cyr"
+fn hand(p, n): Result { return callptr(p, n); }
+fn t(p, n) { var v = hand(p, n)@@?; return Ok(v); }
+syscall(60, 0);'
+{ printf '%s\n' "$PRE"; cat <<'P'; } > "$T/t"
+include "lib/alloc.cyr"
+fn a(p) { var t, v = callptr(p, 3); if (t != 0) { return Bad(v); } return Fine(v); }
+fn b(p) { var r = callptr(p, 4); return Go(r?); }
+fn c() { var v = callptr(&mk, 5)?; return Fine(v); }
+fn d() { var v = mk(6)?; return Fine(v); }
+fn h(p, n) { var t, v = callptr(p, n); if (t != 0) { return Bad(v); } return Fine(v); }
+fn e(p) { var v = h(p, 2)?; return Fine(v); }
+fn m(): i64 { var t, v = a(&mk); var w, x = d(); var y, z = e(&mk); var q, k = c(); return t * 100 + v * 10 + load64(b(&bx) + 8) + k + w * 50 + x + z; }
+alloc_init();
+syscall(60, m());
+P
+row V+k 100 "control: the ways that it names: the pair bound, a box by its name, &f, a fn that hands it on by its parts" < "$T/t"
+cat > "$T/t" <<'P'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+enum B { Go(v); No(e); }
+fn bx(n) { if (n) { return Go(n); } return No(9); }
+fn f(p, n) { return Go(callptr(p, n)? + hand(p, n)?); }
+fn hand(p, n) { return callptr(p, n); }
+fn m(): i64 { return load64(f(&bx, 4) + 8) * 10 + load64(f(&bx, 0) + 8); }
+alloc_init();
+syscall(60, m());
+P
+row V+k2 89 "control: in a program without a \`: stack\` enum every value is a box" < "$T/t"
+PRE=$PREO
+
 # ── K ── what is no Option
 { sed '/tagged/d' <<'P'; } > "$T/t"
 include "lib/syscalls.cyr"
@@ -744,12 +803,12 @@ struct F { r: i64; }
 fn bx(n) { if (n) { return Go(n); } return No(9); }
 fn a1(n) { var r = bx(n); var f: F; f.r = r; var p = &f; return Go(bx(n)? + r? + f.r? + *p? + load64(&r)? + callptr(&bx, n)?); }'
 { printf '%s\n' 'include "lib/syscalls.cyr"' 'include "lib/fnptr.cyr"' 'include "lib/alloc.cyr"' 'include "lib/result.cyr"' "$BOX"; cat <<'P'; } > "$T/t"
-fn a2(n) { var p = &bx; return Go(callptr(p, n)?); }
+fn a2(n) { var p = &bx; var b = callptr(p, n); return Go(b?); }
 fn m(): i64 { var r = a1(4); var q = a2(5); var z = a2(0); return load64(r + 8) * 2 + load64(q + 8) + load64(z) + load64(z + 8); }
 alloc_init();
 syscall(60, m());
 P
-row K+a 63 "a box, whatever holds it, and with no Option through a variable" < "$T/t"
+row K+a 63 "a box, whatever holds it" < "$T/t"
 { printf '%s\n' 'include "lib/syscalls.cyr"' 'include "lib/fnptr.cyr"' 'include "lib/alloc.cyr"' 'include "lib/tagged.cyr"' "$BOX"; cat <<'P'; } > "$T/t"
 fn a2(n) { var p = &bx; var r = callptr(p, n); return Go(r?); }
 fn m(): i64 { var r = a1(4); var q = a2(5); return load64(r + 8) * 2 + load64(q + 8); }
@@ -856,7 +915,7 @@ if [ "$got" = "4:36: \`?\` cannot tell whether a call through a variable$VIA" ];
 else bad "L: --syntax-only: $(printf '%s' "$got" | head -3 | cut -c1-200 | tr '\n' '|')"; fi
 
 echo
-floor=436   # 62 programs on 7 targets, one file read alone
+floor=478   # 68 programs on 7 targets, one file read alone
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

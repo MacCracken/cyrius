@@ -187,6 +187,7 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
     if (term == 11) { _fla_stp = st; }   # 6.6.20: a for step's field source ends at `)`
     var w = _sc_arm(S);
     var en = _err_n + _tsc_n;   # 6.7.21: what the source reports itself
+    if (dt == 0 - _STR_SID(S)) { if (_agc_hdl() == 0) { _ie_hwant(S, st, _hl_dx_end(S, st, term)); } }   # 6.8.9
     PCMPE(S);
     _mv_asg_src(S, noff, st);   # 6.7.11: a multi-value call into a named struct
     var dx = _dyn_dst_chk(S, st, dt);   # 6.7.8: a whole dyn result goes only into that dyn

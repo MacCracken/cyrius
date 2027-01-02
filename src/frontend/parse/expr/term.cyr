@@ -666,6 +666,9 @@ fn _op_lhs_call_sv(S, fi): i64 {
 # name when that fn declares parameter 0 as another struct (`fn Pt_add(a: Q, b: Pt)` read a Pt as a
 # Q). Named by the operand's first name (`p`, `(p)`, `mkp(..)`), else by its struct. Emits nothing.
 # CHANGELOG [6.7.3]
+# ⛔ 6.8.9 — AND AS A WORD (the user's rule of 2026-12-29: what one spelling refuses, every spelling refuses): `p - q` with `fn P3_sub(x: i64,
+# y: P3)` passed p's ADDRESS, another number on each run, where `P3_sub(p, q)` is refused and p on the right of an operator is too (6.8.2's
+# a7): an integer, a float, a `cstring`, an enum; and a `bool`, for a struct of any size. CHANGELOG [6.8.9]
 fn _op_lhs_check(S, fi, stype, beg): i64 {
     if (stype <= 0) { return 0; }
     if (stype >= 2048) { return 0; }
@@ -676,7 +679,24 @@ fn _op_lhs_check(S, fi, stype, beg): i64 {
     var en = GTI(S);
     STI(S, beg);   # 6.7.23: a refusal is reported at the operand
     var r = _sarg_type_err(S, fi, 0, stype, nm);
+    if (r == 0) {
+        STI(S, en - 1);   # the operator: the operand ends there
+        r = _op_lhs_word(S, fi, beg);
+        if (r == 0) { r = _ssc_unty(S, fi, 0, beg); }   # one with no type
+    }
     STI(S, en);
+    return r;
+}
+fn _op_lhs_word(S, fi, beg): i64 {
+    if (fi < 0) { return 0; }
+    if (L64(_fnt_params + fi * 8) != 2 || _pd_row(fi) != 0) { return 0; }   # the operator's own error
+    if (_pbool_get(fi, 0) == 1) {
+        return _bx_refuse(S, beg, "cannot pass a value that is not a bool to bool parameter ", _bx_pname(S, fi, 0), " of ",
+          _fn_src_name(S, fi, _bx_fname(S, fi)));
+    }
+    _ssc_ol = 1;
+    var r = _ssc_arg(S, fi, 0, beg);
+    _ssc_ol = 0;
     return r;
 }
 # 1 = the operand [b, e) just parsed is a struct VALUE: its recorded type is a struct (a name, under

@@ -274,7 +274,7 @@ BEGIN {
     p("var OB = OV { 0, 0, 3 };")
     p("var NA = ON { 4 };")
     p("var NB = ON { 2 };")
-    p("fn OV_add(a, b): OV { var q: OV; q.x = load64(a + 16) * 10 + load64(b + 16); q.y = 0; q.z = q.x; return q; }")
+    p("fn OV_add(a: *OV, b: *OV): OV { var q: OV; q.x = a.z * 10 + b.z; q.y = 0; q.z = q.x; return q; }")
     p("fn ON_add(a, b): OV { var q: OV; q.x = a * 10 + b; q.y = 0; q.z = q.x; return q; }")
     p("fn hov(q: OV): i64 { return q.z; }")
     p("fn rov(): OV { return OA + OB; }")
@@ -282,7 +282,7 @@ BEGIN {
       p("struct OW { x; y; }")
       p("var WA = OW { 0, 9 };")
       p("var WB = OW { 0, 1 };")
-      p("fn OW_add(a, b): OW { var q: OW; q.x = 0; q.y = load64(a + 8) * 10 + load64(b + 8); return q; }")
+      p("fn OW_add(a: *OW, b: *OW): OW { var q: OW; q.x = 0; q.y = a.y * 10 + b.y; return q; }")
       p("fn how(q: OW): i64 { return q.y; }")
     }
     mimpl = "impl MB {"
@@ -496,8 +496,8 @@ impl B {
   fn mk(self, a): P3 { var p: P3; p.x = load64(self) + a; p.y = 0; p.z = p.x; return p; }
   fn mp(self, a): P2 { var p: P2; p.x = 1; p.y = load64(self) + a; return p; }
 }
-fn V3_add(a, b): V3 { var p: V3; p.x = 0; p.y = 0; p.z = load64(a + 16) + load64(b + 16); return p; }
-fn V2_add(a, b): V2 { var p: V2; p.x = 0; p.y = load64(a + 8) + load64(b + 8); return p; }
+fn V3_add(a: *V3, b: *V3): V3 { var p: V3; p.x = 0; p.y = 0; p.z = a.z + b.z; return p; }
+fn V2_add(a: *V2, b: *V2): V2 { var p: V2; p.x = 0; p.y = a.y + b.y; return p; }
 fn hy(q: P2): i64 { return q.y; }
 var bb = B { 40, 0 };
 var A = V3 { 1, 2, 3 };
@@ -623,7 +623,7 @@ refuse_all pair-return "$T/rp.cyr" "returns it in two registers, so .return. tak
 cat > "$T/rpok.cyr" <<'EOF'
 struct P2 { x; y; }
 impl P2 { fn mk(self, n): P2 { var p: P2; p.x = n; p.y = n + 1; return p; } }
-fn P2_add(l, r): P2 { var p: P2; p.x = load64(l) + load64(r); p.y = 0; return p; }
+fn P2_add(l: *P2, r: *P2): P2 { var p: P2; p.x = l.x + r.x; p.y = 0; return p; }
 fn mk2(a, b): P2 { var p: P2; p.x = a; p.y = b; return p; }
 fn r_local(a, b): P2 { var p: P2 = mk2(a, b); return p; }
 fn r_samecall(a, b): P2 { return mk2(a, b); }
@@ -711,8 +711,8 @@ refuse_all op-arity "$T/ro.cyr" "_add. expects" 4
 cat > "$T/rook.cyr" <<'EOF'
 struct V2 { x; y; }
 struct V3 { x; y; z; }
-fn V2_add(a, b): i64 { return load64(a + 8) + load64(b + 8); }
-fn V3_add(a, b): V3 { var p: V3; p.x = load64(a) + load64(b); p.y = 0; p.z = 0; return p; }
+fn V2_add(a: *V2, b: *V2): i64 { return a.y + b.y; }
+fn V3_add(a: *V3, b: *V3): V3 { var p: V3; p.x = a.x + b.x; p.y = 0; p.z = 0; return p; }
 fn main(): i64 {
     var a: V2; a.x = 1; a.y = 7;
     var b: V2; b.x = 2; b.y = 5;

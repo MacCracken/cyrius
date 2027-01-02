@@ -201,6 +201,175 @@ fn _asw_say(S, a, k): i64 {
     STI(S, sv);
     return 0;
 }
+# ⛔ 6.8.9 (the user's Q2, 2027-01-01) — A `Str` IS NO NUMBER. A `Str`'s value is the address of its header (an inline one's name that of its
+# bytes), and `x - s`, `s * 2`, `-s` computed with it, with no message, where `s.len` or `s.data` is meant: refused, in a fn, at top level and
+# in a closure, for a name, a field, a call or method that gives one, `*p` of a `*Str`, an if-expression of these. Behind `* / % << >> >>>`,
+# their compound forms, a unary `-` or `~`, in front of `* / % << >> >>>`, and behind a `-` whose left side is no address by its type. What an
+# address means something in stays: `s + 8`, `s & 7`, a comparison, the distance `t - s`, an argument, an operator fn's operand; and `s + 0` is
+# the address as a number, for the distance from one in a name with no type. 6.8.8 (b51) refused `x - s` of a captured name alone.
+# CHANGELOG [6.8.9]
+# The factor [ti0, cursor) was just parsed; a binary `-` before it is `_strh_sub`'s.
+fn _strh_rchk(S, ti0): i64 {
+    var n = TOKTYP(S, GTI(S));
+    var t = TOKTYP(S, ti0 - 1);
+    # asked of every factor: neither `* / % << >>` (8 9 34 38 39) behind it nor one of these, `=` (4), `-` (7) or `~` (37) before it
+    if (n < 64) { if (t < 64) { if ((((0xC400000300 >> n) | (0xE400000390 >> t)) & 1) == 0) { return 0; } } }
+    if (_panic + _syntax_only != 0 || _dyn_p2 == 0 || _STR_SID(S) <= 0) { return 0; }   # pass 1 may not have read `Str` yet
+    n = _gz_bin(n);
+    var un = 1 - _tok_opnd_end(TOKTYP(S, ti0 - 2));   # 1 = that operator is a unary one: `*s`, `&s`, `-s`
+    if (n == 2) {
+        if (un == 1) { if (t == 8 || t == 27) { return 0; } }
+    } elif (t == 4) {   # `r -= s;`
+        if (n != 0) { return 0; }
+        t = TOKTYP(S, ti0 - 2);
+        if (t == 7) {
+            if (_strh_at(S, ti0, GTI(S)) == 0) { return 0; }
+            t = _vsl_sbeg(S, ti0 - 2);
+            if (t < 0) { return 0; }
+            return _strh_dist(S, t, ti0 - 2, ti0);   # the whole place: `w.e -= s` is `w.e - s`
+        }
+        if (_gz_bin(t) != 2) { return 0; }
+    } elif (t == 7) { if (un == 0) { return 0; } }
+    elif (t != 37) { if (un == 1 || _gz_bin(t) != 2) { return 0; } }
+    if (ti0 == _sop_rti) { if (n != 2 || _op_opd_cont(S, ti0, TOKTYP(S, GTI(S))) == 0) { return 0; } }   # `o * s`: an argument
+    if (_strh_at(S, ti0, GTI(S)) == 0) { return 0; }
+    if (n == 2) { if (_strh_opfn(S, ti0) == 1) { return 0; } }
+    return _strh_say(S, 0);
+}
+# 1 = the `*` or `/` at the cursor calls the program's own `Str_mul` / `Str_div` with the inline `Str` [ti0, cursor), as it calls `P_mul` for a P:
+# the operand is that fn's argument. A handle and `*p` are addresses there, and dispatch nothing.
+fn _strh_opfn(S, ti0): i64 {
+    if (_strh_k != 2) { return 0; }
+    var ss = _STR_SID(S);
+    if (_op_lst(S, ti0) != ss) { return 0; }
+    var t = TOKTYP(S, GTI(S));
+    if (t == 8 || t == 119) { return _op_fn_peek(S, ss, "mul", 3) >= 0; }
+    if (t == 9) { return _op_fn_peek(S, ss, "div", 3) >= 0; }
+    return 0;
+}
+# The binary `-` at token k with the left side [b, k), its right side just parsed.
+fn _strh_sub(S, b, k): i64 {
+    if (_panic + _syntax_only != 0 || _dyn_p2 == 0 || _STR_SID(S) <= 0) { return 0; }
+    if (_strh_at(S, k + 1, GTI(S)) == 0) { return 0; }
+    return _strh_dist(S, b, k, k + 1);
+}
+# ... its right side, from token r, is a `Str`: refused where the left one is no address.
+fn _strh_dist(S, b, k, r): i64 {
+    if (_strh_adr(S, b, k) == 1) { return 0; }
+    _strh_at(S, r, GTI(S));
+    return _strh_say(S, _gth_dep(S, b, k));   # in a generic's base: at a T that is a `Str` it is a distance
+}
+# `t *= 2;` is `t * 2`: the place that `OP =` before the cursor writes is a `Str` in front of `* / % << >> >>>`. An inline one is refused as the
+# struct it is (`_asg_struct_refused`, `_dst_cop_err`).
+fn _strh_cop(S, cop): i64 {
+    if (_gz_bin(cop) != 2) { return 0; }
+    if (_panic + _syntax_only != 0 || _dyn_p2 == 0 || _STR_SID(S) <= 0) { return 0; }
+    var o = GTI(S) - 2;
+    var b = _vsl_sbeg(S, o);
+    if (b < 0) { return 0; }
+    if (_istr_at(S, b, o) != 0) { return 0; }
+    if (_strh_at(S, b, o) == 0) { return 0; }
+    return _strh_say(S, 0);
+}
+# The value [a, e) is a `Str`: 1 a handle, whose word is its header's address, 2 an inline one or `*p`, whose word is its bytes' (`_strh_a`,
+# `_strh_e` its span; of an if-expression the first branch's), else 0. A closure's copy of an inline one is refused wherever a word is wanted
+# (`_cwp_note`).
+var _strh_a = 0;
+var _strh_e = 0;
+var _strh_k = 0;
+fn _strh_at(S, a, e): i64 {
+    _strh_k = 0;
+    if (e <= a) { return 0; }
+    var c = _hl_cp;
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    while (TOKTYP(S, a) == 15) {
+        if (_hl_ie_str(S, a, e) == 0) { _hl_cp = c; return 0; }
+        var o = _pa_iopen(S, a);
+        a = _ie_unparen(S, o + 1, _pa_brace(S, o));
+        e = _ie_pe;
+    }
+    _strh_a = a;
+    _strh_e = e;
+    var k = _istr_at(S, a, e);
+    if (k == 1 || k == 2) { _strh_k = 2; }
+    elif (k == 0) {
+        if (_hl_hstr(S, a, e) != 0) { _strh_k = 1; }
+        elif (_hl_dstar_e(S, a, e, 0) == _STR_SID(S)) { _strh_k = 2; }
+    }
+    _hl_cp = c;
+    return _strh_k;
+}
+# 1 = the value [b, e) is an address by its type, and `- s` behind it a distance in bytes: `&x`, a `*u8`, a `Str`, a `cstring`, a struct's handle, a
+# string literal, a sum with one of these, an if-expression with one as a branch. Not a pointer with a longer step: `p - s` with `p: *P3` takes s
+# for a number of P3s.
+fn _strh_adr(S, b, e): i64 {
+    b = _ie_unparen(S, b, e);
+    e = _ie_pe;
+    if (b >= e) { return 0; }
+    var t = TOKTYP(S, b);
+    if (t == 15) {
+        while (b < e) {
+            var o = _pa_iopen(S, b);
+            if (o < 0) { return 0; }
+            var c = _pa_brace(S, o);
+            if (c < 0) { return 0; }
+            if (_strh_adr(S, o + 1, c) == 1) { return 1; }
+            b = c + 1;
+        }
+        return 0;
+    }
+    var p = _gz_split(S, b, e);
+    if (p >= 0) {
+        if (_gz_bin(TOKTYP(S, p)) != 1) { return 0; }
+        var r = _strh_adr(S, p + 1, e);
+        if (TOKTYP(S, p) == 7 || TOKTYP(S, p) == 116) { if (r == 1) { return 0; } }   # a distance
+        if (r == 1) { return 1; }
+        return _strh_adr(S, b, p);
+    }
+    if (p != 0 - 1) { return 0; }
+    if (t == 27 || t == 30) { return 1; }
+    var w = _hl_pw(S, b, e);
+    if (w != 0) { return _ps_step(w) <= 1; }
+    if (e == b + 1) { if (t == 2) {
+            if (_hl_name_ty(S, TOKVAL(S, b)) != 0) { return 1; }
+            if (_noff_is(S, TOKVAL(S, b), "self", 4) == 1) { if (GFMETH(S, _cur_fn_ix) != 0) { return 1; } }   # an `impl Str`'s, which no struct types
+        } }
+    if (_strh_at(S, b, e) != 0) { return 1; }
+    return _csv_at(S, b, e) >= 0;
+}
+# ... refused at it, in a generic's base when it is used (`dep` 1).
+fn _strh_say(S, dep): i64 {
+    var a = _strh_a;
+    var t = _dsr_t;
+    _dsr_t = dep;
+    var go = _dyn_ebeg(S, a);
+    _dsr_t = t;
+    if (go == 0) { return 1; }
+    PRSTR("'");
+    _strh_pr(S, a);
+    PRSTR("' is the address of its Str's ");
+    if (_strh_k == 2) { PRSTR("bytes"); } else { PRSTR("header"); }
+    if (TOKTYP(S, a) == 8) { a = a + 1; }   # `*p`'s field is `p.len`
+    PRSTR(" here - write `");
+    _strh_pr(S, a);
+    PRSTR(".len` or `");
+    _strh_pr(S, a);
+    PRSTR(".data`, or `(");
+    _strh_pr(S, _strh_a);
+    PRSTR(" + 0)` for that address");
+    _dyn_eend(S);
+    return 1;
+}
+# The tokens [a, _strh_e) as written, a dereference in parentheses before a field.
+fn _strh_pr(S, a): i64 {
+    var w = 0;
+    if (a != _strh_a) { if (TOKTYP(S, a) == 8) { w = 1; } }
+    if (w == 1) { PRSTR("("); }
+    PRSTR(S + 0xEC00000 + _src_span_nm(S, a, _strh_e, TOKVAL(S, _strh_e - 1)));
+    if (w == 1) { PRSTR(")"); }
+    return 0;
+}
 # 1 = `noff` names a typed pointer here (no struct pointee: `_hl_name_ty` answers those): a `*T` / `**T` local or
 # parameter (its pointer bit), a capture of one, a `*T` global (its var type `0 - step`, above the vector band).
 fn _asw_ptr_name(S, noff): i64 {
@@ -261,7 +430,8 @@ fn _PEXPR_IMPL(S): i64 {
         }
         elif (typ == 7) {
             var subst = _op_lst(S, _xbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
-            STI(S, GTI(S) + 1);
+            var mk = GTI(S);
+            STI(S, mk + 1);
             if (subst == F64_TYID || subst == F32_TYID) { _flt_arith(S, subst, 1); }
             elif (subst > 0) { EMIT_OP_DISPATCH(S, subst, "sub", 3, _xbeg); _cfo = 0; ps = GPSC(S); }   # 6.7.9
             else {
@@ -278,7 +448,10 @@ fn _PEXPR_IMPL(S): i64 {
                     else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
                 } else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
             }
-            if (subst <= 0) { _INT_F64_MIX(S, _xbeg, _rhs_b - 1); }
+            if (subst <= 0) {
+                _INT_F64_MIX(S, _xbeg, _rhs_b - 1);
+                _strh_sub(S, _xbeg, mk);   # 6.8.9
+            }
         }
         # v5.6.2: +| / +? / -| / -? — saturating / checked add/sub.
         # Compiles to a call into lib/overflow.cyr (`_pexpr_ovf_name`). No constant-fold
@@ -289,10 +462,12 @@ fn _PEXPR_IMPL(S): i64 {
         # restored q's step, q + 5 (6.6.17-6.7.10; the user's decision
         # (a), 2026-10-13). CHANGELOG [6.7.11]
         elif (_pexpr_ovf_name(typ) != 0) {
-            STI(S, GTI(S) + 1);
+            var ok = GTI(S);
+            STI(S, ok + 1);
             EPUSHR(S);
             SPSC(S, 0);
             PARSE_TERM(S);
+            if (typ == 117 || typ == 118) { _strh_sub(S, _xbeg, ok); }   # 6.8.9
             EPUSHR(S);
             EMIT_OVF_CALL(S, _pexpr_ovf_name(typ));
             SPSC(S, 0); ps = 0;

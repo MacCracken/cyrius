@@ -5,6 +5,8 @@
 # so a program could not say whether the certificate was from nobody it trusts or for another name; which alert the peer
 # had sent was not kept at all. tls_get_last_error and tls_get_peer_alert ask for it now, on both backends.
 #
+# 6.8.9: tls_get_version, the version that was agreed on: the last word of each row, and group S, our server on libssl.
+#
 # ROWS: R the reasons, A the alert after the handshake (with a deadline and without one: two paths), F tls_set_fallback:
 # OpenSSL refuses a marked random itself, but only with SSL_MODE_SEND_FALLBACK_SCSV (measured on 3.5.10), which is why
 # the verb sets the mode and F3 holds it. The server is the native one, forked, over a socketpair.
@@ -13,7 +15,7 @@
 # answering TLS_ERR_PROTOCOL (R2, R3, R4), or without its two names (R3, R4); reason 373 left to TLS_ERR_PROTOCOL (F3),
 # reason 258 (R6, R7), 396 (R8); _tls_ssl_alert_number 0 (R5, A1, A2, F2), not kept by _tls_libssl_sticky (A1, A2),
 # nor by _tls_libssl_complete_fail (R5, F2); tls_set_fallback without the mode (F2, F3), or without the highest version
-# (R5, F2).
+# (R5, F2). 6.8.9: the version not kept by _tls_libssl_complete (R1, A1, A2, F1, S1, S2).
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -108,6 +110,7 @@ var _lw_ok = 0;                  # tls_connect_complete's answer, and the two re
 var _lw_err = 0;
 var _lw_alert = 0;
 var _lw_ver = 0;                 # OpenSSL's SSL_version
+var _lw_got = 0;                 # tls_get_version: before the handshake << 16 | after it, and after the talk
 var _lw_read = 0;                # with `talk` 1: what a tls_read answers behind one tls_write
 var _lw_srv = 0;                 # the server's exit code
 fn _lw_connect(lo, hi, host, talk, deadline): i64 {
@@ -126,6 +129,7 @@ fn _lw_connect(lo, hi, host, talk, deadline): i64 {
     var c = tls_connect_alloc(b, host, &_lw_hook, 0);
     if (c != 0) {
         if (deadline == 1) { tls_set_deadline(c, clock_now_ns() + 10000000000); }
+        _lw_got = tls_get_version(c) << 16;
         _lw_ok = tls_connect_complete(c);
         if (_lw_ok == 1) { _lw_ver = fncall1(tls_dlsym("SSL_version"), load64(c + 8)) & 0xFFFF; }
         if (_lw_ok == 1 && talk == 1) {
@@ -135,6 +139,7 @@ fn _lw_connect(lo, hi, host, talk, deadline): i64 {
         }
         _lw_err = tls_get_last_error(c);
         _lw_alert = tls_get_peer_alert(c);
+        _lw_got = _lw_got | tls_get_version(c);
         tls_close(c);
     }
     sys_close(b);
@@ -145,9 +150,10 @@ fn _lw_connect(lo, hi, host, talk, deadline): i64 {
     _lw_mark = 0;
     return 0;
 }
-# One row: `ok`, the last error and the peer's alert.
-fn _lw_row(ok, err, alert, name): i64 {
+# One row: `ok`, the last error, the peer's alert, and the version (0 for a handshake that failed).
+fn _lw_row(ok, ver, err, alert, name): i64 {
     assert_eq(_lw_ok, ok, name);
+    assert_eq(_lw_got, ver, "  tls_get_version");
     assert_eq(_lw_err, err, "  tls_get_last_error");
     return assert_eq(_lw_alert, alert, "  tls_get_peer_alert");
 }
@@ -173,10 +179,42 @@ fn _lw_version_row(ver, name): i64 {
     _lw_ok = tls_accept_complete(s);
     _lw_err = tls_get_last_error(s);
     _lw_alert = tls_get_peer_alert(s);
+    _lw_got = tls_get_version(s);
     tls_close(s);
     sys_close(a);
     sys_close(b);
-    return _lw_row(0, TLS_ERR_VERSION, 0, name);
+    return _lw_row(0, 0, TLS_ERR_VERSION, 0, name);
+}
+
+# A libssl server and a native client, forked, that offers `ver` alone.
+fn _lw_accept_row(ver, name): i64 {
+    var fds[8];
+    if (sys_socketpair(1, 1, 0, &fds) != 0) { return assert_eq(0, 1, name); }
+    var a = load32(&fds) & 0xFFFFFFFF;
+    var b = load32(&fds + 4) & 0xFFFFFFFF;
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_close(a);
+        var c = tls_native_new_client("localhost", 9);
+        tls_native_set_verify(c, TLS_VERIFY_NONE);
+        tls_native_set_version_range(c, ver, ver);
+        sys_exit(tls_native_connect(c, b) != TLS_OK);
+    }
+    sys_close(b);
+    sock_set_recv_timeout(a, 10, 0);
+    var creds: i64[4];
+    creds[0] = _lw_cert;
+    creds[1] = 406;
+    creds[2] = _lw_key;
+    creds[3] = 138;
+    var s = tls_accept_alloc(a, &creds, 0, 0);
+    _lw_got = tls_get_version(s) << 16;
+    assert_eq(tls_accept_complete(s), 1, name);
+    assert_eq(_lw_got | tls_get_version(s), ver, "  tls_get_version");
+    tls_close(s);
+    sys_close(a);
+    sys_waitpid(pid, 0, 0);
+    return 0;
 }
 
 fn _lw_rows(): i64 {
@@ -190,23 +228,23 @@ fn _lw_rows(): i64 {
     _lw_trust = 1;
     _lw_again = 0;
     _lw_connect(v2, v2, "localhost", 0, 0);
-    _lw_row(1, 0, 0, "R1 a server with TLS 1.2 alone: OpenSSL offers both versions, and connects");
+    _lw_row(1, v2, 0, 0, "R1 a server with TLS 1.2 alone: OpenSSL offers both versions, and connects");
     _lw_trust = 0;
     _lw_connect(v2, v3, "localhost", 0, 0);
-    _lw_row(0, TLS_ERR_CERT_INVALID, 0, "R2 a certificate that nobody trusts");
+    _lw_row(0, 0, TLS_ERR_CERT_INVALID, 0, "R2 a certificate that nobody trusts");
     _lw_connect(v2, v3, "localhost", 0, 1);
-    _lw_row(0, TLS_ERR_CERT_INVALID, 0, "R2 the same with a deadline");
+    _lw_row(0, 0, TLS_ERR_CERT_INVALID, 0, "R2 the same with a deadline");
     _lw_trust = 1;
     _lw_connect(v2, v3, "example.com", 0, 0);
-    _lw_row(0, TLS_ERR_CERT_HOSTNAME_MISMATCH, 0, "R3 a trusted one, for another name");
+    _lw_row(0, 0, TLS_ERR_CERT_HOSTNAME_MISMATCH, 0, "R3 a trusted one, for another name");
     _lw_connect(v2, v3, "127.0.0.1", 0, 0);
-    _lw_row(0, TLS_ERR_CERT_HOSTNAME_MISMATCH, 0, "R4 and for an address that is not in it");
+    _lw_row(0, 0, TLS_ERR_CERT_HOSTNAME_MISMATCH, 0, "R4 and for an address that is not in it");
     _lw_again = 1;
     _lw_connect(v3, v3, "localhost", 0, 0);
-    _lw_row(0, TLS_ERR_ALERT, TLS_AD_PROTOCOL_VERSION, "R5 TLS 1.2 at a server with TLS 1.3 alone: its alert");
+    _lw_row(0, 0, TLS_ERR_ALERT, TLS_AD_PROTOCOL_VERSION, "R5 TLS 1.2 at a server with TLS 1.3 alone: its alert");
     _lw_again = 0;
     _lw_connect(TLS_VERSION_1_1, TLS_VERSION_1_1, "localhost", 0, 0);
-    _lw_row(0, TLS_ERR_VERSION, 0, "R6 a server that answers with TLS 1.1");
+    _lw_row(0, 0, TLS_ERR_VERSION, 0, "R6 a server that answers with TLS 1.1");
 
     _lw_version_row(0x0302, "R7 our server, a client with TLS 1.1 alone: reason 258");
     _lw_version_row(0x0300, "R8 and one with SSL 3.0, which this OpenSSL was built without: reason 396");
@@ -215,24 +253,27 @@ fn _lw_rows(): i64 {
     _lw_again = 0;
     _lw_connect(v2, v3, "localhost", 1, 0);
     assert_eq(_lw_read, TLS_ERR_ALERT, "A1 tls_read");
-    _lw_row(1, TLS_ERR_ALERT, TLS_AD_BAD_RECORD_MAC, "A1 bad_record_mac");
+    _lw_row(1, v3, TLS_ERR_ALERT, TLS_AD_BAD_RECORD_MAC, "A1 bad_record_mac");
     _lw_connect(v2, v3, "localhost", 1, 1);
     assert_eq(_lw_read, TLS_ERR_ALERT, "A2 tls_read with a deadline");
-    _lw_row(1, TLS_ERR_ALERT, TLS_AD_BAD_RECORD_MAC, "A2 bad_record_mac");
+    _lw_row(1, v3, TLS_ERR_ALERT, TLS_AD_BAD_RECORD_MAC, "A2 bad_record_mac");
 
     test_group("F: an announced second try with TLS 1.2");
     _lw_again = 1;
     _lw_connect(v2, v2, "localhost", 0, 0);
     assert_eq(_lw_hook_rc, 0, "F1 tls_set_fallback answers 0");
-    _lw_row(1, 0, 0, "F1 a server with TLS 1.2 alone: connected");
+    _lw_row(1, v2, 0, 0, "F1 a server with TLS 1.2 alone: connected");
     assert_eq(_lw_ver, v2, "F1 with TLS 1.2");
     _lw_connect(v2, v3, "localhost", 0, 0);
-    _lw_row(0, TLS_ERR_ALERT, TLS_AD_INAPPROPRIATE_FALLBACK, "F2 one that has TLS 1.3: inappropriate_fallback");
+    _lw_row(0, 0, TLS_ERR_ALERT, TLS_AD_INAPPROPRIATE_FALLBACK, "F2 one that has TLS 1.3: inappropriate_fallback");
     _lw_mark = 1;
     _lw_connect(v2, v2, "localhost", 0, 0);
-    _lw_row(0, TLS_ERR_VERSION, 0, "F3 one that does not know the SCSV and marks its random: refused");
+    _lw_row(0, 0, TLS_ERR_VERSION, 0, "F3 one that does not know the SCSV and marks its random: refused");
     assert_eq(_lw_srv, TLS_AD_ILLEGAL_PARAMETER, "F3 with illegal_parameter");
     assert_eq(tls_set_fallback(0), 0 - 1, "F4 without a handle");
+    test_group("S: our server on libssl");
+    _lw_accept_row(v2, "S1 a client with TLS 1.2");
+    _lw_accept_row(v3, "S2 and one with TLS 1.3");
     xunlink(_lw_cafile);
     return 0;
 }

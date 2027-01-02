@@ -1290,11 +1290,12 @@ fn _tup_arg_lit(S, fi, argc): i64 {
     if (lk == 0) { return 0; }   # 6.7.16: no single expression — the parse's own error, alone
     return _tup_arg_lerr(S, fi, argc, ps, lk, GTI(S));
 }
-# ... that refusal at token `at`: `lk` 1 an integer, 2 a bool, 3 an f64, for the tuple `ps`. 1.
+# ... that refusal at token `at`: `lk` 1 an integer, 2 a bool, 3 an f64, 4 an f32 (6.8.9), for the tuple `ps`. 1.
 fn _tup_arg_lerr(S, fi, argc, ps, lk, at): i64 {
     if (_dyn_ebeg(S, at) == 0) { return 1; }
     if (lk == 2) { PRSTR("cannot pass a bool to tuple parameter "); }
     elif (lk == 3) { PRSTR("cannot pass an f64 to tuple parameter "); }
+    elif (lk == 4) { PRSTR("cannot pass an f32 to tuple parameter "); }
     else { PRSTR("cannot pass an integer to tuple parameter "); }
     var pn = _bx_pname(S, fi, argc);
     if (pn >= 0) {
@@ -1351,7 +1352,8 @@ fn _tal_end(ints, bools, opnd): i64 {
 # and the callee copied from the number (139 / 139 / a guest fault / 5 on x86_64 / aarch64 / cx / PE). Refused by name
 # at the argument, as a literal into a tuple is (6.7.14's D44): an f64 or f32 value, and an integer or bool constant
 # (`_sfs_const`). An address stays one: `&q`, a handle, a `*T`, an untyped word, a string. A TUPLE parameter keeps its
-# own rule, `_tup_arg_lit`'s: a name there, a const's too, is an address (6.7.15's D36, the user's). Below, argument
+# own rule, `_tup_arg_lit`'s: an integer's name there, a const's too, is an address (6.7.15's D36, the user's), for a tuple has no
+# `*T` spelling. 6.8.9 (the user's Q9): a name, a field or a call that is a float is none, as `1.5` is. Below, argument
 # `ord` of `fi`, the tokens [b, cursor) just parsed; `en` the errors before it, so its own is the only one. 1 = refused
 # (pushed all the same, the parse in step; no binary is written). CHANGELOG [6.7.23]
 fn _sfs_arg(S, fi, ord, b, en): i64 {
@@ -1360,9 +1362,16 @@ fn _sfs_arg(S, fi, ord, b, en): i64 {
     if (_err_n + _tsc_n != en) { return 0; }
     var ps = _pa_bv(S, fi, ord);
     if (ps == 0) { return 0; }
-    if (_tup_is(S, ps) == 1) { return 0; }
     var st = _FBR_ST(S);
     var w = 0;
+    if (_tup_is(S, ps) == 1) {
+        if (st != F64_TYID && st != F32_TYID) { return 0; }
+        w = _dsr_t;
+        _dsr_t = _gth_left(S, b, GTI(S));
+        _tup_arg_lerr(S, fi, ord, ps, 3 + (st == F32_TYID), _ie_unparen(S, b, GTI(S)));
+        _dsr_t = w;
+        return 1;
+    }
     if (st == F64_TYID) { w = "an f64"; }
     elif (st == F32_TYID) { w = "an f32"; }
     elif (_sfs_const(S, b, GTI(S)) == 1) {
@@ -1380,6 +1389,43 @@ fn _sfs_arg(S, fi, ord, b, en): i64 {
     PRSTR("cannot pass ");
     PRSTR(w);
     _sfs_tail(S, fi, ord, ps);
+    _dyn_eend(S);
+    return 1;
+}
+# ⛔ 6.8.9 (the user's Q8, 2027-01-01) — A FLOAT IS NO TEXT. `println(1.5)`, and a name, a field, a sum or a call that is an f64
+# or an f32, handed the float's bits to a `: cstring` parameter as an address: SIGSEGV with no message, where the whole
+# number 42 is refused (6.5.2). It is refused by name too, in a call, a method, an operator and an indirect call of a
+# known fn. Argument `ord` of `fi`, the tokens [b, cursor) just parsed, `en` the errors before it, as `_sfs_arg`. 1 =
+# refused. CHANGELOG [6.8.9]
+fn _csf_arg(S, fi, ord, b, en): i64 {
+    if (fi < 0) { return 0; }
+    if (_pm_cstr(fi, ord) == 0) { return 0; }
+    if (_TYPE_CHECK_ENABLED() != 1) { return 0; }
+    if (_err_n + _tsc_n != en) { return 0; }
+    var w = 0;
+    var w3 = 0;
+    var st = _FBR_ST(S);
+    if (st == F64_TYID) { w = "an f64"; }
+    elif (st == F32_TYID) { w = "an f32"; w3 = 1; }
+    if (w == 0) { return 0; }
+    var t = _dsr_t;
+    _dsr_t = _gth_left(S, b, GTI(S));
+    st = _dyn_ebeg(S, b);
+    _dsr_t = t;
+    if (st == 0) { return 1; }
+    PRSTR("cannot pass ");
+    PRSTR(w);
+    PRSTR(" to cstring parameter ");
+    var pn = _bx_pname(S, fi, ord);
+    if (pn >= 0) {
+        _dyn_pq(S, pn);
+        PRSTR(" ");
+    }
+    PRSTR("of ");
+    _dyn_pq(S, _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+    PRSTR(" - a float is no text: ");
+    if (w3 == 1) { PRSTR("fmt_float(f32_to(x), 2) prints one, fmt_f32_fixed(sb, x, 2) writes its text"); }
+    else { PRSTR("fmt_float(x, 2) prints one, fmt_float_fixed(sb, x, 2) writes its text"); }
     _dyn_eend(S);
     return 1;
 }
@@ -2047,6 +2093,8 @@ fn _sarg_byval_small(S, fi, argc): i64 {
     STI(S, en);
     if (_hl_byval(S, fi, argc) == 1) { _hl_byval_arg(S, fi, argc, st, ps); }
     else { _istr_arg(S, fi, argc, st); }   # 6.7.13 (D7 (1)): an inline `Str` into `s: Str` passes its header
+    # 6.8.9: an array by its name into a `*Str`: its first element, a number, was taken for the address (D109; `_pa_chk` has an array of `*S`)
+    if (_anm_pw(S, st, GTI(S)) == 0 || _pa_ael(S) == 0) { _arr_parg(S, fi, argc, st); }
     EPUSHR(S);
     return 1;
 }

@@ -567,8 +567,12 @@ fn test_client_handshake_sites(): i64 {
     _am_hs_client(1, AM_PLAIN_ALERT, 0, TLS_ERR_ALERT, "a plaintext handshake_failure in place of ServerHello");
     assert_eq(_am_obs[4], TLS_STATE_ERROR, "the ctx is failed");
     _am_level = TLS_ALERT_WARNING;
-    _am_desc = TLS_AD_UNRECOGNIZED_NAME;
+    _am_desc = TLS_AD_USER_CANCELED;
     _am_hs_client(1, AM_PLAIN_ALERT, 0, TLS_ERR_ALERT, "a WARNING-level alert aborts the handshake too");
+    # unrecognized_name (112) as well, but for one in front of a TLS 1.2 ServerHello (6.8.9; group N of
+    # crossos/tls_native_fallback.tcyr)
+    _am_desc = TLS_AD_UNRECOGNIZED_NAME;
+    if (_am_ver12 == 0) { _am_hs_client(1, AM_PLAIN_ALERT, 0, TLS_ERR_ALERT, "... and unrecognized_name for a TLS 1.3 hello"); }
     _am_level = TLS_ALERT_FATAL;
     _am_desc = TLS_AD_BAD_CERTIFICATE;
     _am_hs_client(1, AM_OVERLONG, 0, TLS_ERR_BAD_RECORD,

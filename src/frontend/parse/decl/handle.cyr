@@ -290,7 +290,7 @@ fn _hl_byval_arg(S, fi, k, b, ps): i64 {
 # i16 / i32 local also reads with step 1 (`n + 2` adds 2, v6.3.34), so it is decided by `_hl_p1`.
 fn _hl_parg(S, b, e, ps): i64 {
     if (_hl_ie_ptr(S, b, e) == 1) { return 1; }   # 6.7.11: an if-expression of pointers
-    if (ps <= 0) { return 0; }
+    if (ps <= 0) { return _anm_pw(S, b, e) != 0; }   # 6.8.9: an array of pointers, by its name: its first element
     if (ps > 1) { return 1; }
     if (GINFN(S) != 1) { return 1; }
     return _hl_p1(S, b, e);
@@ -4548,16 +4548,22 @@ fn _gz_dx_late(S, dnoff, sid): i64 {
 # byte (6.8.8: and that of an if-expression nothing, when its branches step by different sizes); anything else is `_hl_psrc`'s.
 # Another struct's address is refused by the callers, as a `*U` is. The declaration's reader (`_gz_pnu_span`) asks `_hl_psrc`
 # itself: `var g: W = &pt;` binds a handle there. CHANGELOG [6.8.7]
+# 6.8.9: the NAME of an array of `*S`, which is its first element (the user's D109), is that `*S` too: `o = pa;`, `w.s = pa;`, `*q = pa;`
+# stored the element in the struct's first field, the last two with no message. CHANGELOG [6.8.9]
 var _hl_psamp = 0;
 fn _hl_psrc_asg(S, a, e): i64 {
     _hl_psamp = 0;
     if (TOKTYP(S, a) == 15) { return _hl_psrc_ie(S, a, e); }
-    if (e != a + 2) { return _hl_psrc(S, a, e); }
-    if (TOKTYP(S, a) != 27 || TOKTYP(S, a + 1) != 2) { return _hl_psrc(S, a, e); }
-    var s = _pa_amp(S, a + 1, e);   # 6.8.8: an inline `Str` too, whose `&u` is a `*Str`: `t = &u;` put the address in t.data
+    var s = 0;
+    if (e == a + 1 && _anm_pw(S, a, e) != 0) {
+        s = _pa_ael(S);
+        _pa_d = _pa_d - 1;
+    }
+    elif (e != a + 2 || TOKTYP(S, a) != 27 || TOKTYP(S, a + 1) != 2) { return _hl_psrc(S, a, e); }
+    else { s = _pa_amp(S, a + 1, e); }   # 6.8.8: an inline `Str` too, whose `&u` is a `*Str`: `t = &u;` put the address in t.data
     if (s <= 0 || _pa_d != 1) { return 0; }
     _hl_psamp = 1;
-    _hl_dnm = TOKVAL(S, a + 1);
+    _hl_dnm = TOKVAL(S, e - 1);
     _hl_dna = 0 - 1;
     _hl_psa = a;
     _hl_pse = e;
@@ -4570,7 +4576,9 @@ fn _hl_psrc_asg(S, a, e): i64 {
 # the whole is a word, as before. CHANGELOG [6.8.8]
 fn _hl_psrc_ie(S, a, e): i64 {
     var s = _pa_ie(S, a, e);
-    if (s <= 0 || _pa_d != 1) { return 0; }
+    if (s > 0 && _pa_d != 1) { return 0; }
+    if (s <= 0) { s = _hl_ie_str(S, a, e); }
+    if (s <= 0) { return 0; }
     _hl_psamp = 1;
     while (TOKTYP(S, a) == 15) {
         var o = _pa_iopen(S, a);
@@ -4582,4 +4590,26 @@ fn _hl_psrc_ie(S, a, e): i64 {
     _hl_psa = a;
     _hl_pse = e;
     return s;
+}
+# ⛔ 6.8.9 (the user's Q7, 2027-01-01) — ... AND SO IS ONE WHOSE EVERY BRANCH IS A `Str`: a handle, whose word is the header's address as `&u` is,
+# a `*Str`, `&u`, an inline `u` or `*p`. `t = if (c) { a } else { b };` copies the chosen header, as `t = a;` does. It put the handle's address, or
+# u's data pointer, into t.data and left t.len as it was, with a warning (6.7.15's D15, which ends with this); `G = ..` and a mix of a handle
+# with `&u` did it with no message. `Str`'s struct for such an if [b, be), else 0: with a branch of no type the whole is a word.
+# CHANGELOG [6.8.9]
+fn _hl_ie_str(S, b, be): i64 {
+    if (_gk_on == 1) { if (_gk_ifv(b) == 1) { return 0; } }
+    var ss = _STR_SID(S);
+    if (ss <= 0 || _pa_iend(S, b) != be) { return 0; }
+    while (b < be) {
+        var o = _pa_iopen(S, b);
+        var c = _pa_brace(S, o);
+        var a = _ie_unparen(S, o + 1, c);
+        var e = _ie_pe;
+        if (TOKTYP(S, a) == 15) { if (_hl_ie_str(S, a, e) == 0) { return 0; } }
+        elif (_hl_hstr(S, a, e) != ss && _istr_at(S, a, e) == 0) {
+            if (_pa_sid(S, a, e) != ss || _pa_d != 1) { if (_hl_dstar_e(S, a, e, 0) != ss) { return 0; } }
+        }
+        b = c + 1;
+    }
+    return ss;
 }

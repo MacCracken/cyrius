@@ -26,6 +26,7 @@
 # 6.7.11 — axis 8: a sibling with NO definition never takes the call (the user's decision (b)).
 # 6.8.8 — axis 9: a call routed to a `_ptr` sibling whose base nobody defines says nothing.
 # 6.8.8 — axis 10: what the compiler knows is an integer reaches the `_int` sibling in every spelling (agent default b50).
+# 6.8.9 — axes 6 and 10: a literal is one of them, 0 too, and a float for a cstring is refused.
 #
 # mutant: routed_name_is_registered src/frontend/parse/fn/call.cyr PARSE_FNCALL "    if (fi < 0) { _rfi = _fnc_ptr_only(S, noff); }" => "" -> "the filed program"
 # mutant: any_unknown_name_is_routed src/frontend/parse/fn/call.cyr _fnc_ptr_only "    if (PEEKT(S) != 27) { return 0 - 1; }\n" => "" -> "a call that is not routed is undefined"
@@ -42,10 +43,22 @@
 # mutant: a_closure_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_cmp "    if (t == 35 || t == 54) { return 0; }\n" => "" -> "S26: a closure whose body compares"
 # mutant: a_t_of_i64_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_call "            if (w == 0 - 8) { return 0; }\n" => "" -> "C7: ... and at i64 it may be anything"
 # mutant: a_method_of_t_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_ret "    if (_gen_ret_tparam(S, fi) >= 0) { return 0; }\n" => "" -> "M24: a method declared T may give anything"
-# mutant: a_float_field_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_field "    if (GFFK(S, si, fi) != 0) { return 0; }\n" => "" -> "M20: an f64 and an f32 field are no integers"
-# mutant: a_float_element_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_elem "    if (_ek_lt(d) != 0) { return 0; }\n" => "" -> "E22: an f32 element is no integer"
-# mutant: a_literal_is_routed src/frontend/parse/fn/call_kind.cyr _ik_arg "    if (_ik_lit(S, a) == 1) { return 0; }\n" => "" -> "literal 0, with an _int sibling"
+# mutant: a_float_field_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_field "    if (GFFK(S, si, fi) != 0) { return 0; }\n" => "" -> "a float to cstring param, r.g"
+# mutant: a_float_element_is_a_number src/frontend/parse/fn/call_kind.cyr _ik_elem "    if (_ek_lt(d) != 0) { return 0; }\n" => "" -> "a float to cstring param, a[0]"
+# mutant: a_literal_is_not_routed src/frontend/parse/fn/call_kind.cyr _ik_arg "    return _ik_val(S, a, _arg_next(S, a));" => "    if (_ik_lit(S, a) == 1) { return 0; }\n    return _ik_val(S, a, _arg_next(S, a));" -> "literal 0, with an _int sibling"
+# mutant: a_float_is_passed src/frontend/parse/expr/stamp.cyr _bx_pcmpe_arg "    _csf_arg(S, fi, ord, t, en);" => "" -> "a float to cstring param, 1.5"
+# mutant: a_float_operand_is_passed src/frontend/parse/fn/call_agg.cyr _op_rhs "    _csf_arg(S, fi, 1, rb, er);" => "" -> "a float operand for a cstring"
+# mutant: an_f32_is_passed src/frontend/parse/fn/call_args.cyr _csf_arg "    elif (st == F32_TYID) { w = \"an f32\"; w3 = 1; }\n" => "" -> "a float to cstring param, h"
+# mutant: a_reader_of_numbers_is_a_sibling src/frontend/parse/fn/call.cyr _fnc_int_sib "    if (_ik_takes(S, t) == 0) { return 0 - 1; }" => "" -> "an _int sibling that takes a cstring"
+# mutant: a_reader_through_a_pointer_is_a_sibling src/frontend/parse/fn/call_kind.cyr _ik_takes "    return 1 - _pptr_param(S, t, 0);" => "    return 1;" -> "an _int sibling that takes a *u8"
+# mutant: a_reader_of_a_struct_is_a_sibling src/frontend/parse/fn/call_kind.cyr _ik_takes " || GFPSID(S, t, 0) != 0" => "" -> "an _int sibling that takes a Str"
+# mutant: null_is_not_said src/frontend/parse/fn/call.cyr _fnc_int_sib "    if (_ik_lit(S, GTI(S)) == 1) { _ik_null(S, fi, t, _ie_pe - 1); }\n" => "" -> "ask(0), and ask's body is if (s == 0)"
+# mutant: null_is_said_of_any_number src/frontend/parse/fn/call_kind.cyr _ik_null "TOKVAL(S, k) != 0 || " => "" -> "... the two ways it names"
+# mutant: null_is_said_of_any_base src/frontend/parse/fn/call_kind.cyr _ik_null " || _ik_tests(S, fi) == 0" => "" -> "... a base that never asks"
+# mutant: any_test_against_0_asks src/frontend/parse/fn/call_kind.cyr _ik_tests "if (STREQ(S, TOKVAL(S, i), nm) == 1) {" => "if (S != 0) {" -> "... a base that never asks"
 # mutant: any_base_is_routed src/frontend/parse/fn/call.cyr _fnc_int_sib "    if (GFRS(S, fi) != 0 - 8) { return 0 - 1; }\n" => "" -> "a base that returns no i64"
+# mutant: a_parameter_of_t_is_a_text src/frontend/parse/expr/stamp.cyr _bx_tp_kind "    if (c < 0 && c > 0 - 8) { return 6; }\n" => "" -> "println(x) in a generic"
+# mutant: a_parameter_of_i64_is_a_number src/frontend/parse/expr/stamp.cyr _bx_tp_kind "c > 0 - 8) { return 6; }" => "c > 0 - 9) { return 6; }" -> "G6: of two, each its own"
 # mutant: an_empty_value_without_end src/frontend/parse/fn/call_kind.cyr _ik_one "            if (e == a + 2) { return 0; }" => "" -> "an empty value, ()"
 # mutant: a_wrapped_literal_is_passed src/frontend/parse/fn/call_kind.cyr _check_int_lit_cstring_arg "    if (TOKTYP(S, lt) != 1) { if (TOKTYP(S, lt) != 10) { return 0; } }" => "    if (TOKTYP(S, lt) != 1) { return 0; }" -> "literal (42) to cstring param"
 set -e
@@ -185,14 +198,86 @@ check "literal 0 (NULL) still legal" 11     "$(run "$LIT"'fn main(): i64 { retur
 # 6.8.8: in parentheses it is the same literal.
 check "literal (42) to cstring param" NOEMIT "$(run "$LIT"'fn main(): i64 { return want((42)); }')"
 check "literal ((0)) still legal"     11     "$(run "$LIT"'fn main(): i64 { return want(((0))); }')"
-# ... the same with an `_int` sibling: no literal is routed. And a base that does not return an i64 is never routed (6.0.3).
+# 6.8.9: with an `_int` sibling a literal is a number as `-5` and a const are, 0 among them: both go to it. A base that does not return
+# an i64 is never routed (6.0.3).
 SIB="$LIT"'fn want_int(a: i64): i64 { return 22; }
 fn data(a: cstring) { return 11; }
 fn data_int(a: i64): i64 { return 22; }
 '
-check "literal 42, with an _int sibling" NOEMIT "$(run "$SIB"'fn main(): i64 { return want(42); }')"
-check "literal 0, with an _int sibling"  11     "$(run "$SIB"'fn main(): i64 { return want(0); }')"
+check "literal 42, with an _int sibling" 22 "$(run "$SIB"'fn main(): i64 { return want(42); }')"
+check "literal 0, with an _int sibling"  22     "$(run "$SIB"'fn main(): i64 { return want(0); }')"
+# 6.8.9: a sibling whose first parameter is no number is none: parse_int reads a number out of a text, and parse(0), no text, called it.
+for t in cstring Str '*Str' '*u8' '*P' P; do
+    check "an _int sibling that takes a $t" "11 0 0" "$(run 'include "lib/string.cyr"
+struct P { a: i64; }
+struct Str { data: *u8; len: i64; }
+const NUL = 0;
+fn parse(s: cstring): i64 { if (s == 0) { return 11; } return 12; }
+fn parse_int(s: '"$t"'): i64 { return 22; }
+fn at0(k: i64): i64 { if (parse(NUL) != 11 || parse(k) != 11 || parse(k + 0) != 11) { return 33; } return parse(0); }
+fn main(): i64 { return at0(0); }
+syscall(60, main());
+') $(grep -c '^warning:' "$D/p.err" || true) $(grep -c '^error:' "$D/p.err" || true)"
+done
 check "a base that returns no i64"       11     "$(run "$SIB"'fn go(x: i64): i64 { return data(x + 1); } fn main(): i64 { return go(1); }')"
+check "... nor its 0"                    11     "$(run "$SIB"'fn main(): i64 { return data(0); }')"
+# 6.8.9: a float is refused by name, with a sibling and without one: its bits were read as the text's address (rc 139).
+flt() { # flt <base> <the value> : how many of the refusal's words the compiler wrote, and whether an image came
+    fr=$(run "$SIB"'fn only(a: cstring): i64 { return 11; }
+struct RF { f: f64; g: f32; s: cstring; }
+impl RF { fn mc(self, a: cstring): i64 { return 11; } }
+struct Z3 { a: i64; b: i64; c: i64; }
+fn Z3_mul(x: Z3, a: cstring): i64 { return 11; }
+fn ge(): f64 { return 2.5; }
+fn go(d: f64, h: f32): i64 { var r = RF { 1.5, 1.5, "x" }; var z = Z3 { 1, 2, 3 }; var a: f32[2]; return '"$1"'; }
+fn main(): i64 { var h: f32 = 1.5; return go(2.5, h); }')
+    echo "$fr $(grep -c "^error:.*cannot pass an f[36][24] to cstring parameter 'a' of '.*' - a float is no text: fmt_float(" "$D/p.err" || true)"
+}
+for x in 1.5 -1.5 d 'd + 1.0' h r.f r.g 'a[0]' 'ge()' 'if (d > 1.0) { 1.5 } else { d }'; do
+    check "a float to cstring param, $x" "NOEMIT 2" "$(flt "want($x) + only($x)")"
+done
+check "a float to a method, to callptr"  "NOEMIT 2" "$(flt 'r.mc(d) + callptr(&only, d)')"
+check "a float operand for a cstring"    "NOEMIT 2" "$(flt 'z * d + (z * 1.5)')"
+check "a float in a returned call"       "NOEMIT 1" "$(flt 'only(d)')"
+check "a comparison of floats is a number" "22 0"   "$(flt 'want(d > 1.0)')"
+# ... and in every kind of call: captured in a closure, a generic's own parameter and its T, an #inline fn, a default's place, named, at top level.
+run 'include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+fn a(k: i64, s: cstring = 0): i64 { return 1; }
+#inline
+fn b(s: cstring): i64 { return 1; }
+fn c<T>(x: T, s: cstring): i64 { return 1; }
+fn e<T>(x: T): i64 { return b(x); }
+var gf: f64 = 1.5;
+fn t(f: f64): i64 { var g = |z| { return b(f); }; return a(1, f) + c(1, f) + c<i64>(1, 2.5) + a(s: f, k: 1) + fncall2(&a, 1, f) + b((f)) + fncall1(g, 1); }
+var r = a(1, gf);
+syscall(60, t(1.5) + e(1.5) + e("x"));
+' > /dev/null
+check "a float in every kind of call" "9 9" "$(grep -c '^error:' "$D/p.err" || true) $(grep -c "^error:.*cannot pass an f64 to cstring parameter 's' of '[abc]' - a float is no text: fmt_float(" "$D/p.err" || true)"
+# The cure that the message names compiles and prints.
+run 'include "lib/fmt.cyr"
+fn m(): i64 { var h: f32 = 1.5; fmt_float(2.25, 2); fmt_float(f32_to(h), 2); return 0; }
+syscall(60, m());
+' > /dev/null
+check "... and the cure it names" "2.251.50" "$("$D/p.bin" 2> /dev/null | tr -d '\n' || true)"
+# 6.8.9: f(0) called f with no text through 6.8.8. Where f asks whether its text is there that was right, so the one 0 is said, with both ways to
+# write it. A fn that never asks crashed on it, and println(0) is the number.
+nul() { # nul <body of the base> <the call> : the exit status, and how many of the warning's words the compiler wrote
+    nr=$(run 'include "lib/string.cyr"
+fn ask(s: cstring): i64 { '"$1"' }
+fn ask_int(n: i64): i64 { return 22; }
+const NUL = 0;
+fn main(): i64 { var t: cstring = 0; return '"$2"'; }
+syscall(60, main());
+')
+    echo "$nr $(grep -c "^warning:.*: 0 is a number for 'ask_int' here (6.8.9), and 'ask' takes a 0 for no text - write \`ask_int(0)\` for the number, or \`var s: cstring = 0;\` and pass \`s\`" "$D/p.err" || true) $(grep -c '^warning:' "$D/p.err" || true)"
+}
+for b in 'if (s == 0) { return 11; } return 1;' 'if (0 != s) { return 1; } return 11;' 'if (!s) { return 11; } return 1;' 'if (s) { return 1; } return 11;'; do
+    check "ask(0), and ask's body is $b" "22 1 1" "$(nul "$b" 'ask(0)')"
+done
+check "... in parentheses"                  "22 1 1" "$(nul 'if (s == 0) { return 11; } return 1;' 'ask((0))')"
+check "... the two ways it names, a const, 7" "33 0 0" "$(nul 'if (s == 0) { return 11; } return 1;' 'ask(t) + ask_int(0) + (ask(NUL) + ask(7) - 44)')"
+check "... a base that never asks, println" "22 0 0" "$(nul 'var n = 0; if (n == 0) { return load8(s); } return n;' 'ask(0) + println(0) - println(0)')"
 # ... and an argument that is no value is an error, with an `_int` sibling too: the reader of the value asked `()` without end.
 for x in '()' '(())' '-()' '1 + ()'; do
     printf 'fn wa(a: cstring): i64 { return 1; }\nfn wa_int(a: i64): i64 { return 2; }\nfn main(): i64 { return wa(%s); }\n' "$x" > "$D/n.cyr"
@@ -428,13 +513,24 @@ fn m(x: i64): i64 {
     for i in 0..2 { println(i); }
     var s = S { 11 };
     println(N); println(s.n); println(x + 1); println(-x);
+    println(42); println(0);
     return 0;
 }
 syscall(60, m(41));
 ' > "$D/f.cyr"
 ( cd "$ROOT" && "$CC" < "$D/f.cyr" > "$D/f.bin" 2> /dev/null ) || true
 chmod +x "$D/f.bin"
-check "println of the five filed forms" "0 1 5 11 42 -41 " "$( (ulimit -c 0; "$D/f.bin") 2> /dev/null | tr '\n' ' ' || true)"
+printf '%s' 'include "lib/syscalls.cyr"
+include "lib/string.cyr"
+fn show<T>(x: T): i64 { println(x); return 0; }
+show<i32>(7);
+show<i64>("text");
+syscall(60, 0);
+' > "$D/t.cyr"
+( cd "$ROOT" && "$CC" < "$D/t.cyr" > "$D/t.bin" 2> /dev/null ) || true
+chmod +x "$D/t.bin"
+check "println(x) in a generic, x: T at an i32 (6.8.9) and at an i64" "7 text " "$( (ulimit -c 0; "$D/t.bin") 2> /dev/null | tr '\n' ' ' || true)"
+check "println of the filed forms, 42 and 0 (6.8.9) among them" "0 1 5 11 42 -41 42 0 " "$( (ulimit -c 0; "$D/f.bin") 2> /dev/null | tr '\n' ' ' || true)"
 
 echo ""
 if [ "$fails" = "0" ]; then
