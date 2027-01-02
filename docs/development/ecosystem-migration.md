@@ -41,10 +41,10 @@ does or builds; never a per-repo worklist.*
 Look first at each operator function whose parameter has no type, `fn P2_add(a, b)`: for a struct over 8 bytes `p + q` stops
 compiling, and the body needs another look when you declare the type. Then at a `cstring` that is passed for a `Str`, at
 arithmetic with a `Str` where its length was meant, and at a `println` of a float. Then at `callptr(p, x)?` with p a variable:
-it is refused in nearly every program now, for `lib/io.cyr`, net, bayan and many others bring `lib/result.cyr`. **Three things
-change without an error:** `Item { &head, 5 }` where the first field is a struct that points at its own kind, `f(0)` where there
-is an `f_int`, and an if-expression of two `Str`s (*Computes something else*). A script that looks for a message about the
-compiler's limits finds other words. A program with none of these gives the bytes that it gave, but for what the folds
+it is refused in most programs now, for `lib/io.cyr`, net, process, bayan and others bring `lib/result.cyr`. **Some things change
+without an error** (*Computes something else*): `Item { &head, 5 }` where the first field is a struct that points at its own
+kind, `f(0)` where there is an `f_int`, an if-expression of two `Str`s, and three rarer ones. A script that looks for a message
+about the compiler's limits finds other words. A program with none of these gives the bytes that it gave, but for what the folds
 changed. Every line that is refused compiled before with no message or a warning, and most of them crashed or gave a wrong
 number. Q1 – Q12 and the letters a to m are the user's decisions, d1 – d10 agent defaults (CHANGELOG [6.8.9]'s head).
 
