@@ -1,6 +1,14 @@
-# Four forms that read a word where a struct is meant
+# Four forms that read a word where a struct is meant — RESOLVED
 
-**Status:** 🟡 **OPEN** — each program below was run with 6.8.7 and with 6.8.8's tree, 2026-12-31, on x86_64, and with the
+**Status:** ✅ **RESOLVED in 6.8.9**, each as proposed (the user, 2027-01-01, Q7, Q1 and Q9):
+1. `t = if (c) { a } else { b };` copies the `Str` that it chooses (347e6e989): the program exits 3. It ends the decision D15 of 6.7.15. Into a handle, `var h: Str = if ..`, inline `Str`s in the
+branches still give the address of their bytes: that is [a question of its own](../2027-01-01-more-questions-on-what-a-few-spellings-mean.md).
+2. `MT { &t2, 1 }` copies t2, and the address of another struct is refused (b70fa65f6): exit 1, for `m.t.a` is 7.
+3. The operator is refused, *declare it 'x: P3' or 'x: \*P3', and read its fields* (795d17f3b).
+4. `callptr(p, x)?` is refused in a program that has a `: stack` enum (75735b549).
+Rows SH and LP of tests/gates/frontend/spelling_twins.sh, LZ and UO of refused_in_every_spelling.sh, V of propagation_by_enum.sh. Of 3,501 sources (this tree, the folds, vidya's examples) thirteen are newly
+refused by this release, all of them cyrius's own tests. CHANGELOG [6.8.9].
+Was: 🟡 **OPEN** — each program below was run with 6.8.7 and with 6.8.8's tree, 2026-12-31, on x86_64, and with the
 new compiler on aarch64, riscv64 and cx too: the same answers in each.
 **Placement:** 6.8.9 (agent default, 2026-12-31: with what 6.8.8 leaves open; the user's to change)
 **Discovered:** 2026-12-31, by 6.8.8's work on what one spelling refuses

@@ -1,6 +1,12 @@
-# Questions on what a few spellings mean: an operator with an untyped parameter, a `cstring` for a `Str`, and seven more
+# Questions on what a few spellings mean: an operator with an untyped parameter, a `cstring` for a `Str`, and seven more — RESOLVED
 
-**Status:** 🟡 **OPEN** — each program below was run with 6.8.7 and with 6.8.8's tree, 2026-12-31, on x86_64, and with the
+**Status:** ✅ **RESOLVED in 6.8.9**: each item has the user's answer of 2027-01-01 (Q1, Q2, Q8 and Q9, and what an earlier decision answered, a to f).
+1 refused, "declare the type" (795d17f3b; a left operand for a parameter `: i64` too, 1ce3cf323) · 2 refused, "write str_from(p)", and `p + 1` with it (e66465f5d) · 3 `w.s = pa;` and `o = pa;`
+copy the struct (3e9cc5173) · 4 `hs(pa)` binds S, and the program that crashed exits 56 (545acd301) · 5 both refused (790b2a263 the float, c4cae9586 the array) · 6 refused, as the assignment is (fe6daace3) · 7 `println(42)`
+and `println(0)` print, `println(1.5)` is refused by name (7eaaa358e) · 8 refused everywhere, `s.len` or `s.data` (3c80278ea) · 9 `f(0)` calls `f_int` as `f(NUL)` does, with a warning where f asks for a 0 (7eaaa358e).
+Rows in tests/gates/frontend/refused_in_every_spelling.sh (CP, AQ, DP, OL, UO, SN, TF), spelling_twins.sh (PN, GN) and overload_arity_dispatch.sh, and crossos/int_value_routes_int_overload.tcyr.
+What the work left open is in [a new file](../2027-01-01-more-questions-on-what-a-few-spellings-mean.md). CHANGELOG [6.8.9].
+Was: 🟡 **OPEN** — each program below was run with 6.8.7 and with 6.8.8's tree, 2026-12-31, on x86_64, and with the
 new compiler on aarch64, riscv64 and cx too. Both compilers give the same but in item 9.
 **Placement:** 6.8.9 (agent default, 2026-12-31: the answers are the user's, in one round at its open)
 **Discovered:** 2026-12-30 by the documentation sweep (item 1, its small find 9), the others by 6.8.8's lanes

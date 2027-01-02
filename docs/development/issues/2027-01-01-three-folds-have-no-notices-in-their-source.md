@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — comments in three folded libraries, no wrong value. Read in 6.8.8's `lib/`, 2027-01-01.
 **Placement:** 6.8.11 (each fold has a second release there).
-**Discovered:** 2027-01-01, by the look through `lib/` that [the filing on `lib/math.cyr`](2027-01-01-the-notices-of-the-ported-math.md) asks for
+**Discovered:** 2027-01-01, by the look through `lib/` that [the filing on `lib/math.cyr`](archived/2027-01-01-the-notices-of-the-ported-math.md) asks for
 **Severity:** Low. From 6.8.9 on, `LICENSE-THIRD-PARTY` has every one of these texts, in the repository and in each release.
 **Affects:** sigil 3.16.5, sankoch 2.10.8, bayan 1.11.12, and their copies in `lib/`
 

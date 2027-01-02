@@ -1,6 +1,8 @@
-# A hash table can't be given back: vec has `vec_free_a`, and a map has nothing like it
+# A hash table can't be given back: vec has `vec_free_a`, and a map has nothing like it — RESOLVED
 
-**Status:** 🟡 **OPEN** — a request for the stdlib. Looked at in 6.8.8's `lib/hashmap.cyr`, 2027-01-01: no function gives a map's memory back.
+**Status:** ✅ **RESOLVED in 6.8.9** (commit 6911c6a24): `map_free_a(a, m)`, one name for a map with any kind of key. The table and then the header go back to `a`, 0 for m == 0, nothing for
+an Allocator that does not free, and `m` is dead afterwards. Keys and values stay the caller's. tests/tcyr/stdlib/hashmap_rehash_frees.tcyr (192 asserts). CHANGELOG [6.8.9].
+Was: 🟡 **OPEN** — a request for the stdlib. Looked at in 6.8.8's `lib/hashmap.cyr`, 2027-01-01: no function gives a map's memory back.
 **Placement:** 6.8.9 (the user, 2027-01-01: "include the hash table issue in 6.8.9").
 **Discovered:** 2027-01-01 during joshua's Rust → Cyrius port (phase 2.1). kiran met it before (its port plan, L20).
 **Severity:** Low. There are two ways around it, below.

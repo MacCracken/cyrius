@@ -1,6 +1,16 @@
-# A program built from many libraries reaches the 24 MiB source limit, and nothing warns before it
+# A program built from many libraries reaches the 24 MiB source limit, and nothing warns before it — RESOLVED
 
-**Status:** 🟡 **OPEN** — measured on 6.8.7 and on 6.8.8's tree, 2026-12-31: the same limits in both.
+**Status:** ✅ **RESOLVED in 6.8.9** (commits dc79f2894 the source, eb71433df the tokens, 3e4b22a30 the tables, 4e16c1c8d the meter and the warning, 0578fa68c and
+b085baad0 the memory, 7f176cfc0 the comment lines): a program may have 64 MiB of source with its includes, 33,554,432 tokens, 8 MiB of string literals, 4,095 enums,
+2,047 structs with 32,768 fields, and 65,536 consts at top level. Float literals and files have no limit of their own. A refusal names the size that the program has,
+`cyrius capacity` lists 20 tables (7 before), and an ordinary compile warns at 85 % of each. A compile asks the system for about 510 MiB at its start, where it
+asked for 1,810.
+Two numbers are not as filed (the user, 2027-01-01, Q10): 2,047 structs, not 4,096, for from 2,048 on a struct's number reads as a vector type; and `code 16` and `code 60` of the
+repro are refused for their functions of one line each, 11,000 in a MiB, by the limit of 131,072 functions, which stays. 60 MiB of functions with 35 lines each compile and run. Every other
+line of *Done when* holds. Comment lines are left out as a file is taken in, with the line numbers kept.
+Gates memory/source_limits.sh, tables_behind_the_first_thousand.sh, blocks_of_their_own.sh, capacity_meter_denominators.sh and compiler_arena_refused.sh, and frontend/included_comments_left_out.sh.
+CHANGELOG [6.8.9].
+Was: 🟡 **OPEN** — measured on 6.8.7 and on 6.8.8's tree, 2026-12-31: the same limits in both.
 **Placement:** 6.8.9 (the user, 2026-12-31: "lets schedule the warning update and fixes to source limitations lets get it to 64MB for time being", and "yeah makes sense to get it in before closeout"). The first repair release after 6.8.8, before the v6.8.x closeout. It moves the compiler's memory layout, so it is a two-step bootstrap (`docs/adr/005-two-step-bootstrap.md`) and does not ride along with 6.8.8.
 **Reported by:** kiran's agent, by way of the user, 2026-12-31.
 **Severity:** Medium: a valid program is refused, and its author can only take libraries out. No limit compiles anything wrong: each ends the build with a message.

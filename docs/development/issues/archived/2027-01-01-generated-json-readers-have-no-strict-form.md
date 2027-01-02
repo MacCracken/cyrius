@@ -1,6 +1,10 @@
-# The JSON readers that `#derive` generates have no strict form — a field that is missing reads as 0
+# The JSON readers that `#derive` generates have no strict form — a field that is missing reads as 0 — RESOLVED
 
-**Status:** 🟡 **OPEN** — a feature request. Run on 2027-01-01 with cyrius 6.8.8 on x86_64: the repro exits 1.
+**Status:** ✅ **RESOLVED in 6.8.9** (commit 9460778fb; the user, 2027-01-01, Q3): `#derive(Deserialize, strict)`, or the same word on `Serialize`. Each document of the table is refused. A strict type
+holds strict types alone, and `null` is read for a `Str` and a `cstring` alone. The "good to have" is there too: `T_from_json_why(text, &w)` with `lib/json_why.cyr` says which field it was, why, and at
+which byte. A strict type has no `T_from_json(pairs)`. Without the word every program keeps its bytes. With `strict` in the program below it exits 0. tests/tcyr/crossos/derive_strict.tcyr (160 rows),
+tests/gates/frontend/derive_strict_refused.sh. CHANGELOG [6.8.9].
+Was: 🟡 **OPEN** — a feature request. Run on 2027-01-01 with cyrius 6.8.8 on x86_64: the repro exits 1.
 **Placement:** 6.8.9 (the user, 2027-01-01, in its question round).
 **Discovered:** 2027-01-01 during joshua's Rust → Cyrius port (probe P5); kiran met it on 2026-12-30 (its ADR 011 and 022)
 **Severity:** Low. The guide says all of it ("What the decoders do with a document").

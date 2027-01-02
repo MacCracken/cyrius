@@ -110,12 +110,13 @@ goes stale:
 Regenerate from the files (title = first heading, group = `**Placement:**`); never hand-count. The
 order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12-23 and 2026-12-27).
 
-**6.8.9** (4)
+**6.8.10** (1)
 
-- [A program built from many libraries reaches the 24 MiB source limit, and nothing warns before it](2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
-- [A TLS 1.2 server that warns *unrecognized_name* (112) before its ServerHello ends our handshake](2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md)
-- [Four forms that read a word where a struct is meant](2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md)
-- [Questions on what a few spellings mean: an operator with an untyped parameter, a `cstring` for a `Str`, and seven more](2026-12-31-questions-on-what-a-few-spellings-mean.md)
+- [More questions on what a few spellings mean: an if-expression of inline `Str`s, a number for a `cstring`, and four more](2027-01-01-more-questions-on-what-a-few-spellings-mean.md)
+
+**6.8.11** (1)
+
+- [sigil, sankoch and bayan name the code they took over, and do not have its notices beside it](2027-01-01-three-folds-have-no-notices-in-their-source.md)
 
 **7.0.0** (2)
 
@@ -131,9 +132,10 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 
-**Unplaced** (1)
+**Unplaced** (2)
 
 - [`cyrius package` compiles the entry without `[build] defines`, `strict`, `bounds`, `dce` or `fae`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
+- [A hash table that can't grow refuses an entry, although there is room once the marks of deleted ones are dropped](2027-01-01-a-table-that-cant-grow-refuses-what-has-room.md)
 
 ## Pointers
 
