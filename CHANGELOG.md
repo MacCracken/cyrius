@@ -4,6 +4,274 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — 6.8.9
+
+**A program may have 64 MiB of source with its libraries, where 24 MiB was the limit. The tables that would have been the
+next limit have grown with it, and the compiler warns before a program reaches any of them.**
+`#derive(Deserialize, strict)` writes a JSON reader that refuses a document that does not fit its type, and says why.
+`println(42)` prints, and a float is refused by name. ⚠ Some lines stop compiling that compiled before, and computed with
+an address or crashed: an operator whose function has a parameter without a type, arithmetic with a `Str`, a `cstring`
+passed for a `Str`. Two others copy a struct now, where they stored its address. A build for aarch64 or riscv64 takes more
+than a third less work. All twelve folds are released again, on 6.8.8: sandhi 1.15.0 has a cookie jar and can reach a server
+that has TLS 1.2 alone, vani plays through PipeWire, bayan writes TOML, <<MABDA: one clause>>. The notices of the code that
+the standard library has from others stand beside that code, and in a file for your program to take along.
+
+Decisions, the user's. On the release's contents, of 2026-12-31 and 2027-01-01:
+- **64 MiB of source**, and a warning before a limit is reached ("lets get it to 64MB for time being").
+- **All twelve folds on 6.8.8** ("bring all the folded libs up to date onto latest cyrius 6.8.8"), sandhi's as 1.15.0 with
+  a cookie jar and voyager's filings, mabda's as 4.6.0 with every issue that is filed there repaired.
+- **The hash table that can be given back, and the two license notices**, and then no more ("thats it no more issues added
+  via outside repos to 6.8.9").
+
+And the answers of 2027-01-01 to the release's twelve questions ("Yes, all", then "yes, but Q6: vani learns it"):
+- **Q1** An operator refuses a struct over 8 bytes for a parameter that has no type: declare the type.
+- **Q2** Arithmetic with a `Str` is refused in every place. What an address is good for stays: `s + 8`, `s & 7`, comparing,
+  and `t - s` of two `Str`s.
+- **Q3** `#derive(Deserialize, strict)`. A strict type holds only strict types, and `null` is taken for a `Str` and a
+  `cstring` alone.
+- **Q4** mabda's tests run on an AMD and an NVIDIA card before its tag. <<MABDA: which ran>>
+- **Q5** sandhi's jar takes a cookie for a whole domain only when the program gives it a check for public suffixes.
+- **Q6** vani speaks to PipeWire itself, in a module with a file of its own ("it can be a module like vani-pipewire").
+  Its rule "Direct ALSA ioctls only" stays for the rest of vani.
+- **Q7** `t = if (c) { a } else { b };` of two `Str`s and `MT { &t2, 1 }` copy the struct. The first ends the decision of
+  2026-10-18 to keep the one-word store (6.7.15's D15).
+- **Q8** `println` prints every whole number, 42 and 0 written out too, and a float is refused by name. `f(0)` calls `f_int`.
+- **Q9** `callptr(p, x)?` and a float for a tuple parameter are refused. That takes floats out of the decision of
+  2026-10-18 by which a name passes as an address (6.7.15's D36, 6.7.16's D23).
+- **Q10** 2,047 structs and not 4,096, for from 2,048 on a struct's number would read as a vector type. The limit of 131,072
+  functions stays.
+- **Q11, Q12** In sandhi a function of the program's unpacks a compressed body, and a POST that is answered with 301 or 302
+  stays a POST, unless an option makes it a GET.
+
+What earlier decisions answered, shown with the questions as a list a to m and taken with them:
+- **The language.** With `var pa: *S[2];` `o = pa;` copies the struct that the first pointer points at (a), and a generic
+  finds its T from `pa` (b) · `var h: *P2 = *p;` with a pointer to another struct is refused, as `h = *p;` is (c) · so is a
+  `cstring` as an argument for a `Str` (d), an array of numbers by its name for a `*Str` (e), and a struct over 8 bytes on an
+  operator's left side for a parameter declared `i64` (f) · `println(a[i])` of an `i64[N]` goes on printing a text (g).
+- **Tools and library.** `cyrius check --with-deps` reads a file that is only for another system by itself, exit 0 (h) ·
+  one `map_free_a` for every kind of key (i) · `tls_get_version` is 0 when the handshake did not succeed (j) · comment lines
+  are left out as a file is taken in (k).
+- **The folds.** mabda's compilers hold the barriers of workgroup memory, and the stencil's number goes through a place that
+  the launcher has already (l) · no places in bayan's TOML tree, and ganita promises its error bounds, not its bits (m).
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned:
+- **d1** An inline `Str` counts as a struct over 8 bytes for Q1. To a parameter that is declared a number or a pointer an
+  operator hands it as the call does, by the address of its bytes; it handed over the address of the `Str` itself.
+- **d2** With Q2 go the compound forms that have the `Str` on the left, `s *= 2;`. A `Str_mul` of your own still gets an
+  inline `Str`.
+- **d3** With Q7 a branch that is an inline `Str` or a `*p` copies as well. `Item { &head, 5 }`, where the first field is a
+  struct that is one pointer to its own kind, copies too and warns, for it was the pointer before.
+- **d4** With Q8 a float is refused for every `cstring` parameter, not only for `println`'s. `f(0)` warns when the body of f
+  asks for a 0. And `f_int` counts as f's form for numbers only when it takes a number: beside
+  `parse_int(s: cstring)`, `parse(k)` calls `parse`.
+- **d5** With c a call or an operator that gives a struct of 8 bytes or less is refused where a pointer is declared. With d
+  `p + 1` is refused wherever a `Str` is wanted. With f a left parameter declared `bool` refuses a struct of any size.
+- **d6** `var q: *S = if (c) { h } else { k };` of two handles is refused, and is not the address of the one that it chooses.
+- **d7** The numbers beside the 64 MiB: 33,554,432 tokens, 4,095 enums, 32,768 fields, 65,536 consts. Comment lines count for
+  the entry file's own 64 MiB and not for an included one. A text that goes on past 512 MiB is not read to its end.
+- **d8** What a strict reader takes for a value that fits, line by line, is the guide's table. `1.0` is no integer, a field has
+  no default, and a reason names the innermost field and the byte.
+- **d9** In a TLS 1.2 handshake one warning is passed over, unrecognized_name, once. Every other alert ends it as before.
+- **d10** sigil, sankoch and bayan were released before the notices of their parts were found. Until their next release those
+  texts stand in `LICENSE-THIRD-PARTY` alone, and the file says so.
+
+**⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.9 says how to migrate each.
+Of 3,501 sources, this tree, the twelve folds and vidya's examples, thirteen are newly refused, all tests of cyrius's own:
+eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one gets another message or another program.
+
+*Is refused now, with a message at the wrong value:*
+- **`p - q` where the operator's function has a parameter without a type and the struct is over 8 bytes (Q1)**, on the left
+  and on the right. The function got the address of a name, and the first number of a field or a call. Declare the
+  parameter, `a: P2` or `a: *P2`, and read its fields. ⚠ With `a: *P2` an old `load64(a + 8)` in the body still compiles and
+  reads another place. A struct of 8 bytes or less, an `impl`'s `self`, and the function called by its name are as they were.
+- **`tl(p)` with a `cstring` p where a `Str` is declared (d)**, a method's argument and an operator's operand too, and
+  `p + 1` in every place of a `Str`. The function read a length out of the text. Write `str_from(p)`. A literal is still
+  wrapped for you.
+- **Arithmetic with a `Str` (Q2):** `x - s`, `s * 2`, `s *= 2;`, `-s`, `r -= s;`, `s / 2`, `s << 1` and the others, in a
+  function, at top level, in a closure and in a generic. It computed with the address of the `Str`, where the length was
+  meant. Write `s.len` or `s.data`. ⚠ One shape was right: the distance from an address in a name without a type, `x - s`.
+  Write `x - (s + 0)`.
+- **A float for a `cstring` (Q8):** `println(1.5)`, `println(x)` with an `f64`, and any function's `cstring` parameter. It
+  crashed. `fmt_float(x, 2)` prints one.
+- **`callptr(p, x)?` with p a variable (Q9)**, in a program that has a `: stack` enum, and `lib/result.cyr` has one. With a
+  function that gives a pair it crashed. ⚠ With one that gives a box it was right: write `var b = callptr(p, x);` and `b?`.
+- **A float's name for a tuple parameter (Q9)**, `take(f)`, which crashed, as `take(1.5)` was before.
+- **The address of another struct in a literal (Q7):** `MT { &z, 1 }` where the field is a struct T. And
+  `Item { &head, &head, 5 }` where the first `&head` fills a whole field now.
+- **`var h: *P2 = *p;` with a pointer to another struct (c)**, `var h: *P2 = mk();` with a function that gives a struct of 8
+  bytes or less, and `var h: *P2 = t + 1;` with such an operator. The first number was taken for the address, with a
+  warning. `pst = t + 1;` into a `*Str` had none.
+- **`var q: *S = if (c) { h } else { k };` of two handles of a struct of 8 bytes or less (d6)**, as an argument, an element
+  of a literal and a `return` too. It crashed.
+- **An array of numbers by its name for a `*Str` (e)**, `tp(a)`: write `tp(&a)`. **A struct over 8 bytes on the left of an
+  operator whose parameter is declared `i64` (f)**, as the call is. **`h2(pa, pz)`** with the names of two arrays of pointers to
+  different structs, for a generic that wants one T.
+
+*Answers something else:*
+- **`MT { &t2, 1 }` copies t2 into the first field when that field is a struct of t2's type (Q7).** The address went into
+  the field's first number. ⚠ So `Item { &head, 5 }` with `struct Link { next: *Link; }` copies `head` and no longer points at
+  it. The compiler warns there; it says nothing where `next` is an `i64` or has no type. For the address:
+  `var w = &head; Item { w, 5 }`.
+- **`t = if (c) { a } else { b };` of `Str`s copies the one it chooses (Q7).** It put an address into `t.data`, kept `t.len`
+  and warned.
+- **`f(0)` calls `f_int` where there is one (Q8)**, as `f(NUL)` with `const NUL = 0;` does since 6.8.8. Whoever means "no text"
+  writes `var s: cstring = 0; f(s);`. The compiler warns when f asks for a 0.
+- **`parse(k)` with an integer k calls `parse` beside a `parse_int(s: cstring)` (d4).** It called `parse_int`.
+- **With `var pa: *S[2];`** `o = pa;`, `w.s = pa;` and `return pa;` copy the struct that the first pointer points at (a). The
+  first two stored the address, the third was refused.
+- **`cyrius check --with-deps` of a file that is only for another system says `parsed:`, exit 0 (h).** 6.8.8 said *was not
+  checked*, exit 1. A syntax error in the file is exit 1.
+- **The messages of the limits** have other words and other numbers, and the warning at 85 % has one form:
+  `warning: enums at 86% (3530/4095): a program that has more than that is refused`.
+- **"got end of file" can name another line.** Where a file's last line is an `#endif`, a `#define` or another line that the
+  preprocessor takes, and a comment stands above it, the message names the line of code above the comment.
+
+### Added
+
+- **64 MiB of source, and bigger tables.** A program that is over a limit is refused by name, and told how large it is:
+  `error: the program is 68157457 bytes of source with its includes, and the limit is 67108864`.
+
+  | At most | 6.8.8 | 6.8.9 |
+  |---|--:|--:|
+  | source with every file taken in | 24 MiB | 64 MiB |
+  | tokens | 4,194,304 | 33,554,432 |
+  | string literals, all together | 2 MiB | 8 MiB |
+  | enums | 1,023 | 4,095 |
+  | structs | 1,024 | 2,047 |
+  | fields of all structs | 8,192 | 32,768 |
+  | consts at top level | 16,384 | 65,536 |
+  | an `[embed]` file | 2,097,150 B | 8,388,606 B |
+  | float literals, files taken in | 16,384 and 256 | no limit |
+
+- **`cyrius capacity` shows every limit that a large program can meet**, 20 tables where it had 7, and `--check` fails at 85 %
+  of any. An ordinary compile warns there. A few small limits are not in it, such as 64 `use` aliases.
+- **`#derive(Deserialize, strict)`, or the same word on `Serialize` (Q3; joshua's request).** The reader refuses a document
+  in which a field is missing, a text or a `null` stands where a number belongs, a number does not fit its type, or something
+  follows the end. A plain reader takes each of these, the first three as 0, and a program cannot tell that from a real 0.
+  `T_from_json_why(text, &w)` and the new `lib/json_why.cyr` say what it was:
+  `Step.tick: a value that its type cannot hold, at byte 8`. A strict type has no `T_from_json(pairs)`. Without the word
+  every program keeps its bytes. Over 6,000,000 damaged documents it gives the answer of serde, the Rust library, for all but
+  2,650, and the guide says where the two differ: [*A reader that refuses what does not
+  fit*](docs/guides/cyrius-guide.md#a-reader-that-refuses-what-does-not-fit-strict-689).
+- **`println(42)` and `println(0)` print (Q8).** The first was refused and the second crashed. It holds for every function f
+  that has a sibling `f_int`.
+- **`map_free_a(a, m)`** gives a hash table with any kind of key back to the allocator that it came from (joshua's request).
+  Keys and values stay the caller's.
+- **`tls_get_version(ctx)`** says whether a connection uses TLS 1.3 or 1.2, on both backends.
+- **`LICENSE-THIRD-PARTY`**, in the repository and in every archive of a release: which functions and tables of the
+  standard library come from other people's work, and each work's notice, for a program to take along. They are Sun's
+  fdlibm, Arm's optimized-routines, Go's strconv, RapidJSON, Unicode's data files, DirectXTex, Mesa, Intel's SHA-256 block,
+  Brotli, bzip2, Zstandard, puff, commonmark.js and cmark-gfm, the HTML names, and Adobe's font widths and glyph names.
+  nidhi's filing.
+
+### Fixed
+
+- **A `#ref` file may have any length.** Of one over 16 KB the rest was left out without a message: later keys were
+  undefined names, and the value at the cut was a wrong number.
+- **A program whose `#define` macros expand to much text compiles.** The expansion was written past the end of a buffer, and
+  a right program was refused with *expected ';', got ..*.
+- **`println(x)` in a generic prints x when T is an `i8`, `i16` or `i32`.** The program crashed.
+- **A generic finds its T from the name of an array of pointers (b):** `var o: S = hh(pa);` with
+  `fn hh<T>(x: *T): T` crashed.
+- **A TLS 1.2 connection goes on when the server warns that it does not know the host's name**, as OpenSSL's client does.
+  The native client gave up. The certificate is checked as before.
+- **`cyrius distlib <profile>` names the symbol that the profile leaves open** when the package is itself one of the folds.
+  It took the package's own last release for the missing file, and ended in *duplicate fn* and *no symbol is missing*.
+
+### Changed: speed and memory
+
+- **A build for aarch64 or riscv64 on x86_64 Linux takes 38 and 37 % fewer instructions:** those compilers, and the ones for
+  cx and for the Windows archive, are optimized builds of themselves now, as cycc is since 6.8.8. `cycc_aarch64` is 27 %
+  smaller. What they write is the same.
+- **A line that holds only a comment is left out as its file is taken in**, with the line numbers kept. The compiler
+  compiles itself with 2 % fewer instructions, and such lines do not count as source.
+- **A compile asks the system for about 530 MiB, where it asked for 1,810.** The buffers for the source, the tokens and the file
+  that is written have the size that they need. In use are 52 MiB for a self-compile on x86_64 Linux (103), and 40 on
+  Windows (93), which counts what is asked for too: 321 MiB there (1,329).
+- **A program of many consts compiles faster:** 16,000 of them took 0.41 s and take 0.02.
+
+### Changed: folds
+
+All twelve are at a new release on pin 6.8.8, and are vendored byte for byte from their tags. Each runs its tests plain and
+as an optimized build now. Your program's own `cyrius build --release` optimizes them with it.
+- **sandhi 1.15.0: a cookie jar**, asked for by voyager. `sandhi_cookie_jar_new()` makes one and an option gives it to a request.
+  It works as browsers do, by RFC 10025, over redirects, downloads, streams and HTTP/2, with rules by domain, limits, and
+  text to save and load. And voyager's filings: `sandhi_http_url(r)` is the address that an answer came from after a redirect; a
+  function of the program's can unpack a compressed body (Q11); an option turns a POST into a GET after a 301 or 302 (Q12); a
+  policy allows TLS 1.2 after a server refused 1.3; `sandhi_http_tls_error(r)` says why TLS failed; and on agnos a host is
+  found by its name (against a fake kernel, no agnos was booted). A program that sets none of it sends the same requests. ⚠ The
+  options record has 152 bytes (96): who makes it by hand takes `SANDHI_HTTP_OPT_STRUCT_SIZE`.
+- **vani 1.3.7 plays where a sound server has the card (Q6)**, asked for by kiran: the new file `lib/vani-pipewire.cyr`, twelve
+  functions `vani_pipewire_*`, for PipeWire and PulseAudio on Linux, with no C library. Elsewhere its open answers -38, so
+  one program asks the server first and the card second. `lib/vani.cyr` is as it was.
+- **bayan 1.11.12** tells where each value of a JSON text stands (`bayan_json_v_pos`, `_end`, `_obj_key_pos`), and writes TOML
+  and CYML (`bayan_toml_v_build`, `bayan_cyml_doc_build`). 14 new functions, asked for by joshua.
+- **ganita 1.6.2** has names for its steps with two and three f64s, 21 of them, so that a formula of several functions is
+  rounded once, at its end; joshua's request too. It has the notices of fdlibm in front of what is ported from it.
+- **mabda 4.6.0** <<MABDA>>
+- **yantra 1.3.7** <<YANTRA>>
+- **No answer changes, and all are faster:** sakshi 2.7.5, sigil 3.16.5, niyama 1.3.1, patra 1.17.10, sankoch 2.10.8 and yukti
+  2.5.5. Beside their last releases on 6.8.6 or 6.8.7 their benchmarks take about a tenth (sigil, niyama) to four tenths
+  (patra, sankoch) fewer instructions, nearly all of it the compiler's doing, and as an optimized build a third to two
+  thirds fewer. sigil's secrets stay out of branches and divides in the optimized build too: all 398 functions of its
+  census were compared.
+
+### Changed: the documents
+
+- **The guide** has *A reader that refuses what does not fit: `strict`*, *A `Str` is no number*, and a table of every limit
+  of a program, under `cyrius capacity`. It says what each of the answers above means in its own place. It said that a
+  program has at most 256 files.
+- **`lib/math.cyr` and the tables of `lib/unicode`** have the notices of the works that they are ported from or made of, in
+  front of the code that each belongs to. No code changed.
+- [ADR-003](docs/adr/003-fixed-heap-layout.md) says which of the compiler's buffers have a mapping of their own, and when
+  each is asked for. [lib-tls-contract.md](docs/development/lib-tls-contract.md) has *Which version it is*.
+
+### Tests and tools
+
+- **For the limits:** `memory/source_limits.sh`, `tables_behind_the_first_thousand.sh`, `blocks_of_their_own.sh` and
+  `frontend/included_comments_left_out.sh`, all new. The third builds a compiler whose buffers end at a page that is not there,
+  so that one byte too far ends it. 1,438 programs on 14 targets gave the bytes of 6.8.8.
+- **For the strict readers:** `crossos/derive_strict.tcyr` (160 checks, on every host), `frontend/derive_strict_refused.sh`, the
+  fuzz harness `derive_strict.fcyr`, and a benchmark of the generated readers, the first.
+- **What a wrong value does in every spelling:** `refused_in_every_spelling.sh` has 3,269 rows (2,401), `spelling_twins.sh`
+  1,123 (997) and `propagation_by_enum.sh` 478 (436).
+- **`toolchain/third_party_notices.sh`** holds each notice in `lib/` to `LICENSE-THIRD-PARTY`, and the file to every archive.
+  `agnos_name_lookup.sh` runs sandhi too. The folds' new parts have a test each that runs on every host.
+- <<FIG: 822>> gates (816), <<FIG: 1,064>> tests (1,060), <<FIG: 703>> of them in `crossos/` (699), 34 fuzz harnesses (33),
+  api-surface <<FIG: 7,137>> (7,051; nothing is gone), <<FIG: 985>> library mutants (951).
+
+### Filed
+
+Two issues, both for later releases:
+- [More questions on what a few spellings
+  mean](docs/development/issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md), six of them, for 6.8.10: an
+  if-expression of two inline `Str`s where a handle is made, a number in a `cstring`'s place, `println(str_cstr(s))`, and
+  others.
+- [sigil, sankoch and bayan have no notices in their
+  source](docs/development/issues/2027-01-01-three-folds-have-no-notices-in-their-source.md), for 6.8.11.
+
+Closed: [the source limits](docs/development/issues/archived/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md),
+[the four forms](docs/development/issues/archived/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md) and [the
+questions on spellings](docs/development/issues/archived/2026-12-31-questions-on-what-a-few-spellings-mean.md) that 6.8.8 left,
+[the TLS warning](docs/development/issues/archived/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md), joshua's
+[hash table](docs/development/issues/archived/2027-01-01-a-hash-table-cant-be-given-back.md) and [strict
+readers](docs/development/issues/archived/2027-01-01-generated-json-readers-have-no-strict-form.md), and nidhi's [license
+notices](docs/development/issues/archived/2027-01-01-the-notices-of-the-ported-math.md).
+
+### Metrics
+
+- **cycc** is <<FIG: 2,029,800>> B (6.8.8: 1,975,256), <<FIG: 2.8>> % more, most of it the strict readers; built plain
+  <<FIG: 2,857,192>> (2,790,360). `cycc-native-aarch64` <<FIG: 2,514,904>> (2,431,728), `cycc_riscv64` <<FIG: 2,938,616>> as
+  riscv64 builds itself (2,884,112), `cycc_win` <<FIG: 3,529,216>> (3,448,320): plain builds. The cross compilers, optimized
+  since this release: `cycc_aarch64` <<FIG: 1,839,208>> (2,530,176), `cycc_riscv64` on x86_64 <<FIG: 1,812,216>> (2,494,992),
+  `cycc_cx` <<FIG: 1,619,440>> (2,228,448). The heap map has <<FIG: 110>> regions (115).
+- **Speed:** a self-compile takes <<FIG: ms>> in the recorded run on a quiet box (262 at 6.8.8). In instructions, 6.8.8's own source
+  compiled by both: <<FIG: 3,078 M → 3,016 M>>, and for aarch64 <<FIG: 3,817 M → 2,371 M>>.
+- **Generated programs before the tag:** <<FIG: what ran>>.
+- <<FIG: the gate: `release-gate.sh` is GREEN on ..>>
+- **Not run:** a boot of agnos (sandhi's lookup by name ran against a fake kernel), and a kernel image on a board, for any target.
+  <<MABDA: what ran on no card>>
+
 ## [6.8.8] — 2027-01-01
 
 **`cyrius build --release` makes an optimized build: on x86_64 Linux, Intel macOS and AGNOS the compiler writes nearly
@@ -464,16 +732,16 @@ Five are at a new release, each on pin 6.8.7 and vendored byte for byte from its
 
 Three issues, each with programs that behave in 6.8.7 as they do here, placed at 6.8.9:
 - [Four forms that read a word where a struct is
-  meant](docs/development/issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md): an if-expression of
+  meant](docs/development/issues/archived/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md): an if-expression of
   two `Str` handles into an inline `Str`, `MT { &t2, 1 }` with a nested struct of one field, an operator's function with
   an untyped first parameter, and `callptr(p, x)?` that gives a pair in a program with neither an `Option` nor an
   `Either`.
 - [Questions on what a few spellings
-  mean](docs/development/issues/2026-12-31-questions-on-what-a-few-spellings-mean.md): the operator with an untyped
+  mean](docs/development/issues/archived/2026-12-31-questions-on-what-a-few-spellings-mean.md): the operator with an untyped
   parameter, a `cstring` as an argument for a `Str`, the name of an array of pointers as a struct value, two calls that
   crash where the operator is refused by name, and others.
 - [A TLS 1.2 server's warning unrecognized_name ends our
-  handshake](docs/development/issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md), where OpenSSL's
+  handshake](docs/development/issues/archived/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md), where OpenSSL's
   client goes on.
 
 Closed: the seven issues of 2026-12-30 (E1, E2, the four places, the array of pointers, `none()?` with E8, the key wipe,
