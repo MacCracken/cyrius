@@ -98,7 +98,7 @@
 # mutant: known_callee_is_no_carrier src/frontend/parse/fn/generic.cyr _gsc_arg "    if (_icall_open_at(S, a) >= 0) {" => "    if (0 == 1) {" -> "GP (x86"
 # mutant: carrier_from_a_known_callee_unread src/frontend/parse/pair_scan.cyr _tok_sc_arg "    elif (_icall_open_at(S, at) >= 0) {" => "    elif (0 == 1) {" -> "GF (x86"
 # mutant: carrier_from_a_pointer_call_unread src/frontend/parse/pair_scan.cyr _tok_sc_call "_tsp_conc(S, _hl_fn_psid(fi), g, f)" => "0" -> "GF (x86"
-# mutant: carrier_array_unread src/frontend/parse/pair_scan.cyr _tok_sc_name "        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, at); }" => "" -> "GF (x86"
+# mutant: carrier_array_unread src/frontend/parse/pair_scan.cyr _tok_sc_name "        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, at); }" => "        if ((f & (1 << 20)) != 0) { d = 0 - 1; }" -> "GF (x86"
 # mutant: known_callee_is_unknown src/frontend/parse/decl/receive.cyr _dt_call_fn "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "DT (x86"
 # mutant: known_callee_is_unknown_in_the_zone src/frontend/parse/decl/handle.cyr _gzf_elem "    } elif (_icall_open_at(S, a) >= 0) {" => "    } elif (0 == 1) {" -> "DT+z (x86"
 # mutant: star_on_a_field_unread src/frontend/parse/fn/generic.cyr _gs_cfield "        if (TOKTYP(S, j) == 8) { k = k + 1; }\n" => "" -> "FS (x86"

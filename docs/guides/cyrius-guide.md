@@ -1659,7 +1659,8 @@ The name `pa` is that first element too, so `*pa` is the struct that it points a
 `(*pa).b`, `*pa = o;`, and `*pi` of a `*i32[2]` is an `i32`. `pa + n` is n bytes further, not n structs. Where a struct is
 taken, `pa` is that pointer as well (6.8.9): `o = pa;`, `w.s = pa;`, `return pa;` and `take(pa)` copy the struct that it points
 at, as with `p`. Through 6.8.8 the two assignments stored the address in the first field. `var h: S = pa;` declares a handle, a
-second name of that struct. An array that holds nothing yet is a null pointer there.
+second name of that struct. A local array is not zeroed, so store a pointer in it first; a global one starts with null
+pointers.
 
 ### Returning a struct by value (v6.6.6)
 
@@ -1959,7 +1960,7 @@ of an if-expression and a closure's body are refused for, once at each wrong val
 | `w.st = &g;`, `W { gp, 1 }`, `*ps = hz;`, `return &g;`, where a `Str` is wanted and the value points at another struct (6.8.8) | `s = &g;`, and `w.s = &g;` into another struct's field |
 | `s = ("ab");`, `w.st = "ab";`, `W { KS, 1 }`, `return if (c) { s } else { "ab" };`, `(Str, i64)`'s `return ("ab", 1);`, `KS` a string const (6.8.8) | `var s: Str = "ab";` |
 | `var s: Str = p;`, `s = w.c;`, `w.st = nmc();`, `return p;`, `s, n = f();`, the value declared `: cstring` (6.8.8); `tl(p)`, `o.m(p)`, `o + p` for a `Str` parameter, and `p + 1` in each of these places (6.8.9) | `var s: Str = "ab";` |
-| `pst = u;`, `x.pst = u;`, `*pp = u;`, `var pst: *Str = u;`, a `*Str` and `u` a struct of 8 bytes or less (6.8.8) | `pz = u;` with `pz: *Z` |
+| `pst = u;`, `x.pst = u;`, `*pp = u;`, `var pst: *Str = u;`, a `*Str` and `u` a struct of 8 bytes or less (6.8.8), or `u + 1` that gives one (6.8.9) | `pz = u;` with `pz: *Z` |
 | `var h: *Z = *p;`, `var h: *Z = mk1();`, `var pst: *Str = o;`, with `p` a `*P`, `o` a `P` and `mk1` returning a struct of 8 bytes (6.8.9) | `h = *p;`, `h = mk1();`, `pst = o;` |
 | `var q: *S = if (c) { h } else { k };`, `tp(if (c) { h } else { k })`, two handles of a struct of 8 bytes or less (6.8.9) | the same with a wider struct |
 | `tp(a)`, `tp(b)` with `p: *Str`, `a: i64[2]`, `var b[16]` (6.8.9) | `tq(a)` with `q: *P` |
@@ -2889,9 +2890,10 @@ at a `return` of a typed pointer: *cannot return '\*p', which is the struct 'P3'
 refused wherever another struct or a pointer to one is wanted (6.8.8); into a `*u8` or an untyped place it is the
 header's first word, the data pointer. A declaration refuses it at every size, as the assignment `h = *p;` does (6.8.9):
 `var h: *P2 = *p;` with `p: *P3` is *cannot initialise 'h: \*P2' from '\*p', which is the struct 'P3' - declare 'h: \*P3' or
-bind a field*. It kept the record's first word as the address, and warned. So is a call that returns a struct of 8 bytes or
-less, `var h: *P2 = mk1();`. An untyped `var x = *p;` or an untyped fn's `return *p;` is the first word. To return the first field write `p.x`; to hand the record on as a pointer to no
-struct return `p`.
+bind a field*. It kept the record's first word as the address, and warned. A call or an operator that gives a struct of
+8 bytes or less is refused there too, `var h: *P2 = mk1();`, `var h: *P2 = t + 1;`. An untyped `var x = *p;` or an untyped
+fn's `return *p;` is the first word. To return the first field write `p.x`; to hand the record on as a pointer to no struct
+return `p`.
 
 ## Syscalls
 

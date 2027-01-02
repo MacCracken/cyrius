@@ -48,7 +48,8 @@
 #   LS        a string literal in a `Str` place (6.8.8): the address of its bytes went in as the header, so the length was read out of what
 #             stands behind them (0 for the filed program), or into t.data of an inline `Str`. An argument is wrapped in `str_from`: in
 #             parentheses, and for a generic's `x: T` at T = Str, it was not (K21)
-#   PS        a struct of 8 bytes or less for a `*Str` (6.8.8): its word was the pointer, where a `*P` and a `*Str` parameter refuse it
+#   PS        a struct of 8 bytes or less for a `*Str` (6.8.8): its word was the pointer, where a `*P` and a `*Str` parameter refuse it;
+#             an operator's result (6.8.9, PSo) with no message
 #   CS        a value declared `: cstring` in a `Str` place (6.8.8, the agent default b16): the same address, by a name, a field, a call, a
 #             capture, a global, one of several values
 #   DM        a handle, a `Str`'s too, bound by `a, h = f();` to a pointer to another struct (34 for the filed program), and a `Str` among
@@ -65,8 +66,8 @@
 #   CP        ... as an argument (6.8.9), of a call, a method, an operator, through `&f` and a dyn: the callee read the length out of the text. And
 #             `p + n`, `p - n`, `1 + p` in every `Str` place, as `"ab" + 1` is refused (K28: what stays)
 #   DP        a pointer declared from a struct value (6.8.9): `var h: *P2 = *p;` with `p: *P` kept p's first word as its address and warned (3 for
-#             the filed program), and so did a call that gives a struct of 8 bytes; `var h: *Str = o;` of a wider struct said nothing in a
-#             fn (DPn). `h = *p;`, `w.h = *p;`, `W { *p }` and `take(*p)` are refused
+#             the filed program), and so did a call, and an operator (DPo), that gives a struct of 8 bytes; `var h: *Str = o;` of a wider
+#             struct said nothing in a fn (DPn). `h = *p;`, `w.h = *p;`, `W { *p }` and `take(*p)` are refused
 #   AQ        an array's name for a `*Str` parameter (6.8.9): its first number was taken for the header's address (SIGSEGV). For a `*P`, an
 #             operator's `*Str` and a generic's `*T` at Str it is refused
 #   IV        an if value of a struct of 8 bytes or less where a pointer to it is made: a declaration, an argument, a literal's element, a
@@ -217,6 +218,10 @@
 # mutant: declared_wider_struct_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "            wide = 1;\n" => "" -> "DPn (x86"
 # mutant: declared_wider_dereference_is_a_word src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, b) == 8) { wide = 1; }" => "if (TOKTYP(S, b) == 8) { wide = 0; }" -> "DP (x86"
 # mutant: a_calls_result_as_a_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "if (TOKTYP(S, pe - 1) != 11 || TOKTYP(S, b) == 8) { PRSTR(\"*\"); }" => "PRSTR(\"*\");" -> "DPt (x86"
+# mutant: an_operators_result_is_a_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "    else { sa = _ppd_opv(S, b, p); }" => "" -> "DPo t + 1 (x86"
+# mutant: an_operators_result_is_a_strs_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_sval "    else { sa = _ppd_opv(S, b, p); }" => "    elif (kind == 0) { sa = _ppd_opv(S, b, p); }" -> "PSo (x86"
+# mutant: an_if_of_operators_results_is_an_address src/frontend/parse/types/ptr_ann.cyr _ie_svals "{ if (_ppd_opv(S, a, p) != ds) { return 0; } }" => "{ return 0; }" -> "IVe (x86"
+# mutant: an_operators_pointer_is_a_struct src/frontend/parse/types/ptr_ann.cyr _ppd_opv "    var r = GFRS(S, ofi);" => "    var r = ls;" -> "K32 (x86"
 # mutant: arrays_name_is_a_strs_address src/frontend/parse/fn/call_args.cyr _sarg_byval_small "{ _arr_parg(S, fi, argc, st); }" => "{ }" -> "AQ (x86"
 # mutant: byte_pointers_first_is_a_strs_address src/frontend/parse/fn/call_args.cyr _sarg_byval_small " || _pa_ael(S) == 0) {" => ") {" -> "AQ var a: *u8[2] (x86"
 # mutant: struct_pointers_array_loses_its_words src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_anm_pw(S, st, GTI(S)) == 0 || _pa_ael(S) == 0) {" => "if (1 == 1) {" -> "AQe (x86"
@@ -1290,6 +1295,14 @@ syscall(60, 0);'
 with PSf "into a field, through a pointer" "$(PSE "assign 'x.p: *Str'" u)" "$PSF"'
 fn m(x: *X): i64 { var u = Q { 5 }; x.p = @@u; x.p = if (g.a) { @@u } else { u }; return x.n; }
 syscall(60, 0);'
+with PSo "an operator's result: assigned, in a branch, by a for step" "$(PSE "assign 'p: *Str'" 'u + 1')" "$PSF"'
+fn Q_add(a: Q, n): Q { a.a += n; return a; }
+fn m(p: *Str): i64 { var u = Q { 5 }; p = @@u + 1; p = (@@u + 1); p = if (g.a) { @@u + 1 } else { u }; for (var i = 0; i < 1; p = @@u + 1) { i += 1; } return p.len; }
+syscall(60, 0);'
+with PSq "... into a field" "$(PSE "assign 'x.p: *Str'" 'u + 1')" "$PSF"'
+fn Q_add(a: Q, n): Q { a.a += n; return a; }
+fn m(x: *X): i64 { var u = Q { 5 }; x.p = @@u + 1; return x.n; }
+syscall(60, 0);'
 for v in 'mkq()' 'u.me()' 'callptr(&mkq)' '*q' 'y.q'; do
     with PSc "$v" "$(PSE "assign 'p: *Str'" "$v")" "$PSF
 fn m(p: *Str, q: *Q, y: *Y): i64 { var u = Q { 5 }; p = @@$v; return p.len; }
@@ -1751,6 +1764,8 @@ var gt: T = T { 1 };
 var GP: *P = &g;
 fn gpp(): *P { return &g; }
 fn mk1(): T { var t = T { 1 }; return t; }'
+TOP='fn T_add(a: T, n): T { a.a += n; return a; }
+fn T_sub(a: T, n): T { a.a -= n; return a; }'
 with DP "var h: *P2 = *p; the filed program: exit 3 before, with a warning" "$(DPE '*p' P2 P)" 'fn f(p: *P): i64 { var h: *P2 = @@*p; return (h == 5) * 3; }
 syscall(60, f(&g));'
 for x in '*hh' '*pa' '**pp' '*gpp()' '*(p + 0)' '*w.p'; do
@@ -1779,6 +1794,26 @@ syscall(60, m(&g));'
 with DPg "in a generic, where it is called at another struct" "$(DPE '*q' P2 P)" 'fn k<T>(q: *T): i64 { var h: *P2 = @@*q; return h == 0; }
 var g2: P2 = P2 { 1, 2 };
 fn m(p: *P): i64 { return k(&g2) + k(p); }
+syscall(60, m(&g));'
+for x in 't + 1' 'mk1() - 1' 't + 1 - 1' '*q + 1' '(t) + 1'; do
+    with "DPo $x" "an operator's result of 8 bytes, $x" "$(DPE "$x" P2 T ' ' | sed 's/h:  /h: /')" "$TOP
+fn m(q: *T): i64 { var t = T { 1 }; var h: *P2 = @@$x; return h == 0; }
+syscall(60, m(&gt));"
+done
+with DPh "... a branch, in parentheses, in the zone, at top level, in a closure; of a struct over 8 bytes on the left" "$(DPE 'gt + 1' P2 T ' ' | sed 's/h:  /h: /')" "$TOP"'
+var h: *P2 = @@gt + 1;
+fn m(c): i64 { var h: *P2 = if (c) { @@gt + 1 } else { gt }; return h == 0; }
+fn k(): i64 { var h: *P2 = (@@gt + 1); var f = |n| { var h: *P2 = @@gt + 1; return (h == 0) + n; }; return (h == 0) + fncall1(f, 1); }
+g.a = 1;
+{ var h: *P2 = @@gt + 1; g.a = (h == 0); }
+syscall(60, m(1) + k());'
+with DPr "... into a *Str" "$(DPE 't + 1' Str T ' ' | sed 's/h:  /h: /')" "$TOP"'
+fn m(): i64 { var t = T { 1 }; var h: *Str = @@t + 1; return h == 0; }
+syscall(60, m());'
+with K32 "control: an operator that gives a pointer or a number, a pointer plus n, and a field of a result" 12 'fn T_add(a: T, n): *P { return &g; }
+fn T_sub(a: T, b: T): i64 { return a.a - b.a; }
+fn P_add(a: P, n): T { var t = T { n }; return t; }
+fn m(p: *P): i64 { var t = T { 1 }; var h: *P = t + 1; var i: *P = if (p.b) { t + 1 } else { p }; var k: *P = p + 0; var u: T = g + 7; var n = (g + 7).a - (t - t); return (h == p) + (i == p) + (k == p) * 3 + u.a * (n == 7); }
 syscall(60, m(&g));'
 with K27 "control: ... at its own struct; and what the messages say to write" 24 'fn k<T>(q: *T): i64 { var h: *P2 = *q; return h.y; }
 var g2: P2 = P2 { 1, 2 };
@@ -1902,6 +1937,9 @@ syscall(60, m(1) + (r(1) == 0));'
 with IVc "inline structs, calls and dereferences: a warning before where declared, nothing as an argument" "$IVE" 'fn m(c, p: *S): i64 { var h = S { 5 }; var k = S { 6 }; var q: *S = if (c) { @@h } else { k }; var r: *S = if (c) { @@mk() } else { *p };
     return q.a + r.a + tp(if (c) { @@h } else { k }) + tp(if (c) { @@*p } else { mk() }); }
 syscall(60, m(1, &g));'
+with IVe "an operator's result: declared, an argument, beside a handle" "$IVE" 'fn S_add(a: S, n): S { a.a += n; return a; }
+fn m(c): i64 { var h: S = &g; var t = S { 1 }; var q: *S = if (c) { @@t + 1 } else { t }; var r: *S = if (c) { @@h } else { (t + 1) + 1 }; return q.a + r.a + tp(if (c) { @@t + 1 } else { h }); }
+syscall(60, m(1));'
 with IVd "in the declaration zone, at top level, captured and in a generic at the struct" "$IVE" 'var h: S = &g;
 var c = 1;
 var z: *S = if (c) { @@h } else { h };
@@ -2213,7 +2251,7 @@ a = U * 2;
 syscall(60, m(GS) + z + a);'
 
 echo
-floor=3192   # 456 programs on 7 targets
+floor=3269   # 467 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
