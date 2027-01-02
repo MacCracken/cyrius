@@ -46,7 +46,8 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=$
 trap 'rm -rf "${W:?}"' EXIT
 
 # What a copyright line has, here and in lib/: `Copyright (c)`, `Copyright(c)`, `Copyright 2009`, `Copyright ©`, `are copyright (C)`
-CR='opyright ?([(0-9]|©)'
+# LLVM's files have none: the line of their notice that says whose they are stands for it
+CR='opyright ?([(0-9]|©)|art of the LLVM Project'
 # <N, or M with the mark> TAB <lib file> TAB <the words of one notice>, a line each; E TAB <what is wrong with a section>
 awk -v cr="$CR" '
     function out() { if (t != "") text[++n] = t; t = "" }

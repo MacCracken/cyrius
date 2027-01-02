@@ -13,8 +13,9 @@ next limit have grown with it, and the compiler warns before a program reaches a
 an address or crashed: an operator whose function has a parameter without a type, arithmetic with a `Str`, a `cstring`
 passed for a `Str`. Two others copy a struct now, where they stored its address. A build for aarch64 or riscv64 takes more
 than a third less work. All twelve folds are released again, on 6.8.8: sandhi 1.15.0 has a cookie jar and can reach a server
-that has TLS 1.2 alone, vani plays through PipeWire, bayan writes TOML, <<MABDA: one clause>>. The notices of the code that
-the standard library has from others stand beside that code, and in a file for your program to take along.
+that has TLS 1.2 alone, vani plays through PipeWire, bayan writes TOML, and mabda has 3D textures, a stencil, and GLSL on its
+native backends. The notices of the code that the standard library has from others stand beside that code, and in a file for
+your program to take along.
 
 Decisions, the user's. On the release's contents, of 2026-12-31 and 2027-01-01:
 - **64 MiB of source**, and a warning before a limit is reached ("lets get it to 64MB for time being").
@@ -29,7 +30,9 @@ And the answers of 2027-01-01 to the release's twelve questions ("Yes, all", the
   and `t - s` of two `Str`s.
 - **Q3** `#derive(Deserialize, strict)`. A strict type holds only strict types, and `null` is taken for a `Str` and a
   `cstring` alone.
-- **Q4** mabda's tests run on an AMD and an NVIDIA card before its tag. <<MABDA: which ran>>
+- **Q4** mabda's tests run on an AMD and an NVIDIA card before its tag. They ran on 2027-01-01 on a Cezanne and a TU116: 21
+  gates through wgpu on each, 86 of the 89 native ones on AMD and 17 of the 23 on NVIDIA (the others need the screen), all
+  green.
 - **Q5** sandhi's jar takes a cookie for a whole domain only when the program gives it a check for public suffixes.
 - **Q6** vani speaks to PipeWire itself, in a module with a file of its own ("it can be a module like vani-pipewire").
   Its rule "Direct ALSA ioctls only" stays for the rest of vani.
@@ -161,8 +164,8 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
 - **`tls_get_version(ctx)`** says whether a connection uses TLS 1.3 or 1.2, on both backends.
 - **`LICENSE-THIRD-PARTY`**, in the repository and in every archive of a release: which functions and tables of the
   standard library come from other people's work, and each work's notice, for a program to take along. They are Sun's
-  fdlibm, Arm's optimized-routines, Go's strconv, RapidJSON, Unicode's data files, DirectXTex, Mesa, Intel's SHA-256 block,
-  Brotli, bzip2, Zstandard, puff, commonmark.js and cmark-gfm, the HTML names, and Adobe's font widths and glyph names.
+  fdlibm, Arm's optimized-routines, Go's strconv, RapidJSON, Unicode's data files, DirectXTex, Mesa, LLVM, Intel's SHA-256
+  block, Brotli, bzip2, Zstandard, puff, commonmark.js and cmark-gfm, the HTML names, and Adobe's font widths and glyph names.
   nidhi's filing.
 
 ### Fixed
@@ -209,7 +212,13 @@ as an optimized build now. Your program's own `cyrius build --release` optimizes
   and CYML (`bayan_toml_v_build`, `bayan_cyml_doc_build`). 14 new functions, asked for by joshua.
 - **ganita 1.6.2** has names for its steps with two and three f64s, 21 of them, so that a formula of several functions is
   rounded once, at its end; joshua's request too. It has the notices of fdlibm in front of what is ported from it.
-- **mabda 4.6.0** <<MABDA>>
+- **mabda 4.6.0: textures, a stencil, and GLSL without wgpu**, every issue that was filed there. On wgpu an array can have
+  smaller copies (`gpu_texture_create_2d_array_mipped`), there are 3D textures (`gpu_texture_create_3d`), copies of compressed
+  blocks, and a stencil in depth buffers. On all three backends `gpu_texture_write_rect` writes a part of a texture, and
+  `gpu_texture_load_ktx2_into` loads a file into one layer of one. The native compilers for AMD and NVIDIA take GLSL as
+  glslang writes it, with shared memory and barriers. `mabda_bc7_encode_effort` compresses in a tenth or a seventeenth of the
+  time, in any number of threads. 24 public functions are new and none is gone. The block compressors are a small bundle of
+  their own in mabda's repository.
 - **yantra 1.3.7**: the same functions and the same answers, on the pin 6.8.8. One call costs the test's own process 67 to 72 %
   of the instructions that 1.3.6 took, and 41 to 46 % in an optimized build; the time of a call is the browser's. Its live
   tests ran plain and optimized: Chromium, chromedriver, Firefox, WebKit and Android here, Safari and iOS in its CI.
@@ -241,7 +250,7 @@ as an optimized build now. Your program's own `cyrius build --release` optimizes
 - **`toolchain/third_party_notices.sh`** holds each notice in `lib/` to `LICENSE-THIRD-PARTY`, and the file to every archive.
   `agnos_name_lookup.sh` runs sandhi too. The folds' new parts have a test each that runs on every host.
 - <<FIG: 822>> gates (816), <<FIG: 1,064>> tests (1,060), <<FIG: 703>> of them in `crossos/` (699), 34 fuzz harnesses (33),
-  api-surface <<FIG: 7,137>> (7,051; nothing is gone), <<FIG: 985>> library mutants (951).
+  api-surface <<FIG: 7,178>> (7,051; one internal name of mabda's is gone), <<FIG: 985>> library mutants (951).
 
 ### Filed
 
@@ -273,7 +282,7 @@ notices](docs/development/issues/archived/2027-01-01-the-notices-of-the-ported-m
 - **Generated programs before the tag:** <<FIG: what ran>>.
 - <<FIG: the gate: `release-gate.sh` is GREEN on ..>>
 - **Not run:** a boot of agnos (sandhi's lookup by name ran against a fake kernel), and a kernel image on a board, for any target.
-  <<MABDA: what ran on no card>>
+  Of mabda, nine native gates that need the screen or the card node did not run on a card.
 
 ## [6.8.8] — 2027-01-01
 

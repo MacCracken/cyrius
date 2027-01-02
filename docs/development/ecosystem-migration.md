@@ -154,7 +154,12 @@ All twelve are on 6.8.8 and new. What a program meets:
 - **vani 1.3.7.** `lib/vani.cyr` is as it was. Playing beside PipeWire or PulseAudio is `lib/vani-pipewire.cyr`, a module of its own: list
   `vani-pipewire` in `[deps] stdlib`. Ask it first, and the card when it answers that there is no server.
 - **bayan 1.11.12, ganita 1.6.2:** only new names.
-- **mabda 4.6.0** <<MABDA>>
+- **mabda 4.6.0.** No program has to change. Other codes: a DDS file that is cut inside its DX10 header is
+  `GPU_ERR_CONTAINER_PARSE` (it was `GPU_ERR_FORMAT_UNSUPPORTED`), a refused shader can have the new codes 41 to 44, and a texture write
+  that wgpu's side refuses leaves its reason in `gpu_last_error_message()`. Take the new `deps/wgpu_main.c` only for
+  `MABDA_TEXFMT_DEPTH32F_STENCIL8` and `gpu_render_pass_set_stencil_reference`. ⚠ What is drawn in a pass that marks, and takes no marks
+  itself, needs `GPU_STENCIL_ZERO`: nothing reports it when it is missing. Who passes a program with mabda on owes three notices,
+  DirectXTex's, Mesa's and LLVM's: they are in `LICENSE-THIRD-PARTY`. The internal `mir_ptr_dynamic` is gone; `mir_ptr_extra` took its place.
 - **yantra 1.3.7** has the same functions and the same answers. A test does its own work with about a third fewer
   instructions, and with more than half of them fewer under `CYRIUS_RELEASE=1`.
 - **sakshi 2.7.5, sigil 3.16.5, niyama 1.3.1, patra 1.17.10, sankoch 2.10.8, yukti 2.5.5:** no answer and no name changes. Six
