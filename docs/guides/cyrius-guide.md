@@ -3574,7 +3574,8 @@ fn load_step(text: cstring): *Step {
 
 **What is read:** a JSON document (RFC 8259, nothing looser) that holds every field of the type, each once and each as a value
 that its type can hold, with nothing but blanks around it. Names that the type does not have are passed over, whatever they
-hold, as long as it is JSON. Everything else is 0. That is what serde's derive does; the last column has where the two differ.
+hold, as long as it is JSON and none of them stands there twice. Everything else is 0. That is what serde's derive does; the last
+column has where the two differ.
 
 | The field | Read | Refused | serde |
 |---|---|---|---|
@@ -5416,7 +5417,7 @@ count what the program filled, dead code included. What a program may have of ea
 | `names`, `identifiers` | 262,144 and 8,388,608 | different names, and the bytes of all of them |
 | `fn_table` | 131,072 | functions and methods, a generic's instances among them |
 | `var_table` | 1,048,576 | globals, consts and enum members |
-| `string_data` | 8,388,608 | bytes of string literals, each with the zero behind it; equal ones count once |
+| `string_data` | 8,388,608 | bytes of string literals, each with the zero behind it; equal ones count once. The last byte stays free: 8,388,607 fit |
 | `enums`, `structs` | 4,095 and 2,047 | enums; structs and unions, with each instance of a generic, tuple type, `dyn` type and `: stack` enum |
 | `struct_fields` | 32,768 | fields of all structs together; one struct has at most 256 |
 | `consts` | 65,536 | consts at top level |
@@ -7829,8 +7830,9 @@ fn show(item: *Item, x: i64): i64 {
 ```
 
 ⚠ What declares nothing is taken for a string, for it may hold one: an untyped name, field or call, and a sum with one of them
-(behind a call declared an integer, `f(x) + u`, it is a number). So is a pointer, a tuple's element (a tuple holds a string as an
-`i64`), a field declared `T` in a generic struct, `g<i64>(..)` of a fn declared `: T`, the variable of a range between two
+(behind a call declared an integer, `f(x) + u`, it is a number). So is what an operator's function gives, `p - q` of two
+structs and `(p + q).y`, whatever that function is declared (`var d: i64 = p - q; println(d);` prints it), a pointer, a tuple's
+element (a tuple holds a string as an `i64`), a field declared `T` in a generic struct, `g<i64>(..)` of a fn declared `: T`, the variable of a range between two
 addresses (`for p in s..s + 3`), and an element of 8 bytes: an `i64[N]` is how a program keeps a list of strings, for a
 `cstring[N]` takes no subscript, so `println(names[i])` prints a string. Write `println_int(x)` for a number there. An `i32`, a
 `u8` or a `bool` element is a number, and so is `x: T` in a generic at an `i8`, `i16` or `i32` (6.8.9; it crashed), while at an
