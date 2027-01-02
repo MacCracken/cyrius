@@ -180,6 +180,7 @@
 # mutant: str_in_front_of_a_compound_is_a_number src/frontend/parse/assign.cyr _asg_compound_op "{ _strh_cop(S, cop); }" => "{ }" -> "SN (x86"
 # mutant: compound_distance_reads_one_name src/frontend/parse/expr/pexpr.cyr _strh_rchk "            t = _vsl_sbeg(S, ti0 - 2);" => "            t = ti0 - 3;" -> "SN (x86"
 # mutant: compound_distance_is_refused src/frontend/parse/expr/pexpr.cyr _strh_rchk "            return _strh_dist(S, t, ti0 - 2, ti0);" => "            return _strh_say(S, 0);" -> "SNc (x86"
+# mutant: compared_behind_a_compound_is_refused src/frontend/parse/expr/pexpr.cyr _strh_rchk "        if (TOKTYP(S, GTI(S)) != 5 && TOKTYP(S, GTI(S)) != 11) { return 0; }" => "        if (n != 0) { return 0; }" -> "SNe (x86"
 # mutant: a_strs_own_operator_is_refused src/frontend/parse/expr/pexpr.cyr _strh_rchk "    if (n == 2) { if (_strh_opfn(S, ti0) == 1) { return 0; } }\n" => "" -> "SNf (x86"
 # mutant: a_handle_has_an_operator src/frontend/parse/expr/pexpr.cyr _strh_opfn "    if (_strh_k != 2) { return 0; }\n    var ss = _STR_SID(S);\n    if (_op_lst(S, ti0) != ss) { return 0; }" => "    var ss = _STR_SID(S);" -> "SN (x86"
 # mutant: inline_str_operand_is_an_address src/frontend/parse/deref_store.cyr _ssc_unty "        if (_ssc_ustr(S, t) == 0) { return 0; }" => "        return 0;" -> "UOs (x86"
@@ -2241,6 +2242,13 @@ fn m(s: Str): i64 { var w = W { 1, s, 0, s + 8 }; var d: *u8 = s + 8; var p: **u
     var v: Str = s; v += 8; v -= 8; v &= 0 - 1; v |= 0; v ^= 0;
     return (w.e == 8) + (w.s == 0) * 2 + (d == 8) * 4 + (t == 0 && d3(s, s) == 0) * 8 + (v == s && s.of(s) == 0 && s.og(s, 1) == 8) * 16; }
 syscall(60, m(GS));'
+with SNe "control: a compound form whose value only starts with the Str: what it takes is a comparison, or && and ||" 63 'struct C { n: i64; }
+fn m(s: Str, t: Str): i64 { var u = Str { "ab", 2 }; var r = 10; var c: C; c.n = 10; var q = 10; var w = 10; var p = 10; var i = 0;
+    r -= s == s; c.n -= u != 0; q *= s != t; w <<= (s) == s; p -= s && t; var f = |z| { var g = 9; g -= s == s; return g; };
+    for (i = 0; i < 1; i -= s != t) { i = 2; }
+    return (r == 9) + (c.n == 9) * 2 + (q == 10) * 4 + (w == 20) * 8 + (p == 9) * 16 + (callptr(f, 1) == 8 && i == 1) * 32; }
+alloc_init();
+syscall(60, m(GS, str_from("xyz")));'
 with SNf "control: an inline Str in front of its own Str_mul and Str_div, that fn's argument as any struct is" 95 'fn Str_mul(x: Str, n: i64): i64 { return x.len * n; }
 fn Str_div(x: *Str, y: Str): i64 { return x.len * 10 + y.len; }
 var z = U * 2;
@@ -2251,7 +2259,7 @@ a = U * 2;
 syscall(60, m(GS) + z + a);'
 
 echo
-floor=3269   # 467 programs on 7 targets
+floor=3276   # 468 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
