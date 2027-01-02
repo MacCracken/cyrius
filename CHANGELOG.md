@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] — 6.8.9
+## [6.8.9] — 2027-01-02
 
 **A program may have 64 MiB of source with its libraries, where 24 MiB was the limit. The tables that would have been the
 next limit have grown with it, and the compiler warns before a program reaches any of them.**

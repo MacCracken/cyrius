@@ -4,7 +4,7 @@
 # here. Keep this file to the configuration and one line of intent per key.
 
 [package]
-cyrius = "6.8.8"
+cyrius = "6.8.9"
 name = "cyrius"
 version = "${file:VERSION}"
 description = "Sovereign, self-hosting systems language"
