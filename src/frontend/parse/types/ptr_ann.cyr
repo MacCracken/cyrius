@@ -1308,8 +1308,20 @@ fn _ic_arith_end(S, a): i64 {
 # no typed pointer. CHANGELOG [6.7.15]
 fn _ic_parith(S, a, e): i64 {
     var s = _hl_psid(S, a, e);
+    if (s <= 0) { s = _ic_popr(S, a, e); }
     if (s > 0) { return s; }
     return _ic_pscalar(_hl_pw(S, a, e));
+}
+# ... and `hs(l + q)`, a struct value in front of a pointer: the sum is the struct that the operator fn gives, and its address is passed, as for a
+# `p: *S`. T was q's struct while the sum was read as a pointer (`_hl_opstr`). CHANGELOG [6.8.9]
+fn _ic_popr(S, a, e): i64 {
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    var k = _hl_addop(S, a, e);
+    if (k <= a) { return 0; }
+    if (TOKTYP(S, k) != 6 && TOKTYP(S, k) != 113) { return 0; }
+    if (_hl_psid(S, k + 1, e) <= 0) { return 0; }
+    return _ppd_opv(S, a, _gz_split(S, a, e));
 }
 # The struct step word `w`'s pin names (its pointee `*S`'s S), 6.7.15 (D11) else its pointee word's scalar
 # (`_pp_inner`: a `**i32`'s `*i32`), else i64.
