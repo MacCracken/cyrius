@@ -166,8 +166,12 @@ row C7 "in a generic nothing calls" no "1:34 y" "fn f<T>(z: T): i64 { var c = |y
 row C8 "in one called at two types: once" no "1:34 y" 'fn f<T>(z: T): i64 { var c = |y, y| y; return callptr(c, 1, 2); }\nsyscall(60, f<i32>(1) + f<i64>(1));\n'
 row C9 "in a default no impl inherits" no "1:51 y" "trait T { fn m(self, k): i64 { return callptr(|y, y| y, 1, 2); } }\n$U"
 row C10 "in a generic whose body reads a field of T, called by nothing" no "1:34 y|1:52 w" "fn f<T>(z: T): i64 { var c = |y, y| y; var d = |w, w| w; return z.x; }\n$U"
-Z=$(awk 'BEGIN { for (i = 0; i < 1002; i++) printf "struct Z%d { a: i64; }\\n", i }')
-row C11 "... with no room in the struct table for its check: its syntax read says it" no "1003:34 y" "${Z}fn f<T>(z: T): i64 { var c = |y, y| y; return z.x; }\n$U"
+# The program has every struct that the table holds, a number the compiler gives (CYRIUS_STATS=1): 1,002 written here left the
+# check its room from 6.8.9 on, where the table holds 2,047 (1,024 before). The warning is the full table's. CHANGELOG [6.8.9]
+N=$(printf 'syscall(60, 0);\n' | CYRIUS_STATS=1 timeout 60 "$CC" 2>&1 > /dev/null | sed -n 's|^ *structs: *[0-9]* / \([0-9][0-9]*\)$|\1|p') || true
+[ "${N:-0}" -ge 1000 ] || { bad "C11: the compiler does not say how many structs it holds: '$N'"; N=1000; }
+Z=$(awk -v n="$N" 'BEGIN { for (i = 0; i < n; i++) printf "struct Z%d { a: i64; }\\n", i }')
+row C11 "... with no room in the struct table for its check: its syntax read says it" no "warning: structs at 100% ($N/$N): a program that has more than that is refused|$((N + 1)):34 y" "${Z}fn f<T>(z: T): i64 { var c = |y, y| y; return z.x; }\n$U"
 row C12 "one that captures" no "2:38 y" "include \"lib/alloc.cyr\"\nfn m(): i64 { var z = 5; var c = |y, y| y + z; return callptr(c, 1, 2); }\n$MR"
 
 echo "A. what stands beside it"
