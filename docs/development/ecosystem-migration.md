@@ -155,7 +155,8 @@ All twelve are on 6.8.8 and new. What a program meets:
   `vani-pipewire` in `[deps] stdlib`. Ask it first, and the card when it answers that there is no server.
 - **bayan 1.11.12, ganita 1.6.2:** only new names.
 - **mabda 4.6.0** <<MABDA>>
-- **yantra 1.3.7** <<YANTRA>>
+- **yantra 1.3.7** has the same functions and the same answers. A test does its own work with about a third fewer
+  instructions, and with more than half of them fewer under `CYRIUS_RELEASE=1`.
 - **sakshi 2.7.5, sigil 3.16.5, niyama 1.3.1, patra 1.17.10, sankoch 2.10.8, yukti 2.5.5:** no answer and no name changes. Six
   private names of niyama are gone, `_nfa_slot` and `_fuzzy_end_slot` among them.
 

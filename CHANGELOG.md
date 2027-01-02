@@ -210,7 +210,9 @@ as an optimized build now. Your program's own `cyrius build --release` optimizes
 - **ganita 1.6.2** has names for its steps with two and three f64s, 21 of them, so that a formula of several functions is
   rounded once, at its end; joshua's request too. It has the notices of fdlibm in front of what is ported from it.
 - **mabda 4.6.0** <<MABDA>>
-- **yantra 1.3.7** <<YANTRA>>
+- **yantra 1.3.7**: the same functions and the same answers, on the pin 6.8.8. One call costs the test's own process 67 to 72 %
+  of the instructions that 1.3.6 took, and 41 to 46 % in an optimized build; the time of a call is the browser's. Its live
+  tests ran plain and optimized: Chromium, chromedriver, Firefox, WebKit and Android here, Safari and iOS in its CI.
 - **No answer changes, and all are faster:** sakshi 2.7.5, sigil 3.16.5, niyama 1.3.1, patra 1.17.10, sankoch 2.10.8 and yukti
   2.5.5. Beside their last releases on 6.8.6 or 6.8.7 their benchmarks take about a tenth (sigil, niyama) to four tenths
   (patra, sankoch) fewer instructions, nearly all of it the compiler's doing, and as an optimized build a third to two
