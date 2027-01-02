@@ -293,7 +293,19 @@ notices](docs/development/issues/archived/2027-01-01-the-notices-of-the-ported-m
   the two are level.
 - **One row costs more:** a program with 20,000 global variables that a call fills at the start compiles in 41 ms, where
   6.8.8 took 38.5. The compiler's buffers are asked for when they are needed now, and not all at the start.
-- **Generated programs before the tag:** <<FIG: what ran>>.
+- **Generated programs before the tag**, on these very compilers: 30,000 of the seven kinds of `programs/dev/oracle.cyr` on
+  x86_64, in five builds each (plain, optimized, with checked bounds, with W^X off, without dead code), 6,000 of `edges.cyr` in
+  four, 600 of each kind on aarch64 and on riscv64 under qemu and of six kinds on cx, and 700 as Windows programs under wine:
+  none is wrong. Of 18,000 functions that wipe a key none leaves a word of it. New in this release: 694 programs with strict
+  JSON readers judge 398,355 documents as a model of the guide does, and 288 programs run with one of the compiler's tables
+  full, or all but full, while one entry too many is refused by name. Of 23,042 programs with handles, `Str`s, operators,
+  if-expressions and struct literals four are wrong, all by one shape that 6.8.8 has too. In a closure,
+  `W { if (c) { p } else { pa } }` with a captured `var pa: *S[2]` keeps an address, where a function refuses the line: it is in
+  the issue on older faults. For 582 of the 23,042 the model has no answer, or the compiler warned: there the builds were
+  compared with each other.
+- **The corpus under qemu:** 1,064 tests on aarch64 and on riscv64, 1,052 pass and 9 skip on each. The three that fail are the
+  ones that need what qemu cannot do, and that
+  [dev-tools-linux.md](docs/development/dev-tools-linux.md) lists.
 - <<FIG: the gate: `release-gate.sh` is GREEN on ..>>
 - **Not run:** a boot of agnos (sandhi's lookup by name ran against a fake kernel), and a kernel image on a board, for any target.
   Of mabda, the nine native tests that need the display or the card node did not run on a card.
