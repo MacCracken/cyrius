@@ -220,8 +220,9 @@ impl P2 {
 fn main(): i64 { var p: P2 = P2 { 1, 9 }; var n: P2 = p.sw(); return n.a + n.b + 1; }
 var e = main();
 syscall(60, e);'
-# The left operand of that one is a struct of 8 bytes, its word: a struct over 8 bytes goes to a parameter with a type
-# alone (6.8.9), and a small generic with a struct or a `*T` parameter is never replayed unasked, whatever calls it.
+# The operator fn that did not ask, a small generic. Its left operand is a struct of 8 bytes, which is its word: a struct
+# over 8 bytes goes to a parameter with a type alone (6.8.9), and a small generic with a struct or a `*T` parameter is never
+# replayed unasked, whatever calls it, so a row with one holds nothing of this.
 takes "no #inline: an operator fn is a call" 33 P1_sub 1 'struct P1 { a: i64; }
 fn P1_sub<T>(x, y: T): i64 { return x - y; }
 fn main(): i64 { var p: P1 = P1 { 38 }; return p - 5; }

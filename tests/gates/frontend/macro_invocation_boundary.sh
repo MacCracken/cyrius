@@ -8,8 +8,9 @@
 # from then on a call in a comment that closed on its line was expanded, and prose that gave the macro another number of
 # arguments stopped the compile. A comment inside a call's arguments, or in a body, is a comment too.
 # Since 6.8.9 a line that is a comment and nothing else is left out as its file is taken in, and the pass never sees it
-# (PP_TAKE_IN). One with a letter behind its `#` stays, for it could be a word of the language: axes 8 and 12 and rows C1,
-# C2 and C4 have a comment line of each kind, and the second of them is the pass's own to step over.
+# (PP_TAKE_IN): one with a blank, another `#` or a byte over 127 behind its `#`. One with a letter there stays, for it could
+# be a word of the language, and so does one with a digit or a sign (`#-- M(`): axes 8 and 12 and rows C1, C2 and C4 have a
+# comment line of each kind, and the second of them is the pass's own to step over. CHANGELOG [6.8.9]
 # A LITERAL IN AN ARGUMENT IS ONE PIECE (the user's D3 of 6.8.2, 2026-12-23; docs/development/issues/archived/
 # 2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md): a `,` `)` or `(` in a string or a char
 # literal was read as the call's own.
