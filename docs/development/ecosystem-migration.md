@@ -42,9 +42,9 @@ Look first at each operator function whose parameter has no type, `fn P2_add(a, 
 compiling, and the body needs another look when you declare the type. Then at a `cstring` that is passed for a `Str`, at
 arithmetic with a `Str` where its length was meant, and at a `println` of a float. Then at `callptr(p, x)?` with p a variable:
 it is refused in most programs now, for `lib/io.cyr`, net, process, bayan and others bring `lib/result.cyr`. **Some things change
-without an error** (*Computes something else*): `Item { &head, 5 }` where the first field is a struct that points at its own
-kind, `f(0)` where there is an `f_int`, an if-expression of two `Str`s, and three rarer ones. A script that looks for a message
-about the compiler's limits finds other words. A program with none of these gives the bytes that it gave, but for what the folds
+without an error** (*Computes something else*): `Item { &head, 5 }`, or a call that gives such an address, where the first field is
+a struct of head's type, `f(0)` where there is an `f_int`, an if-expression of two `Str`s, and three rarer ones. A script that looks
+for a message about the compiler's limits finds other words. A program with none of these gives the bytes that it gave, but for what the folds
 changed. Every line that is refused compiled before with no message or a warning, and most of them crashed or gave a wrong
 number. Q1 – Q12 and the letters a to m are the user's decisions, d1 – d10 agent defaults (CHANGELOG [6.8.9]'s head).
 
@@ -61,13 +61,13 @@ Each right side compiles on 6.8.8 too and gives the same there, but for the last
 | ⚠ `x - s`, `s * 2`, `s *= 2;`, `-s`, `r -= s;` and the others with `/ % << >>`, s a `Str` (Q2, d2) | *'s' is the address of its Str's header here - write `s.len` or `s.data`, or `(s + 0)` for that address* | `s.len` or `s.data`, which one you meant. The distance from an address in a name without a type, which was right: `x - (s + 0)` |
 | `println(1.5)`, `println(x)` with an `f64` or `f32`, and a float for any `cstring` parameter (Q8, d4) | *cannot pass an f64 to cstring parameter 's' of 'println' - a float is no text: fmt_float(x, 2) prints one, fmt_float_fixed(sb, x, 2) writes its text* | `fmt_float(x, 2); println("");` |
 | ⚠ `callptr(p, x)?`, `fncall1(p, x)?` with p a variable, in a program that has a `: stack` enum; and `via(p, x)?` where via only hands such a call on (Q9) | *`?` cannot tell whether a call through a variable gives a pair or the address of a box - call the fn by its name or as `&f`, or bind what it gives: `var tag, val = f();`, or `var b = f();` and `b?`* | a pair: `var t, v = callptr(p, x);` · a box: `var b = callptr(p, x); var v = b?;` · `callptr(&f, x)?` |
-| `take(f)`, f a float by its name, a field or a call, and the parameter a tuple (Q9) | *cannot pass an f64 to tuple parameter 'y' (i64, i64) of 'S_mul' - it takes a tuple* | the tuple, `take((f64_to(f), 2))` |
+| `take(f)`, f a float by its name, a field or a call, and the parameter a tuple (Q9) | *cannot pass an f64 to tuple parameter 't' (i64, i64) of 'take' - it takes a tuple* | the tuple, `take((f64_to(f), 2))` |
 | ⚠ `Item { &head, &head, 5 }` with `struct Link { next: *Link; prev: *Link; }` (Q7) | *an element too many: '&head' fills all of 'l', for the struct that it points at is copied - for the address in its first field write `var w = &head;` and `w`* | `var w = &head; Item { w, w, 5 }` |
 | `MT { &z, 1 }`, the first field a struct T and z another struct (Q7) | *cannot copy '&z' into a struct field of a different struct type: 't'* | the T that is meant; `var w = &z; MT { w, 1 }` for the address |
 | `var h: *P2 = *p;` with `p: *P3`; `var h: *P2 = mk();` with mk giving a struct of 8 bytes or less; `var h: *P2 = t + 1;`, `pst = t + 1;` with an operator that gives one (c, d5) | *cannot initialise 'h: \*P2' from '\*p', which is the struct 'P3' - declare 'h: \*P3' or bind a field* | `var h: *P3 = p;`, or the field that holds the address, `var h: *P2 = p.a;` (it warns where the field is an `i64`) |
 | `var q: *C = if (c) { h } else { k };` with two handles of a struct C of 8 bytes or less; as an argument, an element of a literal, a `return` (d6) | *an if expression branch cannot be a struct value where a '\*C' is wanted: struct 'C' - branch on a pointer (..)* | `var ph: *C = h; var pk: *C = k; var q: *C = if (c) { ph } else { pk };` |
 | `tp(a)` with `p: *Str` and `var a: i64[2];` or another array of numbers (e) | *cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name is its first element; pass &a for its address* | `tp(&a)` |
-| `p - q` with `fn P3_sub(x: i64, y: P3)` and a P3 of more than 8 bytes; with `x: bool` a struct of any size (f, d5) | *a struct value cannot be passed to an integer parameter - 'p' is the struct 'P3', passed to parameter 'x' of 'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields* | `x: P3`, and its fields in the body |
+| `p - q` with `fn P3_sub(x: i64, y: P3)` and a P3 of more than 8 bytes; with `x: bool` a struct of any size (f, d5) | *a struct value cannot be passed to an integer parameter - 'p' is the struct 'P3', passed to parameter 'x' of 'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields*; for a `bool`, *cannot pass a value that is not a bool to bool parameter 'x' of 'P3_sub'* | `x: P3`, and its fields in the body |
 | `h2(pa, pz)` with `fn h2<T>(x: *T, y: *T)` and the names of two arrays of pointers to different structs (b) | *cannot pass 'pz' to a parameter of a different struct type in a call to 'h2<S>'* | two type parameters, `<T, U>`. On 6.8.8 such a name ran each at an `i64` |
 
 What stays as it was: a struct of 8 bytes or less is its word for an untyped parameter, an `impl`'s `self` needs no type, and the
@@ -81,6 +81,9 @@ distance `t - s` from another `Str`, a `cstring`, a `*u8`, `&x`.
   the address in the field 'next' before - write `head` for the copy, or for the address `var w = &head;` and `w`*. **It says
   nothing where the field is an `i64` or has no type**, `struct Node { next; }`. On every pin: `var w = &head; Item { w, 5 }` for the
   address. `MT { &t2, 1 }` with a T that holds data is the same line and copies now too, which is what it looked like.
+  Each of these is such a pointer too, and stored its address through 6.8.8: a call or a method that returns a `*Link`, a field
+  declared `*Link`, `p + 0`, an if-expression of pointers, and the name of an array of `*Link`. A pointer by its name,
+  `Item { p, 5 }` with `p: *Link`, was copied before. So was each of them by `it.l = ..;`, but for the array's name.
 - **`f(0)` calls `f_int` where the program has one (Q8)**, for an `f(s: cstring): i64` of your own too. Through 6.8.8 it was f with a
   null. Write `var s: cstring = 0; f(s);` for "no text", and `f_int(0)` for the number: both are right on every pin. The compiler
   warns when f asks for a 0 in its body.
@@ -94,8 +97,9 @@ distance `t - s` from another `Str`, a `cstring`, a `*u8`, `&x`.
 - **`p + u` with an inline `Str` u and a parameter declared a number or a pointer passes the address of its bytes (d1)**, as the call
   does. It was the address of the `Str`.
 - **What works now and did not:** `println(42)` and `println(0)`; `println(x)` in a generic at an `i8`, `i16` or `i32`; `MT { &t2, 1 }` with a T of
-  more than one field, which was *missing struct field in initializer*; `return pa;` from a function that gives an S; `w.s = l + q;` with
-  a pointer q and an operator that gives a struct over 8 bytes, which stored its first number alone, and `(l + q).b`, which crashed.
+  more than one field, which was *missing struct field in initializer*; `return pa;` from a function that gives an S of more
+  than 8 bytes; `w.s = l + q;` with a pointer q and an operator that gives a struct over 8 bytes, which stored its first number alone,
+  and `(l + q).b`, which crashed.
 
 #### The source limits
 
@@ -109,7 +113,7 @@ Nothing that compiled is refused. [The guide](../guides/cyrius-guide.md#build-to
   |---|---|
   | `input exceeds the 24MB source buffer`, `expanded source exceeds 24MB (..)`, `#ref expansion exceeds 24MB` | `the program is N bytes of source with its includes, and the limit is 67108864`; `.. is more than 536870912 bytes ..` for a text that goes on and on |
   | `token limit exceeded: needed 4194305, cap is 4194304` | the same words, 33554432 |
-  | `string data buffer full (2MB limit)` | `string data overflow (8388608 bytes at most)` |
+  | `string data buffer full (2MB limit)`, `string data overflow (2MB limit)` | `string data overflow (8388608 bytes at most)` |
   | `enum table full (1024)`, `too many struct definitions (max 1024)`, `struct field pool exhausted (8192 max)`, `too many top-level consts (max 16384)` | 4095, 2047, 32768, 65536 |
   | `too many distinct float literals`, `include-once table full (256 files)` | gone: no limit |
   | `cannot allocate 1 GiB output buffer`, `cannot map the preprocessor's 24 MiB source buffer` | `cannot map N bytes for the output`, `.. for the source` and others (the system refused it; check `ulimit -v`) |

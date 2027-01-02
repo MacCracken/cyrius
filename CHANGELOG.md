@@ -114,7 +114,9 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
 
 *Answers something else:*
 - **`MT { &t2, 1 }` copies t2 into the first field when that field is a struct of t2's type (Q7).** The address went into
-  the field's first number. ⚠ So `Item { &head, 5 }` with `struct Link { next: *Link; }` copies `head` and no longer points at
+  the field's first number. So it is for every value that is a pointer to that struct: a call or a method that returns a `*T`,
+  a field, `p + 0`, an if-expression of pointers, the name of an array of `*T`. The name of a pointer, `MT { p, 1 }`, was
+  copied before. ⚠ So `Item { &head, 5 }` with `struct Link { next: *Link; }` copies `head` and no longer points at
   it. The compiler warns there; it says nothing where `next` is an `i64` or has no type. For the address:
   `var w = &head; Item { w, 5 }`.
 - **`t = if (c) { a } else { b };` of `Str`s copies the one it chooses (Q7).** It put an address into `t.data`, kept `t.len`
@@ -123,7 +125,7 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
   writes `var s: cstring = 0; f(s);`. The compiler warns when f asks for a 0.
 - **`parse(k)` with an integer k calls `parse` beside a `parse_int(s: cstring)` (d4).** It called `parse_int`.
 - **With `var pa: *S[2];`** `o = pa;`, `w.s = pa;` and `return pa;` copy the struct that the first pointer points at (a). The
-  first two stored the address, the third was refused.
+  first two stored the address, and the third was refused for a struct over 8 bytes.
 - **`cyrius check --with-deps` of a file that is only for another system says `parsed:`, exit 0 (h).** 6.8.8 said *was not
   checked*, exit 1. A syntax error in the file is exit 1.
 - **The messages of the limits** have other words and other numbers, and the warning at 85 % has one form:
@@ -195,7 +197,7 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
   compiles itself with 2 % fewer instructions, and such lines do not count as source.
 - **A compile asks the system for about 530 MiB, where it asked for 1,810.** The buffers for the source, the tokens and the file
   that is written have the size that they need. In use are 35 MiB for a self-compile on x86_64 Linux (47) with pages of 4
-  KiB; where the system gives large pages by itself it is about 100 (106). On Windows, which counts what is asked for too, it
+  KiB; where the system gives large pages by itself it is about 100 (110). On Windows, which counts what is asked for too, it
   is 40 (93), and 321 asked for (1,329).
 - **A program of many consts compiles faster:** 16,000 of them took 0.27 s on one fast core and take 0.013.
 
