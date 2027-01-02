@@ -248,11 +248,11 @@ bootstrap/       the 29 KB seed + cybs.cyr + asm.cyr
 src/             main.cyr + the per-target forks (main_aarch64{,_macho,_native}.cyr, main_riscv64.cyr, main_win.cyr,
                  main_x86_macho.cyr, main_cx.cyr) + version_str.cyr (generated)
   frontend/      lex/ (lex, filemap, readfile, number, string, attr, derive_line; pp/ — the preprocessor: pass,
-                 preprocess, directive, include, macro, derive, serialize, matrix, tagged, debug, accessor),
+                 preprocess, directive, include, macro, derive, serialize, matrix, tagged, debug, accessor, strict),
                  parse/ (parse, prog, stmt, ctrl, cov, …
                  and its split: decl/, expr/, fn/, types/); frontend/ts/ — the TypeScript front end
   backend/       x86/ (emit, jump, fixup, decode, opnd = operands and last arguments without the stack,
-                 float = SSE/AVX + all SIMD; secure_start, fn_read, fn_write),
+                 float = SSE/AVX + all SIMD; secure_start, fn_read, fn_write, compact),
                  aarch64/ (emit, jump, fixup), riscv64/ (emit, jump, fixup, float, vector, syscalls),
                  macho/ (emit, emit_arm64, emit_x86), pe/,
                  fae/ (emit, dust: AGNOS's program format and its debug information),
