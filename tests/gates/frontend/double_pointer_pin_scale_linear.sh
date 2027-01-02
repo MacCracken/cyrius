@@ -27,6 +27,11 @@
 # CYCC=<it>): S1 RED (K=4 425 ms -> K=15 4,426 ms, 10.4x); S2 green. The fix: 348 ms -> 1,290 ms, 3.7x.
 # MUTATION (6.7.21, measured): scripts/stub-sweep.sh's stub A (accepts all, emits nothing) -> S2 RED;
 # stub B (refuses all) -> S2 RED; build/cycc -> green. CHANGELOG [6.7.21]
+# mutant: every_pin_hashes_alike src/frontend/parse/types/ptr.cyr _pp_hash "    return h ^ (h >> 32);" => "    return 0;" -> "S1"
+#
+# 6.8.9: over the limit, both are measured again, up to 3 rounds, each retry said by name (as string_intern_scale_linear.sh
+# and embed_build.sh do). Three runs are 80 to 600 ms now, and a box that is busy with other work slowed all three of the
+# larger program (28 ms -> 200, red) where the best of forty runs is 15 -> 57. A scan of every pin is over in each round.
 #
 # ⚠ NO `set -e`: timings and exit codes are DATA.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -58,8 +63,16 @@ best() {  # best-of-3 wall ms for compiling $1 (-1 if any compile fails or print
 NFAIL=0
 gen 4 > "$D/k4.cyr"
 gen 15 > "$D/k15.cyr"
+r10() { _b=$T1; [ "$_b" -lt 1 ] && _b=1; echo $(( T2 * 10 / _b )); }
 T1=$(best "$D/k4.cyr")
 T2=$(best "$D/k15.cyr")
+RND=1
+while [ "$T1" -ge 0 ] && [ "$T2" -ge 0 ] && [ "$(r10)" -ge 60 ] && [ "$RND" -lt 3 ]; do
+    RND=$((RND + 1))
+    echo "  retry: S1 ${T1}ms -> ${T2}ms is over 6.0x, measuring both again (round $RND of 3)"
+    T1=$(best "$D/k4.cyr")
+    T2=$(best "$D/k15.cyr")
+done
 if [ "$T1" -lt 0 ] || [ "$T2" -lt 0 ]; then
     echo "  FAIL: S2 a compile failed or printed an error or a warning: $(grep -h -m1 '^error\|^warning' "$D/k4.cyr.err" "$D/k15.cyr.err" 2>/dev/null | head -1)"
     NFAIL=$((NFAIL + 1))
@@ -71,10 +84,9 @@ else
     rc=0; "$D/k15.cyr.bin" || rc=$?
     if [ "$rc" != 42 ]; then echo "  FAIL: S2 the 15360-pin program exited $rc, want 42"; NFAIL=$((NFAIL + 1))
     else echo "  ok: S2 the 15360-pin program compiles without an error or a warning and exits 42"; fi
-    [ "$T1" -lt 1 ] && T1=1
-    R10=$(( T2 * 10 / T1 ))
+    R10=$(r10)
     if [ "$R10" -ge 60 ]; then
-        echo "  FAIL: S1 4096 -> 15360 pins costs ${R10}/10x (${T1}ms -> ${T2}ms, limit 6.0x) — the pin intern is scanning every pin again"
+        echo "  FAIL: S1 4096 -> 15360 pins costs ${R10}/10x (${T1}ms -> ${T2}ms, limit 6.0x) in each of $RND rounds — the pin intern is scanning every pin again"
         NFAIL=$((NFAIL + 1))
     else
         echo "  ok: S1 ${T1}ms -> ${T2}ms for 4096 -> 15360 pins — ratio ${R10}/10 (limit 6.0, linear ~3.8)"
