@@ -919,9 +919,13 @@ for leg in $(legs); do
         grep -qF "error:<source>:$at" "$T/GR1.$leg.err" || bad "GR1 ($leg): no refusal $at"
     done
 done
-# GR3 (6.8.1): with no room in the 1,024-struct table for the uncalled-body check's own structs, the definition's scan
-# still says GR1's seven by itself (with room, the check says them too, in the same words).
-{ awk 'BEGIN { for (i = 0; i < 1010; i++) printf "struct S%d { a; } ", i }'; cat "$T/GR1.cyr"; } > "$T/GR3.cyr"
+# GR3 (6.8.1): with no room in the struct table for the uncalled-body check's own structs, the definition's scan
+# still says GR1's seven by itself (with room, the check says them too, in the same words: `# mutant:` M-GR1 is red here
+# alone). The program has the table's whole number of structs, which the compiler gives (CYRIUS_STATS=1): 1,010 written
+# here left the check its room from 6.8.9 on, where the table holds 2,047 (1,024 before). CHANGELOG [6.8.9]
+SMAX=$(printf 'syscall(60, 0);\n' | CYRIUS_STATS=1 timeout 60 "$CC" 2>&1 > /dev/null | sed -n 's|^ *structs: *[0-9]* / \([0-9][0-9]*\)$|\1|p') || true
+[ "${SMAX:-0}" -ge 1000 ] || { bad "GR3: the compiler does not say how many structs it holds: '$SMAX'"; SMAX=1000; }
+{ awk -v n="$SMAX" 'BEGIN { for (i = 1; i < n; i++) printf "struct S%d { a; } ", i }'; cat "$T/GR1.cyr"; } > "$T/GR3.cyr"
 refused GR3 "<source>:2:53: $NS '.field' access needs its struct declaration" "GR1's seven with a full struct table" 7
 printf '%s\n' 'struct H { z: i64; }' \
   'fn g8<T>(x: T): i64 { var q = x.z; var f = |x| { (x).z = 1; return 1; }; return q; }' \

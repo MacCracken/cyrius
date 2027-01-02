@@ -841,7 +841,12 @@ ${E}8:48: an if expression needs an else - its value must come from every path
 ${E}11:68: $BS
 ${E}12:58: $BS
 ${E}14:43: expected '}', got identifier 'x'"
-no B8 "a trait default, a generic method, a bounded generic, a generic called at two types: once each; a full struct table" "$(awk 'BEGIN { for (i = 0; i < 1010; i++) printf "struct S%d { a; } ", i }')
+# B8's program has the struct table's whole number of structs, its Q and R among them, which the compiler gives
+# (CYRIUS_STATS=1): with no room for the check's own, a body is read for its shapes alone (`# mutant:` M-B5, M-B8). 1,010
+# written here left the check its room from 6.8.9 on, where the table holds 2,047 (1,024 before). CHANGELOG [6.8.9]
+SMAX=$(printf 'syscall(60, 0);\n' | CYRIUS_STATS=1 timeout 60 "$CC" 2>&1 > /dev/null | sed -n 's|^ *structs: *[0-9]* / \([0-9][0-9]*\)$|\1|p') || true
+[ "${SMAX:-0}" -ge 1000 ] || { echo "  FAIL: B8: the compiler does not say how many structs it holds: '$SMAX'"; fail=$((fail + 1)); SMAX=1000; }
+no B8 "a trait default, a generic method, a bounded generic, a generic called at two types: once each; a full struct table" "$(awk -v n="$SMAX" 'BEGIN { for (i = 1; i < n - 1; i++) printf "struct S%d { a; } ", i }')
 "'struct Q { k; }
 struct R { a; b; }
 trait Sh { fn show(self): i64; }
