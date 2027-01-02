@@ -1321,7 +1321,9 @@ fn _ic_popr(S, a, e): i64 {
     if (k <= a) { return 0; }
     if (TOKTYP(S, k) != 6 && TOKTYP(S, k) != 113) { return 0; }
     if (_hl_psid(S, k + 1, e) <= 0) { return 0; }
-    return _ppd_opv(S, a, _gz_split(S, a, e));
+    var o = _gz_split(S, a, e);
+    if (o < 0) { o = k; }   # an if-expression behind it: `*h + p + if (c) { .. } else { .. }`
+    return _ppd_opv(S, a, o);
 }
 # The struct step word `w`'s pin names (its pointee `*S`'s S), 6.7.15 (D11) else its pointee word's scalar
 # (`_pp_inner`: a `**i32`'s `*i32`), else i64.

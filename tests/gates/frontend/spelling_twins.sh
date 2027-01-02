@@ -847,7 +847,7 @@ fn m(c: i64): i64 {
     var f = |zz| { var e = W { l + q, zz }; return e.s.b + e.n; };
     r += fncall1(f, 29);                                       # 126
     l = sum(&l, q); r += l.b;                                  # 132: l is 4 6
-    return r + hs(l + q) + hs(mk(&l) + q + q) + gv(l + q).b + (l + q).b + hs(k + pk) - 2;   # 16 16 10 10 8: 190
+    return r + hs(l + q) + hs(mk(&l) + q + q) + gv(l + q).b + (l + q).b + hs(k + pk) - 10 + hs(*pk + pk + if (c) { pk } else { &h });   # 16 16 10 10 8 8: 190
 }
 syscall(60, m(1));'
 she LP+g 66 "an if of two handles of 8 bytes is the struct (6.7.11), further down the first fields too, by its branches and by theirs" 'struct P { a: i64; }

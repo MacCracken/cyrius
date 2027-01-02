@@ -174,7 +174,7 @@
 # mutant: str_behind_a_checked_minus_is_a_number src/frontend/parse/expr/pexpr.cyr _PEXPR_IMPL "{ _strh_sub(S, _xbeg, ok); }" => "{ }" -> "SNo (x86"
 # mutant: str_in_a_term_is_a_number src/frontend/parse/expr/stamp.cyr PARSE_FACTOR "{ _strh_rchk(S, _ti0); }" => "{ }" -> "SN (x86"
 # mutant: str_in_front_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_rchk "    if (n == 2) {\n        if (un == 1)" => "    if (n == 2) { return 0;\n        if (un == 1)" -> "SN (x86"
-# mutant: str_in_a_compound_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_rchk "        if (n != 0) { return 0; }" => "        if (n >= 0) { return 0; }" -> "SN (x86"
+# mutant: str_in_a_compound_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_rchk "    } elif (t == 4) {" => "    } elif (t == 4) { return 0;" -> "SN (x86"
 # mutant: inline_str_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_at "    if (k == 1 || k == 2) { _strh_k = 2; }" => "    if (k == 1 || k == 2) { _strh_k = 0; }" -> "SN (x86"
 # mutant: dereferenced_str_is_a_number src/frontend/parse/expr/pexpr.cyr _strh_at "        elif (_hl_dstar_e(S, a, e, 0) == _STR_SID(S)) { _strh_k = 2; }" => "" -> "SN (x86"
 # mutant: str_in_front_of_a_compound_is_a_number src/frontend/parse/assign.cyr _asg_compound_op "{ _strh_cop(S, cop); }" => "{ }" -> "SN (x86"
