@@ -7,6 +7,9 @@
 # NOTHING IN A COMMENT IS A CALL (6.8.2). Until 6.6.6 a `(` left open in a comment deleted the code down to the next `)`;
 # from then on a call in a comment that closed on its line was expanded, and prose that gave the macro another number of
 # arguments stopped the compile. A comment inside a call's arguments, or in a body, is a comment too.
+# Since 6.8.9 a line that is a comment and nothing else is left out as its file is taken in, and the pass never sees it
+# (PP_TAKE_IN). One with a letter behind its `#` stays, for it could be a word of the language: axes 8 and 12 and rows C1,
+# C2 and C4 have a comment line of each kind, and the second of them is the pass's own to step over.
 # A LITERAL IN AN ARGUMENT IS ONE PIECE (the user's D3 of 6.8.2, 2026-12-23; docs/development/issues/archived/
 # 2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md): a `,` `)` or `(` in a string or a char
 # literal was read as the call's own.
@@ -235,6 +238,7 @@ fi
 cat > "$D/a8.cyr" <<'EOF'
 #define M(a) 0
 # TODO: fix M(
+#TODO: fix M(
 var r = 42;
 var t = 1;
 syscall(60, r + t);
@@ -320,9 +324,11 @@ fi
 cat > "$D/a12.cyr" <<'EOF'
 #define M(a) 0
 # TODO: fix M(
+#TODO: fix M(
 var r = 42;
 var t = 1;
 # and then ) done
+#and then ) done
 syscall(60, r + t);
 EOF
 sed 's/^#define M(/#define ZM(/' "$D/a12.cyr" > "$D/a12t.cyr"
@@ -394,10 +400,10 @@ row W7 "a longer parameter, and a shorter one" 213 - "#define T(aa, a, aaa) (a *
 row W8 "a field's name is a word" 5 - "#define M(a) (p.a + 1)\nstruct P { a; b; }\nvar p = P { 3, 4 };\nvar s = M(b);\n$S"
 
 echo "C. a comment"
-row C1 "prose above the definition" 5 - "# M(a, b) adds\n${M}syscall(60, M(5));\n"
-row C2 "... below it" 5 - "${M}# see M(1, 2) for more\nsyscall(60, M(5));\n"
+row C1 "prose above the definition" 5 - "# M(a, b) adds\n#M(a, b) adds\n${M}syscall(60, M(5));\n"
+row C2 "... below it" 5 - "${M}# see M(1, 2) for more\n#M(1, 2) is more\nsyscall(60, M(5));\n"
 row C3 "... after code" 5 - "${M}var s = 5;   # M(a, b): two of them, M(\n$S"
-row C4 "a quote in one opens nothing" 5 - "${M}# it@s M(\"x\nvar s = M(5);   # M(@x) and more\n$S"
+row C4 "a quote in one opens nothing" 5 - "${M}# it@s M(\"x\n#it@s M(\"x\nvar s = M(5);   # M(@x) and more\n$S"
 row C5 "in a wrapped call" 3 - "${A}var s = A(1, # one\n2);\n$S"
 row C6 "... with a comma" 3 - "${A}var s = A(1, # a, b\n2);\n$S"
 row C7 "... with a )" 3 - "${A}var s = A(1, # a )\n2);\n$S"
