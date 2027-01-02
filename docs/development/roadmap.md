@@ -98,7 +98,8 @@ faults that its reviews met](issues/2027-01-01-older-faults-met-by-the-reviews-o
 **6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
 changes programs: each convention and each removal is the user's decision, in one round at the open. With them go [six questions on what a few spellings
-mean](issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md), which 6.8.9's work left. To be offered there, for it has no place yet: [a hash table that cannot grow refuses an entry, although there is
+mean](issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md), which 6.8.9's work left, and [the older faults that
+its reviews met](issues/2027-01-01-older-faults-met-by-the-reviews-of-6-8-9.md). To be offered there, for it has no place yet: [a hash table that cannot grow refuses an entry, although there is
 room](issues/2027-01-01-a-table-that-cant-grow-refuses-what-has-room.md) (joshua, filed after 6.8.9's list was closed).
 
 **6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and a second release of each fold that calls what 6.8.10 changed. sigil, sankoch and bayan get

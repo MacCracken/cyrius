@@ -245,20 +245,23 @@ as an optimized build now. Your program's own `cyrius build --release` optimizes
   so that one byte too far ends it. 1,438 programs on 14 targets gave the bytes of 6.8.8.
 - **For the strict readers:** `crossos/derive_strict.tcyr` (160 checks, on every host), `frontend/derive_strict_refused.sh`, the
   fuzz harness `derive_strict.fcyr`, and a benchmark of the generated readers, the first.
-- **What a wrong value does in every spelling:** `refused_in_every_spelling.sh` has 3,269 rows (2,401), `spelling_twins.sh`
-  1,123 (997) and `propagation_by_enum.sh` 478 (436).
+- **What a wrong value does in every spelling:** `refused_in_every_spelling.sh` has 3,283 rows (2,401), `spelling_twins.sh`
+  1,137 (997) and `propagation_by_enum.sh` 478 (436).
 - **`toolchain/third_party_notices.sh`** holds each notice in `lib/` to `LICENSE-THIRD-PARTY`, and the file to every archive.
   `agnos_name_lookup.sh` runs sandhi too. The folds' new parts have a test each that runs on every host.
-- <<FIG: 822>> gates (816), <<FIG: 1,064>> tests (1,060), <<FIG: 703>> of them in `crossos/` (699), 34 fuzz harnesses (33),
-  api-surface <<FIG: 7,178>> (7,051; one internal name of mabda's is gone), <<FIG: 985>> library mutants (951).
+- 822 gates (816), 1,064 tests (1,060), 703 of them in `crossos/` (699), 34 fuzz harnesses (33), 30 benchmark files (29),
+  api-surface 7,178 (7,051; one internal name of mabda's is gone), 985 library mutants (951).
 
 ### Filed
 
-Two issues, both for later releases:
+Three issues, all for later releases:
 - [More questions on what a few spellings
   mean](docs/development/issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md), six of them, for 6.8.10: an
   if-expression of two inline `Str`s where a handle is made, a number in a `cstring`'s place, `println(str_cstr(s))`, and
   others.
+- [Older faults that the reviews met](docs/development/issues/2027-01-01-older-faults-met-by-the-reviews-of-6-8-9.md), for
+  6.8.10: at top level `callptr(&f, p) + q` adds two numbers where an operator's function was meant, `e.p = l + q;` into a
+  pointer field crashes, and some ways to end the compiler with signal 11. None is new in 6.8.9.
 - [sigil, sankoch and bayan have no notices in their
   source](docs/development/issues/2027-01-01-three-folds-have-no-notices-in-their-source.md), for 6.8.11.
 
@@ -272,13 +275,19 @@ notices](docs/development/issues/archived/2027-01-01-the-notices-of-the-ported-m
 
 ### Metrics
 
-- **cycc** is <<FIG: 2,029,800>> B (6.8.8: 1,975,256), <<FIG: 2.8>> % more, most of it the strict readers; built plain
-  <<FIG: 2,857,192>> (2,790,360). `cycc-native-aarch64` <<FIG: 2,514,904>> (2,431,728), `cycc_riscv64` <<FIG: 2,938,616>> as
-  riscv64 builds itself (2,884,112), `cycc_win` <<FIG: 3,529,216>> (3,448,320): plain builds. The cross compilers, optimized
-  since this release: `cycc_aarch64` <<FIG: 1,839,208>> (2,530,176), `cycc_riscv64` on x86_64 <<FIG: 1,812,216>> (2,494,992),
-  `cycc_cx` <<FIG: 1,619,440>> (2,228,448). The heap map has <<FIG: 110>> regions (115).
-- **Speed:** a self-compile takes <<FIG: ms>> in the recorded run on a quiet box (262 at 6.8.8). In instructions, 6.8.8's own source
-  compiled by both: <<FIG: 3,078 M → 3,016 M>>, and for aarch64 <<FIG: 3,817 M → 2,371 M>>.
+- **cycc** is 2,029,800 B (6.8.8: 1,975,256), 2.8 % more, most of it the strict readers; built plain 2,857,192 (2,790,360).
+  `cycc-native-aarch64` 2,514,904 (2,431,728), `cycc_riscv64` 2,938,616 as riscv64 builds itself (2,884,112), `cycc_win`
+  3,530,240 (3,448,320): plain builds. The cross compilers, optimized since this release: `cycc_aarch64` 1,839,208
+  (2,530,176), `cycc_riscv64` on x86_64 1,812,216 (2,494,992), `cycc_cx` 1,619,440 (2,228,448). The compiler with its tools, as
+  the installer puts them in `bin/`, is 17,691,436 B (19,429,204). The heap map has 110 regions (115).
+- **Speed:** 6.8.8's own source, compiled by 6.8.8 and by this release in turns on one fast core, 21 times each, takes 267 and
+  257 ms (the medians), and this release's source 270 and 262. In instructions, for 6.8.8's source: 3,076 M → 3,014 M, with the
+  compiler for aarch64 3,815 M → 2,369 M, and with the one for riscv64 3,923 M → 2,468 M.
+- **The recorded rows of the two releases are not comparable.** `bench-history.csv` has 273 ms for a self-compile here and 262
+  for 6.8.8, from two evenings. 6.8.8's suite, run again in turns with this one, three times each, gives 274. Over all 199 rows
+  the two are level.
+- **One row costs more:** a program with 20,000 global variables that a call fills at the start compiles in 41 ms, where
+  6.8.8 took 38.5. The compiler's buffers are asked for when they are needed now, and not all at the start.
 - **Generated programs before the tag:** <<FIG: what ran>>.
 - <<FIG: the gate: `release-gate.sh` is GREEN on ..>>
 - **Not run:** a boot of agnos (sandhi's lookup by name ran against a fake kernel), and a kernel image on a board, for any target.

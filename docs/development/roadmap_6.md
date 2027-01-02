@@ -144,8 +144,8 @@ writes it again. The nodes (`src/common/fn_nodes.cyr`) name no x86 register; wha
 there for every target already: aarch64 and riscv64 take it and build as without it, until the stand-in in
 `src/backend/common/foreign_shims.cyr` goes. The integer register picker of a plain build is a pass over x86 encodings
 (`src/backend/aarch64/emit.cyr`: "aarch64 has no regalloc slots"), and a `switch` is a jump table on x86_64 alone. Float locals
-live in registers on aarch64 (v16 – v31), not on riscv64. Built plain, the same compiler is 2,790,360 B for x86_64, 2,431,728 B for
-aarch64 and 2,884,112 B for riscv64 at 6.8.8. What the pass would give there is NOT measured: it needs bench rows on pi and rv first. On
+live in registers on aarch64 (v16 – v31), not on riscv64. Built plain, the same compiler is 2,857,192 B for x86_64, 2,514,904 B for
+aarch64 and 2,938,616 B for riscv64 at 6.8.9. What the pass would give there is NOT measured: it needs bench rows on pi and rv first. On
 x86_64 it took a fifth of the cycles off eleven small programs, and 29 % off cycc's size.
 
 The question at the arc's open is what a third and a fourth architecture need of their own beside a reader and a writer. Two

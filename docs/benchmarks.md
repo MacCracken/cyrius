@@ -17,7 +17,8 @@ This page says where each kind of figure is, and how to take one.
 The same four programs in each language: the median of 11 rounds, the programs taking turns on one fast core of an idle Ryzen AI
 9 HX PRO 370, on 2027-01-01 (Blood's column on 2026-12-30, the same way; the other languages gave that day's figures again within
 4 %). GCC 16.2 `-O2`, rustc 1.100 `opt-level=3`, Zig 0.17.1 `-OReleaseFast -mcpu=baseline`, Go 1.27.5, Blood 0.0.25, and Cyrius
-6.8.8 with no switch and as an [optimized build](guides/cyrius-guide.md#an-optimized-build) (`cyrius build --release`).
+6.8.8 with no switch and as an [optimized build](guides/cyrius-guide.md#an-optimized-build) (`cyrius build --release`). 6.8.9 makes the
+same bytes of the four, so the figures hold for it.
 
 | Program, ms | C | Rust | Zig | Go | Blood | Cyrius `--release` | Cyrius | Cyrius 6.8.7 |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
