@@ -49,7 +49,7 @@ placements and links; an item's text is its proposal or its section, here or in 
    uses; `dce = false`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keep it
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4, which stood beside it,
    are 6.8.11 and 6.8.10. Record: CHANGELOG [6.8.6].
-6. **What is left after 6.8.8** (the user, 2026-12-31: "Yes, all four"): 6.8.9 the source limits, the twelve folds on 6.8.8 and repairs, 6.8.10 the stdlib's conventions and its documents,
+6. **What is left after 6.8.8** (the user, 2026-12-31: "Yes, all four"): ✅ 6.8.9 the source limits, the twelve folds on 6.8.8 and repairs, 6.8.10 the stdlib's conventions and its documents,
    6.8.11 the stdlib's speed, 6.8.12 the v6.8.x closeout. Each has its paragraph below.
 
 **6.8.5** — ✅ a slice is given its length or refused and its elements are reached in place, the first bites of the stdlib
@@ -86,37 +86,19 @@ follows the pass is item 10, after v6.9.x's compiler work; the other architectur
 **The four releases after 6.8.8** (proposed on 2026-12-31 and confirmed by the user the same day: "Yes, all four"). They run in this order; what each one holds in detail is
 settled in its question round, at its open.
 
-**6.8.9** — the source limits and repairs (the user, 2026-12-31: "makes sense to get it in before closeout"): [64 MiB of source, the tables
-that would be the next limit with it, and a warning before a limit is reached](issues/2026-12-31-a-program-built-from-many-libraries-reaches-the-24-mib-source-limit.md)
-("lets get it to 64MB for time being"); **all twelve folds on pin 6.8.8**, released and vendored again; and what 6.8.8 leaves open: [four forms that read a word where a struct is
-meant](issues/2026-12-31-four-forms-that-read-a-word-where-a-struct-is-meant.md), [questions on what a few spellings mean](issues/2026-12-31-questions-on-what-a-few-spellings-mean.md), which
-are the user's, in one round at the open, and [a TLS 1.2 server's warning that ends our handshake](issues/2026-12-31-a-warning-unrecognized-name-ends-our-tls-handshake.md);
-with two filings of joshua's from 2027-01-01: [a hash table that can be given back](issues/2027-01-01-a-hash-table-cant-be-given-back.md) (the user: "let that be that last of issue adding before taking on
-work"), and [a strict form of the generated JSON readers](issues/2027-01-01-generated-json-readers-have-no-strict-form.md).
-And nidhi's of the same day, the last that came in: [the license notices of the math that the stdlib is ported from](issues/2027-01-01-the-notices-of-the-ported-math.md), in `lib/math.cyr` and in ganita.
-⛔ **The list is closed** (the user, 2027-01-01: "thats it no more issues added via outside repos to 6.8.9", "don't want too much scope creep"): what another repo files from then on, in cyrius or in a
-fold, goes to a later release.
-The round was answered on 2027-01-01 ("Yes, all"): an operator whose function has an untyped parameter is refused for a struct over 8 bytes, arithmetic with a `Str` is refused everywhere, the last
-two places that stored an address copy the struct, every whole number prints and a float is refused, and two lines that compiled and crashed are refused.
-The folds (the user, 2026-12-31: "bring all the folded libs up to date onto latest cyrius 6.8.8 to be folded in 6.8.9, as apart of the release so the folded libs take advantage of
-the new compiler"): their releases start when 6.8.8 is tagged. Each runs its suite and its benches plain and as an optimized build (`CYRIUS_RELEASE=1`, for `test` and `bench`
-take no `--release`), so the pass is proven on every library, and drops what it worked around in older compilers. sigil's constant-time census counts conditional branches, and an
-optimized build has the test of a loop twice: it needs a table of its own there. On 6.8.8's tree an optimized build makes each library 7 to 39 % smaller than 6.8.7 did,
-niyama with its tables the least, and writes nearly every function of each again, ganita's float code too: what it leaves has an `asm` block, a `defer` or a `secret var` in it.
-sandhi's release is a minor, 1.15.0 (the user, 2026-12-31: "flip to 1.15 line
-and take care of the cookie jar task"): a cookie jar with rules by setting and by domain, as browsers have, and voyager's three filings of that day: a followed redirect that says where it ended, names on agnos, and
-TLS 1.2 where the caller allows it, with the reason when a TLS connection fails. A cookie for a
-whole domain is taken only when the program can tell a public suffix, a function of the program undoes a `Content-Encoding`, and a POST stays a POST after a 301 or 302 unless an option says GET.
-mabda's release is a minor too, 4.6.0 (the user, 2027-01-01: "4.6.0 is fine to move to"), and repairs every issue that is filed there ("make sure all mabda filed issues are
-repaired"), nine so far: BC7 compression with less than the whole search and in several threads, the block compressors as a bundle of their own, 3D textures, a stencil, arrays with
-smaller copies, files and blocks into one layer, writing a part of a texture, what the native compilers for AMD and NVIDIA refuse today, and DirectXTex's license notice at its tables. What only
-a card can prove runs on the two machines with one before its tag (mabda's roadmap, v4.6.0).
-bayan and ganita take what joshua filed there on 2027-01-01: the place of every JSON value, TOML and CYML written and not only read, and public names for ganita's steps with two and three f64s.
-vani learns to play where PipeWire has the sound card (the user: "vani learns it", "it can be a module like vani-pipewire"): a module with a bundle of its own, folded beside `lib/vani.cyr`.
+**6.8.9** — ✅ a program may have 64 MiB of source with its libraries (the user, 2026-12-31: "lets get it to 64MB for time being"), the tables that were the next limit have grown with
+it, and a compile warns at 85 % of each. The user's round of 2027-01-01 ("Yes, all") settled the last places where a struct, a `Str`, a number or a float was taken for something else: an operator
+wants a type for a struct over 8 bytes, arithmetic with a `Str` and a float for a `cstring` are refused, `println(42)` prints, and two lines copy a struct where they stored its address. New are
+`#derive(.., strict)`, a JSON reader that refuses what does not fit its type, `map_free_a`, and `tls_get_version`. The cross compilers are optimized builds. All twelve folds are released on pin
+6.8.8: sandhi as 1.15.0 with a cookie jar and voyager's filings, mabda as 4.6.0 with every issue that was filed there, vani with a module for PipeWire, bayan and ganita with what joshua asked for. The
+notices of the code that the library has from others stand in `lib/math.cyr`, in `lib/unicode` and in `LICENSE-THIRD-PARTY`. Record: CHANGELOG [6.8.9]. What it left: [six more questions on
+spellings](issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md) for 6.8.10's round, and the notices inside sigil, sankoch and bayan (6.8.11).
 
 **6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
-changes programs: each convention and each removal is the user's decision, in one round at the open.
+changes programs: each convention and each removal is the user's decision, in one round at the open. With them go [six questions on what a few spellings
+mean](issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md), which 6.8.9's work left. To be offered there, for it has no place yet: [a hash table that cannot grow refuses an entry, although there is
+room](issues/2027-01-01-a-table-that-cant-grow-refuses-what-has-room.md) (joshua, filed after 6.8.9's list was closed).
 
 **6.8.11** — the rest of S3, the stdlib's speed, after 6.8.10 so that nothing is tuned that then changes; and a second release of each fold that calls what 6.8.10 changed. sigil, sankoch and bayan get
 [the notices of the code they took over](issues/2027-01-01-three-folds-have-no-notices-in-their-source.md) with it. A candidate that 6.8.8 measured: an `#inline` function may read a word of a struct argument in place more
@@ -211,6 +193,8 @@ the register picker the rv64 emitters are written against, so the port starts af
   CHANGELOG [6.8.7].
 - **6.8.8** — ✅ nothing of the port. A call's arguments and an operator's right side of any number of steps stay in registers on riscv64 and aarch64 as on
   x86_64. Record: CHANGELOG [6.8.8].
+- **6.8.9** — ✅ nothing of the port. The compiler for riscv64 that runs on x86_64 is an optimized build now, so a build for the board takes 37 % fewer
+  instructions. Record: CHANGELOG [6.8.9].
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 
