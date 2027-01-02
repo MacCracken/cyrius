@@ -42,7 +42,7 @@ Look first at each operator function whose parameter has no type, `fn P2_add(a, 
 compiling, and the body needs another look when you declare the type. Then at a `cstring` that is passed for a `Str`, at
 arithmetic with a `Str` where its length was meant, and at a `println` of a float. Then at `callptr(p, x)?` with p a variable:
 it is refused in most programs now, for `lib/io.cyr`, net, process, bayan and others bring `lib/result.cyr`. **Some things change
-without an error** (*Computes something else*): `Item { &head, 5 }`, or a call that gives such an address, where the first field is
+without an error** (*Computes something else*): `Item { &head, 5 }`, or a call that gives such an address, where the field is
 a struct of head's type, `f(0)` where there is an `f_int`, an if-expression of two `Str`s, and three rarer ones. A script that looks
 for a message about the compiler's limits finds other words. A program with none of these gives the bytes that it gave, but for what the folds
 changed. Every line that is refused compiled before with no message or a warning, and most of them crashed or gave a wrong
@@ -64,7 +64,7 @@ Each right side compiles on 6.8.8 too and gives the same there, but for the last
 | `take(f)`, f a float by its name, a field or a call, and the parameter a tuple (Q9) | *cannot pass an f64 to tuple parameter 't' (i64, i64) of 'take' - it takes a tuple* | the tuple, `take((f64_to(f), 2))` |
 | ⚠ `Item { &head, &head, 5 }` with `struct Link { next: *Link; prev: *Link; }` (Q7) | *an element too many: '&head' fills all of 'l', for the struct that it points at is copied - for the address in its first field write `var w = &head;` and `w`* | `var w = &head; Item { w, w, 5 }` |
 | `MT { &z, 1 }`, the first field a struct T and z another struct (Q7) | *cannot copy '&z' into a struct field of a different struct type: 't'* | the T that is meant; `var w = &z; MT { w, 1 }` for the address |
-| `var h: *P2 = *p;` with `p: *P3`; `var h: *P2 = mk();` with mk giving a struct of 8 bytes or less; `var h: *P2 = t + 1;`, `pst = t + 1;` with an operator that gives one (c, d5) | *cannot initialise 'h: \*P2' from '\*p', which is the struct 'P3' - declare 'h: \*P3' or bind a field* | `var h: *P3 = p;`, or the field that holds the address, `var h: *P2 = p.a;` (it warns where the field is an `i64`) |
+| `var h: *P2 = *p;` with `p: *P3`; `var h: *P2 = mk();` with mk giving another struct of 8 bytes or less; `var h: *P2 = t + 1;`, `pst = t + 1;` with an operator that gives one (c, d5) | *cannot initialise 'h: \*P2' from '\*p', which is the struct 'P3' - declare 'h: \*P3' or bind a field* | `var h: *P3 = p;`, or the field that holds the address, `var h: *P2 = p.a;` (it warns where the field is an `i64`) |
 | `var q: *C = if (c) { h } else { k };` with two handles of a struct C of 8 bytes or less; as an argument, an element of a literal, a `return` (d6) | *an if expression branch cannot be a struct value where a '\*C' is wanted: struct 'C' - branch on a pointer (..)* | `var ph: *C = h; var pk: *C = k; var q: *C = if (c) { ph } else { pk };` |
 | `tp(a)` with `p: *Str` and `var a: i64[2];` or another array of numbers (e) | *cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name is its first element; pass &a for its address* | `tp(&a)` |
 | `p - q` with `fn P3_sub(x: i64, y: P3)` and a P3 of more than 8 bytes; with `x: bool` a struct of any size (f, d5) | *a struct value cannot be passed to an integer parameter - 'p' is the struct 'P3', passed to parameter 'x' of 'P3_sub': declare it 'x: P3' or 'x: \*P3', and read its fields*; for a `bool`, *cannot pass a value that is not a bool to bool parameter 'x' of 'P3_sub'* | `x: P3`, and its fields in the body |
@@ -96,7 +96,7 @@ distance `t - s` from another `Str`, a `cstring`, a `*u8`, `&x`.
   `o.a = load64(&pa);`. In a generic `hs(pa)` runs at S (b); it ran at an `i64`.
 - **`p + u` with an inline `Str` u and a parameter declared a number or a pointer passes the address of its bytes (d1)**, as the call
   does. It was the address of the `Str`.
-- **What works now and did not:** `println(42)` and `println(0)`; `println(x)` in a generic at an `i8`, `i16` or `i32`; `MT { &t2, 1 }` with a T of
+- **What works now and did not:** `println(42)` and `println(0)`; `println(x)` in a generic at an `i8`, `i16` or `i32` (`show<i32>(a)`); `MT { &t2, 1 }` with a T of
   more than one field, which was *missing struct field in initializer*; `return pa;` from a function that gives an S of more
   than 8 bytes; `w.s = l + q;` with a pointer q and an operator that gives a struct over 8 bytes, which stored its first number alone,
   and `(l + q).b`, which crashed.

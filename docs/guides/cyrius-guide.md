@@ -1329,7 +1329,7 @@ error:<source>:3:21: a struct literal is an initializer: declare `var t: P = P {
   `MT { p, 1 }` with `p: *T` does, and the address of another struct is refused. But a first leaf that is itself declared a
   `*Z` takes a `*Z`, and what points at no struct (`&buf`, `&n`, a `*i64`, an untyped word) goes into the first leaf. To
   keep a struct's address in a number, go through a name without a type: `var w = &t2; MT { w, 1 }`.
-- ⚠ **`Item { &head, 5 }` copies `head`** where `l: Link` is Item's first field and `struct Link { next: *Link; }`. Through 6.8.8
+- ⚠ **`Item { &head, 5 }` copies `head`** where `l: Link` is the field that it fills, the first or a later one, and `struct Link { next: *Link; }`. Through 6.8.8
   it was the address for `next`. Both readings take the same elements, so the compiler warns: write `Item { head, 5 }` for
   the copy, or `var w = &head; Item { w, 5 }` for the address. With two such fields in Link, `Item { &head, &head, 5 }` is
   *an element too many: '&head' fills all of 'l' ..*.
@@ -2890,8 +2890,9 @@ at a `return` of a typed pointer: *cannot return '\*p', which is the struct 'P3'
 refused wherever another struct or a pointer to one is wanted (6.8.8); into a `*u8` or an untyped place it is the
 header's first word, the data pointer. A declaration refuses it at every size, as the assignment `h = *p;` does (6.8.9):
 `var h: *P2 = *p;` with `p: *P3` is *cannot initialise 'h: \*P2' from '\*p', which is the struct 'P3' - declare 'h: \*P3' or
-bind a field*. It kept the record's first word as the address, and warned. A call or an operator that gives a struct of
-8 bytes or less is refused there too, `var h: *P2 = mk1();`, `var h: *P2 = t + 1;`. An untyped `var x = *p;` or an untyped
+bind a field*. It kept the record's first word as the address, and warned. A call or an operator that gives another
+struct of 8 bytes or less is refused there too, `var h: *P2 = mk1();`, `var h: *P2 = t + 1;`. One that gives a P2 only warns, and its
+first number is taken for the address: declare `var h: P2`. An untyped `var x = *p;` or an untyped
 fn's `return *p;` is the first word. To return the first field write `p.x`; to hand the record on as a pointer to no struct
 return `p`.
 
@@ -7836,7 +7837,7 @@ element (a tuple holds a string as an `i64`), a field declared `T` in a generic 
 addresses (`for p in s..s + 3`), and an element of 8 bytes: an `i64[N]` is how a program keeps a list of strings, for a
 `cstring[N]` takes no subscript, so `println(names[i])` prints a string. Write `println_int(x)` for a number there. An `i32`, a
 `u8` or a `bool` element is a number, and so is `x: T` in a generic at an `i8`, `i16` or `i32` (6.8.9; it crashed), while at an
-`i64` it is taken for a string. A string in a field declared `i64` prints as a number: declare that field `cstring`.
+`i64` it is taken for a string: `show(a)` with a local `var a: i32` runs at an `i64`, so write `show<i32>(a)`. A string in a field declared `i64` prints as a number: declare that field `cstring`.
 
 A number written out prints too, `println(42)` and `println(0)` (6.8.9; the first was refused, the second crashed). A float is
 refused, here and for every `cstring` parameter: `fmt_float(x, 2)` prints one. A fn of your own gets the same treatment when its

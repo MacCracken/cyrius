@@ -64,7 +64,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
   operator hands it as the call does, by the address of its bytes; it handed over the address of the `Str` itself.
 - **d2** With Q2 go the compound forms that have the `Str` on the left, `s *= 2;`. A `Str_mul` of your own still gets an
   inline `Str`.
-- **d3** With Q7 a branch that is an inline `Str` or a `*p` copies as well. `Item { &head, 5 }`, where the first field is a
+- **d3** With Q7 a branch that is an inline `Str` or a `*p` copies as well. `Item { &head, 5 }`, where the field is a
   struct that is one pointer to its own kind, copies too and warns, for it was the pointer before.
 - **d4** With Q8 a float is refused for every `cstring` parameter, not only for `println`'s. `f(0)` warns when the body of f
   asks for a 0. And `f_int` counts as f's form for numbers only when it takes a number: beside
@@ -86,9 +86,10 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
 
 *Is refused now, with a message at the wrong value:*
 - **`p - q` where the operator's function has a parameter without a type and the struct is over 8 bytes (Q1)**, on the left
-  and on the right. The function got the address of a name, and the first number of a field or a call. Declare the
-  parameter, `a: P2` or `a: *P2`, and read its fields. ⚠ With `a: *P2` an old `load64(a + 8)` in the body still compiles and
-  reads another place. A struct of 8 bytes or less, an `impl`'s `self`, and the function called by its name are as they were.
+  and on the right. The function got an address on the left, and on the right the address of a name and the first number of
+  a field or a call. Declare the parameter, `a: P2` or `a: *P2`, and read its fields. ⚠ With `a: *P2` an old `load64(a + 8)`
+  in the body still compiles and reads another place. A struct of 8 bytes or less, an `impl`'s `self`, and the function
+  called by its name are as they were.
 - **`tl(p)` with a `cstring` p where a `Str` is declared (d)**, a method's argument and an operator's operand too, and
   `p + 1` in every place of a `Str`. The function read a length out of the text. Write `str_from(p)`. A literal is still
   wrapped for you.
@@ -103,9 +104,10 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
 - **A float's name for a tuple parameter (Q9)**, `take(f)`, which crashed, as `take(1.5)` was before.
 - **The address of another struct in a literal (Q7):** `MT { &z, 1 }` where the field is a struct T. And
   `Item { &head, &head, 5 }` where the first `&head` fills a whole field now.
-- **`var h: *P2 = *p;` with a pointer to another struct (c)**, `var h: *P2 = mk();` with a function that gives a struct of 8
-  bytes or less, and `var h: *P2 = t + 1;` with such an operator. The first number was taken for the address, with a
-  warning. `pst = t + 1;` into a `*Str` had none.
+- **`var h: *P2 = *p;` with a pointer to another struct (c)**, `var h: *P2 = mk();` with a function that gives ANOTHER
+  struct of 8 bytes or less, and `var h: *P2 = t + 1;` with such an operator. The first number was taken for the address,
+  with a warning. When `mk` gives a P2 it still is, with the same warning: write `var h: P2 = mk();`. `pst = t + 1;` into a
+  `*Str` had none.
 - **`var q: *S = if (c) { h } else { k };` of two handles of a struct of 8 bytes or less (d6)**, as an argument, an element
   of a literal and a `return` too. It crashed.
 - **An array of numbers by its name for a `*Str` (e)**, `tp(a)`: write `tp(&a)`. **A struct over 8 bytes on the left of an
@@ -113,12 +115,12 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
   different structs, for a generic that wants one T.
 
 *Answers something else:*
-- **`MT { &t2, 1 }` copies t2 into the first field when that field is a struct of t2's type (Q7).** The address went into
-  the field's first number. So it is for every value that is a pointer to that struct: a call or a method that returns a `*T`,
-  a field, `p + 0`, an if-expression of pointers, the name of an array of `*T`. The name of a pointer, `MT { p, 1 }`, was
-  copied before. ⚠ So `Item { &head, 5 }` with `struct Link { next: *Link; }` copies `head` and no longer points at
-  it. The compiler warns there; it says nothing where `next` is an `i64` or has no type. For the address:
-  `var w = &head; Item { w, 5 }`.
+- **`MT { &t2, 1 }` copies t2 into the field when that field is a struct of t2's type (Q7)**, the first one or a later one.
+  The address went into the field's first number. So it is for every value that is a pointer to that struct: a call or a
+  method that returns a `*T`, a field, `p + 0`, an if-expression of pointers, the name of an array of `*T`. The name of a
+  pointer, `MT { p, 1 }`, was copied before. ⚠ So `Item { &head, 5 }` with `struct Link { next: *Link; }` copies `head` and
+  no longer points at it. The compiler warns there; it says nothing where `next` is an `i64` or has no type. For the
+  address: `var w = &head; Item { w, 5 }`.
 - **`t = if (c) { a } else { b };` of `Str`s copies the one it chooses (Q7).** It put an address into `t.data`, kept `t.len`
   and warned.
 - **`f(0)` calls `f_int` where there is one (Q8)**, as `f(NUL)` with `const NUL = 0;` does since 6.8.8. Whoever means "no text"
@@ -180,7 +182,8 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
   a right program was refused with *expected ';', got ..*.
 - **`l + q`, a struct and a pointer through the program's own operator, is a struct in every place.** `w.s = l + q;` into a
   field of more than 8 bytes stored the first number alone, with no message, and `return mk(1) + q;` and `(l + q).b` crashed.
-- **`println(x)` in a generic prints x when T is an `i8`, `i16` or `i32`.** The program crashed.
+- **`println(x)` in a generic prints x when T is an `i8`, `i16` or `i32`**, as in `show<i32>(a)`. The program crashed. With
+  `show(a)` a local `var a: i32` makes T an `i64`, and that still crashes.
 - **A generic finds its T from the name of an array of pointers (b):** `var o: S = hh(pa);` with
   `fn hh<T>(x: *T): T` crashed.
 - **A TLS 1.2 connection goes on when the server warns that it does not know the host's name**, as OpenSSL's client does.

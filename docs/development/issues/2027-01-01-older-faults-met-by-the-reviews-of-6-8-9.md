@@ -85,13 +85,16 @@ though it passes below that, for the heap takes 256 MiB first when it can.
 ## Small ones, from the reviews
 
 - 28,000 methods on one struct take 40 s: the time grows with the square of their number.
-- `cyrius capacity` does not show two limits, 64 `use` aliases and 16 `#define` names.
+- `cyrius capacity` does not show two limits, 64 `use` aliases and 16 `#define` names (13 of them a program's own, the compiler sets
+  the others).
 - The name of an `i64[N]` passed for a `p: Str` compiles and crashes.
 - `show(i)` with `i: i32` runs a generic at an `i64`, so a `println(x)` in it reads a text.
 - `println(p - q)` crashes where the operator's function is declared `: i64`, and so does `println((l + m).b)`: what an operator gives is no number to
   `println`, as the guide says. `println(P_sub(&p, &q))` and `var d: i64 = p - q; println(d);` print it.
 - `var q: *S = mk();`, where `mk` gives an S of 8 bytes or less, warns and crashes at `q.a`.
 - `getsockopt` has no name in `lib/syscalls`: `lib/net.cyr`, `lib/tls.cyr` and `lib/vani-pipewire.cyr` spell its number.
+- The example in the head of `lib/vani-pipewire.cyr` uses `SND_PCM_FORMAT_S16_LE`, which only `lib/vani.cyr` has, so a copy of it does not
+  compile. A comment, for vani's next release.
 - `cyrius distlib` takes what an optional dependency includes as met for every user of the bundle (`cbt/commands/distlib/unit.cyr`). mabda goes
   around it with `--no-default-features`.
 - `tests/gates/frontend/bound_forward_chain_scale.sh` measures time and takes the best of three runs once: on a busy machine it can be red for
