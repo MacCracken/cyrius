@@ -110,9 +110,10 @@ goes stale:
 Regenerate from the files (title = first heading, group = `**Placement:**`); never hand-count. The
 order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12-23 and 2026-12-27).
 
-**6.8.10** (1)
+**6.8.10** (2)
 
 - [More questions on what a few spellings mean: an if-expression of inline `Str`s, a number for a `cstring`, and four more](2027-01-01-more-questions-on-what-a-few-spellings-mean.md)
+- [Older faults that the reviews of 6.8.9 met: a sum at top level, a sum into a pointer field, and some ways to end the compiler with signal 11](2027-01-01-older-faults-met-by-the-reviews-of-6-8-9.md)
 
 **6.8.11** (1)
 

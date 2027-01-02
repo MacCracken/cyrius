@@ -92,7 +92,8 @@ wants a type for a struct over 8 bytes, arithmetic with a `Str` and a float for 
 `#derive(.., strict)`, a JSON reader that refuses what does not fit its type, `map_free_a`, and `tls_get_version`. The cross compilers are optimized builds. All twelve folds are released on pin
 6.8.8: sandhi as 1.15.0 with a cookie jar and voyager's filings, mabda as 4.6.0 with every issue that was filed there, vani with a module for PipeWire, bayan and ganita with what joshua asked for. The
 notices of the code that the library has from others stand in `lib/math.cyr`, in `lib/unicode` and in `LICENSE-THIRD-PARTY`. Record: CHANGELOG [6.8.9]. What it left: [six more questions on
-spellings](issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md) for 6.8.10's round, and the notices inside sigil, sankoch and bayan (6.8.11).
+spellings](issues/2027-01-01-more-questions-on-what-a-few-spellings-mean.md) for 6.8.10's round, [older
+faults that its reviews met](issues/2027-01-01-older-faults-met-by-the-reviews-of-6-8-9.md) (6.8.10), and the notices inside sigil, sankoch and bayan (6.8.11).
 
 **6.8.10** — the stdlib review's S2, the part that changes behaviour, with S4 ([stdlib-review.md](stdlib-review.md)): one error convention for each family, public names that
 nothing needs removed, one allocator core in the place of five files that each have their own, then `docs/stdlib-reference.md` and vidya's stdlib entries for what came out. It
