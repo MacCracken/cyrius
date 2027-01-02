@@ -48,10 +48,10 @@ fn _dyn_fold(S): i64 {
 # `dyn`'s line word (a diagnostic's caret points at `dyn`). A `+ B` run after it is dropped, its
 # reason recorded for the prepass (T2), so the parse goes on in sync. The next token to read.
 fn _dyn_fold1(S, r, w): i64 {
-    var lw = L64(S + 0xCC00000 + r * 8);
+    var lw = GTLW(S, r);
     var nm = _dyn_name(S, TOKVAL(S, r + 1));
-    S64(S + 0x8C00000 + w * 8, 2);
-    S64(S + 0xAC00000 + w * 8, nm);
+    STOKTYP(S, w, 2);
+    STOKVAL(S, w, nm);
     STLINE(S, w, lw);
     var q = r + 2;
     var plus = 0;
@@ -69,9 +69,9 @@ fn _dyn_note(w, f): i64 {
     return 0;
 }
 fn _dyn_tok_mv(S, w, r): i64 {
-    S64(S + 0x8C00000 + w * 8, TOKTYP(S, r));
-    S64(S + 0xAC00000 + w * 8, TOKVAL(S, r));
-    STLINE(S, w, L64(S + 0xCC00000 + r * 8));
+    STOKTYP(S, w, TOKTYP(S, r));
+    STOKVAL(S, w, TOKVAL(S, r));
+    STLINE(S, w, GTLW(S, r));
     return 0;
 }
 # The name `dyn X` for X at name offset `xnoff` — one offset per spelling (LEXID already gives one
@@ -152,7 +152,7 @@ fn _dyn_is(S, sid): i64 {
     if (_dyn_nx == 0) { return 0; }
     if (sid <= 0) { return 0; }
     if (sid > GSTC(S)) { return 0; }
-    if (L64(S + 0xEC00000 + L64(S + 0x1A6018 + (sid - 1) * 8)) & 0xFFFFFFFF == 0x206E7964) { return 1; }
+    if (L64(S + 0xEC00000 + L64(S + 0xDD30000 + (sid - 1) * 8)) & 0xFFFFFFFF == 0x206E7964) { return 1; }
     return 0;
 }
 # 1 = struct `sid` is a dyn or holds one in a field, directly or through a nested struct field
@@ -162,7 +162,7 @@ fn _dyn_held(S, sid): i64 {
     if (_dyn_nx == 0) { return 0; }
     if (sid <= 0) { return 0; }
     if (sid > GSTC(S)) { return 0; }
-    if (_dyn_hm == 0) { _dyn_hm = alloc(1024); }
+    if (_dyn_hm == 0) { _dyn_hm = alloc(_STRUCT_MAX + 1); }
     var m = load8(_dyn_hm + sid - 1);
     if (m != 0) { return m - 1; }
     var r = 0;
@@ -261,8 +261,8 @@ fn _dyn_bare(S, ti): i64 {
     if (k == 0) { return 0; }
     _dyn_err(S, ti, "`dyn` takes a trait's name - `dyn Show` for `trait Show`", 0, 0 - 1, 0);
     if (_dyn_bare_nm == 0) { _dyn_bare_nm = _dyn_word(S, "dyn", 3); }
-    S64(S + 0x8C00000 + ti * 8, 2);
-    S64(S + 0xAC00000 + ti * 8, _dyn_bare_nm - 1);
+    STOKTYP(S, ti, 2);
+    STOKVAL(S, ti, _dyn_bare_nm - 1);
     _tnd_a = 0 - 1;   # 6.7.18: a token rewritten in place: `_tok_name_decl`'s reused walk is over
     return 0;
 }
@@ -310,8 +310,8 @@ fn _dyn_where(S, ti, sid): i64 {
     if (pt == 4 || pt == 33) { e = 1; }
     if (pt == 10) { if (TOKTYP(S, ti - 2) == 2) { if (TOKTYP(S, ti - 3) != 32) { e = 1; } } }
     if (e == 1) {
-        S64(S + 0x8C00000 + ti * 8, 1);
-        S64(S + 0xAC00000 + ti * 8, 0);
+        STOKTYP(S, ti, 1);
+        STOKVAL(S, ti, 0);
         _tnd_a = 0 - 1;   # 6.7.18: as in `_dyn_bare`
     }
     return 1;
@@ -448,7 +448,7 @@ fn _dyn_pq(S, noff): i64 {
     return 0;
 }
 # The trait a dyn struct `sid` names (`dyn Show` -> Show's index), -1 when none.
-fn _dyn_tx(S, sid): i64 { return _tr_find(S, L64(S + 0x1A6018 + (sid - 1) * 8) + 4); }
+fn _dyn_tx(S, sid): i64 { return _tr_find(S, L64(S + 0xDD30000 + (sid - 1) * 8) + 4); }
 
 # ⛔ 6.7.8 (D5) — FORMING A DYN (the user's decisions 1, 2, 4, 6, 2026-10-07). At a destination typed
 # `dyn Tr` the source is classified from its TOKENS, before anything is emitted (`_dyn_src`):
@@ -581,7 +581,7 @@ fn _dyn_tset(S, noff): i64 {
     return 1;
 }
 fn _dyn_sform(S, sid): i64 {
-    _dyn_tset(S, L64(S + 0x1A6018 + (sid - 1) * 8));
+    _dyn_tset(S, L64(S + 0xDD30000 + (sid - 1) * 8));
     _dsr_tsid = sid;
     return 1;
 }

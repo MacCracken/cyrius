@@ -1265,8 +1265,8 @@ _chk_gate "$ROOT/tests/gates/frontend/switch_labels.sh"
 _chk_gate "$ROOT/tests/gates/frontend/parameter_named_once.sh"
 
 # 6.6.6 bite 19f: a function-like `#define` must not change the source every other pass
-# produced. PP_IFDEF_PASS does not copy its filtered output back to input_buf, and
-# PP_MACRO_PASS reads input_buf and writes preprocess_out — so merely HAVING one function-like
+# produced. PP_IFDEF_PASS did not copy its filtered output to where PP_MACRO_PASS reads its input,
+# so merely HAVING one function-like
 # macro in scope put stripped `#ifdef` arms back into the build (an aarch64 `x0` in an x86
 # compile) and truncated the source at the 1 MB helper window. An object-like `#define` never
 # ran the pass, which is why it stood. Row C is a byte-for-byte binary differential.
@@ -2462,6 +2462,24 @@ _chk_gate "$ROOT/tests/gates/memory/freelist_large_block_maps_once.sh"
 # dying with SIGSEGV 139 and no message: x86, the aarch64 cross, cx and the PE host stage under
 # `ulimit -v`, x86 under `ulimit -d`, the native aarch64 fork under qemu across a limit sweep.
 _chk_gate "$ROOT/tests/gates/memory/compiler_arena_refused.sh"
+
+# 6.8.9 — a buffer of the compiler's that has its own mapping (util.cyr `_mem_block`) is as large as its user says: a
+# compiler whose blocks end at a page that is not there writes every format's bytes, the output is mapped with the
+# file's size (it was 1 GiB for every compile), and a program of one line compiles in 560,000 KiB of address space.
+_chk_gate "$ROOT/tests/gates/memory/blocks_of_their_own.sh"
+
+# 6.8.9 — 64 MiB of source (24 MiB before): of the entry's own text, of many files, of a macro's expansions; a program over
+# that is refused with the size that it has, and not with a size just over the limit. Every row but H is red on 6.8.8.
+_chk_gate "$ROOT/tests/gates/memory/source_limits.sh"
+
+# 6.8.9 — 2,047 structs, 32,768 fields, 4,095 enums, 65,536 consts, 8 MiB of strings, floats and files without a limit: a
+# test of the corpus behind that many unused ones is the same program, byte for byte, for a limit that is raised in one
+# place alone lets the compiler write past a table in another. Six mutants.
+_chk_gate "$ROOT/tests/gates/memory/tables_behind_the_first_thousand.sh"
+
+# 6.8.9 — a file's comment lines are left out as it is taken in, and nothing tells: the line numbers, columns and lines that a
+# message shows, every `#` word, a `#` at a line's start in a string, a comment behind code, a file's last line. Seven mutants.
+_chk_gate "$ROOT/tests/gates/frontend/included_comments_left_out.sh"
 
 # 6.6.7 (bite 9) — the lint and doc walkers FAIL CLOSED. A cyrlint/cyrdoc that crashed, hung,
 # refused the file or did not exist scored "0 findings" in `cyrius audit`, the driver's lint

@@ -665,11 +665,11 @@ fn _pd_err(S, a, ie, e): i64 {
 # The source text from offset b to offset c (trailing blanks dropped).
 fn _pd_src(S, b, c): i64 {
     while (c > b) {
-        var ch = load8(S + 0x459D000 + c - 1);
+        var ch = load8(S + 0x7400000 + c - 1);
         if (ch != 32 && ch != 9 && ch != 10 && ch != 13) { break; }
         c = c - 1;
     }
-    if (c > b) { _ew(S + 0x459D000 + b, c - b); }
+    if (c > b) { _ew(S + 0x7400000 + b, c - b); }
     return 0;
 }
 # The statement's `;` at or after token i (depth 0), or the token that ends it first (`}`, EOF).

@@ -934,7 +934,7 @@ case "$HOST" in
       && grep -q "toolchain drift (CYRIUS_STRICT_PIN)" _env.log && test ! -s _envp/o' \
       || { echo "ENV_FAIL: ecb — a CLI child did not inherit the environment (the cycc child never saw CYRIUS_STRICT_PIN=1; ~/$RD/_env.log)"; exit 1; }
     # 6.7.20 — `cyrius capacity` here: every driver prints the CYRIUS_STATS=1 meter
-    # (`_capacity_stats`, src/common/util.cyr) — the Mach-O compilers printed none, so capacity said
+    # (`_capacity_warnings`, src/common/util.cyr) — the Mach-O compilers printed none, so capacity said
     # "no stats output from compiler" — and the CLI execs the compiler by its path, so a home with a
     # space in it (`/Users/Jane Doe`) works (its `/bin/sh -c "CYRIUS_STATS=1 <cc>"` split it), and
     # a CYRIUS_TEST_TIMEOUT behind a 40 KB variable is honoured (one environment reader).

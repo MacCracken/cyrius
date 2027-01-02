@@ -22,7 +22,7 @@
 #
 # Fixed by neutralising at the ENTRY POINTS instead: PP_NEUT_PASS rewrites the raw
 # source once before any pass reads it, and each include's READFILE neutralises the
-# bytes it just read. PP_NEUT_FMARK overwrites the `@` with a space (length
+# bytes it just read. PP_TAKE_IN overwrites the `@` with a space (length
 # preserved, nothing shifts) and skips string literals via PP_LEXST.
 #
 # ⭐ WHY THE ORACLE IS A PAIR, NOT A FAILURE. "The program does not compile" is
@@ -45,7 +45,7 @@
 #   7  REAL markers still work: a diagnostic inside an included file names that
 #      file and its own line number (the fix must not be "stop emitting markers")
 #   8  census: every READFILE-into-`out` include site is followed by a
-#      PP_NEUT_FMARK call, derived from src/frontend/lex/pp/
+#      PP_TAKE_IN call, derived from src/frontend/lex/pp/
 #   9  THE CONSUMER HALF (bite 5g): a string literal cannot mint a span. The
 #      neutraliser skips string literals on purpose, so `var q = "#@file ";`
 #      used to mint one whose "filename" ran from the closing quote to the next
@@ -82,17 +82,17 @@
 # MUTATION LEDGER (2026-09-19, cycc 1,310,856 B, measured). Each mutation is
 # applied to the working tree, a compiler built from it with the good cycc, and
 # the gate run against that compiler (CYCC); the tree is restored after:
-#   M1 the two `PP_NEUT_FMARK(out + op, nr);` include calls deleted
+#   M1 the two `PP_TAKE_IN(out + op, nr);` include calls deleted
 #      → 2 FAIL / 10 ok: axis 1 (the forged include COMPILED) and axis 8 (census:
 #        2 include READFILE sites, 0 guards)
 #   M2 the `PP_NEUT_PASS(S);` call removed from PREPROCESS
 #      → 4 FAIL / 8 ok: axes 3, 4, 5 (all three forged programs COMPILED) and
 #        axis 8. Axis 1 stays green — that is the point of splitting the two
 #        entry points into separate axes.
-#   M3 PP_NEUT_FMARK's `PP_LEXST_INSTR(st) == 0` guard replaced by `1 == 1`
+#   M3 PP_TAKE_IN's `PP_LEXST_INSTR(st) == 0` guard replaced by `1 == 1`
 #      (neutralise everywhere, strings included) → 1 FAIL / 11 ok: axis 6, the
 #      program whose DATA holds `#@file`
-#   M4 PP_NEUT_FMARK's body short-circuited with `return 0;`
+#   M4 PP_TAKE_IN's body short-circuited with `return 0;`
 #      → 4 FAIL / 8 ok: axes 1, 3, 4, 5 — every forge route reopens at once
 #   M5 FM_ATBOL replaced by `return 1;` (the pre-6.6.6 any-offset scan)
 #      → 1 FAIL: axis 9, whose diagnostic comes back naming `;\nvar w = `
@@ -118,7 +118,7 @@
 # way — each tree mutant built with the good cycc and the gate run from that tree):
 #   M10 the fix reverted (6.7.10's lex/pp.cyr: ten bare PP_LEXST_AT walks) → 1 FAIL: axis 26
 #       (0 guarded sites; its in-gate mutants report not-applied)
-#   M11 PP_NEUT_FMARK's walk unguarded to a bare PP_LEXST → 1 FAIL: axis 26. Every behaviour
+#   M11 PP_TAKE_IN's walk unguarded to a bare PP_LEXST → 1 FAIL: axis 26. Every behaviour
 #       axis stays GREEN — PP_NEUT_BOLMARK catches the forge — which is why 26 is a census.
 #   M12 the same walk back to a bare PP_LEXST_AT (the call layer, correct but slow) → 1 FAIL:
 #       axis 26
@@ -308,13 +308,13 @@ fi
 rm -f "$D/7.bin"
 
 # ── axis 8 — census, derived from the source: every include READFILE that writes
-#    STRAIGHT into `out` must be followed by a PP_NEUT_FMARK call, and the raw
+#    STRAIGHT into `out` must be followed by a PP_TAKE_IN call, and the raw
 #    source must get one too. Counted a different way from the code itself: the
 #    include sites are found by their READFILE shape, the guards by their call.
 #    6.7.20: both passes read an include through ONE handler (`_pp_include_line`, scout lexpp C6) — a floor of one
 #    site, called from both passes. CHANGELOG [6.7.20]
 nreads=$(grep -c 'READFILE(fname, out + op' "$LPP" || true)
-nguards=$(grep -c 'PP_NEUT_FMARK(out + op, nr);' "$LPP" || true)
+nguards=$(grep -c 'PP_TAKE_IN(out + op, nr);' "$LPP" || true)
 npass=$(grep -c 'PP_NEUT_PASS(S);' "$LPP" || true)
 ninc=$(grep -c '= _pp_include_line(S, ' "$LPP" || true)
 if [ "$nreads" = "$nguards" ] && [ "$nreads" -ge 1 ] && [ "$ninc" -ge 2 ] && [ "$npass" -ge 1 ]; then
@@ -370,7 +370,7 @@ fi
 #    lexer lexes the rest of an attribute line (`#assert`, `#inline`, ...) as CODE, string
 #    literals included; the preprocessor read every `#` in code as a comment opener. So
 #    after `#assert 1 == 1, "x<LF>"` the PP took the literal's CLOSING quote for an opening
-#    one, believed the next line was string DATA, and PP_NEUT_FMARK (which leaves strings
+#    one, believed the next line was string DATA, and PP_TAKE_IN (which leaves strings
 #    alone) let a forged `#@file` through — FM_BUILD minted it and `private` fell. Axis 11
 #    is the reported shape (an INCLUDED file); 12-21 are one per attribute, main source.
 #    Each is scored against its non-private twin, which must still build and exit 42.
@@ -531,7 +531,7 @@ census26() {
     c_def=$(grep -c '^fn PP_LEXST(st, c): i64 {$' "$D/26.code" || true)
     c_tail=$(grep -c '^    return PP_LEXST(st, c);$' "$D/26.code" || true)
     c_lw=$(grep -c 'LEXATTRWORD(base, i, n)' "$D/26.code" || true)
-    c_lx=$(grep -c 'LEXATTRWORD(S + 0x459D000, p, bl)' src/frontend/lex/lex.cyr || true)
+    c_lx=$(grep -c 'LEXATTRWORD(S + 0x7400000, p, bl)' src/frontend/lex/lex.cyr || true)
     c_why="guarded sites $c_guard (want >=9), PP_LEXST_AT( $c_at (want guards+1), PP_LEXST( $c_bare (want guards+2), definition $c_def / tail $c_tail (want 1 / 1), LEXATTRWORD in PP $c_lw / LEX $c_lx (want 1 / 1)"
     [ "$c_guard" -ge 9 ] && [ "$c_at" = $((c_guard+1)) ] && [ "$c_bare" = $((c_guard+2)) ] \
         && [ "$c_def" = 1 ] && [ "$c_tail" = 1 ] && [ "$c_lw" = 1 ] && [ "$c_lx" = 1 ]

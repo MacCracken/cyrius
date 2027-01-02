@@ -391,12 +391,12 @@ fn _rcv_ann_pr(S, ann, eq): i64 {
     var a = GTOFF(S, ann);
     var e = GTOFF(S, eq);
     while (e > a) {
-        var c = load8(S + 0x459D000 + e - 1);
+        var c = load8(S + 0x7400000 + e - 1);
         if (c != 32) { if (c != 9) { if (c != 10) { break; } } }
         e = e - 1;
     }
     if (a > 0) { if (e > a) { if (e - a < 128) {
-                _ew(S + 0x459D000 + a, e - a);
+                _ew(S + 0x7400000 + a, e - a);
                 return 0;
             } } }
     if (TOKTYP(S, ann) == 2) { PRSTR(S + 0xEC00000 + TOKVAL(S, ann)); return 0; }

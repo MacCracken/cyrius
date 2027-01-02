@@ -16,7 +16,7 @@
 #
 #   EMITPE_EXEC(S):
 #     Walks regions in file order, writes bytes into the output buffer
-#     at _output_base using the _pe_wXX helpers. Writes final image
+#     with the _pe_wXX helpers. Writes final image
 #     size to S + 0x1903F8 (same dual-use slot FIXUP's ELF path uses).
 #
 # Constants:
@@ -1362,9 +1362,8 @@ fn _pe_reloc_layout(S): i64 {
 # dead code, and the globals no surviving code names, are out and the layout is redone (x86/fixup.cyr _fx_relay): a dropped
 # global takes no place, so it cannot refuse the image. CHANGELOG [6.7.21]
 fn _pe_layout_caps(S): i64 {
-    # the output_buf cap bug: enforce the output-buffer cap (_output_cap) once the final on-disk
-    # image size is known (covers both _pe_image_file_size computation paths) —
-    # EMITPE_EXEC writes the whole image to _output_base with no internal guard.
+    # The output_buf cap bug: the cap on the file, once its size is known (both _pe_image_file_size computation paths).
+    # EMITPE_EXEC maps the buffer by it.
     _check_output_cap(S, _pe_image_file_size, _gv_isz);
     # 6.7.20: the zero gvars are memory only, so the file cap no longer bounds SizeOfImage: Windows refuses an
     # image over 0x77000000 bytes, and VirtualSize / SizeOfImage are u32 (util.cyr _check_mem_cap).
@@ -1375,14 +1374,14 @@ fn _pe_layout_caps(S): i64 {
 # ================================================================
 # Pass 2: serialize
 # ================================================================
-# Walks regions in file order, writing bytes into the output buffer at
-# _output_base. _pe_layout and _pe_reloc_layout must have been called first. All
+# Walks regions in file order, writing bytes into the output buffer.
+# _pe_layout and _pe_reloc_layout must have been called first. All
 # loop-local vars are hoisted to the function top because cycc
 # treats sequential `var x` declarations in the same scope as
 # redeclaration (reassignment is the supported pattern).
 
 fn EMITPE_EXEC(S): i64 {
-    var O = _output_base;
+    var O = _output_open(S, _pe_image_file_size, _gv_isz);
     var o = 0;
     var cp = GCP(S);
     var cb = _codebuf_base;       # codebuf base
@@ -1777,7 +1776,7 @@ fn EMITPE_EXEC(S): i64 {
     # ============================================================
     # .rdata section — the gvars with a value + string bytes.
     # Strings are copied from the compiler's str_data region
-    # (S + 0x21A000) so `movabs rax, imm64` fixups patched with
+    # (S + 0xD520000) so `movabs rax, imm64` fixups patched with
     # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + str_offset
     # resolve to real content at runtime. The zero gvars are past
     # SizeOfRawData (util.cyr _gv_lay_part): the loader zero-fills

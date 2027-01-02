@@ -27,7 +27,7 @@ var _fm_tab = 0;       # the entries' base: S + 0x71A040 until `_fm_room` moves 
 var _fm_cap = 1024;    # how many fit there
 var _fm_str_pos = 0;   # where the next name goes, from S + 0x721000
 var _fm_str_gap = 0 - 1;   # where the first band's names end, once the second holds some (-1: it holds none)
-# v6.4.60 (DX diagnostics): byte offset into preprocess_out (S+0x459D000) of the
+# v6.4.60 (DX diagnostics): byte offset into preprocess_out (S+0x7400000) of the
 # CURRENT token, set at the top of the LEX loop body and read by ADDTOK, which
 # packs it into the high 32 bits of the tok_lines word (line stays in the low 32).
 # The error emitters recover it via GTOFF() to derive the column + source-excerpt.
@@ -35,7 +35,7 @@ var _tok_start = 0;
 
 # 1 iff `buf[pos]` sits at the START OF A LINE. the file-marker forge (private visibility) bug's consumer half: FM_BUILD
 # scanned for `#@file` at ANY offset, so a span could be minted by bytes that merely
-# CONTAINED the marker. Bite 5b closed the producer routes (PP_NEUT_FMARK neutralises
+# CONTAINED the marker. Bite 5b closed the producer routes (PP_TAKE_IN neutralises
 # user bytes at both entry points) but deliberately skips STRING LITERALS, so a
 # program's own DATA could still mint one: `var q = "#@file ";` ends its literal with
 # the very quote the scan wants, and the "filename" then ran from there to the next
@@ -106,7 +106,7 @@ fn FM_BUILD(S): i64 {
     _fm_str_gap = 0 - 1;
     _fm_tab = S + 0x71A040;
     _fm_cap = 1024;
-    var buf = S + 0x459D000;
+    var buf = S + 0x7400000;
     var bl = GBL(S);
     var line = 1;
     var pos = 0;

@@ -18,7 +18,7 @@
 # MEASURED again at the lex/pp.cyr split (the string still naming lex/pp.cyr): N RED naming lex/pp.cyr, D RED.
 #
 # The mutants: a message naming a file that is not there (N), and the filed one, its old name back (D). [6.7.22]
-# mutant: message_names_no_file src/frontend/lex/number.cyr - "(raise _FLIT_CAP in src/common/util.cyr)" => "(raise _FLIT_CAP in src/common/unil.cyr)" -> "N: the compiler names src/common/unil.cyr"
+# mutant: message_names_no_file src/backend/pe/emit.cyr - "table full - raise _PE_RELOC_CAP in src/backend/pe/emit.cyr" => "table full - raise _PE_RELOC_CAP in src/backend/pe/omit.cyr" -> "N: the compiler names src/backend/pe/omit.cyr"
 # mutant: filed_message_old_name src/frontend/lex/pp/derive.cyr - "raise in lex/pp/derive.cyr / S+" => "raise in lex_pp.cyr / S+" -> "D: a 257-field #derive struct"
 # Exit 77 (named) when there is no compiler. CHANGELOG [6.7.18]
 set -u

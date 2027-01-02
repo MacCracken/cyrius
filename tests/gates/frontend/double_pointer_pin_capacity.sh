@@ -12,7 +12,7 @@
 #
 #   C1 the filed generator verbatim (127 structs): compiles and exits 0 on x86_64, x86_64 CYRIUS_RELEASE=1, aarch64
 #      (qemu), cx (cxvm) and PE (wine)
-#   C2 the same generator at 1024 structs (REGSTRUCT's own cap, "too many struct definitions (max 1024)", is the most
+#   C2 the same generator at 1024 structs (REGSTRUCT's own cap until 6.8.9, 2047 since, was the most
 #      distinct structs a unit holds): the same legs, exit 0
 #   C3 2048 pins: 1024 structs each taken through `**S` and `***S`: the same legs, exit 0
 #   P1 past pin 1500 (750 structs through `**S` and `***S` globals first): `take(**pps)`, `rw(*ppps)`, `take(*pps)`,
@@ -138,7 +138,7 @@ awk 'BEGIN{for(i=0;i<1024;i++){printf "struct S%d { a; b; }\nfn f%d(pp: **S%d): 
 [ "$(grep -c '^fn g' "$D/c3.cyr")" -eq 1024 ] || bad "C3: the generator did not write 1024 \`***S\` fns"
 echo "C1. the filed generator verbatim: 127 structs each through \`**S\` (refused 'max 126' before)"
 exit_rows C1 "$D/c1.cyr" 0 "127 pins"
-echo "C2. the generator at 1024 structs (REGSTRUCT's cap)"
+echo "C2. the generator at 1024 structs"
 exit_rows C2 "$D/c2.cyr" 0 "1024 pins"
 echo "C3. 2048 pins: 1024 structs each through \`**S\` and \`***S\`"
 exit_rows C3 "$D/c3.cyr" 0 "2048 pins"

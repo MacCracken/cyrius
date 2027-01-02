@@ -31,14 +31,14 @@
 # mutant: clear_loop_a64 src/backend/aarch64/fixup.cyr - "while (ci < 16384) { store8(&live + ci, 0);" => "while (ci < 4096) { store8(&live + ci, 0);" -> "src/backend/aarch64/fixup.cyr: the clear loop zeroes 4096 of 16384 bytes"
 # mutant: clear_loop_rv64 src/backend/riscv64/fixup.cyr - "while (ci < 16384) { store8(&live + ci, 0);" => "while (ci < 4096) { store8(&live + ci, 0);" -> "src/backend/riscv64/fixup.cyr: the clear loop zeroes 4096 of 16384 bytes"
 # mutant: address_taken_bound src/backend/common/runtime.cyr _dce_t3_idx "if (t3idx < 131072) {" => "if (t3idx < 32768) {" -> "the address-taken root bound is 32768"
-# mutant: ceiling_raised_alone src/common/util.cyr - "if (GFNC(S) * 100 / 131072 >= 85) {" => "if (GFNC(S) * 100 / 262144 >= 85) {" -> "live[] is 16384 bytes but the ceiling is 262144 fns"
+# mutant: ceiling_raised_alone src/common/util.cyr - "_cap_row(\"fn_table\", GFNC(S), 131072);" => "_cap_row(\"fn_table\", GFNC(S), 262144);" -> "live[] is 16384 bytes but the ceiling is 262144 fns"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 fail() { echo "FAIL dce_bounds_match_fn_ceiling: $1" >&2; exit 1; }
 
 # The enforced ceiling is whatever `_capacity_warnings` refuses at — the same number the user is
 # told is hard. Read it there rather than from any comment.
-CEIL=$(grep -oE 'GFNC\(S\) \* 100 / [0-9]+ >= 85' "$ROOT/src/common/util.cyr" | grep -oE '[0-9]+' | grep -v '^100$' | grep -v '^85$' | head -1)
+CEIL=$(sed -n 's/^    _cap_row("fn_table", GFNC(S), \([0-9]*\));$/\1/p' "$ROOT/src/common/util.cyr")
 [ -n "$CEIL" ] || fail "could not read the enforced fn ceiling from _capacity_warnings — the gate is reading nothing"
 [ "$CEIL" -ge 32768 ] || fail "parsed an implausible fn ceiling of $CEIL"
 # live[] must hold one bit per fn.

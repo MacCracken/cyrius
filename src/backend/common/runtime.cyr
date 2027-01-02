@@ -450,21 +450,10 @@ fn RECFIX(S, idx): i64 {
     return 0;
 }
 
-# v6.1.35 (the output_buf cap bug): shared output-buffer cap guard. The cap is `_output_cap` — the off-heap
-# `_output_base` alloc, 1 GiB since v6.4.51/.52. At v6.1.35 the buffer was the fixed 16 MB
-# region at S+0x4D9D000 (output_buf end 0x5D9D000; brk-final 0x5E1D000), cap-checked inline only in
-# the x86 EMITELF_USER/SHARED/OBJ + Mach-O writers; the aarch64 ELF emitter,
-# both kernel-ELF emitters, and the PE writer wrote past it unchecked. The
-# overrun happens DURING emit, before the single flush point, so a flush-time
-# guard is too late — each writer calls this with the TRUE final on-disk size
-# (the section-header table sits past the PT_LOAD filesz, so the arg is
-# shdr_off + shnum*shentsize, NOT filesz — a filesz-only check left a
-# ~370 B/ELF64 (~240 B/ELF32) window just under 16 MB; mirror EMITELF_OBJ)
-# BEFORE its first output_buf store. Names the code / data / strings split and the three
-# largest vars (bote feedback item 4: so the user learns which `var buf[N]` blew the budget). Exits 1
-# on overflow; a no-op for in-cap output → byte-identical valid builds. Kernel
-# images (the AGNOS authorship goal + v6.2.x bare-metal) were exactly the
-# unguarded path. See CHANGELOG [6.1.35].
+# v6.1.35 (the output_buf cap bug): the one question about an image's size, asked with the TRUE size of the file before
+# its first byte is written (the section-header table sits past the PT_LOAD filesz, so the size is
+# shdr_off + shnum*shentsize, NOT filesz). Names the code / data / strings split and the three
+# largest vars (bote feedback item 4: so the user learns which `var buf[N]` blew the budget). Exits 1. CHANGELOG [6.1.35]
 # 6.7.20: every writer calls this — EMITELF_USER carried its own copy (the only one that named the
 # split), and EMITELF_SHARED / EMITELF_OBJ refused with one line that named nothing
 # ("error: .so output too large"). `data` is the bytes of globals the file holds (_gv_isz: a zero
@@ -486,6 +475,14 @@ fn _check_output_cap(S, filesz, data): i64 {
         _die(1);
     }
     return 0;
+}
+# The buffer for an image of `filesz` bytes, zeroed: `_output_base`. A writer has no other way to the address, so none can
+# take it before the size is known, as EMITELF_SHARED and EMITELF_OBJ did while 1 GiB stood ready. ⛔ `filesz` is every
+# byte that the writer stores: a page behind it there is nothing. CHANGELOG [6.8.9]
+fn _output_open(S, filesz, data): i64 {
+    _check_output_cap(S, filesz, data);
+    _output_base = _mem_block(filesz, "the output");
+    return _output_base;
 }
 
 # The section-relative layout: the aarch64 FIXUP's on every target (`m128` 0) and the x86 FIXUP's for an
@@ -532,7 +529,7 @@ fn _elf64_shdr(O, op, nt, flags, addr, off, size, align): i64 {
 fn _data_file_part(S, O, op): i64 {
     _wzero(O + op, _gv_isz);
     _EMIT_GVAR_STATIC_INITS(S, O, op);
-    _wcopy(O + op + _gv_isz, S + 0x21A000, GSPOS(S));
+    _wcopy(O + op + _gv_isz, S + 0xD520000, GSPOS(S));
     return op + _gv_isz + GSPOS(S);
 }
 
@@ -1092,7 +1089,7 @@ fn _dce_in_swept(coff): i64 {
 
 # ⛔ 6.7.21 — CYRIUS_DCE=1 KEEPS ONLY THE STRING BYTES SOME SURVIVING CODE READS. Every read of a literal is a string
 # fixup (type 1, its pool offset), so after the sweep the pool is cut to the bytes the counted fixups reach, compacted
-# in place (S+0x21A000, SSPOS), and every string fixup's offset rewritten before the data is patched again — every
+# in place (S+0xD520000, SSPOS), and every string fixup's offset rewritten before the data is patched again — every
 # writer then reads the compacted pool unchanged (x86 _data_file_part, PE .rdata, the Mach-O writers, the kernel).
 # A string fixup COUNTS when its site is outside the bodies the sweep fills (`_dce_in_swept`, as for a global), unless
 # it is a recorded string initializer's (`var _P = "..";`, parse/decl/gvar_init.cyr _gvp_close) whose slot no
@@ -1196,7 +1193,7 @@ fn _dce_sx_bytes(S, lv, sp): i64 {
         }
         e = e + 1;
     }
-    var pool = S + 0x21A000;
+    var pool = S + 0xD520000;
     var on = 0;
     var q = 0;
     while (q < sp) {
@@ -1218,7 +1215,7 @@ fn _dce_sx_move(S, lv, sp): i64 {
     if (w == sp) { return 0; }
     var map = alloc(sp * 4 + 8);
     if (map == 0) { return 0; }
-    var pool = S + 0x21A000;
+    var pool = S + 0xD520000;
     w = 0;
     p = 0;
     while (p < sp) {

@@ -26,6 +26,9 @@
 #   68=F64EQ 69=F64LT 70=F64GT 71=F64NEG
 #   72=MOD 73=PUB 74=USE 75=MATCH 76=IN 77=IMPL
 #   97=RET2 98=RETHI 99=F64ATAN 100=SIZEOF
+# The next line asks for an optimized build of this compiler's stage that runs on x86_64 Linux (a PE is written as
+# without it); CYRIUS_RELEASE=0 beats it.
+#release
 
 
 # x86_64 syscall number constants (used by shared cc/ modules)
@@ -267,30 +270,7 @@ _ts_args_win();
 #endif
 # A TypeScript mode's `<file>` argument, else stdin. CHANGELOG [6.7.15]
 include "src/frontend/ts/driver_input.cyr"
-# Read input. Buffer is 256KB (v3.4.19, was 128KB before). If the source ever
-# fills the whole buffer, we error out explicitly instead of silently truncating
-# — the old silent cap at 131072 bytes masked the mabda 141KB bundle failure as
-# a random "unexpected end of file" at token ~3719.
-var bl = 0;
-var done = 0;
-while (done == 0) {
-    var n = syscall(SYS_READ, _input_fd, S + _SRCB + bl, _SRC_CAP - bl);
-    if (n <= 0) { done = 1; }
-    else {
-        bl = bl + n;
-        if (bl >= _SRC_CAP) {
-            # One more read to distinguish "exactly 256KB" from "more coming"
-            var probe[1];
-            var pn = syscall(SYS_READ, _input_fd, &probe, 1);
-            if (pn > 0) {
-                syscall(SYS_WRITE, 2, "error: input exceeds the 24MB source buffer
-", 44);
-                syscall(SYS_EXIT, 1);
-            }
-            done = 1;
-        }
-    }
-}
+var bl = _src_read(S, _input_fd);
 if (_input_fd != 0) { syscall(SYS_CLOSE, _input_fd); }
 SBL(S, bl);
 # The TypeScript modes run here and exit; a cyrius compile passes through. CHANGELOG [6.7.15]
@@ -371,10 +351,8 @@ _x86_regalloc_knobs();
 PREPROCESS(S);
 
 # Re-init the compiler scalars so every one starts fresh before LEX runs (the same
-# slots _HEAP_INIT_SCRATCH zeroes, util.cyr). Written when input_buf sat at S+0 and
-# the #ifdef copy-back of a >256 KB expansion ran through every heap region up to
-# S+bl; since v6.5.39 input_buf is at S + 0x7400000 with the preprocess_out cap,
-# so the copy-back stays inside it and this is now a plain reset after PREPROCESS.
+# slots _HEAP_INIT_SCRATCH zeroes, util.cyr). Written when the source sat at S+0 and a long one ran through them;
+# a plain reset since v6.5.39.
 S64(S + 0x18FCC8, 0);       # str_pos (moved from 0x70000 in 4.6.2)
 S64(S + 0x18FCD0, 0);       # data_size (moved from 0x70008 in 4.6.2)
 S64(S + 0x18C108, 0);       # CP

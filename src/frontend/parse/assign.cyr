@@ -54,7 +54,7 @@ fn _agc_plain_big(S, t): i64 {
     if (t <= 0 - 2048) { return 0; }
     var si = (0 - t) - 1;
     if (STRUCTSZ(S, si) <= 8) { return 0; }
-    if (_classify_param_type(S, L64(S + 0x1A6018 + si * 8)) != 0) { return 0; }
+    if (_classify_param_type(S, L64(S + 0xDD30000 + si * 8)) != 0) { return 0; }
     return 1;
 }
 # A one-slot struct local (GLAGG == 0): an address-passed by-value parameter (`_agc_pp` 1), a

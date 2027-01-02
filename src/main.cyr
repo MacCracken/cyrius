@@ -28,8 +28,7 @@
 # interleaves in the same range).
 #
 # --- Low heap: I/O + identifiers ---
-#   (0x00000-0x60000 is FREE since v6.5.22 — input_buf relocated to 0x7400000 (v6.5.39; was 0x4D9D000).
-#    Deliberately NOT a map entry: it is no longer a region.)
+#   (0x00000-0x60000 is FREE since v6.5.22: the source stood there.)
 #   0xEC00000 tok_names    [8388608]     8MB packed identifier strings — rebuilt by LEX.
 #                                        v6.5.40: 512KB→8MB and RELOCATED 0x60000→0xEC00000
 #                                        (arena top). It could NOT grow in place: fn_name_hash
@@ -64,9 +63,8 @@
 #                                        alloc that failed) is NAMED in the CYRIUS_DCE=1 note
 #                                        (_wp_registry_why).
 #
-# --- Struct tables (v3.6.6: expanded to 64 structs) ---
-#   0x18E630  (FREED v6.0.47)             was struct_names → relocated to 0x1A6018 [1024], cap 256→1024
-#   0x18EE30  (FREED v6.0.47)             was struct_fcounts → relocated to 0x1A8018 [1024]
+# --- Structs ---
+#   (0x18E630-0x18F830 is FREE since v6.0.47; the tables are at 0xDD30000.)
 #   0x18F830  struct_count  [8]
 #
 # --- Compiler state (scalars) ---
@@ -156,12 +154,8 @@
 #   0x190880  pp_flag_values [128]        the 16 flags' #define values, 8 B each (PP_DEFINE writes,
 #                                        PP_GETVAL reads). Ends 0x190900; 0x190900-0x191000 is free.
 #   0x191000  (FREED v6.1.40)             was fn_local_names → relocated+grown to 0x5D9D000 (the locals-cap bug)
-#   0x191800  lex_pp file-scratch [16KB]  the `#ref` file read buffer (PP_REF_PASS's READFILE, 16384 B;
-#                                        was ALSO local_depths, which moved to 0x5DBD000 @ v6.1.40)
-#   0x192000  macro_tables  [20480]       (nested — time-shared with the #ref read buffer above: PREPROCESS
-#                                        runs PP_REF_PASS to completion before PP_PASS records the first
-#                                        #define, so the 14 KB they share never holds both. Reorder those
-#                                        passes and the #ref read lands on the macro table.)
+#   (0x191800-0x192000 is FREE since 6.8.9: a #ref file is read into a block of its own, `_pp_refb`.)
+#   0x192000  macro_tables  [20488]       (the last word is to spare)
 #                                        16 function-like macros: hashes 0x192000, offsets 0x192080,
 #                                        lengths 0x192100 (128 B each), bodies 0x193000 (16 KB pool,
 #                                        bounded v6.5.45 the define-body copy overflow bug) → ends 0x197000.
@@ -202,9 +196,7 @@
 #            Reclaims the slot ir_nodes vacated at v6.3.28.)
 #
 # --- Reclaimable / scratch ---
-#   0x1C0000  include_fnames[32768]       256 include-once filename pointers × 8 B (alloc'd
-#                                        spellings; 128 B entries until 6.7.15 — the
-#                                        rest of the band is free)
+#   (0x1C0000-0x1C8000 is FREE since 6.8.9: the names of the files taken in are a table of their own, `_inc_tab`.)
 #   0x1C8000  (FREED v6.4.75 — was fn_var_bytes; now _fnvb_base, alloc'd max-sized)
 #                                        accumulator (sum of all
 #                                        `var foo[N]` aligned sizes
@@ -275,10 +267,7 @@
 #   0x1A6010  fn_start_fcnt [8]           v5.6.27: GFCNT at fn start; `_fn_nop_compact` walks
 #                                        new fixup entries [fn_start_fcnt, GFCNT) to
 #                                        shift their CPs.
-#   --- v6.0.47 cap-raise relocations (freed band 0x1A6018-0x1B0000) ---
-#   0x1A6018  struct_names  [8192]        1024 struct name offsets (cap 256→1024; was 0x18E630)
-#   0x1A8018  struct_fcounts[8192]        1024 field counts (bit 63 = union; was 0x18EE30)
-#   0x1AA018  struct_field_base[8192]     1024 × 8B per-struct start index into the packed field pools (NEW v6.0.47)
+#   (0x1A6018-0x1AC018 is FREE since 6.8.9: struct_names, struct_fcounts and struct_field_base stood there.)
 #   0x1AC018  struct_field_pooltop[8]     next free packed-pool entry index (NEW v6.0.47)
 #   0x1AC020  defer_count   [8]           deferred/secret blocks per fn (cap 8→64; was 0x18F900)
 #   0x1AC028  defer_addrs   [1536]        64 × 24B {block_start, end_jmp, flag_local} (was 0x18F908)
@@ -421,31 +410,12 @@
 #                                        time. Bumped by PARSE_ENUM_DEF in
 #                                        pass 1; eid 1-based so 0 in
 #                                        var_enum_id[] is unambiguous.
-#                                        Cap 1024 (v5.8.24 — bumped from
-#                                        256 after audit found stdlib
-#                                        alone at 299 enum decls;
-#                                        composed multi-dep downstream
-#                                        programs were 1-2 releases from
-#                                        tripping).
-#   0x214008  enum_variant_count[8192]    1024 × 8B — per-enum variant
-#                                        count, indexed 0..enum_count-1.
-#                                        Bumped per variant in pass 1.
-#                                        Read at match-check time to
-#                                        compare against arm-coverage set
-#                                        size (v5.8.22 bite #2). v5.8.24
-#                                        grew 256→1024 with cap bump.
-#   0x216008  enum_name     [8192]        1024 × 8B — per-enum name
-#                                        offset (into the tok_names ident
-#                                        pool, 0xEC00000) for diagnostics.
-#                                        Written by PARSE_ENUM_DEF in
-#                                        pass 1 alongside variant
-#                                        tagging. v5.8.24 moved 0x214808
-#                                        → 0x216008 + grew 256→1024 with
-#                                        the cap bump.
+#                                        Cap `_ENUM_MAX`.
+#   (0x214008-0x218008 is FREE since 6.8.9: enum_variant_count and enum_name stood there.)
 #   0x100000  (FREED v6.4.75 — was fn_deprecated_msg; now _fndep_base, alloc'd max-sized)
 #                                        message token value (v5.6.4). 0 =
 #                                        no message; nonzero = (offset<<32)
-#                                        | length into str_data at 0x21A000
+#                                        | length into str_data
 #                                        (same encoding as string-literal
 #                                        token values). Parallel to
 #                                        fn_flags bit 2.
@@ -477,19 +447,17 @@
 #   0x13A000 var_types     [65536]       8192 var type IDs (initial base)
 #
 # --- String literal data ---
-#   0x21A000 str_data     [2097152]     2MB string literal bytes. Sized for the
-#                                        Unicode 17.0.0 compat-decomp table
-#                                        (~445 KB hex-pair encoded; v5.8.51-deferred
-#                                        / v5.8.59-bumped). Lineage: 32KB at 0x40000
-#                                        (v3.6.7) → 256KB at 0x14A000 (v3.6.9, 8x)
-#                                        → 2MB at high-block (v5.8.59, forced off
-#                                        0x14A000 by the 0x18C100 scratch
-#                                        collision) → 2MB at 0x21A000 (v5.8.61
-#                                        monotonic, fits the var_enum_id..
-#                                        preprocess_out gap; brk -2 MB).
-#                                        Ends 0x41A000, where the band the
-#                                        non-cx drivers' codebuf vacated starts
-#                                        (6.6.20 — see the 0x41A000 lines).
+#   0xD520000 str_data     [8388608]     8MB of string literals (`_STR_MAX`, common/util.cyr). 6.8.9: 2 -> 8 MiB, and here
+#                                        from 0x21A000. Ends 0xDD20000.
+#
+# --- The tables of structs, enums and fields (6.8.9; their sizes are the limits in common/util.cyr, rounded up) ---
+#   0xDD30000 struct_names  [32768]       4096 × 8B: a struct's name offset (`_STRUCT_MAX`, 2047, and room)
+#   0xDD38000 struct_fcounts[32768]       4096 × 8B: its field count (bit 63 = union)
+#   0xDD40000 struct_field_base[32768]    4096 × 8B: where its fields begin in the two pools below
+#   0xDD48000 enum_variant_count[32768]   4096 × 8B: an enum's variants, counted in pass 1, read by the match check
+#   0xDD50000 enum_name     [32768]       4096 × 8B: its name's offset (`_ENUM_MAX`, 4095)
+#   0xDD58000 struct_ftypes [262144]      32768 × 8B: the fields' types, packed: (field_base[si] + fc) * 8 (`_FIELD_MAX`)
+#   0xDD98000 struct_fnames [262144]      32768 × 8B: their names, the same index. Ends 0xDDD8000.
 #
 # --- Large buffers ---
 #   0x41A000  (FREED 6.6.20 on the x86, aarch64, PE and Mach-O drivers — was codebuf [3145728], the
@@ -504,28 +472,13 @@
 #                                        `_cx_code_base` (backend/cx/emit.cyr _CX_CODE_CAP, 4 MiB, EB refuses
 #                                        past it by name) and `_codebuf_base` (_CX_CODE_CAP + 8). The band
 #                                        0x41A000-0x5CA000 is free on every driver.)
-#   0x7400000 input_buf     [25165824]   24MB raw stdin + preprocessor WORKING buffer.
-#                                        v6.5.39: RELOCATED here (arena top) from 0x4D9D000, and
-#                                        grown 16 -> 24 MB. It sat directly ON TOP of
-#                                        preprocess_out, which is exactly what capped the
-#                                        preprocessor at 8 MB — a HARD build failure with no flag,
-#                                        whose only consumer-side answer was to hand-vendor a
-#                                        subset of their deps. Moving THIS buffer (one named
-#                                        constant, `_SRCB`) rather than preprocess_out (a bare
-#                                        literal at ~90 sites) is why the change is small.
-#                                        ⚠ Its cap must stay == the preprocess_out cap:
-#                                        PP_REF_PASS copies expanded output back into here.
-#                                        Passes write to preprocess_out and copy BACK here.
-#                                        0x100000-0x18F830 is occupied (fn_name_hash 0x110000 ..
-#                                        var_types 0x13A000). This is the RETIRED output_buf band
-#                                        (dead since v6.4.52), contiguous above preprocess_out and
-#                                        ending exactly at locals (0x5D9D000) — so reclaiming the
-#                                        band and raising the cap are ONE change.
-#                                        Passes write to preprocess_out and copy BACK here.
-#                                        Also retires the old input_buf/tok_names OVERLAP and its
-#                                        "pool end <= 0x100000" constraint.
-#   0x91A000 struct_ftypes [65536]       PACKED field-type pool (v6.0.47): 8192 flat entries × 8B, addr = (field_base[si]+fc)*8 (was 256×32 fixed grid). Overflow → "pool exhausted" diag.
-#   0x92A000 struct_fnames [65536]       PACKED field-name pool (v6.0.47): 8192 flat entries × 8B, same indexing
+#   0x7400000 preprocess_out [68157440]  64 MiB of source with every file taken in (`_SRC_CAP`, common/util.cyr) and 1 MiB
+#                                        behind it (`_SRC_TAIL`) for what the bounds and the coverage mode append. What
+#                                        the preprocessor's passes write, and what the lexer, the file map and the
+#                                        messages read. 6.8.9: 24 -> 64 MiB, and here from 0x459D000. The entry as it
+#                                        is read (input_buf stood here) and PP_IFDEF_PASS's input are blocks of their
+#                                        own (util.cyr, THE SOURCE IN MEMORY). Ends 0xB500000.
+#   (0x91A000-0x93A000 is FREE since 6.8.9: struct_ftypes and struct_fnames stood there.)
 #
 #   (The v5.10.24/.25/.38 param-type masks and overload tables at 0x93A000-0x9AA000 are
 #   mapped with the rest of the fn-table family above.)
@@ -559,41 +512,13 @@
 #                                        12 KB, then its tables, by the names FzState, FzSmall and FzTable there. Only the
 #                                        x86 drivers have it, and past its first page only in an optimized build; `_fzs`
 #                                        is its address (heap_regions.cyr). Ends 0x3D03000; free up to 0x457C000.
-#   TS frontend arena:
-#     v6.4.82 — RESOLVED. There is no TS reservation here and there is no longer a
-#     TS region in this map at all: the arena is now `alloc(TS_HEAP_SIZE)`, taken
-#     only when a TS mode is active (src/main.cyr, "TS frontend arena").
-#     What was wrong before: the map claimed a 13.3 MB reservation between
-#     fixup_tbl end (0x207B000) and tok_types (0x8C00000), but the live base was
-#     0x298B000 with TS_HEAP_SIZE 0xD81000, so the arena ran to 0x370C000 and
-#     OVERLAPPED tok_types entirely plus 1.6 MB of tok_values — 10,027,008 bytes.
-#     0x298B000 - 0x207B000 = 9,502,720, exactly the 9.06 MB the v5.11.68 reorg
-#     shrank the heap by: the base was that reorg's PRE-move fixup end, the one
-#     literal it missed. Nothing corrupted, because all three TS modes SYS_EXIT
-#     before PREPROCESS/LEX — a temporal invariant this map could not express.
-#     alloc() was chosen over another fixed base precisely because a literal is
-#     what the next reorg misses; ts/lex.cyr:20-22 already named alloc() as the
-#     contract. The gap below is now genuinely free.
-#   0x8C00000 tok_types     [33554432]    4194304 entries × 8 bytes (v6.5.39: 8 -> 32 MiB,
-#                                        RELOCATED from 0x2D7C000 to the arena top. The old
-#                                        1048576-token cap became the binding wall once
-#                                        preprocess_out went 8 -> 24 MB — measured, it tripped
-#                                        at 12.5 MB of realistic 45 %-comment source, so the
-#                                        preprocess raise alone would have bought ~30 %, not 3x.
-#                                        The three arrays were boxed in between fixup_tbl and
-#                                        preprocess_out; each has only 2-3 code sites, so moving
-#                                        them is cheap. Frees 0x2D7C000..0x457C000 (24 MiB).) — was 0x4D9D000
-#                                        (overlap w/ output_buf, capped at 262144). Cap raise
-#                                        from 262144 → 1048576 (4×) sized to absorb sandhi
-#                                        consumers (sit v0.7.2 with sandhi in [deps].stdlib
-#                                        threshold-aborted at 262144); empirical M from the
-#                                        v5.8.46 `needed M, cap is N` diagnostic.
-#   0xAC00000 tok_values    [33554432]    4194304 entries × 8 bytes (v6.5.39 raised the token
-#                                        cap 1048576 -> 4194304 and resized tok_types and tok_lines
-#                                        to match; THIS line was missed and still said [8388608],
-#                                        so the machine-read auditor reported 24 MiB of free band
-#                                        that is fully occupied — corrected v6.5.46) — was 0xD4A000
-#   0xCC00000 tok_lines     [33554432]    4194304 entries × 8 bytes (v6.5.39, see tok_types) — was 0xF4A000
+#   (The TypeScript front end has no region here: its arena is `alloc(TS_HEAP_SIZE)`, taken only when a TS mode is on.
+#    A fixed base stood in this map until 6.4.82 and overlapped the token tables.)
+#   0xB510000 tok_types     [33619968]    6.8.9: a byte a token, 33554432 tokens (`_TOK_MAX`, common/util.cyr), and 65536
+#                                        zeros behind the last that fits (`_TOK_PAST`). A token's two words, its value
+#                                        and its place, stand in blocks of their own that grow (`_tok_room`): the
+#                                        three tables of 32 MiB at 0x8C00000, 0xAC00000 and 0xCC00000 held 4194304
+#                                        tokens (v6.5.39). Ends 0xD520000.
 #
 # --- LEXID dedup index (v5.10.40 — lex-hot-path optimization) ---
 #   0x457C000  lexid_count   [8]            entries used so far (≤262144, the lex.cyr cap since v6.5.40)
@@ -610,7 +535,7 @@
 #                                            relocation: it absorbs the 128 KB hole freed
 #                                            at 0x457C900 when v6.4.21 moved lexid_entries
 #                                            to the arena top. Ends 0x459C100, 3840 B clear
-#                                            of preprocess_out @ 0x459D000.
+#                                            of 0x459D000.
 #   0xF400000  lexid_entries [2097152]      262144 x 8B linked-list nodes (v6.4.21;
 #                                            v6.5.40: 65536 -> 262144 entries, relocated
 #                                            0x7300000 -> 0xF400000. FIFTH cap behind the
@@ -631,21 +556,7 @@
 #                                            before).
 #
 #
-# --- Relocated large buffer (v5.11.33) ---
-#   0x459D000 preprocess_out [25165824]  24 MB expanded source buffer.
-#                                        v6.5.39: 8 -> 24 MB, taking the band input_buf
-#                                        vacated. Ends exactly at fn_local_names (0x5D9D000),
-#                                        which is the ceiling for this placement.
-#                                        v5.11.33 raised cap 2 MB → 8 MB
-#                                        after sit v0.7.6 hit 2,099,593
-#                                        bytes (2,441 over the prior cap)
-#                                        on a stock sandhi-folded
-#                                        [deps].stdlib. v5.11.68 reorg
-#                                        shifted from 0x4EAD000 → 0x459D000
-#                                        (-9.06 MB) as part of the full
-#                                        post-codebuf cascade.
-#                                        See CHANGELOG [5.11.33] +
-#                                        [5.11.68].
+#   (0x459D000-0x5D9D000 is FREE since 6.8.9: preprocess_out stood there.)
 #
 #   --- per-fn local tables, relocated here + grown @ v6.1.40 (the locals-cap bug); see the local-var note above ---
 #   0x5D9D000 fn_local_names    [131072]  16384 local-name slots × 8B (was 0x191000/256). SFLC caps the
@@ -1015,35 +926,10 @@ rp_vec = vec_new();
 # The region bases + caps, shared by the seven native drivers. CHANGELOG [6.6.20]
 include "src/common/heap_regions.cyr"
 
-# Read input. Buffer is 256KB (v3.4.19, was 128KB before). If the source ever
-# fills the whole buffer, we error out explicitly instead of silently truncating
-# — the old silent cap at 131072 bytes masked the mabda 141KB bundle failure as
-# a random "unexpected end of file" at token ~3719.
-#
-# v6.0.5: when `--parse-ts <file>` / `--lex-ts <file>` provides a path arg,
-# read from the named file instead of stdin so scripted CI invocations don't
-# block on a terminal-less stdin.
+# The entry's text: a TypeScript mode's `<file>` argument (scripted CI calls have no stdin to give), else stdin. A source
+# over the limit is refused by name and never cut: a silent cap at 131072 bytes once showed as "unexpected end of file".
 include "src/frontend/ts/driver_input.cyr"
-var bl = 0;
-var done = 0;
-while (done == 0) {
-    var n = syscall(SYS_READ, _input_fd, S + _SRCB + bl, _SRC_CAP - bl);
-    if (n <= 0) { done = 1; }
-    else {
-        bl = bl + n;
-        if (bl >= _SRC_CAP) {
-            # One more read to distinguish "exactly 256KB" from "more coming"
-            var probe[1];
-            var pn = syscall(SYS_READ, _input_fd, &probe, 1);
-            if (pn > 0) {
-                syscall(SYS_WRITE, 2, "error: input exceeds the 24MB source buffer
-", 44);
-                syscall(SYS_EXIT, 1);
-            }
-            done = 1;
-        }
-    }
-}
+var bl = _src_read(S, _input_fd);
 if (_input_fd != 0) { syscall(SYS_CLOSE, _input_fd); }
 SBL(S, bl);
 
@@ -1180,10 +1066,8 @@ _prof_lap(&_prof_pp_ns);
 
 
 # Re-init the compiler scalars so every one starts fresh before LEX runs (the same
-# slots _HEAP_INIT_SCRATCH zeroes, util.cyr). Written when input_buf sat at S+0 and
-# the #ifdef copy-back of a >256 KB expansion ran through every heap region up to
-# S+bl; since v6.5.39 input_buf is at S + 0x7400000 with the preprocess_out cap,
-# so the copy-back stays inside it and this is now a plain reset after PREPROCESS.
+# slots _HEAP_INIT_SCRATCH zeroes, util.cyr). Written when the source sat at S+0 and a long one ran through them;
+# a plain reset since v6.5.39.
 S64(S + 0x18FCC8, 0);       # str_pos (moved from 0x70000 in 4.6.2)
 S64(S + 0x18FCD0, 0);       # data_size (moved from 0x70008 in 4.6.2)
 S64(S + 0x18C108, 0);       # CP

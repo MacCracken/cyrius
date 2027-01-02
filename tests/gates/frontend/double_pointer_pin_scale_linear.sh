@@ -48,7 +48,8 @@ best() {  # best-of-3 wall ms for compiling $1 (-1 if any compile fails or print
         s=$(date +%s%N)
         "$CC" < "$1" > "$1.bin" 2> "$1.err" || { echo -1; return; }
         e=$(( ($(date +%s%N) - s) / 1000000 ))
-        grep -q '^error\|^warning' "$1.err" && { echo -1; return; }
+        # 6.8.9: 15,360 are 93 % of the types that there may be, and the compiler warns of that from 85 % on
+        grep -v '^warning: double_pointers at ' "$1.err" | grep -q '^error\|^warning' && { echo -1; return; }
         [ "$e" -lt "$b" ] && b=$e
     done
     echo "$b"

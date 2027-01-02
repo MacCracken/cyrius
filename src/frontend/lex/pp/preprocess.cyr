@@ -341,12 +341,8 @@ fn _bnd_ln(out, op, s): i64 {
 }
 fn _bnd_finish(S): i64 {
     if (_bnd_mode == 0) { return 0; }
-    var out = S + 0x459D000;
+    var out = S + 0x7400000;
     var op = GBL(S);
-    if (op + 4096 > 25165824) {
-        PRSTR("error: the bounds-checked mode's checker does not fit the 24MB preprocess buffer\n");
-        _die(1);
-    }
     op = PP_REANCHOR(S, out, op, "<bounds>", 1);
     op = _bnd_ln(out, op, "fn __cyrius_bounds_chk(i, n, f, l): i64 {");
     op = _bnd_ln(out, op, "    if (i < 0) { __cyrius_bounds_fail(i, n, f, l); }");
@@ -416,13 +412,15 @@ fn _bnd_target_check(S): i64 {
 }
 
 fn PREPROCESS(S): i64 {
+    _ppo = S + 0x7400000;
+    _ppo_cap = _SRC_CAP + _SRC_TAIL;
     # v6.5.7: before any include is resolved — READFILE consults _pp_incdir.
     PP_SCAN_INCDIR(S);
     # Pre-pass: expand #ref directives (TOML → var declarations)
     PP_REF_PASS(S);
     # v6.6.6 (the file-marker forge (private visibility) bug) — after PP_REF_PASS (whose TOML expansion lands in the raw
     # source
-    # buffer too) and before anything reads it. See PP_NEUT_FMARK.
+    # buffer too) and before anything reads it. See PP_TAKE_IN.
     PP_NEUT_PASS(S);
     # 6.7.8 (C2-7): the bounds-checked mode, before the first `#ifdef` is evaluated; 6.8.8: and the optimized build.
     _bnd_setup(S);
@@ -435,8 +433,9 @@ fn PREPROCESS(S): i64 {
     PP_IFDEF_PASS(S);
     # Final pass: expand macros with args
     PP_MACRO_PASS(S);
+    _ppo_home(S);
     # 6.7.6: the `#@pkgver` declaration is judged on the FINISHED unit (see PP_RESOLVE_PKGVER).
-    SBL(S, PP_RESOLVE_PKGVER(S + 0x459D000, GBL(S)));
+    SBL(S, PP_RESOLVE_PKGVER(S + 0x7400000, GBL(S)));
     # 6.7.8 (C2-8): the bounds-checked mode's checker, appended to the finished unit.
     _bnd_finish(S);
     # 6.7.10 (P5B-2): the execution-coverage mode's dump, likewise (parse/cov.cyr).

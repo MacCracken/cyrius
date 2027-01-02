@@ -25,10 +25,10 @@
 #       are dead and give no advice on CYRIUS_DCE=1. The compiler's lines end with "set CYRIUS_DCE=1 to eliminate" and
 #       "CYRIUS_DCE=1 drops them", and this verb always compiles with it off; W3 the same on PE
 #   C8  (6.8.6) a warning that shows its source line, `.. + 900 / 3`, and a dead global: --check is "ok" and --json is
-#       the seven tables. Both took any line of the output that begins with two spaces: --check failed on "1 table(s)
+#       the tables of the meter. Both took any line of the output that begins with two spaces: --check failed on "1 table(s)
 #       at >=85%" for that division, and --json printed the source line, a line feed inside a string, and a table "hint"
 #   M   the meter (CYRIUS_STATS=1) on every other driver this host runs (tests/gates/drivers.inc; the
-#       code cap is 64 MiB, main_cx.cyr's 4 MiB): a named SKIP for one whose emulator is missing. 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
+#       code cap is 64 MiB, main_cx.cyr's 4 MiB): a named SKIP for one whose emulator is missing. 6.7.20 moved the meter into one fn (`_cap_rows` since 6.8.9, src/common/util.cyr); the
 #       aarch64, Mach-O and cx compilers printed none. The Mach-O drivers run only on a Mac: the
 #       cross-OS legs' CAP rows (ecb, ach; pi for the native aarch64 one).
 #   D   (6.8.6) the same compilers with CYRIUS_DCE=1: the numbers of a compile without it, and "warning: string_data at N%"
@@ -155,14 +155,14 @@ printf 'fn user(): i64 { var big[200000]; return load8(&big + 5) + 900 / 3; }\ns
 rc=$(cap "$H0" "$T/c8a.out" "$H0/bin/cyrius" capacity --check line.cyr)
 rc2=$(cap "$H0" "$T/c8b.out" "$H0/bin/cyrius" capacity --json line.cyr)
 printf '{\n' > "$T/c8.want"
-for t in fn_table identifiers var_table fixup_table string_data code_size fn_name_hash; do echo "  \"$t\": {\"used\": N, \"cap\": N, \"pct\": N},"; done | sed '$s/,$//' >> "$T/c8.want"
+for t in $(sed -n 's/^    *_cap_row("\([a-z_]*\)", .*/\1/p' "$ROOT/src/common/util.cyr") fn_name_hash; do echo "  \"$t\": {\"used\": N, \"cap\": N, \"pct\": N},"; done | sed '$s/,$//' >> "$T/c8.want"
 echo '}' >> "$T/c8.want"
 sed 's/: [0-9][0-9]*/: N/g' "$T/c8b.out" > "$T/c8.got"
 if ! grep -q '^    fn user(): i64 .* 900 / 3; }$' "$T/c8a.out"; then bad "C8  the premise: no warning shows the source line: $(head -2 "$T/c8a.out" | tr '\n' ' ')"
-elif [ "$rc/$rc2" = 0/0 ] && grep -q 'ok (all caps under 85%)' "$T/c8a.out" && cmp -s "$T/c8.want" "$T/c8.got"; then ok "C8  a warning's source line and a hint are no tables: --check is ok, --json is the seven tables"
+elif [ "$rc/$rc2" = 0/0 ] && grep -q 'ok (all caps under 85%)' "$T/c8a.out" && cmp -s "$T/c8.want" "$T/c8.got"; then ok "C8  a warning's source line and a hint are no tables: --check is ok, --json is the meter's tables"
 else bad "C8  a warning's source line and a hint: --check rc $rc: $(tail -1 "$T/c8a.out"); --json rc $rc2: $(tr '\n' ' ' < "$T/c8b.out")"; fi
 
-# ── M: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
+# ── M: the meter itself on every driver this host can run (6.7.20: one list, `_cap_rows` since 6.8.9,
 # src/common/util.cyr, reached through `_capacity_warnings`; the aarch64, Mach-O and cx compilers
 # printed no meter, so `cyrius capacity` there said "no stats output from compiler"). ──────────
 meter() {  # meter <label> <code cap> <compiler...> — CYRIUS_STATS=1 over m.cyr
@@ -173,7 +173,7 @@ meter() {  # meter <label> <code cap> <compiler...> — CYRIUS_STATS=1 over m.cy
     else bad "$_l: no meter under CYRIUS_STATS=1: $(head -3 "$T/m.err" | tr '\n' ' ')"; fi
 }
 # D: a program that is nearly all dead code, its literals 86% of their table
-awk 'BEGIN { print "var r = 0;"; for (i = 0; i < 900; i++) { printf "fn d%d(): i64 {\n    var s = 0;\n", i; for (j = 0; j < 20; j++) { printf "    s = s + load8(\"%05d%03d%092d\");\n", i, j, 0 }; print "    return s;\n}" } }' > "$T/full.cyr"
+awk 'BEGIN { print "var r = 0;"; for (i = 0; i < 900; i++) { printf "fn d%d(): i64 {\n    var s = 0;\n", i; for (j = 0; j < 20; j++) { printf "    s = s + load8(\"%05d%03d%0392d\");\n", i, j, 0 }; print "    return s;\n}" } }' > "$T/full.cyr"
 dead() {   # dead <driver> <compiler...>
     _l=$1; shift
     for _d in 0 1; do

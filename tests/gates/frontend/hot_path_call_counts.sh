@@ -64,17 +64,19 @@
 #         N's entry with `syscall(102)` before its exit — the parent 148,731 and 3, the tree 8,002 and 6,006.
 #         Y and Z: under one PP_LEXST per 10 bytes, at least one `_pp_run` per line.
 #   P  the preprocessor's walks over included text: PP_IFDEF_PASS skips blanks (PP_SKIP_WS) only at a line start,
-#      not from every byte, and it and PP_NEUT_FMARK advance the lexical machine (PP_LEXST) only for a byte that can
+#      not from every byte, and it and PP_TAKE_IN advance the lexical machine (PP_LEXST) only for a byte that can
 #      move it (`"` `#` `'` in code, the newline in a comment — directive.cyr above PP_LEXST_INSTR). A self-compile
 #      called PP_SKIP_WS 7.6 M and PP_LEXST 13.6 M times for its 7.5 M walked bytes. This row's included file of
 #      4,000 lines of code and comments: under 2 PP_SKIP_WS calls per line and under 1 PP_LEXST call per 4 bytes
-#      (the parent: one PP_SKIP_WS per byte, two PP_LEXST per byte). src/frontend/lex/pp/pass.cyr, directive.cyr.
+#      (the parent: one PP_SKIP_WS per byte, two PP_LEXST per byte). 6.8.9: under 1 PP_LEXST call per 16 bytes, for the
+#      2,000 comment lines go as the file is taken in (16,215 calls with them, 8,215 without). src/frontend/lex/pp/pass.cyr, directive.cyr.
 #   P2 (6.7.20) the same file: inside a line, PP_IFDEF_PASS and PP_PASS copy the run of bytes that cannot move the
 #      machine as one `_pp_copy` (`_pp_run`: in code to the next LF / `"` / `#` / `'`, in a comment to the LF), and
-#      PP_NEUT_FMARK steps over a comment to its LF or next `#` in one `_pp_eol_hash` — not a trip round the byte
+#      PP_TAKE_IN steps over a comment to its LF or next `#` in one `_pp_eol_hash` — not a trip round the byte
 #      loop per byte (6.7.18 declined this fast path for want of a count: this is it). The parent: 2 `_pp_copy`
 #      calls (the pass's buffer copies) and no `_pp_eol_hash`; the tree 6,007 and 4,000. Bound: `_pp_copy` at least
-#      one call per included line and under four, `_pp_eol_hash` at least one per comment (one per line here).
+#      one call per included line and under four, `_pp_eol_hash` at least one per comment behind code (6.8.9: a comment line
+#      is stepped over by `_lex_eol`, once).
 #   P3 (6.7.20) the same file: a line start runs the directive chain (ISDEFINE, `_bnd_inc_line`, the conditionals,
 #      `#derive`, ISREF, the include) only when its first bytes can start a directive (`_pp_dir_gate`,
 #      src/frontend/lex/pp/pass.cyr: `include` at column 0, or `#` then d / b / i / e / r / @) — a comment or a
@@ -151,7 +153,7 @@
 #      in one body read O(N x body) tokens. Row T's program past the 1,024-struct cap (each later `Q` unresolved,
 #      in `main` and in each impl): the parent read 18,812,533 TOKTYP at 1,200 impls, 72,744,133 at 1,600 (3.87x;
 #      5,000: 8 s); the tree 1,776,717 -> 2,354,317 (1.33x; 5,000: 1.3 s) — one forward walk whose cursor the next
-#      query advances. Bound: 1,600 under 2x the TOKTYP calls of 1,200; both refused with the cap's error and the
+#      query advances. Bound: 3,200 under 2x the TOKTYP calls of 2,400 (1,600 and 1,200 until the cap was 2,047, 6.8.9); both refused with the cap's error and the
 #      same diagnostics as the walk gives (the corpus and the cap programs, byte-identical at the change).
 #   TE (6.7.20) `_tok_enclosing_fn` (parse/types/tuple.cyr) — the fn whose signature or body holds a tuple type, an
 #      un-annotated tuple literal, a tuple return or a `dyn` (refused in a generic fn, R4 / T11) — walked back to the
@@ -235,7 +237,7 @@
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
 # P: the parent of its fix -> RED (180,782 PP_SKIP_WS calls for the 4,000 lines); PP_IFDEF_PASS's `dip` from every
-# byte again -> RED (the same count); PP_NEUT_FMARK's skip removed -> RED on the PP_LEXST bound (192,886 calls for
+# byte again -> RED (the same count); PP_TAKE_IN's skip removed -> RED on the PP_LEXST bound (192,886 calls for
 # 180,670 bytes, bound 45,167; the tree reads 4,031 and 20,181).
 # S: the parent of its fix -> RED (398%); FINDSTRUCT scanning the table before its chain (same answer) -> RED (397%).
 # L: the parent of its fix -> RED (1,999,011 STREQ calls); FINDLOCAL's word test skipped (every non-identical slot
@@ -415,7 +417,8 @@ else
     if [ "$dI" -ge $((NB / 10)) ] || [ "$dC" -lt "$NL" ]; then echo "FAIL: $G [R2]: PP_REF_PASS over a $NB-byte entry: $dI PP_LEXST_INSTR calls (bound $((NB / 10))), $dC _pp_copy calls (bound: at least $NL, one per line)"; FAIL=1
     else echo "  ok [R2] PP_REF_PASS over a $NB-byte entry: $dI PP_LEXST_INSTR calls, $dC run copies for $NL lines"; fi
     set -- $CS; dL=$((nL - $1)); dR=$((nR - $4))
-    if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NL" ]; then echo "FAIL: $G [M]: _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NL, one per line)"; FAIL=1
+    NK=$(grep -vc '^#' "$D/n.cyr")   # 6.8.9: a comment line is gone by then (PP_TAKE_IN)
+    if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NK" ]; then echo "FAIL: $G [M]: _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NK, one per line of code)"; FAIL=1
     else echo "  ok [M] _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped for $NL lines"; fi
     # B / X: row N's entry with `#bounds` (`_bnd_scan`, and `_bnd_entry_start`'s `_pp_mod_scan`; the mode turned off
     # by CYRIUS_BOUNDS=0 so the program is the same) or a function-like `#define` (PP_MACRO_PASS) in front.
@@ -512,11 +515,11 @@ else
     W=$(count PP_SKIP_WS); X=$(count PP_LEXST)
     if [ "$prc" -ne $((1999 & 255)) ]; then echo "FAIL: $G [P]: the program exits $prc, not $((1999 & 255))"; FAIL=1
     elif [ "$W" -ge $((N * 2)) ]; then echo "FAIL: $G [P]: $W PP_SKIP_WS calls for $N included lines ($B bytes; bound $((N * 2)))"; FAIL=1
-    elif [ "$X" -ge $((B / 4)) ]; then echo "FAIL: $G [P]: $X PP_LEXST calls for $B included bytes (bound $((B / 4)))"; FAIL=1
+    elif [ "$X" -ge $((B / 16)) ]; then echo "FAIL: $G [P]: $X PP_LEXST calls for $B included bytes (bound $((B / 16)))"; FAIL=1
     else echo "  ok [P] $W PP_SKIP_WS calls for $N lines, $X PP_LEXST calls for $B bytes"; fi
     PC=$(count _pp_copy); PH=$(count _pp_eol_hash)
     if [ "$PC" -lt "$N" ] || [ "$PC" -ge $((N * 4)) ]; then echo "FAIL: $G [P2]: $PC _pp_copy calls for $N included lines (bound: at least one per line, under four)"; FAIL=1
-    elif [ "$PH" -lt "$N" ]; then echo "FAIL: $G [P2]: $PH _pp_eol_hash calls for $N comments (bound: at least one per comment)"; FAIL=1
+    elif [ "$PH" -lt $((N / 2)) ]; then echo "FAIL: $G [P2]: $PH _pp_eol_hash calls for $((N / 2)) comments behind code (bound: at least one per comment)"; FAIL=1
     else echo "  ok [P2] $PC _pp_copy calls, $PH _pp_eol_hash calls for $N included lines"; fi
     PD=$(( $(count ISDEFINE) + $(count _bnd_inc_line) + $(count ISREF) ))
     if [ "$PD" -ge $((N / 10)) ]; then echo "FAIL: $G [P3]: $PD ISDEFINE + _bnd_inc_line + ISREF calls for $N included lines (bound $((N / 10)))"; FAIL=1
@@ -687,20 +690,20 @@ run_refused() {
     rm -f "$D/cov.txt"
     crc=0; "$D/cc_cov" < "$1" > "$D/prog" 2> "$D/prog.err" || crc=$?
     if [ ! -s "$D/cov.txt" ]; then echo "FAIL: $G: no coverage block for $1"; sed -n 1,5p "$D/prog.err"; FAIL=1; return 1; fi
-    if [ "$crc" -ne 1 ] || ! grep -q 'too many struct definitions (max 1024)' "$D/prog.err"; then
+    if [ "$crc" -ne 1 ] || ! grep -q 'too many struct definitions (max 2047)' "$D/prog.err"; then
         echo "FAIL: $G: $1 was not refused at the struct cap (rc $crc)"; sed -n 1,5p "$D/prog.err"; FAIL=1; return 1
     fi
     return 0
 }
-tgen 1200 > "$D/w1.cyr"; tgen 1600 > "$D/w2.cyr"
+tgen 2400 > "$D/w1.cyr"; tgen 3200 > "$D/w2.cyr"
 if run_refused "$D/w1.cyr"; then
     W1=$(count TOKTYP)
     if run_refused "$D/w2.cyr"; then
         W2=$(count TOKTYP); WA=$(count _arr_fn_tparam)
-        if [ "$WA" -lt 1000 ]; then echo "FAIL: $G [W]: only $WA _arr_fn_tparam calls at 1,600 impls — the fixture no longer takes the path"; FAIL=1
+        if [ "$WA" -lt 1000 ]; then echo "FAIL: $G [W]: only $WA _arr_fn_tparam calls at 3,200 impls — the fixture no longer takes the path"; FAIL=1
         elif [ "$W1" -lt 1 ] || [ "$W2" -ge $((W1 * 2)) ]; then
-            echo "FAIL: $G [W]: TOKTYP calls $W1 (1,200 impls) -> $W2 (1,600): $((W2 * 100 / (W1 + 1)))% (bound 200%)"; FAIL=1
-        else echo "  ok [W] TOKTYP calls $W1 (1,200 impls) -> $W2 (1,600), $((W2 * 100 / W1))% (bound 200%; $WA _arr_fn_tparam calls)"; fi
+            echo "FAIL: $G [W]: TOKTYP calls $W1 (2,400 impls) -> $W2 (3,200): $((W2 * 100 / (W1 + 1)))% (bound 200%)"; FAIL=1
+        else echo "  ok [W] TOKTYP calls $W1 (2,400 impls) -> $W2 (3,200), $((W2 * 100 / W1))% (bound 200%; $WA _arr_fn_tparam calls)"; fi
     fi
 fi
 

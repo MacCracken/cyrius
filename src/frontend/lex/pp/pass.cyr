@@ -532,6 +532,11 @@ fn _pp_derive_line(S, base, ip, dip, bl, out, op): i64 {
             return e;
         }
     }
+    # What it writes is bounded by the names alone, and a name may be of any length: each of the construct's text up to 9
+    # times, and the declared one up to 3 times for each of 256 members. `_PP_ROOM` holds the rest. CHANGELOG [6.8.9]
+    var end = _pp_dspan(base, ip, bl);
+    _pp_dkind(base, dip, bl);   # the record of this line again: the span's walk read the ones below it
+    if (end > ip) { out = _ppo_room(S, op, bl - ip + _PP_ROOM + 16 * (end - ip) + 4096 * _pp_dh_nl); }
     if (k == 1) { return PP_DERIVE_SERIALIZE(S, base, dip, bl, out, op); }
     if (k == 2) { return PP_DERIVE_DESER(S, base, dip, bl, out, op); }
     if (k == 8) { return PP_DERIVE_DEBUG(S, base, dip, bl, out, op); }
@@ -570,16 +575,28 @@ fn _pp_include_line(S, base, ip, bl, out, op, top): i64 {
     if (PP_ALREADY_INCLUDED(S, fname) == 0) {
         PP_MARK_INCLUDED(S, fname);
         op = PP_FMARK(S, out, op, fname, 1);
-        var nr = READFILE(fname, out + op, 25165824 - op);
+        # The whole file, into what is free above the rest of this walk's input; into a larger block when it does not fit.
+        var rest = bl - ip + _PP_ROOM;
+        out = _ppo_room(S, op, rest + 65536);
+        var nr = 0;
+        var mx = 0;
+        while (nr == mx) {
+            if (mx > 0) {
+                if (op + mx > _SRC_MOST) { _src_over(op + mx); }
+                out = _ppo_room(S, op, rest + mx * 2);
+            }
+            mx = _ppo_cap - op - rest;
+            nr = READFILE(fname, out + op, mx);
+        }
         if (nr < 0) { PP_INCLUDE_OPEN_FAIL(fname); }
         # v6.5.24 — bare-metal forbidden-module check: RECORD only. Scanning the bytes just read means no file is
         # opened twice. The decision cannot be made here — kernel_mode is still 0 during preprocessing (see the
         # reporting site at the end of PARSE_PROG in parse/prog.cyr for why). The entry's own includes only.
         if (top == 1) { if (PP_IS_HOST_ONLY(out + op, nr) == 1) { PP_NOTE_HOST_ONLY(fname); } }
         # v6.6.6 (the file-marker forge (private visibility) bug) — an include is READFILE'd STRAIGHT into `out`, so
-        # these bytes never pass a pass's copy loop and could forge a `#@file` marker. See PP_NEUT_FMARK.
-        PP_NEUT_FMARK(out + op, nr);
-        op = op + nr;
+        # these bytes never pass a pass's copy loop and could forge a `#@file` marker. See PP_TAKE_IN.
+        # 6.8.9: and its comment lines go.
+        op = op + PP_TAKE_IN(out + op, nr);
         _pp_inc_read = 1;
         _pp_dread = 1;   # 6.7.21 (a41): this walk left raw text behind; the derives wait (`_pp_derive_line`)
     }
@@ -603,7 +620,7 @@ fn PP_PASS(S): i64 {
     _pp_dread = 0;
     _pp_dfwd_n = 0;
     var bl = GBL(S);
-    var out = S + 0x459D000;
+    var out = _ppo_room(S, 0, bl + _PP_ROOM);
     var op = 0;
     var ip = 0;
     var bol = 1;
@@ -812,6 +829,7 @@ fn PP_PASS(S): i64 {
                     if (inp >= 0) { ip = inp; op = _pp_line_op; if (_pp_inc_read == 1) { had_include = 1; } bol = 1; handled = 1; }
                 } }
             if (handled == 3) { handled = 0; }
+            if (handled == 1) { out = _ppo_room(S, op, bl - ip + _PP_ROOM); }   # 6.8.9: a line that can add text
         }
         if (d0 == 0) { if (pp_depth > 0) { open0 = dip; } }
         # Default: copy byte to output (if not skipping)
@@ -834,7 +852,7 @@ fn PP_PASS(S): i64 {
                 # runs: this loop is not the only route from source to `out` — a stored
                 # macro body and the `#derive` tail copies bypass it entirely, and so
                 # does an included file — so a guard shaped like the loop could only ever
-                # cover one of four routes. See PP_NEUT_FMARK for the measured escape.
+                # cover one of four routes. See PP_TAKE_IN for the measured escape.
                 # CHANGELOG [6.6.6]
                 store8(out + op, c); op = op + 1;
             }
@@ -871,22 +889,14 @@ fn PP_PASS(S): i64 {
         }
     }
     if (pp_depth > 0) { _pp_unclosed(S, S + _SRCB, open0, bl); }   # 6.6.20
-    # Check preprocess output size. Buffer is 24 MB at 0x459D000 (v6.5.39; 8 MB
-    # from v5.11.33, 2 MB at 0x44A000 before that).
-    if (op > 25165824) {
-        _ew("error: expanded source exceeds 24MB (", 37);
-        PRNUM(op);
-        _ew(" bytes)\n", 8);
-        _die(1);
-    }
     # v6.5.34 — the `#@pkgver` declaration was written optimistically at the marker. ⛔ 6.7.6:
     # it is NOT resolved here — this pass expands only the TOP-LEVEL includes, so a file two
     # levels down was invisible to the scan and the declaration was blanked under it. See
     # PP_RESOLVE_PKGVER, now run by PREPROCESS once every pass is done.
-    # No copy-back — data stays at S+0x459D000.
-    # PP_IFDEF_PASS reads from 0x459D000 (via its tmp copy) and writes back there.
+    # No copy-back: PP_IFDEF_PASS reads what stands in _ppo (via its own copy) and writes back there.
     _xm_end();   # 6.7.17
     _pp_raw_src = 0;   # 6.7.19: S + _SRCB is no longer the raw source once a later pass syncs it (`_pp_err_head`)
+    _srcb_drop(S);     # 6.8.9
     SBL(S, op);
     return had_include;
 }
@@ -896,8 +906,8 @@ fn PP_MACRO_PASS(S): i64 {
     if (_pp_macro_count == 0) { return 0; }
     var bl = GBL(S);
     PP_SYNC_SRCB(S, bl);   # 6.6.6: this pass's input is the PREVIOUS pass's output (see there)
-    # Input: the previous pass's output, synced into S + _SRCB above; output to 0x459D000
-    var out = S + 0x459D000;
+    # Input: the previous pass's output, synced into S + _SRCB above; output to _ppo
+    var out = _ppo_room(S, 0, bl + _PP_ROOM);
     var op = 0;
     var ip = 0;
     # v6.6.6 — the PP_LEXST state, advanced on every byte this pass COPIES. Bytes
@@ -922,6 +932,7 @@ fn PP_MACRO_PASS(S): i64 {
                     ip = PP_EXPAND(S, mmi, ip, bl, out, op);
                     op = load64(S + 0x190700);
                     _xm_add(xo, op - xo, xi, ip - xi, S + _SRCB + xi);   # 6.7.17: the call's source text
+                    out = _ppo_room(S, op, bl - ip + _PP_ROOM);   # 6.8.9: nobody asked here
                     expanded = 1;
                 }
             }
@@ -949,62 +960,19 @@ fn PP_MACRO_PASS(S): i64 {
             ip = ip + 1;
         }
     }
-    # No copy-back — output stays at S+0x459D000. LEX reads from there.
     _xm_end();   # 6.7.17
+    _srcb_drop(S);
     SBL(S, op);
     return 0;
-}
-
-# PP_IFDEF_PASS's 24 MB temp copy of the source — the preprocess_out cap (v6.5.39; it was
-# sized for the 8 MB cap at v5.11.33, and 2 MB at 0x44A000 before that).
-# mmap flags differ between Linux and macOS:
-#   Linux: MAP_PRIVATE(2) | MAP_ANONYMOUS(0x20) = 0x22 = 34
-#   macOS: MAP_PRIVATE(2) | MAP_ANON(0x1000)    = 0x1002
-# We try Linux flags first (runs fine on Linux host), fall back to
-# macOS flags if the kernel rejects them (EINVAL on macOS — BSD raw
-# SVC returns -errno now that ESYSCALL emits `csneg x0, x0, x0, cc`).
-# agnos has no Linux mmap: its 9 is mkdir and its 11 mount, so the agnos cycc_cx failed every
-# compile here (the pass copied the source to the error value: SIGSEGV). Its mmap is 27 (the
-# length alone; zero-filled; 0 = failure), as main_cx.cyr's arena and lib/alloc_agnos.cyr map.
-# A map that failed is refused by name on every target, never written through. CHANGELOG [6.7.16]
-fn _pp_tmp_map(): i64 {
-    #ifdef CYRIUS_TARGET_AGNOS
-    var tmp = syscall(27, 25165824);
-    #else
-    var tmp = syscall(9, 0, 25165824, 3, 34, 0 - 1, 0);
-    if (tmp < 0) {
-        tmp = syscall(9, 0, 25165824, 3, 0x1002, 0 - 1, 0);
-    }
-    #endif
-    if (tmp < 4096) {
-        _ew("error: cannot map the preprocessor's 24 MiB source buffer\n", 58);
-        _die(1);
-    }
-    return tmp;
 }
 
 # Second pass: evaluate #ifdef/#define/#endif only (no includes).
 # Processes conditional blocks in already-included content.
 #
-# v3.6.5: reads source from the preprocess buffer (S+0x459D000) directly via
-# `src` pointer. Only a bounded prefix is copied to S + _SRCB for helper functions
-# (ISDEFINE, PP_DEFINE, PP_SKIPLINE, etc.) which read via S+pos and also
-# access heap state at S+0x190800. Directives only appear in the first few KB
-# of source (stdlib headers), so the 256KB copy always covers them.
-#
-# Output writes go to S+0x459D000 (in-place: op <= ip always, safe because
-# ifdef filtering only removes lines). NO copy-back to S + _SRCB at the end —
-# LEX reads from S+0x459D000, and PP_MACRO_PASS short-circuits for programs
-# without macros.
-#
-# This eliminates the Bug #35 family of copy-back overflows that corrupted
-# compiler state (BL/CP at 0x18C100+) for programs >256KB of expanded source.
+# Its input is a copy of the stream, `tmp` (`_ppt_room`), for it writes where the stream stood: a derive and an include
+# write more than the line that they take. Nothing goes back to S + _SRCB (the copy-back of 6.6.x to 6.8.8 reached a
+# mebibyte of it, for helpers that read the directive there: each takes `tmp` now). CHANGELOG [6.8.9]
 fn PP_IFDEF_PASS(S): i64 {
-    # A temp buffer (_pp_tmp_map) holds the source. This avoided copying it to
-    # input_buf when that sat at S+0 and overflowed into heap state for programs >256KB
-    # (Bug #35); input_buf is 24 MB at S + _SRCB since v6.5.39.
-    # The temp buffer is separate memory that the helpers can safely read from.
-    var tmp = _pp_tmp_map();
     # v4.8.4-alpha3: fixpoint loop so nested includes in files expanded
     # during this pass (e.g. registry.cyr → hashmap.cyr → fnptr.cyr)
     # are themselves scanned for further includes. Without the loop only
@@ -1030,25 +998,10 @@ fn PP_IFDEF_PASS(S): i64 {
         _pp_dheld = 0;
         _pp_dread = 0;
         var bl = GBL(S);
-        # Copy the preprocessed source to the temp buffer
-        _pp_copy(tmp, S + 0x459D000, bl);
-        # Redirect S-based reads to the temp buffer by copying back to S + _SRCB
-        # for helpers (PP_DEFINE, PP_DEFINED, PP_EVAL_IF, PP_DERIVE_*,
-        # PP_SKIPLINE) that take `S` as a base pointer and touch other
-        # regions of S too (e.g. `S+0x190800` for the #ifdef flag table).
-        # The 1048576 bound dates from input_buf at S+0, which ended at 0x100000 below
-        # compiler state at 0x18C100; S + _SRCB holds 24 MB since v6.5.39, so the bound
-        # now only limits the copy's cost. v4.8.4 capped at 262144 which
-        # made ISINCLUDE / ISDEFINE / etc. blind to directives past the
-        # 256 KB mark whenever `bl > 1048576` (bote 2.5.0 tripped exactly
-        # this on ~525 KB preprocessed source — `lib/assert.cyr:3`
-        # directive at offset ~525000 slipped through unexpanded).
-        # Directive DETECTION (IS*) now reads from `tmp` directly so it
-        # sees the full buffer regardless of where directives land.
-        var cap = bl;
-        if (cap > 1048576) { cap = 1048576; }
-        _pp_copy(S + _SRCB, tmp, cap);
-        var out = S + 0x459D000;
+        _ppt_room(bl);
+        var tmp = _ppt;
+        _pp_copy(tmp, _ppo, bl);
+        var out = _ppo_room(S, 0, bl + _PP_ROOM);
         var op = 0;
         var ip = 0;
         var bol = 1;
@@ -1113,7 +1066,7 @@ fn PP_IFDEF_PASS(S): i64 {
                 # the quote right after `#ref ` (PP_REF_PASS's test), outside a skipped #ifdef arm.
                 if (handled == 0) { if (skip_depth == 0) { if (ISREF(tmp, ip, bl) == 1) { if (load8(tmp + ip + 5) == 34) {
                                 _pp_ref_op = op;
-                                ip = PP_REF_LINE(S, tmp, ip + 6, bl, _pp_ref_buf(), out);
+                                ip = PP_REF_LINE(S, tmp, ip + 6, bl);
                                 op = _pp_ref_op;
                                 bol = 1; handled = 1;
                             } } } }
@@ -1122,6 +1075,7 @@ fn PP_IFDEF_PASS(S): i64 {
                         if (inp >= 0) { ip = inp; op = _pp_line_op; if (_pp_inc_read == 1) { had_new_include = 1; } bol = 1; handled = 1; }
                     } }
                 if (handled == 3) { handled = 0; }
+                if (handled == 1) { out = _ppo_room(S, op, bl - ip + _PP_ROOM); }   # 6.8.9: a line that can add text
             }
             if (d0 == 0) { if (pp_depth > 0) { open0 = dip; } }
             if (handled == 0) {
@@ -1149,36 +1103,13 @@ fn PP_IFDEF_PASS(S): i64 {
             }
         }
         if (pp_depth > 0) { _pp_unclosed(S, tmp, open0, bl); }   # 6.6.20
-        # Size guard on the fixpoint output. v4.8.4 added the original
-        # 1 MB cap after bote reported silent overrun → downstream
-        # corruption (`lib/assert.cyr:3: expected '=', got string`).
-        # v5.6.40 doubled to 2 MB when patra 1.8.3 + stdlib crossed
-        # 1 MB. v5.11.33 raised to 8 MB after sit v0.7.6 hit 2,099,593
-        # bytes (2,441 over the 2 MB cap) on a stock sandhi-folded
-        # [deps].stdlib — the cap was sized pre-sandhi-fold and didn't
-        # grow with the canonical service-boundary consumer shape.
-        # See CHANGELOG [5.11.33]. v6.5.39 raised it to 24 MB, the
-        # preprocess_out cap.
-        if (op > 25165824) {
-            _ew("error: expanded source exceeds 24MB (", 37);
-            PRNUM(op);
-            _ew(" bytes) in PP_IFDEF_PASS iter=", 30);
-            PRNUM(iter);
-            _ew("\n", 1);
-            _die(1);
-        }
         _xm_end();   # 6.7.17
         SBL(S, op);
         iter = iter + 1;
         if (_pp_dheld == 1) { had_new_include = 1; }   # 6.7.21 (a41): one more walk, to expand them
     }
-    # No copy-back. Output stays at S+0x459D000. LEX reads from there.
-    # Free the temp buffer.
-    #ifdef CYRIUS_TARGET_AGNOS
-    syscall(28, tmp, 25165824);   # agnos munmap (its 11 is mount)
-    #else
-    syscall(11, tmp, 25165824);
-    #endif
+    _mem_drop(_ppt, _ppt_cap);
+    _ppt_cap = 0;
     return 0;
 }
 
@@ -1196,11 +1127,11 @@ fn _pp_ref_any(base, n): i64 {
     return 0;
 }
 
-# Pre-pass: expand #ref directives in the raw input (S + _SRCB) into S+0x459D000, copy back
+# Pre-pass: expand #ref directives in the raw input (S + _SRCB) into _ppo, copy back
 fn PP_REF_PASS(S): i64 {
     var bl = GBL(S);
     if (_pp_ref_any(S + _SRCB, bl) == 0) { return 0; }   # no `#ref "`: nothing to expand (6.7.20)
-    var out = S + 0x459D000;
+    var out = _ppo_room(S, 0, bl + _PP_ROOM);
     var op = 0;
     var ip = 0;
     var found = 0;
@@ -1231,8 +1162,9 @@ fn PP_REF_PASS(S): i64 {
                 if (load8(S + _SRCB + ip + 5) == 34) {
                     _rhandled = 1;
                     _pp_ref_op = op;
-                    ip = PP_REF_LINE(S, S + _SRCB, ip + 6, bl, S + 0x191800, out);   # 6.7.17: one reader, both sites
+                    ip = PP_REF_LINE(S, S + _SRCB, ip + 6, bl);   # 6.7.17: one reader, both sites
                     op = _pp_ref_op;
+                    out = _ppo_room(S, op, bl - ip + _PP_ROOM);
                     found = 1;
                     bol = 1;
                 }
@@ -1257,21 +1189,8 @@ fn PP_REF_PASS(S): i64 {
             }
         }
     }
-    # ⛔ v6.5.39 — BOUND THE COPY-BACK. This was `while (ci < op)` with NO cap anywhere in
-    # PP_REF_PASS: unlike its two sibling passes it never checked `op` against the arena size,
-    # so a `#ref` expansion larger than the buffer wrote past `preprocess_out` into whatever
-    # followed it, and then copied the same overrun into `_SRCB`. It mattered less while the
-    # cap was 8 MB and _SRCB was the 16 MB region directly above (the overflow landed in the
-    # buffer it was copying to anyway); with preprocess_out grown to 24 MB the region above it
-    # is `fn_local_names`, so the same overrun would corrupt the per-fn local tables instead.
-    # Raising the ceiling without this would have converted a contained bug into a live one.
-    if (op > 25165824) {
-        _ew("error: #ref expansion exceeds 24MB (", 36);
-        PRNUM(op);
-        _ew(" bytes)\n", 8);
-        _die(1);
-    }
     if (found == 1) {
+        _srcb_room(S, op, 0);
         _pp_copy(S + _SRCB, out, op);   # 6.7.20: a word at a time (the two regions do not overlap)
         SBL(S, op);
     }

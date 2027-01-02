@@ -1533,12 +1533,12 @@ fn _add_ptr_field(S, si, fnoff): i64 {
     var ann = GTI(S);
     var ps = _fld_ptr_late(S);
     if (ps == 0) { ps = _fld_ptr_annot(S, fnoff, ann); }
-    var ent = L64(S + 0x1AA018 + si * 8) + (L64(S + 0x1A8018 + si * 8) & 0x7FFFFFFFFFFFFFFF);
+    var ent = L64(S + 0xDD40000 + si * 8) + (L64(S + 0xDD38000 + si * 8) & 0x7FFFFFFFFFFFFFFF);
     var top = L64(S + 0x1AC018);
     ADDFIELD(S, si, fnoff);
     if (L64(S + 0x1AC018) == top) { return 0; }   # refused (and reported) by ADDFIELD
-    if (ent >= 8192) { return 0; }
-    if (_fld_ps == 0) { _fld_ps = alloc(8192 * 8); }
+    if (ent >= _FIELD_MAX) { return 0; }
+    if (_fld_ps == 0) { _fld_ps = alloc(_FIELD_MAX * 8); }
     S64(_fld_ps + ent * 8, _ps_vw(_ps_word(ps, ed), vd));   # a late struct T (`0 - token`) keeps its form
     if (ps < 0) { _fld_pb_note(S, ent, si); }
     _fld_pp_push(S, ann, ent, si);   # 6.7.13: a `**T`'s pointee, pinned at the struct's `}` (6.7.16)
@@ -1661,7 +1661,7 @@ fn _fld_pp_one(S, si, ann, ent): i64 {
 # names no parameter). 4 words per entry: n0, c0, n1, c1 (`_tp_bind`'s pairs). CHANGELOG [6.6.20]
 var _fld_pb = 0;
 fn _fld_pb_note(S, ent, si): i64 {
-    if (_fld_pb == 0) { _fld_pb = alloc(8192 * 32); }
+    if (_fld_pb == 0) { _fld_pb = alloc(_FIELD_MAX * 32); }
     var b = _fld_pb + ent * 32;
     var stp = GSTP(S, si);
     var n0 = stp & 0xFFFFFFFF;
@@ -1747,8 +1747,8 @@ fn _fld_tp_struct(S, ti): i64 {
 # The pointee struct of a `name: *T` field — T a struct, or a generic instance — else 0. 6.6.17
 fn _fld_ptr_sid(S, si, fi): i64 {
     if (_fld_ps == 0) { return 0; }
-    var ent = (L64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
+    var ent = (L64(S + 0xDD40000 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= _FIELD_MAX) { return 0; }
     var v = L64(_fld_ps + ent * 8);
     if (v >= 0) { return 0; }
     var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;
@@ -1760,8 +1760,8 @@ fn _fld_ptr_sid(S, si, fi): i64 {
 # A field's step word (6.7.8: kind included; a late struct T's, sized here, has none).
 fn _fld_ps_get(S, si, fi): i64 {
     if (_fld_ps == 0) { return 0; }
-    var ent = (L64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
+    var ent = (L64(S + 0xDD40000 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= _FIELD_MAX) { return 0; }
     var v = L64(_fld_ps + ent * 8);
     if (v >= 0) { return v; }
     var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;

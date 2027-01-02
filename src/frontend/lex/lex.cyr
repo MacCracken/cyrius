@@ -10,29 +10,17 @@ include "src/frontend/lex/filemap.cyr"
 
 var _lx_mod = 0;   # 1 = the source says `mod` (parse/fn/def.cyr `_mod_prepass`). CHANGELOG [6.7.23]
 # Store a token. Its four cells are read and written directly (load64 / store64 at the offsets GTCNT, STCNT, GCLINE
-# and STLINE use, src/common/util.cyr — the token count S+0x18C118, the line S+0x18FCB8, the three arrays at
-# 0x8C00000 / 0xAC00000 / 0xCC00000), not through six accessor calls per token (STLINE and STCNT 748,436 calls each
+# and STLINE use, src/common/util.cyr — the token count S+0x18C118, the line S+0x18FCB8 — and the three tables,
+# STOKTYP / STOKVAL's), not through six accessor calls per token (STLINE and STCNT 748,436 calls each
 # in a self-compile). CHANGELOG [6.7.20]
 fn ADDTOK(S, typ, val): i64 {
     var tc = load64(S + 0x18C118);
-    # v6.5.39: 1048576 -> 4194304. The token arrays were 8 MiB each, boxed in between
-    # fixup_tbl and preprocess_out; they are now 32 MiB each at the arena top. With the
-    # preprocess ceiling raised 8 -> 24 MB, the OLD token cap became the new binding wall at
-    # ~12 MB of realistic source (measured: 45 %-comment source tripped it at 12,582,940 B),
-    # so raising preprocess_out alone would have moved the ceiling by only ~30 %, not 3x.
-    if (tc >= 4194304) {
-        # The diagnostic prints the count actually needed (`tc + 1`), so the next cap raise can be
-        # sized to a measured M. The arrays' layout is main.cyr's heap map. CHANGELOG [5.8.46]
-        _ew("error: token limit exceeded: needed ", 36);
-        PRNUM(tc + 1);
-        _ew(", cap is 4194304\n", 17);
-        _die(1);
-    }
-    store64(S + 0x8C00000 + tc * 8, typ);
-    store64(S + 0xAC00000 + tc * 8, val);
+    if (tc >= _tok_cap) { _tok_need(S, tc + 1); }
+    store8(S + 0xB510000 + tc, typ);
+    store64(S + _tkv + tc * 8, val);
     # v6.4.60 (DX): pack the token-start byte offset into the high 32 bits, line in
     # the low 32. GTLINE masks it off (line-only readers unaffected); GTOFF reads it.
-    store64(S + 0xCC00000 + tc * 8, (_tok_start << 32) | load64(S + 0x18FCB8));
+    store64(S + _tkl + tc * 8, (_tok_start << 32) | load64(S + 0x18FCB8));
     store64(S + 0x18C118, tc + 1);
     return 0;
 }
@@ -80,19 +68,16 @@ fn _LEX_HEX_VAL(c): i64 {
     return 0 - 1;
 }
 
-# v5.7.13: emit codepoint cp as UTF-8 into str_data at S+0x21A000+spos.
+# v5.7.13: emit codepoint cp as UTF-8 into str_data at S+0xD520000+spos.
 # Returns the new spos. Callers must reject surrogates (D800-DFFF)
 # and codepoints > U+10FFFF before calling.
 fn _LEX_EMIT_UTF8(S, spos, cp): i64 {
-    var dst = S + 0x21A000;
+    var dst = S + 0xD520000;
     var need = 1;
     if (cp >= 128) { need = 2; }
     if (cp >= 2048) { need = 3; }
     if (cp >= 65536) { need = 4; }
-    if (spos + need > 2097152) {
-        _ew("error: string data overflow (2MB limit)\n", 40);
-        _die(1);
-    }
+    if (spos + need > _STR_MAX) { _str_over(); }
     if (cp < 128) {
         store8(dst + spos, cp);
     }
@@ -370,7 +355,7 @@ fn LEXID(S, p, npos): i64 {
     while (go == 1) {
         if (p >= bl) { go = 0; }
         if (go == 1) {
-            c = load8(S + 0x459D000 + p);
+            c = load8(S + 0x7400000 + p);
             if (load8(_cc_tab + c) >= 2) {   # ISALNUM (6.7.18: by table)
                 store8(S + 0xEC00000 + npos, c);
                 npos = npos + 1;
@@ -464,7 +449,7 @@ fn LEXID(S, p, npos): i64 {
         # thoth has 40,641 unique identifiers, agnostic 34,659. lexid_entries relocated
         # 0x7300000 -> 0xF400000 (arena top) and grown 512 KB -> 2 MiB.
         # ⚠ The 65536 in _LEX_EMIT_UTF8 is a UTF-8 codepoint WIDTH test, not this cap.
-        if (ec >= 262144) {
+        if (ec >= _NAME_MAX) {
             _ew("error: identifier dedup table full (262144 entries) - raise LEXID cap in lex.cyr\n", 81);
             _die(1);
         }
@@ -703,14 +688,14 @@ include "src/frontend/lex/string.cyr"
 # `a..5` (a range's second `.` follows a DOT). `t. 0` (a space) stays a number. CHANGELOG [6.7.7]
 fn _lex_dot(S, p, bl): i64 {
     if (p + 2 < bl) {
-        if (load8(S + 0x459D000 + p + 1) == 46) {
-            if (load8(S + 0x459D000 + p + 2) == 46) { ADDTOK(S, 112, 0); return p + 3; }
+        if (load8(S + 0x7400000 + p + 1) == 46) {
+            if (load8(S + 0x7400000 + p + 2) == 46) { ADDTOK(S, 112, 0); return p + 3; }
         }
     }
     ADDTOK(S, 41, 0);
     p = p + 1;
     if (p >= bl) { return p; }
-    if (CCLASS(load8(S + 0x459D000 + p)) != 2) { return p; }
+    if (CCLASS(load8(S + 0x7400000 + p)) != 2) { return p; }
     var tc = GTCNT(S);
     if (tc < 2) { return p; }
     var pt = TOKTYP(S, tc - 2);
@@ -729,11 +714,13 @@ fn LEX(S): i64 {
     var bl = GBL(S);
     _lx_br = 0;
     STCNT(S, 0);
+    # a token for every three bytes: real source has one for eight or nine, and the densest code here one for 2.6
+    _tok_room(S, bl / 3 + 4096);
     SNPOS(S, 0);
     _cc_tab_init();
     while (p < bl) {
         _tok_start = p;   # v6.4.60: token-start offset for the packed tok_lines column/excerpt
-        var c = load8(S + 0x459D000 + p);
+        var c = load8(S + 0x7400000 + p);
         var cl = load8(_cc_tab + c);   # CCLASS (6.7.18: by table)
         # Whitespace — skip (track newlines for line numbers)
         if (cl == 1) {
@@ -751,8 +738,8 @@ fn LEX(S): i64 {
                 # comment) opens a comment without the call (145,313 calls in a self-compile). CHANGELOG [6.7.20]
                 var atk = 0;
                 if (p + 2 < bl) {
-                    var ac1 = load8(S + 0x459D000 + p + 1);
-                    if (ac1 >= 97) { if (ac1 <= 122) { atk = LEXATTRWORD(S + 0x459D000, p, bl); } }
+                    var ac1 = load8(S + 0x7400000 + p + 1);
+                    if (ac1 >= 97) { if (ac1 <= 122) { atk = LEXATTRWORD(S + 0x7400000, p, bl); } }
                 }
                 if (atk != 0) {
                     ADDTOK(S, atk >> 4, 0);
@@ -761,7 +748,7 @@ fn LEX(S): i64 {
                     continue;
                 }
                 # Regular comment — skip past its newline, found a word at a time (_lex_eol). CHANGELOG [6.7.20]
-                p = _lex_eol(S + 0x459D000, p + 1, bl);
+                p = _lex_eol(S + 0x7400000, p + 1, bl);
                 if (p < bl) { SCLINE(S, GCLINE(S) + 1); p = p + 1; }
             }
             # Digit
@@ -771,7 +758,7 @@ fn LEX(S): i64 {
                     # Single/double char tokens
                     else { if (c == 61) {
                             if (p + 1 < bl) {
-                                if (load8(S + 0x459D000 + p + 1) == 61) { ADDTOK(S, 17, 0); p = p + 2; }
+                                if (load8(S + 0x7400000 + p + 1) == 61) { ADDTOK(S, 17, 0); p = p + 2; }
                                 else { ADDTOK(S, 4, 0); p = p + 1; }
                             } else { ADDTOK(S, 4, 0); p = p + 1; }
                         }
@@ -788,7 +775,7 @@ fn LEX(S): i64 {
                                         # include required).
                                         else { if (c == 43) {
                                                 if (p + 1 < bl) {
-                                                    var nc = load8(S + 0x459D000 + p + 1);
+                                                    var nc = load8(S + 0x7400000 + p + 1);
                                                     if (nc == 37)      { ADDTOK(S, 113, 0); p = p + 2; }  # +%
                                                     elif (nc == 124)   { ADDTOK(S, 114, 0); p = p + 2; }  # +|
                                                     elif (nc == 63)    { ADDTOK(S, 115, 0); p = p + 2; }  # +?
@@ -797,7 +784,7 @@ fn LEX(S): i64 {
                                             }
                                             else { if (c == 45) {
                                                     if (p + 1 < bl) {
-                                                        var nc = load8(S + 0x459D000 + p + 1);
+                                                        var nc = load8(S + 0x7400000 + p + 1);
                                                         if (nc == 37)      { ADDTOK(S, 116, 0); p = p + 2; }  # -%
                                                         elif (nc == 124)   { ADDTOK(S, 117, 0); p = p + 2; }  # -|
                                                         elif (nc == 63)    { ADDTOK(S, 118, 0); p = p + 2; }  # -?
@@ -806,7 +793,7 @@ fn LEX(S): i64 {
                                                 }
                                                 else { if (c == 42) {
                                                         if (p + 1 < bl) {
-                                                            var nc = load8(S + 0x459D000 + p + 1);
+                                                            var nc = load8(S + 0x7400000 + p + 1);
                                                             if (nc == 37)      { ADDTOK(S, 119, 0); p = p + 2; }  # *%
                                                             elif (nc == 124)   { ADDTOK(S, 120, 0); p = p + 2; }  # *|
                                                             elif (nc == 63)    { ADDTOK(S, 121, 0); p = p + 2; }  # *?
@@ -825,14 +812,14 @@ fn LEX(S): i64 {
                                                                         # CHANGELOG [6.7.3]
                                                                         else { if (c == 33) {
                                                                                 if (p + 1 < bl) {
-                                                                                    if (load8(S + 0x459D000 + p + 1) == 61) { ADDTOK(S, 18, 0); p = p + 2; }
+                                                                                    if (load8(S + 0x7400000 + p + 1) == 61) { ADDTOK(S, 18, 0); p = p + 2; }
                                                                                     else { ADDTOK(S, 171, 0); p = p + 1; }
                                                                                 } else { ADDTOK(S, 171, 0); p = p + 1; }
                                                                             }
                                                                             # < or <= or <<
                                                                             else { if (c == 60) {
                                                                                     if (p + 1 < bl) {
-                                                                                        var nc = load8(S + 0x459D000 + p + 1);
+                                                                                        var nc = load8(S + 0x7400000 + p + 1);
                                                                                         if (nc == 61) { ADDTOK(S, 21, 0); p = p + 2; }
                                                                                         else {
                                                                                             if (nc == 60) { ADDTOK(S, 38, 0); p = p + 2; }
@@ -843,12 +830,12 @@ fn LEX(S): i64 {
                                                                                 # > or >= or >>
                                                                                 else { if (c == 62) {
                                                                                         if (p + 1 < bl) {
-                                                                                            var gc = load8(S + 0x459D000 + p + 1);
+                                                                                            var gc = load8(S + 0x7400000 + p + 1);
                                                                                             if (gc == 61) { ADDTOK(S, 22, 0); p = p + 2; }
                                                                                             else {
                                                                                                 if (gc == 62) {
                                                                                                     var g3 = 0;
-                                                                                                    if (p + 2 < bl) { g3 = load8(S + 0x459D000 + p + 2); }
+                                                                                                    if (p + 2 < bl) { g3 = load8(S + 0x7400000 + p + 2); }
                                                                                                     if (g3 == 62) { ADDTOK(S, 152, 0); p = p + 3; }
                                                                                                     else { ADDTOK(S, 39, 0); p = p + 2; }
                                                                                                 }
@@ -858,7 +845,7 @@ fn LEX(S): i64 {
                                                                                     }
                                                                                     else { if (c == 38) {
                                                                                             if (p + 1 < bl) {
-                                                                                                if (load8(S + 0x459D000 + p + 1) == 38) { ADDTOK(S, 53, 0); p = p + 2; }
+                                                                                                if (load8(S + 0x7400000 + p + 1) == 38) { ADDTOK(S, 53, 0); p = p + 2; }
                                                                                                 else { ADDTOK(S, 27, 0); p = p + 1; }
                                                                                             } else { ADDTOK(S, 27, 0); p = p + 1; }
                                                                                         }
@@ -866,7 +853,7 @@ fn LEX(S): i64 {
                                                                                             else { if (c == 93) { ADDTOK(S, 29, 0); p = p + 1; }
                                                                                                 else { if (c == 124) {
                                                                                                         if (p + 1 < bl) {
-                                                                                                            if (load8(S + 0x459D000 + p + 1) == 124) { ADDTOK(S, 54, 0); p = p + 2; }
+                                                                                                            if (load8(S + 0x7400000 + p + 1) == 124) { ADDTOK(S, 54, 0); p = p + 2; }
                                                                                                             else { ADDTOK(S, 35, 0); p = p + 1; }
                                                                                                         } else { ADDTOK(S, 35, 0); p = p + 1; }
                                                                                                     }
@@ -883,16 +870,16 @@ fn LEX(S): i64 {
                                                                                                                 # a plain `{ ... }` block.
                                                                                                                 else { if (c == 64) {
                                                                                                                         if (p + 6 < bl) {
-                                                                                                                            if (load8(S + 0x459D000 + p + 1) == 117) {
-                                                                                                                                if (load8(S + 0x459D000 + p + 2) == 110) {
-                                                                                                                                    if (load8(S + 0x459D000 + p + 3) == 115) {
-                                                                                                                                        if (load8(S + 0x459D000 + p + 4) == 97) {
-                                                                                                                                            if (load8(S + 0x459D000 + p + 5) == 102) {
-                                                                                                                                                if (load8(S + 0x459D000 + p + 6) == 101) {
+                                                                                                                            if (load8(S + 0x7400000 + p + 1) == 117) {
+                                                                                                                                if (load8(S + 0x7400000 + p + 2) == 110) {
+                                                                                                                                    if (load8(S + 0x7400000 + p + 3) == 115) {
+                                                                                                                                        if (load8(S + 0x7400000 + p + 4) == 97) {
+                                                                                                                                            if (load8(S + 0x7400000 + p + 5) == 102) {
+                                                                                                                                                if (load8(S + 0x7400000 + p + 6) == 101) {
                                                                                                                                                     ADDTOK(S, 123, 0);   # token 123 = AT_UNSAFE
                                                                                                                                                     p = p + 7;
                                                                                                                                                     while (p < bl) {
-                                                                                                                                                        var wcu = load8(S + 0x459D000 + p);
+                                                                                                                                                        var wcu = load8(S + 0x7400000 + p);
                                                                                                                                                         if (wcu == 32 || wcu == 9 || wcu == 10 || wcu == 13) {
                                                                                                                                                             if (wcu == 10) { SCLINE(S, GCLINE(S) + 1); }
                                                                                                                                                             p = p + 1;
@@ -919,13 +906,13 @@ fn LEX(S): i64 {
                                                                                                                                     _lex_die(S, _tok_start, "unterminated char literal");
                                                                                                                                 }
                                                                                                                                 var clv = 0;
-                                                                                                                                var c0 = load8(S + 0x459D000 + p);
+                                                                                                                                var c0 = load8(S + 0x7400000 + p);
                                                                                                                                 if (c0 == 92) {
                                                                                                                                     p = p + 1;
                                                                                                                                     if (p >= bl) {
                                                                                                                                         _lex_die(S, _tok_start, "unterminated char escape");
                                                                                                                                     }
-                                                                                                                                    var c1 = load8(S + 0x459D000 + p);
+                                                                                                                                    var c1 = load8(S + 0x7400000 + p);
                                                                                                                                     p = p + 1;
                                                                                                                                     if      (c1 == 110) { clv = 10; }       # \n
                                                                                                                                     elif    (c1 == 114) { clv = 13; }       # \r
@@ -944,7 +931,7 @@ fn LEX(S): i64 {
                                                                                                                                 if (p >= bl) {
                                                                                                                                     _lex_die(S, _tok_start, "unterminated char literal");
                                                                                                                                 }
-                                                                                                                                if (load8(S + 0x459D000 + p) != 39) {
+                                                                                                                                if (load8(S + 0x7400000 + p) != 39) {
                                                                                                                                     _lex_die(S, _tok_start, "multi-byte char literal not supported");
                                                                                                                                 }
                                                                                                                                 p = p + 1;
@@ -963,13 +950,10 @@ fn LEX(S): i64 {
                                                                                                                                         # parser reported a misleading `expected ';'` at a later line). Named at the OPENING
                                                                                                                                         # quote's file:line:col. CHANGELOG [6.6.12]
                                                                                                                                         if (p >= bl) { _lex_unterm_str(S, _tok_start, sline); }
-                                                                                                                                        # str_data is 2 MB at S+0x21A000: a literal that would run past it is refused here, not written over what follows (the string-data region overflow bug). CHANGELOG [5.8.59]
-                                                                                                                                        if (spos >= 2097152) {
-                                                                                                                                            _ew("error: string data overflow (2MB limit)\n", 40);
-                                                                                                                                            _die(1);
-                                                                                                                                        }
+                                                                                                                                        # str_data ends at `_STR_MAX`: a literal that would run past it is refused here, not written over what follows (the string-data region overflow bug). CHANGELOG [5.8.59]
+                                                                                                                                        if (spos >= _STR_MAX) { _str_over(); }
                                                                                                                                         if (sgo == 1) {
-                                                                                                                                            var sc = load8(S + 0x459D000 + p);
+                                                                                                                                            var sc = load8(S + 0x7400000 + p);
                                                                                                                                             if (sc == 34) { p = _lex_str_join(S, p + 1, bl, sline); sgo = _lex_jgo; }   # `"a" + "b"`: _lex_str_join. CHANGELOG [6.7.19]
                                                                                                                                             else {
                                                                                                                                                 # A `\` that is the LAST byte escapes nothing: kept raw, so the EOF check above
@@ -977,40 +961,40 @@ fn LEX(S): i64 {
                                                                                                                                                 if (sc == 92 && p + 1 < bl) {
                                                                                                                                                     var esc = p;   # the backslash: where an escape diagnostic points. CHANGELOG [6.6.10]
                                                                                                                                                     p = p + 1;
-                                                                                                                                                    var ec = load8(S + 0x459D000 + p);
+                                                                                                                                                    var ec = load8(S + 0x7400000 + p);
                                                                                                                                                     p = p + 1;
-                                                                                                                                                    if (ec == 110)      { store8(S + 0x21A000 + spos, 10); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 114)    { store8(S + 0x21A000 + spos, 13); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 116)    { store8(S + 0x21A000 + spos,  9); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 48)     { store8(S + 0x21A000 + spos,  0); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 92)     { store8(S + 0x21A000 + spos, 92); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 34)     { store8(S + 0x21A000 + spos, 34); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 39)     { store8(S + 0x21A000 + spos, 39); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 97)     { store8(S + 0x21A000 + spos,  7); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 98)     { store8(S + 0x21A000 + spos,  8); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 102)    { store8(S + 0x21A000 + spos, 12); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 118)    { store8(S + 0x21A000 + spos, 11); spos = spos + 1; }
+                                                                                                                                                    if (ec == 110)      { store8(S + 0xD520000 + spos, 10); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 114)    { store8(S + 0xD520000 + spos, 13); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 116)    { store8(S + 0xD520000 + spos,  9); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 48)     { store8(S + 0xD520000 + spos,  0); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 92)     { store8(S + 0xD520000 + spos, 92); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 34)     { store8(S + 0xD520000 + spos, 34); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 39)     { store8(S + 0xD520000 + spos, 39); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 97)     { store8(S + 0xD520000 + spos,  7); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 98)     { store8(S + 0xD520000 + spos,  8); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 102)    { store8(S + 0xD520000 + spos, 12); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 118)    { store8(S + 0xD520000 + spos, 11); spos = spos + 1; }
                                                                                                                                                     elif (ec == 120) {
                                                                                                                                                         # v5.7.13: \x## - exactly two hex digits.
                                                                                                                                                         if (p + 1 >= bl) {
                                                                                                                                                             _lex_die(S, esc, "\\x escape needs two hex digits");
                                                                                                                                                         }
-                                                                                                                                                        var h1 = _LEX_HEX_VAL(load8(S + 0x459D000 + p));
-                                                                                                                                                        var h2 = _LEX_HEX_VAL(load8(S + 0x459D000 + p + 1));
+                                                                                                                                                        var h1 = _LEX_HEX_VAL(load8(S + 0x7400000 + p));
+                                                                                                                                                        var h2 = _LEX_HEX_VAL(load8(S + 0x7400000 + p + 1));
                                                                                                                                                         if (h1 < 0) {
                                                                                                                                                             _lex_die(S, esc, "\\x escape: bad hex digit");
                                                                                                                                                         }
                                                                                                                                                         if (h2 < 0) {
                                                                                                                                                             _lex_die(S, esc, "\\x escape: bad hex digit");
                                                                                                                                                         }
-                                                                                                                                                        store8(S + 0x21A000 + spos, (h1 << 4) | h2);
+                                                                                                                                                        store8(S + 0xD520000 + spos, (h1 << 4) | h2);
                                                                                                                                                         spos = spos + 1;
                                                                                                                                                         p = p + 2;
                                                                                                                                                     }
                                                                                                                                                     elif (ec == 117) {
                                                                                                                                                         # v5.7.13: \u#### (four hex) or \u{...} (1..6 hex).
                                                                                                                                                         var cp = 0;
-                                                                                                                                                        if (p < bl && load8(S + 0x459D000 + p) == 123) {
+                                                                                                                                                        if (p < bl && load8(S + 0x7400000 + p) == 123) {
                                                                                                                                                             p = p + 1;
                                                                                                                                                             var ndig = 0;
                                                                                                                                                             var udone = 0;
@@ -1018,7 +1002,7 @@ fn LEX(S): i64 {
                                                                                                                                                                 if (p >= bl) {
                                                                                                                                                                     _lex_die(S, esc, "\\u{...} escape: missing closing brace");
                                                                                                                                                                 }
-                                                                                                                                                                var bc = load8(S + 0x459D000 + p);
+                                                                                                                                                                var bc = load8(S + 0x7400000 + p);
                                                                                                                                                                 if (bc == 125) { udone = 1; }
                                                                                                                                                                 else {
                                                                                                                                                                     var hv = _LEX_HEX_VAL(bc);
@@ -1043,7 +1027,7 @@ fn LEX(S): i64 {
                                                                                                                                                             }
                                                                                                                                                             var di = 0;
                                                                                                                                                             while (di < 4) {
-                                                                                                                                                                var hv = _LEX_HEX_VAL(load8(S + 0x459D000 + p + di));
+                                                                                                                                                                var hv = _LEX_HEX_VAL(load8(S + 0x7400000 + p + di));
                                                                                                                                                                 if (hv < 0) {
                                                                                                                                                                     _lex_die(S, esc, "\\u escape: bad hex digit");
                                                                                                                                                                 }
@@ -1064,12 +1048,12 @@ fn LEX(S): i64 {
                                                                                                                                                     # continuation.sh) and counts the line; `\<CR><LF>` keeps both bytes, the LF counted
                                                                                                                                                     # by the plain arm below. Any other byte after `\` is refused: it used to be stored
                                                                                                                                                     # verbatim with the backslash dropped (`"\q"` was "q"). CHANGELOG [6.6.11]
-                                                                                                                                                    elif (ec == 10) { _lex_str_lf(S, p, sline); store8(S + 0x21A000 + spos, 10); spos = spos + 1; }
-                                                                                                                                                    elif (ec == 13 && load8(S + 0x459D000 + p) == 10) { store8(S + 0x21A000 + spos, 13); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 10) { _lex_str_lf(S, p, sline); store8(S + 0xD520000 + spos, 10); spos = spos + 1; }
+                                                                                                                                                    elif (ec == 13 && load8(S + 0x7400000 + p) == 10) { store8(S + 0xD520000 + spos, 13); spos = spos + 1; }
                                                                                                                                                     else { _lex_die(S, esc, "unknown string escape"); }
                                                                                                                                                 } else {
                                                                                                                                                     if (sc == 10) { _lex_str_lf(S, p + 1, sline); }   # a raw LF in a string is a line. CHANGELOG [6.6.11]
-                                                                                                                                                    store8(S + 0x21A000 + spos, sc);
+                                                                                                                                                    store8(S + 0xD520000 + spos, sc);
                                                                                                                                                     spos = spos + 1;
                                                                                                                                                     p = p + 1;
                                                                                                                                                 }
@@ -1077,7 +1061,7 @@ fn LEX(S): i64 {
                                                                                                                                         }
                                                                                                                                     }
                                                                                                                                     # Add null terminator after string literal
-                                                                                                                                    store8(S + 0x21A000 + spos, 0);
+                                                                                                                                    store8(S + 0xD520000 + spos, 0);
                                                                                                                                     var slen = spos - sstart;
                                                                                                                                     # String interning: an identical literal already in str_data is reused (its offset), so
                                                                                                                                     # pointer-identity comparison works. `_lex_intern` looks a NUL-free literal up in an index
@@ -1087,13 +1071,10 @@ fn LEX(S): i64 {
                                                                                                                                         sstart = interned;
                                                                                                                                     } else {
                                                                                                                                         spos = spos + 1;
-                                                                                                                                        if (spos >= 2097152) {
-                                                                                                                                            _ew("error: string data buffer full (2MB limit)\n", 43);
-                                                                                                                                            _die(1);
-                                                                                                                                        }
+                                                                                                                                        if (spos >= _STR_MAX) { _str_over(); }
                                                                                                                                         _sp_set(S, spos);   # 6.7.21: a known writer (util.cyr)
                                                                                                                                     }
-                                                                                                                                    # Token-30 value = (pool offset << 32) | length. str_data is 2 MB (offsets and
+                                                                                                                                    # Token-30 value = (pool offset << 32) | length. str_data is 8 MB (offsets and
                                                                                                                                     # lengths both need 21 bits); the old 16-bit length field OR-ed a >= 64 KB
                                                                                                                                     # literal's length INTO the offset, so the literal read from its 2nd byte.
                                                                                                                                     # Decoders: parse/expr/factor.cyr ESADDR, parse/builtin.cyr #assert, parse/stmt.cyr #pe_import, parse/fn/def.cyr

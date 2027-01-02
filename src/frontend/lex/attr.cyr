@@ -76,7 +76,7 @@ fn _lex_attr_is(base, q, n, w, ap): i64 {
 # `#assert 1 == 1, "x<LF>"` the two disagreed for as long as the next line ran: the PP
 # read the literal's CLOSING quote as an opening one and stayed "in a string" while the
 # lexer was in code. A `#@file "secret.cyr" 1` line there was skipped by the neutraliser
-# (PP_NEUT_FMARK leaves string bytes alone) and minted by FM_BUILD, and a `private` fn of
+# (PP_TAKE_IN leaves string bytes alone) and minted by FM_BUILD, and a `private` fn of
 # secret.cyr was CALLED (built, exit 42; the same call without the forged line is refused).
 # The same desync made the PP skip a real `#ifdef CYRIUS_TARGET_WIN` line (the lexer then
 # read it as a comment and compiled the Windows-only arm on Linux), and execute a

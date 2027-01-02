@@ -18,32 +18,20 @@
 # a ~30 % gain reported as a 3x one. Axis 1 is an END-TO-END compile precisely so it measures
 # the ceiling a consumer actually experiences, not any single constant.
 #
-# ⚠ AXIS 2 IS A CORRECTNESS INVARIANT, NOT TIDINESS. `PP_REF_PASS` copies its expanded output
-# from `preprocess_out` back into `_SRCB`. If the preprocess cap ever exceeds `_SRC_CAP`, that
-# copy runs off the end of the input buffer — and since input_buf now sits at the arena top,
-# off the end of the arena. The two caps must stay equal. Read at every site that bounds a write into
-# preprocess_out (the three passes' checks, the include read, the bounds and coverage modes' tails) and at
-# PP_IFDEF_PASS's temp copy, whose map must hold all of it.
+# AXIS 2: THE LIMIT STANDS ONCE, as util.cyr's `_SRC_CAP`, which is asked when all is unfolded (`_ppo_home`). Through 6.8.8 it
+# stood eleven times by hand in the preprocessor, and no one asked in PP_MACRO_PASS. source_limits.sh has the limit's own rows.
 #
-# 6.7.22 (test-suite pass D) — axis 2 read the LARGEST of the pass's output caps, so one of the three lowered alone
-# was not seen: every one must equal _SRC_CAP, the include read's, the two modes' tails' and the temp map's among them.
-# Axis 1's source was 9 MB, under the other four walls named above: with the identifier pool back at 512 KB the gate
-# passed. It is 70,000 fns in 17 MB now, past all five, and the compiler's own counts (CYRIUS_STATS) say so. awk writes
-# it (it was python3, and a box without it ended the gate with no verdict).
-# The mutants: each half of the pair moved alone, one of the passes' sites, the include read's, each mode's, the temp
-# map's, and each of the four walls behind the filed one back.
-# CHANGELOG [6.7.22]
-# mutant: source_cap_lowered src/common/util.cyr - "var _SRC_CAP = 25165824;" => "var _SRC_CAP = 16777216;" -> "axis 2: _SRC_CAP (16777216)"
-# mutant: ref_cap_raised src/frontend/lex/pp/pass.cyr PP_REF_PASS "if (op > 25165824) {" => "if (op > 33554432) {" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (33554432)"
-# mutant: ref_cap_lowered src/frontend/lex/pp/pass.cyr PP_REF_PASS "if (op > 25165824) {" => "if (op > 8388608) {" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (8388608)"
+# 6.7.22 (test-suite pass D): axis 1's source was 9 MB, under the other four walls named above: with the identifier pool back
+# at 512 KB the gate passed. It is 70,000 fns in 17 MB now, past all five, and the compiler's own counts (CYRIUS_STATS) say
+# so. awk writes it (it was python3, and a box without it ended the gate with no verdict).
+# The mutants: the limit back at 8 MB, a limit by hand in a pass, and each of the four walls behind the filed one back.
+# CHANGELOG [6.8.9], [6.7.22]
+# mutant: source_cap_lowered src/common/util.cyr - "var _SRC_CAP = 67108864;" => "var _SRC_CAP = 8388608;" -> "axis 3"
+# mutant: a_limit_by_hand src/frontend/lex/pp/pass.cyr PP_PASS "    _srcb_drop(S);     # 6.8.9\n" => "    _srcb_drop(S);\n    if (op > 25165824) { _die(1); }\n" -> "axis 2"
 # mutant: pool_wall_back src/frontend/lex/lex.cyr LEXID "if (npos >= 8388336) {" => "if (npos >= 524016) {" -> "identifier buffer full"
-# mutant: token_wall_back src/frontend/lex/lex.cyr ADDTOK "if (tc >= 4194304) {" => "if (tc >= 1048576) {" -> "token limit exceeded"
-# mutant: dedup_wall_back src/frontend/lex/lex.cyr - "if (ec >= 262144) {" => "if (ec >= 65536) {" -> "identifier dedup table full"
+# mutant: token_wall_back src/common/util.cyr - "var _TOK_MAX = 33554432;" => "var _TOK_MAX = 1048576;" -> "token limit exceeded"
+# mutant: dedup_wall_back src/frontend/lex/lex.cyr - "if (ec >= _NAME_MAX) {" => "if (ec >= 65536) {" -> "identifier dedup table full"
 # mutant: function_wall_back src/frontend/parse/fn/table.cyr _fnt_grow "if (nc > 131072) {" => "if (nc > 32768) {" -> "axis 1"
-# mutant: include_read_cap_raised src/frontend/lex/pp/pass.cyr _pp_include_line "READFILE(fname, out + op, 25165824 - op)" => "READFILE(fname, out + op, 33554432 - op)" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (33554432)"
-# mutant: bounds_cap_raised src/frontend/lex/pp/preprocess.cyr _bnd_finish "if (op + 4096 > 25165824) {" => "if (op + 4096 > 33554432) {" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (33554432)"
-# mutant: coverage_cap_raised src/frontend/parse/cov.cyr _cov_finish "if (op + 8192 > 25165824) {" => "if (op + 8192 > 33554432) {" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (33554432)"
-# mutant: temp_map_lowered src/frontend/lex/pp/pass.cyr _pp_tmp_map "var tmp = syscall(9, 0, 25165824, 3, 34, 0 - 1, 0);" => "var tmp = syscall(9, 0, 20971520, 3, 34, 0 - 1, 0);" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (20971520)"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -53,25 +41,14 @@ case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: preprocess_arena_caps: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: preprocess_arena_caps: $1"; exit 1; }
 
-# ── axis 2 first (cheap, and it constrains axis 1's meaning) ───────────────────────
-SRC_CAP=$(grep -E '^var _SRC_CAP = [0-9]+;' "$ROOT/src/common/util.cyr" | grep -oE '[0-9]+' | head -1)
-# ⚠ `if (op > 0)` is an unrelated emptiness test in the same file: the caps are the numbers of 7 digits
-# or more.
-# 6.7.18: lex/pp.cyr is split by seam into lex/pp/ — read as the one file it was (the sites are in pass.cyr and
-# preprocess.cyr; an empty folder reads no cap and fails below). CHANGELOG [6.7.18]
-PP_CAPS=$(cat "$ROOT"/src/frontend/lex/pp/*.cyr "$ROOT/src/frontend/parse/cov.cyr" | sed 's/#.*$//' \
-    | grep -oE 'op( \+ [0-9]+)? > [0-9]{7,}|[0-9]{7,} - op|syscall\((27|9, 0|28, tmp|11, tmp), [0-9]{7,}' | grep -oE '[0-9]{7,}' || true)
-NCAP=$(printf '%s\n' "$PP_CAPS" | grep -c . || true)
+# ── axis 2 and 3 first (cheap) ─────────────────────────────────────────────────────
+SRC_CAP=$(sed -n 's/^var _SRC_CAP = \([0-9]*\);.*/\1/p' "$ROOT/src/common/util.cyr")
 [ -n "$SRC_CAP" ] || fail "axis 2: could not read _SRC_CAP from src/common/util.cyr"
-[ "$NCAP" -ge 11 ] || fail "axis 2: read $NCAP preprocess_out caps from src/frontend/lex/pp/ and parse/cov.cyr (floor 11: PP_PASS, PP_IFDEF_PASS, PP_REF_PASS, the include read, _bnd_finish, _cov_finish, and the temp copy's three maps and two unmaps)"
-PP_CAP=$SRC_CAP
-for c in $PP_CAPS; do [ "$c" = "$SRC_CAP" ] || PP_CAP=$c; done
-[ "$SRC_CAP" = "$PP_CAP" ] \
-    || fail "axis 2: _SRC_CAP ($SRC_CAP) != preprocess_out cap ($PP_CAP) — PP_REF_PASS copies expanded output from preprocess_out back into _SRCB, so a larger preprocess cap overruns the input buffer and, since it now sits at the arena top, the arena"
-
-# ── axis 3: the cap is actually ABOVE the old ceiling ──────────────────────────────
-# Guards against someone "fixing" a future overflow by lowering the cap back down.
-[ "$PP_CAP" -gt 8388608 ] || fail "axis 3: the preprocess cap is $PP_CAP, back at or below the old 8 MB ceiling this release exists to raise"
+NPP=$(cat "$ROOT"/src/frontend/lex/pp/*.cyr | wc -l)
+[ "$NPP" -gt 4000 ] || fail "axis 2: read only $NPP lines of src/frontend/lex/pp/"
+BYHAND=$(grep -nE '^[^#"]*([a-z]+( \+ [0-9]+)? >=? [0-9]{7,}|[^0-9x][0-9]{7,} - |syscall\([^)]*[0-9]{7,})' "$ROOT"/src/frontend/lex/pp/*.cyr "$ROOT/src/frontend/parse/cov.cyr" || true)
+[ -z "$BYHAND" ] || fail "axis 2: a limit by hand in the preprocessor, beside _SRC_CAP: $(echo "$BYHAND" | head -2 | sed "s|$ROOT/||" | tr '\n' ' ')"
+[ "$SRC_CAP" -ge 67108864 ] || fail "axis 3: the source's limit is $SRC_CAP, back below 64 MiB"
 
 # ── axis 1: END-TO-END — a source past the old ceiling compiles AND runs correctly ──
 # 70,000 fns of unique name and a small reused vocabulary inside, as in real source: 17 MB, past every old wall at
@@ -101,4 +78,4 @@ set +e
 set -e
 [ "$AR" -eq 3 ] || fail "axis 1: the ${BYTES}-byte source compiled but produced the WRONG ANSWER (exit $AR, expected 3) — a raised ceiling that miscompiles is worse than the hard error it replaced"
 
-echo "PASS: preprocess_arena_caps (caps paired at $PP_CAP; a $BYTES-byte source of $NFN fns and $NID bytes of names compiles and runs correctly, past all five old walls)"
+echo "PASS: preprocess_arena_caps (one limit, $SRC_CAP; a $BYTES-byte source of $NFN fns and $NID bytes of names compiles and runs correctly, past all five old walls)"

@@ -338,7 +338,7 @@ fn _attr_item(S, ati, fti, what): i64 {
 fn _attr_item_kw(S, fti): i64 {
     var t = TOKTYP(S, fti);
     if (t != 3 && t != 168 && t != 32 && _attr_decl_kind(t) == 0) { PRSTR("a statement"); return 0; }
-    var p = S + 0x459D000 + GTOFF(S, fti);
+    var p = S + 0x7400000 + GTOFF(S, fti);
     var n = 0;
     while (ISALNUM(load8(p + n)) == 1) { n = n + 1; }
     _ew(p, n);
@@ -1479,7 +1479,7 @@ fn _dl_report(S, ti, f1, f0, n0): i64 {
 fn _dl_art_kw(S, ti): i64 {
     var t = TOKTYP(S, ti);
     if (t == 60 || t == 77) { PRSTR("an `"); } else { PRSTR("a `"); }
-    var p = S + 0x459D000 + GTOFF(S, ti);
+    var p = S + 0x7400000 + GTOFF(S, ti);
     var n = 0;
     while (ISALNUM(load8(p + n)) == 1) { n = n + 1; }
     if (n == 0) { PRSTR(TOKNAME(t)); } else { _ew(p, n); }
@@ -1561,7 +1561,7 @@ fn _dl_fn_at(S, i, d, isid): i64 {
     if (isid <= 0) { return 0; }
     var mn = BUILD_METHOD_NAME(S, isid - 1, n);
     if (mn == GNPOS(S)) { var l = 0; while (load8(S + 0xEC00000 + mn + l) != 0) { l = l + 1; } SNPOS(S, mn + l + 1); }
-    return _dl_fn_quiet(S, mn, i, ((L64(S + 0x1A6018 + (isid - 1) * 8) + 1) << 32) | n);
+    return _dl_fn_quiet(S, mn, i, ((L64(S + 0xDD30000 + (isid - 1) * 8) + 1) << 32) | n);
 }
 # `impl T {` / `impl Tr for T {` at token `i`: T's struct id, 0 when T names none. 6.7.17: a refused
 # `impl<T: B> Bx<T> {` (PARSE_IMPL's malformed header, `_impl_hdr_bad`) names Bx: a `<..>` list after `impl` is
@@ -6819,12 +6819,12 @@ fn _tok_src_pr(S, a, e): i64 {
     var x = GTOFF(S, a);
     var y = GTOFF(S, e);
     while (y > x) {
-        var c = load8(S + 0x459D000 + y - 1);
+        var c = load8(S + 0x7400000 + y - 1);
         if (c != 32) { if (c != 9) { if (c != 10) { break; } } }
         y = y - 1;
     }
     if (x > 0) { if (y > x) { if (y - x < 128) {
-                _ew(S + 0x459D000 + x, y - x);
+                _ew(S + 0x7400000 + x, y - x);
                 return 0;
             } } }
     PRSTR("...");
@@ -7836,7 +7836,7 @@ fn _opp_off(S): i64 {
 }
 fn _opp_put(S, i, t, v): i64 {
     if (t == 11 || t == 31 || t == 12) { return 0; }
-    S64(S + 0x8C00000 + i * 8, v);
+    STOKTYP(S, i, v);
     _aft_tok_set(i, t, v);   # 6.7.18: `_arr_fn_tparam`'s forward walk; 6.7.20: `_tok_enclosing_fn`'s memo
     return 0;
 }

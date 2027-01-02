@@ -4,21 +4,16 @@
 # ================================================================
 # Split from lex/pp.cyr at 6.7.18, unchanged; lex.cyr includes lex/pp/ in source order. CHANGELOG [6.7.18]
 
-# Include-once: track included filenames to skip duplicates.
-# v4.8.4-alpha2: relocated to 0x1C0000 (formerly fn-tables, freed in
-# 4.7.1 — 144 KB available). Capacity raised 64 → 256 entries.
-# Bote-class projects (16 stdlib + 9 libro + 6 majra + 15 source +
-# transitive autos) easily exceed 64; cyrius itself at ~30, kybernet
-# >40 already pushed against the wall.
-# S+0x197F00: include count (8 bytes — kept at original location)
-# S+0x1C0000: included filenames[256], a pointer each to the whole spelling, alloc'd by
-# PP_MARK_INCLUDED (2 KB of the 32 KB band). The 128 B entries cut a spelling at 127 bytes,
-# so a 128+ byte spelling never matched its own entry and was included twice. CHANGELOG [6.7.15]
+# Include-once: the spelling of each file that was taken in, whole, to skip it the next time (entries of 128 bytes cut a
+# longer one, which never matched itself and was taken in twice, until 6.7.15). `_inc_tab` has a pointer for each, doubles
+# when it is full, and so has no limit (6.8.9: the 257th file was refused). S+0x197F00: their count. CHANGELOG [6.8.9]
+var _inc_tab = 0;
+var _inc_cap = 0;
 fn PP_ALREADY_INCLUDED(S, fname): i64 {
     var cnt = L64(S + 0x197F00);
     var i = 0;
     while (i < cnt) {
-        var p = L64(S + 0x1C0000 + i * 8);
+        var p = load64(_inc_tab + i * 8);
         var c = 0;
         var eq = 1;
         while (eq == 1) {
@@ -35,7 +30,7 @@ fn PP_ALREADY_INCLUDED(S, fname): i64 {
 }
 
 # v6.4.81 (the include filename-capture overflow bug) — bound for the include / `#ref` filename scratch at
-# S+0x190400. The scratch runs to the `#ref` read buffer at S+0x191800, so 4096 B
+# S+0x190400. The scratch runs to 0x191800, so 4096 B
 # (0x190400..0x191400) fits with slack and is well past any real path.
 #
 # All THREE filename-capture loops (`include`, post-macro-expansion `include`,
@@ -761,9 +756,16 @@ fn PP_PUSH_LEVEL(S, base, pos, d, st): i64 {
 
 fn PP_MARK_INCLUDED(S, fname): i64 {
     var cnt = L64(S + 0x197F00);
-    if (cnt >= 256) {
-        _ew("error: include-once table full (256 files) — split compilation unit\n", 70);
-        _die(1);
+    if (cnt >= _inc_cap) {
+        var nc = _inc_cap * 2 + 256;
+        var nt = alloc(nc * 8);
+        if (nt == 0) {
+            _ew("error: no memory for the list of included files\n", 48);
+            _die(1);
+        }
+        _wcopy(nt, _inc_tab, cnt * 8);
+        _inc_tab = nt;
+        _inc_cap = nc;
     }
     var n = 0;
     while (load8(fname + n) != 0) { n = n + 1; }
@@ -774,7 +776,7 @@ fn PP_MARK_INCLUDED(S, fname): i64 {
         c = c + 1;
     }
     store8(p + n, 0);
-    S64(S + 0x1C0000 + cnt * 8, p);
+    store64(_inc_tab + cnt * 8, p);
     S64(S + 0x197F00, cnt + 1);
     return 0;
 }

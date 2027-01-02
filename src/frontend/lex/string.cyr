@@ -52,7 +52,7 @@ fn _lex_unterm_str(S, p, sline): i64 {
 fn _lex_fmark_line(S, q): i64 {
     var bl = GBL(S);
     if (q + 11 >= bl) { return 0; }
-    var b = S + 0x459D000;
+    var b = S + 0x7400000;
     if (load8(b + q) != 35 || load8(b + q + 1) != 64 || load8(b + q + 2) != 102 || load8(b + q + 3) != 105) { return 0; }
     if (load8(b + q + 4) != 108 || load8(b + q + 5) != 101 || load8(b + q + 6) != 32 || load8(b + q + 7) != 34) { return 0; }
     var e = q + 8;
@@ -116,7 +116,7 @@ fn _lex_str_join(S, q, bl, sline): i64 {
 # re-reads of a string token's source (`_str_tok_end`, `_src_span_nm`) pass the next token's offset as `bl`: a piece
 # the lexer did not join is that next token. CHANGELOG [6.7.19]
 fn _lex_join_scan(S, q, bl, attr): i64 {
-    var b = S + 0x459D000;
+    var b = S + 0x7400000;
     var plus = 0;
     var nl = 0;
     var e = q;
@@ -191,7 +191,7 @@ fn _lex_eof_tok(S, bl): i64 {
     if (q < 0) { ADDTOK(S, 12, 0); return 0; }
     var nl = 0;
     var i = q + 1;
-    while (i < bl) { if (load8(S + 0x459D000 + i) == 10) { nl = nl + 1; } i = i + 1; }
+    while (i < bl) { if (load8(S + 0x7400000 + i) == 10) { nl = nl + 1; } i = i + 1; }
     var sv = GCLINE(S);
     SCLINE(S, sv - nl);
     _tok_start = q + 1;
@@ -202,7 +202,7 @@ fn _lex_eof_tok(S, bl): i64 {
 
 # Offset of the last byte that is neither whitespace nor inside a `#@` marker line, or -1.
 fn _lex_eof_last(S, bl): i64 {
-    var buf = S + 0x459D000;
+    var buf = S + 0x7400000;
     var q = bl - 1;
     while (q >= 0) {
         var c = load8(buf + q);
@@ -236,10 +236,10 @@ fn _lex_dir_msg_fix(S, interned): i64 {
     var v = TOKVAL(S, tc);
     var off = v >> 32;
     var n = v & 0xFFFFFFFF;
-    var so = _lex_side_put(S + 0x21A000 + off, n + 1);
+    var so = _lex_side_put(S + 0xD520000 + off, n + 1);
     if (so < 0) { return 0; }
     _sp_set(S, off);
-    S64(S + 0xAC00000 + tc * 8, ((so | 0x40000000) << 32) | n);
+    STOKVAL(S, tc, ((so | 0x40000000) << 32) | n);
     return 0;
 }
 # Copy `n` bytes to the side table; its offset, or -1 when it cannot grow (the literal stays in
@@ -320,7 +320,7 @@ var _lex_ix = 0;
 # (its extent is then recorded, `_lex_lit_done`).
 var _lex_nul = 0;
 fn _lex_intern(S, sstart, slen): i64 {
-    var lit = S + 0x21A000 + sstart;
+    var lit = S + 0xD520000 + sstart;
     _lex_nul = 0;
     var i = 0;
     while (i < slen) {
@@ -347,19 +347,19 @@ fn _lex_intern_scan(S, sstart, slen): i64 {
         var eq = 1;
         var sk = 0;
         while (sk <= slen) {
-            if (load8(S + 0x21A000 + si + sk) != load8(S + 0x21A000 + sstart + sk)) { eq = 0; break; }
+            if (load8(S + 0xD520000 + si + sk) != load8(S + 0xD520000 + sstart + sk)) { eq = 0; break; }
             sk = sk + 1;
         }
         if (eq == 1) { interned = si; si = sstart; }
         else {
-            while (si < sstart) { if (load8(S + 0x21A000 + si) == 0) { si = si + 1; break; } si = si + 1; }
+            while (si < sstart) { if (load8(S + 0xD520000 + si) == 0) { si = si + 1; break; } si = si + 1; }
         }
     }
     return interned;
 }
 # The first pool offset whose segment is the (NUL-free) literal at `sstart`, or -1.
 fn _lex_intern_find(S, sstart, slen): i64 {
-    var pool = S + 0x21A000;
+    var pool = S + 0xD520000;
     var a = _lex_ix_probe(pool, _lex_fnv(pool + sstart, slen), sstart, slen);
     var o = load64(a + 8);
     return o - 1;
@@ -368,7 +368,7 @@ fn _lex_intern_find(S, sstart, slen): i64 {
 fn _lex_intern_catchup(S, end): i64 {
     if (_lex_ix == 0) { _lex_ix = alloc(32); _lex_ix_alloc(4096); }
     if (end < load64(_lex_ix + 24)) { _lex_ix_alloc(4096); }
-    var pool = S + 0x21A000;
+    var pool = S + 0xD520000;
     var p = load64(_lex_ix + 24);
     while (p < end) {
         var q = p;
@@ -517,5 +517,5 @@ fn _lex_size_word(S, noff): i64 {
 fn _lit_ptr(S, v): i64 {
     var off = v >> 32;
     if ((off & 0x40000000) != 0) { return _lex_side + (off & 0x3FFFFFFF); }
-    return S + 0x21A000 + off;
+    return S + 0xD520000 + off;
 }

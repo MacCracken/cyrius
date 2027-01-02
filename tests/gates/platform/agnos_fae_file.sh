@@ -22,9 +22,8 @@
 # mutant: tail_lost src/backend/fae/emit.cyr EMITFAE "+ 4096 - dsz;" => "- dsz;" -> "file"
 # mutant: data_unhashed src/backend/fae/emit.cyr EMITFAE "_lk_sum(O + dfoff, dsz, O + 96);" => "" -> "file"
 # mutant: dust_unhashed src/backend/fae/emit.cyr EMITFAE "_lk_sum(O + dat, du, O + 128);" => "" -> "file"
-# mutant: padding_left src/backend/fae/emit.cyr EMITFAE "_wzero_to(O, 4096 + cp, dfoff);" => "" -> "file"
-# mutant: gone_listed src/backend/fae/dust.cyr _dust_put "var fs = _dce_fn_at(fi);" => "var fs = L64(_fnt_offsets + fi * 8);" -> "dust"
-# mutant: whole_host src/backend/fae/dust.cyr _dust_put "if (sp > 0) { at = _dust_piece(S, D, L64(stk + (sp - 1) * 8), fnc, at, s, top); }" => "if (sp > 0) { at = s; }" -> "file"
+# mutant: gone_listed src/backend/fae/dust.cyr _dust_make "var fs = _dce_fn_at(fi);" => "var fs = L64(_fnt_offsets + fi * 8);" -> "dust"
+# mutant: whole_host src/backend/fae/dust.cyr _dust_make "if (sp > 0) { at = _dust_piece(S, L64(stk + (sp - 1) * 8), fnc, at, s, top); }" => "if (sp > 0) { at = s; }" -> "file"
 # mutant: closure_lost src/backend/fae/dust.cyr _dust_end "{ return fs + load32(_codebuf_base + fs - 4); }" => "{ return fs; }" -> "file"
 # mutant: naked_framed src/backend/fae/dust.cyr _dust_frame "{ return 2; }" => "{ return 0; }" -> "walk"
 # mutant: thread_goes_on src/backend/fae/dust.cyr _dust_piece "if (o == top) { fr = 1; }" => "" -> "dust"
@@ -45,7 +44,7 @@
 # mutant: root_kept src/backend/fae/dust.cyr _dust_path "cut = i + 1;" => "" -> "dust"
 # mutant: beside_entry src/backend/fae/dust.cyr _dust_path "{ p = &b; }" => "{ }" -> "dust"
 # mutant: name_by_cursor src/backend/fae/dust.cyr _dust_name "_fsn_spell(S, nm, GFMETH(S, fi), GFIC(S, fi, 0), GFIC(S, fi, 1))" => "_fn_src_name(S, fi, nm)" -> "dust"
-# mutant: paths_on_names src/backend/fae/dust.cyr _dust_put " + (_fm_count + 2) * 4;" => ";" -> "dust"
+# mutant: paths_on_names src/backend/fae/dust.cyr _dust_put "f = f + _dust_nf * 4;" => "" -> "dust"
 # mutant: name_any_length src/backend/fae/emit.cyr _fae_text "if (n > max) {" => "if (n > max + 1) {" -> "refused"
 # mutant: utf8_unread src/backend/fae/emit.cyr _fae_text "if (u == 0) { bad = 2; u = 1; }" => "if (u == 0) { u = 1; }" -> "refused"
 # mutant: utf8_short_form src/backend/fae/emit.cyr _fae_u8 "if (c == 0xF0) { lo = 0x90; }" => "" -> "refused"
@@ -116,19 +115,6 @@ for n in none noneCYRIUS_DCE=1 thr thrCYRIUS_DCE=1 fmt fmtCYRIUS_DCE=1 shapes sh
     case $n in none* | thr* | fmt*) lost=0 ;; release) lost=11 ;; *) lost=18 ;; esac
     check "dust: $n has each fn, no other, and every byte but a losing body's" "0 bad, 0 more, $lost bytes without" "$(ref syms "$T/$n.fae" "$T/$n.syms")"
 done
-
-# FIXUP keeps a table 128 KB into the buffer that the file is made in. A program whose code ends just past there has its
-# padding over it.
-n=500
-cs=0
-while [ $n -lt 700 ] && [ "$cs" -lt 127100 ]; do
-    awk -v n=$n 'BEGIN { for (i = 0; i < n; i++) printf "fn d%d(a, b, c): i64 { var x = a * %d + b; var y = x * c + a; var z = y - x * 3; if (z > a) { return x + y * z - b; } return y * 7 + z * c - a * b; }\nvar g%d = %d;\n", i, i + 3, i, i + 1;
-        print "fn main(): i64 { return 0; }" }' > "$T/pad.cyr"
-    fae "$T/pad.fae" "$T/pad.cyr" || true
-    cs=$(ref load "$T/pad.fae" | awk '{ print $5 + 0 }')
-    n=$((n + 8))
-done
-check "file: the padding over the compiler's own table is zero" "ok, code past 127100" "$(ref full "$T/pad.fae" | cut -d' ' -f1), code $([ "$cs" -ge 127100 ] && [ "$cs" -lt 130000 ] && echo past 127100 || echo "of $cs")"
 
 # ── runs ──
 # The same path for both, so that argv[0] and what a program prints of it are alike.
@@ -318,6 +304,6 @@ elf "$T/x0" "$F/shapes.cyr" CYRIUS_FAE=0 || true
 elf "$T/x1" "$F/shapes.cyr" || true
 check "elf: CYRIUS_FAE=0 is the ELF" "same 7f454c46" "$(cmp -s "$T/x0" "$T/x1" && echo same || echo differ) $(od -An -tx1 -N4 "$T/x0" | tr -d ' ')"
 
-[ $rows -ge 87 ] || { echo "  FAIL: $rows rows ran, 87 wanted"; fails=$((fails + 1)); }
+[ $rows -ge 86 ] || { echo "  FAIL: $rows rows ran, 86 wanted"; fails=$((fails + 1)); }
 if [ $fails -ne 0 ]; then echo "FAIL agnos_fae_file: $fails of $rows rows"; exit 1; fi
 echo "PASS agnos_fae_file: $rows rows"

@@ -335,8 +335,8 @@ late K4 "a by-value field above its struct" no "$Q:1:15: struct field type 'Foo'
 late K5 "a struct after the first statement: its error alone" no "$Q:5:1: a \`struct\` declaration must come before the first top-level statement (line 4)" "${L3}fn f(): i64 { GL.a = 3; var t = GL; return GL.b + t.c; }\nvar q = 0;\nq = 1;\n$F3\nsyscall(60, GL.b);\n"
 late K8 "an annotation and a pointer, the struct after the first statement: its error alone" no "$Q:5:1: a \`struct\` declaration must come before the first top-level statement (line 4)" "var GL: Foo = 0;\nvar GP: *Foo = 0;\nvar q = 0;\nq = 1;\n$F3\nsyscall(60, GL.b + GP.b);\n"
 late K9 "a generic's argument, an array, a field of each: its error alone" no "$Q:7:1: a \`struct\` declaration must come before the first top-level statement (line 6)" "$BX\nvar GM = Box<Foo> { 1, 2 };\nvar GN: Box<Foo> = 0;\nvar GA: Foo[2];\nvar q = 0;\nq = 1;\n$F3\nsyscall(60, GM.v.a + GN.v.a + GA[1]);\n"
-says "$Q:1:9: type 'Foo' is declared after its use; declare it above the first use^$Q:1026:12: too many struct definitions (max 1024)"
-{ echo 'var GL: Foo = 0;'; i=0; while [ "$i" -lt 1024 ]; do echo "struct S$i { a; }"; i=$((i + 1)); done; echo 'struct Foo { a; }'; } > p.cyr
+says "$Q:1:9: type 'Foo' is declared after its use; declare it above the first use^$Q:2049:12: too many struct definitions (max 2047)"
+{ echo 'var GL: Foo = 0;'; i=0; while [ "$i" -lt 2047 ]; do echo "struct S$i { a; }"; i=$((i + 1)); done; echo 'struct Foo { a; }'; } > p.cyr
 leg K10 "a struct past the table's end: the annotation's own error too" no main p.cyr
 late K6 "a struct no file declares" no "$Q:1:10: undefined variable 'Foo' (missing include or enum?)" "${L3}syscall(60, 0);\n"
 late K7 "a struct in a fn's body: its error alone" no "$Q:2:15: a \`struct\` declaration belongs to the declaration section at top level, not inside a fn body" "${L3}fn f(): i64 { $F3 return GL.b; }\nsyscall(60, f());\n"

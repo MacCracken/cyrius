@@ -43,10 +43,8 @@ _fnt_cap = 2048;        # v6.5.51: HALF the fixed 4096-slot hash regions, so loa
 # region @ S+0x41A000 pre-.49. cx's own bytecode buffer is separate + fixed (6.7.12: 4 MiB
 # off-heap, backend/cx/emit.cyr _cx_code_base).
 _codebuf_base = alloc(8388608);
-_output_base = alloc(1073741824);
-if (_output_base == 0) { syscall(SYS_WRITE, 2, "error: cannot allocate 1 GiB output buffer
-", 43); syscall(SYS_EXIT, 1); }
-_output_cap = 1073741824;   # v6.4.52: 1 GiB output buffer on ALL platforms (macOS/Windows large-alloc path landed; was Linux-only + 16 MiB fallback in .51)
+_output_cap = 1073741824;   # the largest file; its buffer is mapped with the file's size (runtime.cyr `_output_open`, 6.8.9)
+_tok_room(S, 1);     # a message asks for the place of a token, and there may be none yet: zeros. CHANGELOG [6.8.9]
 _varn_base = S + 0x11A000;
 _vars_base = S + 0x12A000;
 _vart_base = S + 0x13A000;

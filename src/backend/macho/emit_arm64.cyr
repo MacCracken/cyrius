@@ -218,9 +218,7 @@ fn EMITMACHO_ARM64(S): i64 {
 
     # the output_buf cap bug parity (v6.1.41): cap on the TRUE max on-disk offset (code + the
     # globals with a value + strings + __LINKEDIT), before the first output_buf store below.
-    _check_output_cap(S, FILE_END, _gv_isz);
-
-    var O = _output_base;
+    var O = _output_open(S, FILE_END, _gv_isz);
     var o = 0;
 
     # ================================================================
@@ -481,7 +479,7 @@ fn EMITMACHO_ARM64(S): i64 {
     while ((o - CODE_OFF) < code_aligned) { store8(O + o, 0); o = o + 1; }
     # __cstring data (if any) sits immediately after padded code.
     if (has_cstring == 1) {
-        _wcopy(O + o, S + 0x21A000, spos); o = o + spos;
+        _wcopy(O + o, S + 0xD520000, spos); o = o + spos;
     }
     # Zero-fill to end of __TEXT segment (next segment starts at TEXT_VMSIZE).
     o = _wzero_to(O, o, TEXT_VMSIZE);

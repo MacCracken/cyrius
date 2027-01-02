@@ -308,7 +308,7 @@ fn _dyn_proto(S, sid, k): i64 {
     if (_trm_pf == 0) { _trm_pf = alloc(8192 * 8); }
     var c = L64(_trm_pf + k * 8);
     if (c != 0) { return c - 1; }
-    var fi = REGFN(S, _tr_joinc(S, L64(S + 0x1A6018 + (sid - 1) * 8), L64(_trm_tab + k * 32), 46));
+    var fi = REGFN(S, _tr_joinc(S, L64(S + 0xDD30000 + (sid - 1) * 8), L64(_trm_tab + k * 32), 46));
     var tx = L64(_trm_tab + k * 32 + 24);
     SFFI(S, fi, FM_FILEID(S, GTLINE(S, L64(_tr_tab + tx * 32 + 24))) + 1);
     var sv = GTI(S);

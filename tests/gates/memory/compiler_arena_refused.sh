@@ -67,6 +67,14 @@ for d in $(drivers here=direct); do
     limited "$l" -v 200000 "$c"
 done
 limited x86 -d 150000 "$CC"
+# 6.8.9: with the memory that a program of one line needed through 6.8.8 (1,570 MiB), and with 600,000 KiB, the compiler
+# compiles itself. Between the two nothing is refused: 6.8.8 compiled it at 1,700,000 and refused at 1,850,000, for the heap
+# took its first 256 MiB and the source had none left.
+for v in 600000 1000000 1610000 1850000; do
+    rows=$((rows + 1)); rc=0
+    ulrun -v "$v" "$CC" < src/main.cyr > "$T/o" 2> "$T/e" || rc=$?
+    [ "$rc" = 0 ] && [ "$(wc -c < "$T/o")" -gt 1000000 ] || bad "x86 compiles itself under ulimit -v $v: rc $rc, '$(grep -a -m1 '^error' "$T/e")'"
+done
 
 for d in $(drivers here!=direct here!=none); do   # under an emulator
     l=$(drv "$d" label); rc=0

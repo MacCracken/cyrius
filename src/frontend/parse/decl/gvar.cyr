@@ -1034,7 +1034,7 @@ var _zw_bi = 0;   # a vec of (struct, its name, its `struct` token)
 fn _zw_bi_find(S): i64 {
     var si = 0;
     while (si < GSTC(S)) {
-        var nm = L64(S + 0x1A6018 + si * 8);
+        var nm = L64(S + 0xDD30000 + si * 8);
         if (_tpn_bi(S, nm) == 1) {
             if (_zw_bi == 0) { _zw_bi = vec_new(); }
             vec_push(_zw_bi, si);
@@ -1070,7 +1070,7 @@ fn _zw_bi_hide(S, sti): i64 {
     while (i < vec_len(_zw_bi)) {
         var nm = vec_get(_zw_bi, i + 1);
         if (sti >= 0 && vec_get(_zw_bi, i + 2) > sti) { while (load8(S + 0xEC00000 + nm) != 0) { nm = nm + 1; } }
-        S64(S + 0x1A6018 + vec_get(_zw_bi, i) * 8, nm);
+        S64(S + 0xDD30000 + vec_get(_zw_bi, i) * 8, nm);
         i = i + 3;
     }
     return _fsx_reset();

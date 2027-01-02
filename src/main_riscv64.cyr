@@ -10,6 +10,8 @@
 # has): a raw system-call number under 1000 is x86_64's on riscv64 and is translated, so `Sys` below serves both.
 # The heap map is src/main.cyr's (tests/gates/memory/heapmap.sh).
 # CHANGELOG [6.8.1]
+# The next line asks for an optimized build, where this compiler runs on x86_64 Linux; CYRIUS_RELEASE=0 beats it.
+#release
 
 # ================================================================
 # MODULES
@@ -96,24 +98,7 @@ include "src/common/heap_regions.cyr"
 
 # The input: a TypeScript mode's `<file>` argument, else stdin.
 include "src/frontend/ts/driver_input.cyr"
-var bl = 0;
-var done = 0;
-while (done == 0) {
-    var n = syscall(SYS_READ, _input_fd, S + _SRCB + bl, _SRC_CAP - bl);
-    if (n <= 0) { done = 1; }
-    else {
-        bl = bl + n;
-        if (bl >= _SRC_CAP) {
-            var probe[1];
-            var pn = syscall(SYS_READ, _input_fd, &probe, 1);
-            if (pn > 0) {
-                syscall(SYS_WRITE, 2, "error: input exceeds the 24MB source buffer\n", 44);
-                syscall(SYS_EXIT, 1);
-            }
-            done = 1;
-        }
-    }
-}
+var bl = _src_read(S, _input_fd);
 if (_input_fd != 0) { syscall(SYS_CLOSE, _input_fd); }
 SBL(S, bl);
 # The TypeScript modes run here and exit; a cyrius compile passes through.

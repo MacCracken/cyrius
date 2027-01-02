@@ -402,16 +402,17 @@ done < "$T/fm.cyr"
 [ "$rc" -eq 0 ] && [ "$xbad" -eq 0 ] && [ "$xn" -eq 24 ] && ok "FM1: 24 forms, each with run-time code's warning or none" || bad "FM1: rc $rc, $xn forms read (want 24)"
 CYRIUS_TYPE_CHECK=0 "$CC" < "$T/fm.cyr" > "$T/fm0.bin" 2> "$T/fm0.err" || true
 if cmp -s "$T/fm.bin" "$T/fm0.bin" && ! grep -q '^warning' "$T/fm0.err"; then ok "FM2: CYRIUS_TYPE_CHECK=0 silences them, the binary the same"; else bad "FM2: CYRIUS_TYPE_CHECK=0: $(grep -c '^warning' "$T/fm0.err") warnings, or another binary"; fi
-# FM3 / FM4 (6.7.23) — float consts past the literal table's 16,384 slots keep their values (the read loaded the 8 bytes before
-# the table, silently), and a 16,385th LITERAL is still the lexer's error. MUTATION: 6.7.22's compiler -> RED FM3 (exit 2).
+# FM3 / FM4 (6.7.23) — float consts past the literal table's first 16,384 slots keep their values (the read loaded the 8 bytes
+# before the table, silently), and so do literals: the 16,385th was refused until 6.8.9, though the table grows. MUTATION: 6.7.22's compiler -> RED FM3 (exit 2).
 xlits() { awk -v n="$1" 'BEGIN { print "include \"lib/syscalls.cyr\""; print "const A = 0.5;"; for (i = 0; i < n; i++) printf "fn l%d(): f64 { return %d.5; }\n", i, i }'; }
 { xlits 16382; printf 'const C0 = A + A;\nconst C1 = A + A;\nconst C2: f32 = A;\nconst C3 = C1 + C0;\nfn u(): f64 { return C3; }\nfn v(): f32 { return C2; }\nvar d: f64 = u();\nvar e: f32 = v();\nif (load64(&d) == 0x4000000000000000) { if (load32(&e) == 0x3F000000) { syscall(60, 1); } }\nsyscall(60, 2);\n'; } > "$T/fm3.cyr"
 build fm3
 if [ "$rc" -eq 0 ]; then chmod +x "$T/fm3.bin"; rc=0; timeout 20 "$T/fm3.bin" || rc=$?; [ "$rc" -eq 1 ] && ok "FM3: float consts past the literal table keep their values" || bad "FM3: exit $rc (want 1)"
 else bad "FM3: did not build: $(grep '^error' "$T/fm3.err" | head -1)"; fi
-{ xlits 16384; echo 'syscall(60, 1);'; } > "$T/fm4.cyr"
+{ xlits 40000; echo 'if (f64_to(l39999() * 2.0) == 79999) { if (f64_to(l7() * 2.0) == 15) { syscall(60, 1); } }'; echo 'syscall(60, 2);'; } > "$T/fm4.cyr"
 build fm4
-[ "$rc" -ne 0 ] && [ "$(grep -c '^error.*too many distinct float literals' "$T/fm4.err")" -eq 1 ] && ok "FM4: a 16,385th literal is refused, once" || bad "FM4: rc $rc: $(grep '^error' "$T/fm4.err" | head -2 | tr '\n' '|')"
+if [ "$rc" -eq 0 ]; then chmod +x "$T/fm4.bin"; rc=0; timeout 20 "$T/fm4.bin" || rc=$?; [ "$rc" -eq 1 ] && ok "FM4: 40,000 literals keep their values" || bad "FM4: exit $rc (want 1)"
+else bad "FM4: did not build: $(grep '^error' "$T/fm4.err" | head -1)"; fi
 # S (6.7.14) — a refused const does not hold the cascade latch: each evaluation prints its own error,
 # and pass 2 starts unlatched (issues/archived/2026-10-09-const-sweep-swallows-later-const-errors.md's table)
 cp "$ROOT/docs/development/issues/repros/2026-10-09-const-sweep-swallows-later-const-errors.cyr" "$T/s0.cyr"

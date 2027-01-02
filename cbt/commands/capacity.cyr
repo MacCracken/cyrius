@@ -53,7 +53,7 @@ fn _cap_num(b, n, pp): i64 {
     store64(pp, i);
     return v;
 }
-# 1 when the line at `b` (`n` bytes are left) is a table of the meter, `  name:   used / cap` (`_capacity_stats`,
+# 1 when the line at `b` (`n` bytes are left) is a table of the meter, `  name:   used / cap` (`_cap_row`,
 # src/common/util.cyr): the end of its name, its use and its cap go to `out`. The compiler's other lines that begin with
 # two spaces are not: a source line under a warning (it stands further in), `  hint:`, `  dead:`. CHANGELOG [6.8.6]
 fn _cap_table(b, n, out): i64 {

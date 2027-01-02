@@ -210,7 +210,7 @@ fn _em_open(S, sid, midx): i64 {
 # The enum id of inline enum `sid` (the last of its name, as `_enum_variant_in` reads it), 1-based.
 fn _em_eid(S, sid): i64 {
     var i = GENUMC(S);
-    var n = L64(S + 0x1A6018 + (sid - 1) * 8);
+    var n = L64(S + 0xDD30000 + (sid - 1) * 8);
     while (i > 0) {
         if (STREQ(S, GENUMNM(S, i - 1), n) == 1) { break; }
         i = i - 1;
@@ -226,7 +226,7 @@ fn _em_is_eid(S, eid): i64 {
 # -1. E is known, so the name is looked up in it alone, whatever else has the name.
 fn _em_vi(S, sid): i64 {
     if (_mva_shape(S) == 0) { return 0 - 1; }
-    var n = L64(S + 0x1A6018 + (sid - 1) * 8);
+    var n = L64(S + 0xDD30000 + (sid - 1) * 8);
     if (_mva_q != _mva_v) { if (STREQ(S, TOKVAL(S, _mva_q), n) == 0) { return 0 - 1; } }
     return _enum_variant_in(S, n, TOKVAL(S, _mva_v));
 }
@@ -268,7 +268,7 @@ fn _em_rec(S, sid, vn): i64 {
     var f = 0;
     while (k < _eu_n) {
         var r = _eu_rec + k * 64;
-        if (L64(r + 40) == 1) { if (STREQ(S, TOKVAL(S, L64(r)), vn) == 1) { if (STREQ(S, L64(S + 0x1A6018 + (L64(r + 48) - 1) * 8), L64(S + 0x1A6018 + (sid - 1) * 8)) == 1) { f = r; } } }
+        if (L64(r + 40) == 1) { if (STREQ(S, TOKVAL(S, L64(r)), vn) == 1) { if (STREQ(S, L64(S + 0xDD30000 + (L64(r + 48) - 1) * 8), L64(S + 0xDD30000 + (sid - 1) * 8)) == 1) { f = r; } } }
         k = k + 1;
     }
     return f;
@@ -287,15 +287,15 @@ fn _em_bind(S): i64 {
 fn _em_decl(S, r, x): i64 {
     var t = L64(r + 56);
     var e = L64(r + 16);
-    var lw = L64(S + 0xCC00000 + t * 8);
+    var lw = GTLW(S, t);
     var sv = GTI(S);
-    _em_lines(S, t, e, L64(S + 0xCC00000 + x * 8));
-    S64(S + 0xAC00000 + (t + 1) * 8, TOKVAL(S, x));
+    _em_lines(S, t, e, GTLW(S, x));
+    STOKVAL(S, t + 1, TOKVAL(S, x));
     _eu_hold = t + 1;
     STI(S, t);
     PARSE_VAR(S);
     _eu_hold = 0;
-    S64(S + 0xAC00000 + (t + 1) * 8, _em_nm(S));
+    STOKVAL(S, t + 1, _em_nm(S));
     _em_lines(S, t, e, lw);
     STI(S, sv);
     return 0;

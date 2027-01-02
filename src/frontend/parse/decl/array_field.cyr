@@ -59,7 +59,7 @@ fn _sfa_ed(S, si, fnoff, ti): i64 {
                 return _sfa_sid(S, si, fnoff, ti, fsid);
             } } }
     if (fsid == 0) { if (_field_name_kind(S, tnoff) < 0) {
-            if (_tn_once(S, ti) == 1) { _refuse_field_type(S, tnoff, fnoff, L64(S + 0x1A6018 + si * 8)); }
+            if (_tn_once(S, ti) == 1) { _refuse_field_type(S, tnoff, fnoff, L64(S + 0xDD30000 + si * 8)); }
             return 0;
         } }
     _sfa_elem_err(S, ti, fnoff, tnoff, 0);
@@ -147,7 +147,7 @@ fn _sfa_inst(S, si, fnoff, ti): i64 {
     if (IS_STR_FIELD(S, ft) == 1) { return 0; }
     if (ISUNION(S, si) == 0) { if (TOKTYP(S, _sdef_tp_ti) == 19) { _sfa_generic(S, ti, fnoff); } }
     var c = _sfa_cell(S, fnoff, 0x4000 | ft);
-    S64(S + 0x91A000 + (L64(S + 0x1AA018 + si * 8) + fc - 1) * 8, c);
+    S64(S + 0xDD58000 + (L64(S + 0xDD40000 + si * 8) + fc - 1) * 8, c);
     return 1;
 }
 fn _sfa_generic(S, ti, fnoff): i64 {

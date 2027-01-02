@@ -438,7 +438,7 @@ fn EPTR_SCALE(S, ps): i64 {
 # op_name is a short string like "add", "sub", "mul", "div"
 fn BUILD_OP_NAME(S, stype, op_str, op_len): i64 {
     var si = stype - 1;
-    var snoff = L64(S + 0x1A6018 + si * 8);
+    var snoff = L64(S + 0xDD30000 + si * 8);
     # v5.11.65 (the compiler heap guard-page gap): bound against actual struct-name length + op
     # suffix; was magic-256 pessimistic budget. See CHANGELOG [5.11.65].
     var _snlen = 0; while (load8(S + 0xEC00000 + snoff + _snlen) != 0) { _snlen = _snlen + 1; }
@@ -671,7 +671,7 @@ fn _op_lhs_check(S, fi, stype, beg): i64 {
     if (stype >= 2048) { return 0; }
     var nt = beg;
     if (TOKTYP(S, nt) == 10) { nt = nt + 1; }
-    var nm = L64(S + 0x1A6018 + (stype - 1) * 8);
+    var nm = L64(S + 0xDD30000 + (stype - 1) * 8);
     if (TOKTYP(S, nt) == 2) { nm = TOKVAL(S, nt); }
     var en = GTI(S);
     STI(S, beg);   # 6.7.23: a refusal is reported at the operand

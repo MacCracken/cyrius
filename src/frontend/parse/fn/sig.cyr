@@ -860,7 +860,7 @@ fn _psid_addr(fi, pc, mask): i64 {
 fn _psid_plain(S, sid): i64 {
     if (sid <= 0) { return 0; }
     if (sid >= 2048) { return 0; }
-    var c = _classify_param_type(S, L64(S + 0x1A6018 + (sid - 1) * 8));
+    var c = _classify_param_type(S, L64(S + 0xDD30000 + (sid - 1) * 8));
     if (c == 0) { return 1; }
     if (c == 2) { return 0; }
     if (c > 5) { return 0; }

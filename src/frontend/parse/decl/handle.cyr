@@ -1376,7 +1376,7 @@ fn _gz_pn_init(S, dgv, gps, dnoff): i64 {
 # 1 = struct `c` is an instance of the generic struct `g` (`_sinst`, 6.7.8).
 fn _gz_inst_of(S, c, g): i64 {
     if (c <= 0) { return 0; }
-    if (c > 1024) { return 0; }
+    if (c > _STRUCT_MAX) { return 0; }
     if (g <= 0) { return 0; }
     if (_sinst == 0) { return 0; }
     if (L64(_sinst + (c - 1) * 24) != g) { return 0; }

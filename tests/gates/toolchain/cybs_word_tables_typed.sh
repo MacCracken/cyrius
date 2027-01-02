@@ -36,7 +36,7 @@
 # mutant: word_table_bare src/frontend/parse/stmt.cyr - "var _masg_ix: i64[3];" => "var _masg_ix[3];" -> "A: src/frontend/parse/stmt.cyr: _masg_ix[3]"
 # mutant: listed_too_small src/frontend/lex/pp/derive.cyr - "var _pp_dl[136];" => "var _pp_dl[128];" -> "A: src/frontend/lex/pp/derive.cyr: _pp_dl[128]"
 # mutant: wide_type src/frontend/parse/stmt.cyr - "var _masg_ix: i64[3];" => "var _masg_ix: u128[3];" -> "A3: src/frontend/parse/stmt.cyr: _masg_ix"
-# mutant: block_table_bare src/main.cyr - "            var probe[1];" => "            var probe[1]; if (n > 0) { var probe_w[4]; }" -> "A: src/main.cyr: probe_w[4]"
+# mutant: block_table_bare src/main.cyr - "if (_kbase_env != 0) {\n" => "if (_kbase_env != 0) {\n    var probe_w[4];\n" -> "A: src/main.cyr: probe_w[4]"
 # mutant: block_marks_named_as_fn src/common/util.cyr - "var _gvs_top = 0;" => "var _gvs_top = 0;\nvar _gvs_mark = 0;" -> "A4: _gvs_mark"
 # mutant: local_named_as_member src/common/util.cyr _gvs_pop "var hi = GVCNT(S);" => "var hi = GVCNT(S); var SYS_GETPID = 0;" -> "A4: SYS_GETPID"
 set -u
@@ -70,7 +70,6 @@ _pp_incdir 481
 _pp_mod_name 768
 _pp_pkgver 65
 _rf_ov 481
-probe 1
 ver_byte 1
 ztail 8
 LIST

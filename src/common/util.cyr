@@ -224,30 +224,54 @@ fn SVCNT(S, v): i64 {
 # patra/mabda compose to >250 in realistic multi-dep programs;
 # the prior 256 cap had a 1-2 release runway before tripping.
 # enum_variant_count[] grew 256×8B=2KB → 1024×8B=8KB; enum_name[]
-# same. +12KB total in the metadata band. Layout shifts:
-# enum_name[] moved 0x214808 → 0x216008. var_enum_id[8192] stays
+# same. +12KB total in the metadata band (both are at 0xDD48000 since 6.8.9). var_enum_id[8192] stays
 # at 0x204000 (variant-keyed; the 8192 cap is the variant cap,
 # not the enum cap — different bucket).
 fn GVENUMID(S, vi): i64 { return load64(_venid_base + vi * 8); }
 fn SVENUMID(S, vi, v): i64 { store64(_venid_base + vi * 8, v); return 0; }
+# ================================================================
+# HOW MANY OF EACH THING A PROGRAM MAY HAVE. Each limit is written here alone: its table, the question at the table, the
+# meter and its warning (`_cap_rows`) read the name. ⛔ A table in another file that has an entry for each struct, field or
+# const is sized by the name too. Through 6.8.8 they were sized by the number, and raising it here alone wrote past them.
+# tests/gates/memory/tables_behind_the_first_thousand.sh. CHANGELOG [6.8.9]
+# ================================================================
+var _STR_MAX = 8388608;     # bytes of string literals (str_data)
+var _ENUM_MAX = 4095;
+var _STRUCT_MAX = 2047;     # a type is one number: `0 - sid` is a struct, and from -2048 down it is a vector
+var _FIELD_MAX = 32768;     # fields of all structs and unions together
+var _CONST_MAX = 65536;     # consts at top level
+var _NAME_MAX = 262144;     # different names (lexid_entries)
+var _TRAIT_MAX = 1024;
+var _TRAIT_FN_MAX = 8192;   # methods of all traits together
+var _IMPL_MAX = 4096;
+var _IMPL_FN_MAX = 32768;   # methods of all impl blocks together
+var _BCALL_MAX = 4096;      # calls of a bound's method in generic fns
+var _PP_MAX = 16383;        # different types behind a pointer to a pointer: a step word holds the number in 14 bits
+fn _str_over(): i64 {
+    _ew("error: string data overflow (", 29);
+    PRNUM(_STR_MAX);
+    _ew(" bytes at most)\n", 16);
+    _die(1);
+    return 0;
+}
 fn GENUMC(S): i64 { return load64(S + 0x214000); }
 fn SENUMC(S, v): i64 {
-    if (v >= 1024) {
-        _ew("error: enum table full (1024) — too many enum decls\n", 54);
+    if (v > _ENUM_MAX) {
+        _ew("error: enum table full (", 24);
+        PRNUM(_ENUM_MAX);
+        _ew(") — too many enum decls\n", 26);
         _die(1);
     }
     store64(S + 0x214000, v);
     return 0;
 }
-fn GENUMVCNT(S, eid): i64 { return load64(S + 0x214008 + eid * 8); }
-fn SENUMVCNT(S, eid, v): i64 { store64(S + 0x214008 + eid * 8, v); return 0; }
+fn GENUMVCNT(S, eid): i64 { return load64(S + 0xDD48000 + eid * 8); }
+fn SENUMVCNT(S, eid, v): i64 { store64(S + 0xDD48000 + eid * 8, v); return 0; }
 # v5.8.22 bite #2 — per-enum name (offset into the tok_names ident
 # pool, S+0xEC00000) for diagnostic messages at exhaustive-match check time.
 # Written by PARSE_ENUM_DEF in pass 1 alongside variant tagging.
-# v5.8.24 — moved 0x214808 → 0x216008 to accommodate
-# enum_variant_count[] growing from 256 to 1024 slots.
-fn GENUMNM(S, eid): i64 { return load64(S + 0x216008 + eid * 8); }
-fn SENUMNM(S, eid, v): i64 { store64(S + 0x216008 + eid * 8, v); return 0; }
+fn GENUMNM(S, eid): i64 { return load64(S + 0xDD50000 + eid * 8); }
+fn SENUMNM(S, eid, v): i64 { store64(S + 0xDD50000 + eid * 8, v); return 0; }
 #inline
 fn GTCNT(S): i64 { return load64(S + 0x18C118); }
 fn STCNT(S, v): i64 { store64(S + 0x18C118, v); return 0; }
@@ -606,12 +630,9 @@ var _FLIT_CAP = 16384;
 # rounded that (0x3F800000; the nearest f32 is 0x3F800001). CHANGELOG [6.7.23]
 var _flit_b32 = 0;
 
-# Intern a float literal (its binary64 `bits`, its binary32 `b32`), returning its index (the token value). The lexer
-# refuses a file past the cap (`_flit_full`), a hard error rather than aliasing
-# slot 0, which is the v6.4.75 fn_table lesson (index N aliasing index 0 of the neighbour was a
-# SILENT miscompile, and silence is exactly what this whole fix is removing).
-# 6.7.23: a float CONST's value is interned here too, after the lexer's literals, and the table grows for it: past the cap
-# this answered -1, which no const asked, so its read loaded the 8 bytes before the table as its value, silently.
+# Intern a float literal (its binary64 `bits`, its binary32 `b32`), returning its index (the token value). The table has room
+# for `_FLIT_CAP` at first and doubles. 6.7.23: a float CONST's value is interned here too, after the lexer's literals. Until
+# 6.8.9 the lexer refused the 16,385th literal all the same, equal ones counted each time.
 fn FLIT_ADD(bits, b32): i64 {
     if (_flit_n >= _flit_slots) { _flit_grow(); }
     var i = _flit_n;
@@ -621,7 +642,6 @@ fn FLIT_ADD(bits, b32): i64 {
     return i;
 }
 var _flit_slots = 0;
-fn _flit_full(): i64 { if (_flit_n >= _FLIT_CAP) { return 1; } return 0; }
 fn _flit_grow(): i64 {
     var c = _flit_slots * 2;
     if (c == 0) { c = _FLIT_CAP; }
@@ -1017,19 +1037,103 @@ fn _dce_raw_note(fi): i64 {
 }
 
 var _codebuf_cap = 0;
-# v6.4.51: the final output image (ELF/Mach-O/PE) is emitted here — an off-heap,
-# lazy-mapped 1 GiB `alloc()` set per-driver, replacing the fixed 16 MiB in-heap
-# region at S+0x4D9D000 (which capped a large single-translation-unit test binary
-# — thoth hit 16.78 MB). Off-heap because it sits mid-heap (regions above it) so
-# it couldn't grow in place; lazy overcommit means only touched pages cost RAM.
-# Every emit/fixup/write site reaches the buffer through this base. CHANGELOG [6.4.51].
+# The final image (ELF, Mach-O, PE, FAE) is written here. 0 until its writer has the file's size: runtime.cyr
+# `_output_open` maps that many bytes then, and gives the address. Through 6.8.8 every compile asked for 1 GiB before it
+# had read a byte, which Windows counts as used and a small board refuses. cx writes its bytecode straight from
+# `_cx_code_base`. CHANGELOG [6.8.9], [6.4.51]
 var _output_base = 0;
-# The output buffer's real capacity, set per-driver: 1 GiB on every platform since
-# v6.4.52, and the six native-code drivers refuse to start when that alloc fails (cx
-# writes its bytecode straight from `_cx_code_base` and never sets it). (Until then macOS and
-# Windows fell back to the fixed 16 MiB S+0x4D9D000 region, retired since.)
-# `_check_output_cap` keys on this so the cap always matches the actual buffer.
-var _output_cap = 0;
+var _output_cap = 0;     # the largest file a compile writes: heap_regions.cyr, 1 GiB. `_check_output_cap` refuses more
+
+# ================================================================
+# BLOCKS OF THEIR OWN: a buffer whose size is known late, or that is outgrown, is a mapping beside the arena and the
+# heap. Its memory is counted when it is written (on Windows when it is mapped), and it can be given back.
+# ⛔ An address into one is good until it is outgrown: take it again after each call that may map. CHANGELOG [6.8.9]
+# ================================================================
+# `n` bytes of zeros, 0 when the system has none. The flags are Linux's (MAP_PRIVATE | MAP_ANONYMOUS, 0x22) and then
+# macOS's (0x1002: it refuses the first, for its 0x20 is no MAP_ANON). agnos has no such call: its 9 is mkdir and its 11
+# mount. Its mmap is 27, the length alone, in pieces of 2 MiB, and its munmap 28.
+fn _mem_map(n): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return syscall(27, (n + 0x1FFFFF) & (0 - 0x200000));
+    #else
+    var p = syscall(9, 0, n, 3, 34, 0 - 1, 0);
+    if (p < 0) { p = syscall(9, 0, n, 3, 0x1002, 0 - 1, 0); }
+    if (p < 4096) { return 0; }
+    return p;
+    #endif
+}
+fn _mem_unmap(p, n): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return syscall(28, p, (n + 0x1FFFFF) & (0 - 0x200000));
+    #else
+    return syscall(11, p, n);
+    #endif
+}
+# `n` bytes for `what`, or the end of the compile by name. A page of zeros lies on each side, for a reader that looks at
+# the byte in front of the first one or a few behind the last.
+fn _mem_block(n, what): i64 {
+    var p = _mem_map(n + 8192);
+    if (p == 0) {
+        _ew("error: cannot map ", 18);
+        PRNUM(n);
+        _ew(" bytes for ", 11);
+        PRSTR(what);
+        PRSTR(" (the system refused it");
+        #ifdef CYRIUS_TARGET_LINUX
+        PRSTR("; check ulimit -v");
+        #endif
+        PRSTR(")\n");
+        _die(1);
+    }
+    return p + 4096;
+}
+# The block of `n` bytes at p goes back.
+fn _mem_drop(p, n): i64 {
+    if (p != 0) { _mem_unmap(p - 4096, n + 8192); }
+    return 0;
+}
+
+# THE TOKENS' TWO WORDS EACH, in blocks that grow by half: the values, and the packed places (GTLINE). Their types are a
+# byte each in the arena (tok_types), so the table that is read 70 times for each token needs no address of its own.
+# ⛔ _TOK_PAST entries of zeros always stand behind the last one that fits. The parser looks past the last token: a few
+# ahead as it reads, and after an error as far as it steps before `_wd_eof_tick` ends the compile, 20,000 times.
+# CHANGELOG [6.8.9]
+var _tkv = 0;       # each block's address less S: the accessors' bodies use their S so, and the add costs less than what an
+var _tkl = 0;       # #inline body pays for a parameter that it does not read
+var _tok_cap = 0;
+var _TOK_MAX = 33554432;    # tok_types' entries; generic.cyr `_ibm_ask` packs a token's index into 25 bits
+var _TOK_PAST = 65536;
+# Room for `n` tokens: 1, or 0 when that is more than there can be.
+fn _tok_room(S, n): i64 {
+    if (n <= _tok_cap) { return 1; }
+    if (n > _TOK_MAX) { return 0; }
+    var c = _tok_cap + (_tok_cap >> 1);
+    if (c < n) { c = n; }
+    if (c > _TOK_MAX) { c = _TOK_MAX; }
+    _tkv = _tok_grow(S, _tkv, c);
+    _tkl = _tok_grow(S, _tkl, c);
+    _tok_cap = c;
+    return 1;
+}
+fn _tok_grow(S, old, c): i64 {
+    var p = _mem_block((c + _TOK_PAST) * 8, "the tokens");
+    if (_tok_cap > 0) {
+        _wcopy(p, S + old, _tok_cap * 8);
+        _mem_drop(S + old, (_tok_cap + _TOK_PAST) * 8);
+    }
+    return p - S;
+}
+fn _tok_need(S, n): i64 {
+    if (_tok_room(S, n) == 1) { return 0; }
+    _ew("error: token limit exceeded: needed ", 36);
+    PRNUM(n);
+    _ew(", cap is ", 9);
+    PRNUM(_TOK_MAX);
+    _ew("\n", 1);
+    _die(1);
+    return 0;
+}
+
 fn _codebuf_grow(S): i64 {
     var nc = _codebuf_cap + 8388608;   # v6.4.49: +8 MiB linear steps (was *2)
     if (nc > 67108864) {
@@ -1044,103 +1148,96 @@ fn _codebuf_grow(S): i64 {
     return 0;
 }
 
-# The capacity meter (CYRIUS_STATS=1, what `cyrius capacity` reads): each table's use against
-# the cap that refuses it — every denominator is the ENFORCED cap
-# (tests/gates/memory/capacity_meter_denominators.sh), and code_size's is the caller's own
-# code-region ceiling. 6.7.20: one copy, printed for every driver from `_capacity_warnings`.
-# Through 6.7.19 it sat inline in the x86-Linux and Win64 drivers only, so on macOS, aarch64
-# Linux and cx CYRIUS_STATS=1 printed nothing at all (the warnings below stand down under it)
-# and `cyrius capacity` said "no stats output from compiler". CHANGELOG [6.7.20]
-fn _capacity_stats(S, codebuf_cap): i64 {
-    if (_env_var_is_1("CYRIUS_STATS") != 1) { return 0; }
-    _ew("cyrius stats:\n", 14);
-    _ew("  fn_table:    ", 15); PRNUM(GFNC(S));
-    _ew(" / 131072\n", 10);   # v6.4.75: the hard ceiling (_fnt_grow's max), was a stale 8192
-    _ew("  identifiers: ", 15); PRNUM(GNPOS(S));
-    _ew(" / 8388608\n", 11);   # v6.5.40: the 8 MB pool (was a stale 524288)
-    _ew("  var_table:   ", 15); PRNUM(GVCNT(S));
-    _ew(" / 1048576\n", 11);   # v6.5.40: `_var_grow`'s ceiling, not the initial 8192 _var_cap
-    _ew("  fixup_table: ", 15); PRNUM(GFCNT(S));
-    _ew(" / ", 3); PRNUM(_fixup_max());   # 6.8.8: was the table's first size
-    _ew("\n", 1);
-    _ew("  string_data: ", 15); PRNUM(GSPOS(S));
-    _ew(" / 2097152\n", 11);
-    _ew("  code_size:   ", 15); PRNUM(GCP(S));
-    _ew(" / ", 3); PRNUM(codebuf_cap);   # v6.4.73: the region's own cap (was a stale 1 MiB)
-    _ew("\n", 1);
-    _fnhash_health(S);
+# ================================================================
+# HOW FULL EACH TABLE IS: one list, `_cap_rows`, for the meter (CYRIUS_STATS=1, what `cyrius capacity` reads) and for the
+# warning that an ordinary compile gives from 85 % on. Every cap in it is the one that refuses the program, by its name or,
+# for the three that grow, by the number in their refusal (tests/gates/memory/capacity_meter_denominators.sh derives each and
+# compiles a program of 84 % and one of 86 %). Until 6.8.9 two lists by hand, and the source, the tokens, the enums, the
+# structs and seven more were in neither. Float literals and the files taken in have no limit and no row.
+# CHANGELOG [6.8.9], [6.7.20], [6.4.50]
+# ================================================================
+var _cap_stats = 0;     # 1 = the meter, every row; 0 = the warning
+var _src_entry = 0;     # the bytes of the entry as it was read (_src_read)
+fn _cap_row(name, used, cap): i64 {
+    if (_cap_stats == 1) {
+        _ew("  ", 2);
+        PRSTR(name);
+        _ew(":", 1);
+        var n = _cstr_len(name);
+        _ew(" ", 1);
+        while (n < 11) { _ew(" ", 1); n = n + 1; }
+        PRNUM(used);
+        _ew(" / ", 3);
+        PRNUM(cap);
+        _ew("\n", 1);
+        return 0;
+    }
+    if (used * 100 / cap < 85) { return 0; }
+    _ew("warning: ", 9);
+    PRSTR(name);
+    _ew(" at ", 4);
+    PRNUM(used * 100 / cap);
+    _ew("% (", 3);
+    PRNUM(used);
+    _ew("/", 1);
+    PRNUM(cap);
+    _ew("): a program that has more than that is refused\n", 48);
+    return 0;
+}
+fn _cap_rows(S): i64 {
+    _cap_row("fn_table", GFNC(S), 131072);
+    _cap_row("identifiers", GNPOS(S), 8388608);        # the bytes of all names
+    _cap_row("var_table", GVCNT(S), 1048576);
+    _cap_row("fixup_table", GFCNT(S), _fixup_max());
+    _cap_row("string_data", GSPOS(S), _STR_MAX);
+    # the larger of the two that the limit holds for: the entry as it was read, and the program with every file taken in
+    var n = GBL(S);
+    if (_src_entry > n) { n = _src_entry; }
+    _cap_row("source", n, _SRC_CAP);
+    _cap_row("tokens", GTCNT(S), _TOK_MAX);
+    _cap_row("names", load64(S + 0x457C000), _NAME_MAX);   # different ones
+    _cap_row("enums", GENUMC(S), _ENUM_MAX);
+    _cap_row("structs", GSTC(S), _STRUCT_MAX);
+    _cap_row("struct_fields", load64(S + 0x1AC018), _FIELD_MAX);
+    _cap_row("consts", _cst_n, _CONST_MAX);
+    _cap_row("traits", _tr_n, _TRAIT_MAX);
+    _cap_row("trait_methods", _trm_n, _TRAIT_FN_MAX);
+    _cap_row("impls", _ti_n, _IMPL_MAX);
+    _cap_row("impl_methods", _tim_n, _IMPL_FN_MAX);
+    _cap_row("bounded_calls", _bs_n, _BCALL_MAX);
+    _cap_row("double_pointers", _pp_n, _PP_MAX);       # different types behind a `**T`
     return 0;
 }
 
-# Soft capacity warnings (85% on the fixed tables, 75% on the code buffer), called once
-# the code is emitted and BEFORE FIXUP: with CYRIUS_DCE=1 it empties the tables
-# (CHANGELOG [6.8.6]). So a compile that FIXUP refuses, for a reachable undefined fn, has
-# printed them, or the meter, all the same. One copy for every driver since v6.4.50.
-# Under CYRIUS_STATS=1 the meter above prints instead (it already shows the numbers).
-# `codebuf_cap` is this target's code-region ceiling and `codebuf_growable` its message
-# form: the native forks pass (67108864, 1) — the 64 MiB growable off-heap buffer; cx passes
-# (_CX_CODE_CAP, 0) — its fixed 4 MiB off-heap code region (backend/cx/emit.cyr), which never grows.
-# Fork-agnostic by construction: every metric is read through its accessor
-# (GFNC/GNPOS/GVCNT/GFCNT/GSPOS/GCP), no hardcoded S+offset. CHANGELOG [6.4.50].
+# Called once the code is emitted and BEFORE FIXUP: with CYRIUS_DCE=1 it empties the tables (CHANGELOG [6.8.6]). So a
+# compile that FIXUP refuses, for a reachable undefined fn, has printed the meter or the warnings all the same. Every driver
+# calls it. `codebuf_cap` is this target's code-region ceiling and `codebuf_growable` its message form: the native forks pass
+# (67108864, 1), the 64 MiB growable off-heap buffer, and warn of it at 75 %; cx passes (_CX_CODE_CAP, 0), its fixed 4 MiB
+# off-heap code region (backend/cx/emit.cyr), which never grows.
 fn _capacity_warnings(S, codebuf_cap, codebuf_growable): i64 {
-    _capacity_stats(S, codebuf_cap);
-    if (_read_env("CYRIUS_STATS") == 0) {
-        # v6.4.75 — warn against the true hard ceiling (32768 = _fnt_grow's max),
-        # NOT the live _fnt_cap. Pre-.75 this divided by _fnt_cap, which DOUBLES as
-        # the table grows (8192→16384→32768): so the warning screamed "99%" at 8191
-        # fns and then went SILENT the instant the table grew (9000/16384 = 54%) —
-        # and back then 8192 was a real corruption cliff, so the silence coincided
-        # exactly with the danger. The six side tables that made 8192 a cliff are
-        # fixed (they now run to the ceiling too), so the honest signal is distance to the
-        # hard error, which no longer moves. v6.5.40 raised that ceiling 32768 -> 131072.
-        # ⚠ EVERY denominator below must equal the LIVE cap. Three have been stale here at
-        # different times (code_size until v6.4.73 reported 269 %, identifiers and var_table
-        # until v6.5.40), so `tests/gates/memory/capacity_meter_denominators.sh` derives all
-        # six from the caps rather than trusting these literals.
-        if (GFNC(S) * 100 / 131072 >= 85) {
-            _ew("warning: fn_table at ", 21);
-            PRNUM(GFNC(S) * 100 / 131072);
-            _ew("% (", 3); PRNUM(GFNC(S));
-            _ew("/131072) — approaching the hard fn limit; split into compilation units\n", 73);
-        }
-        if (GNPOS(S) * 100 / 8388608 >= 85) {
-            _ew("warning: identifier buffer at ", 30);
-            PRNUM(GNPOS(S) * 100 / 8388608);
-            _ew("% (", 3); PRNUM(GNPOS(S));
-            _ew("/8388608 bytes) — reduce includes or split soon\n", 50);
-        }
-        if (GVCNT(S) * 100 / 1048576 >= 85) {
-            _ew("warning: var_table at ", 22);
-            PRNUM(GVCNT(S) * 100 / 1048576);
-            _ew("% (", 3); PRNUM(GVCNT(S));
-            _ew("/1048576) — too many globals + locals\n", 40);
-        }
-        if (GFCNT(S) * 100 / _fixup_max() >= 85) {
-            _ew("warning: fixup_table at ", 24);
-            PRNUM(GFCNT(S) * 100 / _fixup_max());
-            _ew("% (", 3); PRNUM(GFCNT(S));
-            _ew("/", 1); PRNUM(_fixup_max());
-            _ew(") — too many cross-fn refs\n", 29);
-        }
-        if (GSPOS(S) * 100 / 2097152 >= 85) {
-            _ew("warning: string_data at ", 24);
-            PRNUM(GSPOS(S) * 100 / 2097152);
-            _ew("% (", 3); PRNUM(GSPOS(S));
-            _ew("/2097152 bytes)\n", 16);
-        }
-        if (GCP(S) * 100 / codebuf_cap >= 75) {
-            _ew("warning: code buffer at ", 24);
-            PRNUM(GCP(S) * 100 / codebuf_cap);
-            if (codebuf_growable != 0) {
-                _ew("% of 64 MiB ceiling (", 21); PRNUM(GCP(S));
-                _ew(" bytes, +8 MiB/grow)\n", 21);
-            } else {
-                # The fixed cx code region: the cap is main_cx.cyr's, never a size named here
-                # (this read "512 KiB" after the region moved). CHANGELOG [6.7.12]
-                _ew("% of the cx code region (", 25); PRNUM(GCP(S));
-                _ew("/", 1); PRNUM(codebuf_cap);
-                _ew(" bytes)\n", 8);
-            }
+    _cap_stats = _env_var_is_1("CYRIUS_STATS");
+    if (_cap_stats == 1) {
+        _ew("cyrius stats:\n", 14);
+        _cap_rows(S);
+        _cap_row("code_size", GCP(S), codebuf_cap);
+        _fnhash_health(S);
+        return 0;
+    }
+    if (_read_env("CYRIUS_STATS") != 0) { return 0; }
+    if (_had_error == 1) { return 0; }   # the program is refused already, for a table that is full perhaps
+    _cap_rows(S);
+    if (GCP(S) * 100 / codebuf_cap >= 75) {
+        _ew("warning: code buffer at ", 24);
+        PRNUM(GCP(S) * 100 / codebuf_cap);
+        if (codebuf_growable != 0) {
+            _ew("% of 64 MiB ceiling (", 21); PRNUM(GCP(S));
+            _ew(" bytes, +8 MiB/grow)\n", 21);
+        } else {
+            # The fixed cx code region: the cap is main_cx.cyr's, never a size named here
+            # (this read "512 KiB" after the region moved). CHANGELOG [6.7.12]
+            _ew("% of the cx code region (", 25); PRNUM(GCP(S));
+            _ew("/", 1); PRNUM(codebuf_cap);
+            _ew(" bytes)\n", 8);
         }
     }
     return 0;
@@ -1701,9 +1798,9 @@ fn _dfi_note(fi, v): i64 {
 var _struct_tparams = 0;
 var _struct_defstart = 0;
 fn GSTP(S, si): i64 { if (_struct_tparams == 0) { return 0; } return load64(_struct_tparams + si * 8); }
-fn SSTP(S, si, v): i64 { if (_struct_tparams == 0) { _struct_tparams = alloc(1024 * 8); } store64(_struct_tparams + si * 8, v); return 0; }
+fn SSTP(S, si, v): i64 { if (_struct_tparams == 0) { _struct_tparams = alloc((_STRUCT_MAX + 1) * 8); } store64(_struct_tparams + si * 8, v); return 0; }
 fn GSDS(S, si): i64 { if (_struct_defstart == 0) { return 0; } return load64(_struct_defstart + si * 8); }
-fn SSDS(S, si, v): i64 { if (_struct_defstart == 0) { _struct_defstart = alloc(1024 * 8); } store64(_struct_defstart + si * 8, v); return 0; }
+fn SSDS(S, si, v): i64 { if (_struct_defstart == 0) { _struct_defstart = alloc((_STRUCT_MAX + 1) * 8); } store64(_struct_defstart + si * 8, v); return 0; }
 # 6.6.10 — the FLOAT KIND of a struct/union field, one byte per packed field-pool entry
 # (1 = f64, 2 = f32, 0 = everything else), so `p.x` on an `x: f64` field loads TYPED and
 # `p.x + p.y` takes the float arm. The ftype cell cannot carry it: an f64 field is 8 bytes
@@ -1714,15 +1811,15 @@ fn SSDS(S, si, v): i64 { if (_struct_defstart == 0) { _struct_defstart = alloc(1
 var _fld_fk = 0;
 fn SFFK(S, ent, k): i64 {
     ent = ent & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
-    if (_fld_fk == 0) { _fld_fk = alloc(8192); }
+    if (ent >= _FIELD_MAX) { return 0; }
+    if (_fld_fk == 0) { _fld_fk = alloc(_FIELD_MAX); }
     store8(_fld_fk + ent, k);
     return 0;
 }
 fn GFFK(S, si, fi): i64 {
     if (_fld_fk == 0) { return 0; }
-    var ent = (load64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
+    var ent = (load64(S + 0xDD40000 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= _FIELD_MAX) { return 0; }
     return load8(_fld_fk + ent);
 }
 # 6.7.3 (B2) — one byte per field: declared `: bool` (a store into it is checked, a load of it is a
@@ -1730,15 +1827,15 @@ fn GFFK(S, si, fi): i64 {
 var _fld_bool = 0;
 fn SFBOOL(S, ent, b): i64 {
     ent = ent & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
-    if (_fld_bool == 0) { if (b == 0) { return 0; } _fld_bool = alloc(8192); }
+    if (ent >= _FIELD_MAX) { return 0; }
+    if (_fld_bool == 0) { if (b == 0) { return 0; } _fld_bool = alloc(_FIELD_MAX); }
     store8(_fld_bool + ent, b);
     return 0;
 }
 fn GFBOOL(S, si, fi): i64 {
     if (_fld_bool == 0) { return 0; }
-    var ent = (load64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
+    var ent = (load64(S + 0xDD40000 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= _FIELD_MAX) { return 0; }
     return load8(_fld_bool + ent);
 }
 # 6.7.10 (B7) — one byte per field: an UNSIGNED narrow field (`u8` / `u16` / `u32`, ftype
@@ -1749,15 +1846,15 @@ fn GFBOOL(S, si, fi): i64 {
 var _fld_uns = 0;
 fn SFUNS(S, ent, b): i64 {
     ent = ent & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
-    if (_fld_uns == 0) { if (b == 0) { return 0; } _fld_uns = alloc(8192); }
+    if (ent >= _FIELD_MAX) { return 0; }
+    if (_fld_uns == 0) { if (b == 0) { return 0; } _fld_uns = alloc(_FIELD_MAX); }
     store8(_fld_uns + ent, b);
     return 0;
 }
 fn GFUNS(S, si, fi): i64 {
     if (_fld_uns == 0) { return 0; }
-    var ent = (load64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
-    if (ent >= 8192) { return 0; }
+    var ent = (load64(S + 0xDD40000 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= _FIELD_MAX) { return 0; }
     return load8(_fld_uns + ent);
 }
 # v6.3.9 (F-fns): the ACTIVE generic-instantiation binding — up to 2 type-params,
@@ -1947,8 +2044,7 @@ fn GVSI(S, vi): i64 { return load64(_vgsi_base + vi * 8); }
 # v5.11.64 — stable mirror of FIXUP's prefix-sum table. Each entry
 # is the byte offset of var vi within the var area (post m128
 # alignment padding for size > 8 vars). Written in lockstep with
-# the codebuf-fixup `pfx` scratch at `_output_base`+131072 (latter gets
-# clobbered once output writing passes 128 KB into output_buf).
+# the codebuf-fixup's `pfx` block (x86/fixup.cyr).
 fn GVOFF(S, vi): i64 { return load64(_vgoff_base + vi * 8); }
 # ⛔ 6.6.13 — EVERY GLOBAL STARTS AT ITS NATURAL ALIGNMENT. The one rule every layout pass
 # applies before it records a global's offset: x86 FIXUP (both loops), aarch64 FIXUP, PE
@@ -2245,9 +2341,10 @@ fn SCLINE(S, v): i64 { store64(S + 0x18FCB8, v); return 0; }
 # in the high 32 bits + the line number in the low 32. GTLINE masks to the line
 # (all ~30 readers use it purely as a line number); GTOFF reads the offset for the
 # column + source-excerpt. STLINE writes the whole packed word (ADDTOK builds it).
-fn GTLINE(S, ti): i64 { return load64(S + 0xCC00000 + ti * 8) & 0xFFFFFFFF; }
-fn GTOFF(S, ti): i64 { return load64(S + 0xCC00000 + ti * 8) >> 32; }
-fn STLINE(S, ti, v): i64 { store64(S + 0xCC00000 + ti * 8, v); return 0; }
+fn GTLINE(S, ti): i64 { return load64(S + _tkl + ti * 8) & 0xFFFFFFFF; }
+fn GTOFF(S, ti): i64 { return load64(S + _tkl + ti * 8) >> 32; }
+fn GTLW(S, ti): i64 { return load64(S + _tkl + ti * 8); }   # the word itself, as STLINE takes it
+fn STLINE(S, ti, v): i64 { store64(S + _tkl + ti * 8, v); return 0; }
 
 # Block scoping
 #inline
@@ -3907,43 +4004,114 @@ fn _xd_check(S, d0, tag): i64 {
 #
 # Bounded at 480 on purpose: a top-level `var x[N]` is N*8 bytes under cycc but N
 # BYTES under cybs, and this file is on the seed path — 480 is inside 512 either way.
-# v6.5.22 — BASE OFFSET of the raw-stdin / preprocessor WORKING buffer.
-#
-# It was 0 (S + 0) with a 1 MB cap, and that cap became consumer-blocking: sigil's
-# bundle is 1,084,265 B, mabda's 1,259,999 B and drishti's 1,403,806 B — all three
-# refused with `input exceeds 1MB buffer`. It could not simply grow in place: the
-# 0x100000-0x18F830 gap above it is OCCUPIED (fn_name_hash 0x110000, fn_start_hash
-# 0x114000, var_noffs 0x11A000, var_sizes 0x12A000, var_types 0x13A000).
-#
-# So it moved (v6.4.52) into the RETIRED `output_buf` band — 16 MB at 0x4D9D000, contiguous
-# immediately above preprocess_out and ending exactly at the locals table. ⚠ THAT PLACEMENT IS
-# HISTORY as of v6.5.39: sitting directly on top of preprocess_out is exactly what capped the
-# preprocessor at 8 MB, so this buffer moved again, to the arena top, and preprocess_out took
-# the vacated band. ⭐ It also retires the old `tok_names`-nested-inside-input_buf hazard
-# and its "pool end must stay <= 0x100000" constraint — the buffer no longer
-# overlaps tok_names at all.
-#
-# ⚠ This is the base for RAW INPUT *and* for every preprocessor pass, because the
-# passes write to preprocess_out and COPY BACK here (PP_MACRO_PASS). Anything
-# reading the source stream reads `S + _SRCB + <offset>`.
-# ⭐ v6.5.39 — RELOCATED 0x4D9D000 -> 0x7400000 (the arena top) so `preprocess_out` can grow
-# into the 16 MB this vacates. `preprocess_out`'s 8 MB ceiling was a HARD BUILD FAILURE with no
-# flag, no env var and no manifest key: a project that hit it could only make its source
-# smaller, and in practice that meant hand-vendoring a subset of its dependencies. thoth was at
-# ~96 % of the cap before adding anything, and a dozen sibling repos measure 8-12 MB.
-#
-# ⚠ WHY input_buf MOVED AND preprocess_out DID NOT, which is the whole reason this is a small
-# change: `preprocess_out`'s base is a bare literal `0x459D000` at ~90 code sites across 8
-# files, while this buffer's base is THIS ONE named constant. Growing preprocess_out in place
-# and shifting everything above it would instead have moved `fn_local_names` (60 code sites).
-# Same pattern the map already used twice — lexid_entries and the per-fn local tables were both
-# relocated to the arena top when they were boxed in.
-#
-# ⚠ THE TWO CAPS MUST STAY EQUAL. `PP_REF_PASS` copies its expanded output from preprocess_out
-# back into THIS buffer, so a preprocess_out larger than _SRC_CAP would overflow the arena.
-# `tests/gates/memory/preprocess_arena_caps.sh` fails the build if they diverge.
-var _SRCB = 0x7400000;
-var _SRC_CAP = 25165824;
+# ================================================================
+# THE SOURCE IN MEMORY. Three buffers hold it while it is preprocessed (src/frontend/lex/pp/):
+#   S + _SRCB   the entry as it was read, a block that grows while it is read (_src_read). PP_PASS is its last reader and
+#               gives it back; PP_MACRO_PASS takes one of its own size there for its input.
+#   _ppo        what a pass writes: preprocess_out, 65 MiB of the arena at 0x7400000 (main.cyr's map). The lexer, the file
+#               map and every message read it there and nowhere else.
+#   _ppt        PP_IFDEF_PASS's input, a block for each of its walks that is longer than the one before.
+# ⛔ The last byte of each is the last that its user asked for. A pass asks before it writes (_ppo_room), for the whole of
+# what is left of its input and _PP_ROOM more: one construct never writes more than that (an expansion of the largest
+# macro is 4.2 MB), but for a file that is taken in, whose reader asks by its size, and a derive, which asks by its names.
+# A text that outgrows the arena's 65 MiB goes on in a block of its own, and so does the pass: when all is done it is
+# small enough (the comments of a file count only until it is taken in) and comes back, or the program is refused with the
+# size that it has. Through 6.8.8 the limit was 24 MiB, asked for by a number in eleven places and by no one in
+# PP_MACRO_PASS: a right program of 62 MiB ran over the end into that pass's own input. CHANGELOG [6.8.9], [6.5.39]
+# ================================================================
+var _SRCB = 0;              # the entry's address less S
+var _srcb_cap = 0;          # its bytes, 0 when there is none
+var _SRC_CAP = 67108864;    # 64 MiB: the entry as it is read, and the program with every file taken in
+var _SRC_TAIL = 1048576;    # behind that in the arena: what the two modes append to a finished program (_bnd_finish, _cov_finish)
+var _PP_ROOM = 8388608;
+var _SRC_MOST = 536870912;  # a text that goes on past this is not read to its end: it may have none (`yes | cycc`, a device)
+var _ppo = 0;
+var _ppo_cap = 0;
+var _ppt = 0;
+var _ppt_cap = 0;
+
+# Room for `n` bytes of the entry, of which the first `keep` are there already.
+fn _srcb_room(S, n, keep): i64 {
+    if (n <= _srcb_cap) { return 0; }
+    var c = _srcb_cap * 2;
+    if (c < 262144) { c = 262144; }
+    if (c > _SRC_CAP) { c = _SRC_CAP; }
+    if (c < n) { c = n; }
+    var p = _mem_block(c, "the source");
+    _wcopy(p, S + _SRCB, keep);
+    _srcb_drop(S);
+    _SRCB = p - S;
+    _srcb_cap = c;
+    return 0;
+}
+# The entry's block goes back. ⛔ The passes know the entry's text by `base == S + _SRCB`, and a block that is mapped
+# later can get the same address: so that is 0 from here on, and a read of it ends the compile.
+fn _srcb_drop(S): i64 {
+    if (_srcb_cap > 0) { _mem_drop(S + _SRCB, _srcb_cap); }
+    _SRCB = 0 - S;
+    _srcb_cap = 0;
+    return 0;
+}
+# Where the pass that runs writes, with room for `n` bytes behind the `op` that it has written. ⛔ It can be another place
+# than before: a pass takes it from here each time.
+fn _ppo_room(S, op, n): i64 {
+    if (op + n <= _ppo_cap) { return _ppo; }
+    if (op > _SRC_MOST) { _src_over(op); }
+    var c = op + n + ((op + n) >> 1);
+    var p = _mem_block(c, "the program's text");
+    _wcopy(p, _ppo, op);
+    if (_ppo != S + 0x7400000) { _mem_drop(_ppo, _ppo_cap); }
+    _ppo = p;
+    _ppo_cap = c;
+    return p;
+}
+# The preprocessed program, in the arena, where the lexer reads it; or the refusal of one that is over the limit.
+fn _ppo_home(S): i64 {
+    var n = GBL(S);
+    if (n > _SRC_CAP) { _src_over(n); }
+    if (_ppo != S + 0x7400000) {
+        _wcopy(S + 0x7400000, _ppo, n);
+        _wzero(S + 0x7400000 + n, 64);   # a name that the end cuts short ends there
+        _mem_drop(_ppo, _ppo_cap);
+        _ppo = S + 0x7400000;
+        _ppo_cap = _SRC_CAP + _SRC_TAIL;
+    }
+    return 0;
+}
+fn _ppt_room(n): i64 {
+    if (n <= _ppt_cap) { return 0; }
+    _mem_drop(_ppt, _ppt_cap);
+    _ppt_cap = n + (n >> 3);
+    _ppt = _mem_block(_ppt_cap, "the preprocessor's input");
+    return 0;
+}
+fn _src_over(n): i64 {
+    _ew("error: the program is ", 22);
+    if (n > _SRC_MOST) { n = _SRC_MOST; _ew("more than ", 10); }
+    PRNUM(n);
+    _ew(" bytes of source with its includes, and the limit is ", 53);
+    PRNUM(_SRC_CAP);
+    _ew("\n", 1);
+    _die(1);
+    return 0;
+}
+# The whole of `fd` at S + _SRCB, for every driver; its length. What does not fit is read all the same, to say how much it
+# is. 64 KiB a read: Windows touches the whole buffer that a read names.
+fn _src_read(S, fd): i64 {
+    var n = 0;
+    while (1 == 1) {
+        _srcb_room(S, n + 65536, n);
+        var r = syscall(SYS_READ, fd, S + _SRCB + n, 65536);
+        if (r <= 0) { break; }
+        n = n + r;
+        _src_entry = n;
+        if (n > _SRC_CAP) {
+            while (r > 0 && n <= _SRC_MOST) { r = syscall(SYS_READ, fd, S + _SRCB, 65536); if (r > 0) { n = n + r; } }
+            _src_over(n);
+        }
+    }
+    return n;
+}
 
 var _pp_incdir[512];
 var _pp_incdir_len = 0;
@@ -4170,7 +4338,7 @@ fn _xm_back(S, off, dst, n): i64 {
         var lim = 0;
         if (r >= 0) { lim = load64(_xm + r * 48) + load64(_xm + r * 48 + 8); }
         while (p > lim) {
-            var ch = load8(S + 0x459D000 + p - 1);
+            var ch = load8(S + 0x7400000 + p - 1);
             if (ch == 10) { return c; }
             if (dst != 0) { store8(dst + n - 1 - c, ch); }
             c = c + 1;
@@ -4205,7 +4373,7 @@ fn _xm_fwd(S, off, dst): i64 {
         var lim = bl;
         if (nr < _xm_n) { if (load64(_xm + nr * 48) < lim) { lim = load64(_xm + nr * 48); } }
         while (p < lim) {
-            var ch = load8(S + 0x459D000 + p);
+            var ch = load8(S + 0x7400000 + p);
             if (ch == 10) { return c; }
             if (dst != 0) { store8(dst + c, ch); }
             c = c + 1;
@@ -4243,7 +4411,7 @@ fn _xm_excerpt(S, off): i64 {
 }
 
 # v6.4.60 (DX diagnostics): derive the 1-based BYTE column of a token from its
-# packed start offset (GTOFF) by back-scanning preprocess_out (S+0x459D000) to
+# packed start offset (GTOFF) by back-scanning preprocess_out (S+0x7400000) to
 # the preceding newline. off==0 (unpacked token / buffer start) → column 1. The
 # expanded-buffer column equals the original-source column (the preprocessor
 # copies source lines verbatim, inserting only whole #@file marker lines).
@@ -4251,7 +4419,7 @@ fn _err_col(S, off): i64 {
     if (_xm_n > 0) { return _xm_back(S, off, 0, 0) + 1; }   # 6.7.17: past an in-line expansion (see `_xm`)
     var ls = off;
     while (ls > 0) {
-        if (load8(S + 0x459D000 + ls - 1) == 10) { break; }
+        if (load8(S + 0x7400000 + ls - 1) == 10) { break; }
         ls = ls - 1;
     }
     return off - ls + 1;
@@ -4308,7 +4476,7 @@ fn _err_head_at(S, ti): i64 {
 
 # v6.4.60 (DX diagnostics): print the offending source line + a caret under the
 # column. Slices the line containing the current token's byte offset out of
-# preprocess_out (S+0x459D000, still resident through parse+emit) bounded by
+# preprocess_out (S+0x7400000, still resident through parse+emit) bounded by
 # GBL(S), then writes (col-1) spaces + '^'. off==0 / out-of-range → skip (no
 # crash). Byte column — tabs count as 1 (documented caveat). Format:
 #     <source line>
@@ -4323,12 +4491,12 @@ fn _err_excerpt_at(S, ti): i64 {
     if (_xm_n > 0) { return _xm_excerpt(S, off); }   # 6.7.17: the source line, rebuilt (see `_xm`)
     var ls = off;
     while (ls > 0) {
-        if (load8(S + 0x459D000 + ls - 1) == 10) { break; }
+        if (load8(S + 0x7400000 + ls - 1) == 10) { break; }
         ls = ls - 1;
     }
     var le = off;
     while (le < bl) {
-        if (load8(S + 0x459D000 + le) == 10) { break; }
+        if (load8(S + 0x7400000 + le) == 10) { break; }
         le = le + 1;
     }
     # v6.5.20 — WINDOW a long line. `#derive` now emits its whole generated block on ONE
@@ -4337,7 +4505,7 @@ fn _err_excerpt_at(S, ti): i64 {
     # whole that was ~19 KB of stderr for ONE diagnostic — the line, then one space per
     # column for the caret. Lines up to 200 bytes take the ORIGINAL path byte-for-byte:
     # `lead`/`trail` stay 0, `ws`/`we` stay `ls`/`le`, and the writes are identical.
-    return _err_excerpt_ln(S + 0x459D000 + ls, le - ls, off - ls);
+    return _err_excerpt_ln(S + 0x7400000 + ls, le - ls, off - ls);
 }
 # The excerpt of the `len`-byte line at `lp`, the caret under byte `ci` (6.7.17: shared with the expansion map's
 # rebuilt line, `_xm_excerpt`).
@@ -4524,7 +4692,7 @@ fn _err_unname(S): i64 {
     if (v >= 0) { if (v < GNPOS(S)) { return 0; } }
     var z = 0;
     while (load8(S + 0xEC00000 + z) != 0) { z = z + 1; }
-    store64(S + 0xAC00000 + ti * 8, z);
+    STOKVAL(S, ti, z);
     return 0;
 }
 fn ERR_EXPECT(S, expected_type): i64 {
@@ -4668,7 +4836,7 @@ fn _sn_prefix(S, nm): i64 {
     var i = 0;
     while (i < sc) {
         if (_sinst_base(i + 1) > 0) {
-            var sn = S + 0xEC00000 + load64(S + 0x1A6018 + i * 8);
+            var sn = S + 0xEC00000 + load64(S + 0xDD30000 + i * 8);
             var q = S + 0xEC00000 + nm;
             var k = 0;
             var go = 1;

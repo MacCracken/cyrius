@@ -1136,12 +1136,9 @@ fn _bck_file(S, tb): i64 {
     var n = 0;
     while (load8(nm + n) != 0) { n = n + 1; }
     var so = GSPOS(S);
-    if (so + n + 1 > 2097152) {
-        _ew("error: string data overflow (2MB limit)\n", 40);
-        _die(1);
-    }
+    if (so + n + 1 > _STR_MAX) { _str_over(); }
     var k = 0;
-    while (k <= n) { store8(S + 0x21A000 + so + k, load8(nm + k)); k = k + 1; }
+    while (k <= n) { store8(S + 0xD520000 + so + k, load8(nm + k)); k = k + 1; }
     _sp_set(S, so + n + 1);   # 6.7.21: a known writer (util.cyr)
     if (_bck_fsn < 2048) {
         S64(_bck_fs + _bck_fsn * 16, foff);

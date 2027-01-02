@@ -444,15 +444,18 @@ check "  …so the forward ref after the fn is seen" "10:ES_B:11" "$(iw "$LX/esc
 run_prog "$LX/fn_name_prefixed.cyr"
 check "runtime: fn_name_prefixed is a valid program (pub/public/#inline fn all parse)" 0 "$RUN_RC"
 check "snake_case: 'pub fn', 'public fn' and '#inline fn' names are checked too (prose/string/Type_method are not)" "2 3 4 5" "$(nl_warn "$LX/fn_name_prefixed.cyr" 'fn name should be snake_case')"
-nmain=0; bad=0
-for m in "$ROOT"/src/main*.cyr; do
+# each fork with a string that holds a raw newline, in braces, behind it: six of them had one of their own until 6.8.9
+nmain=0; bad=0; mkdir "$T/forks"
+for f in "$ROOT"/src/main*.cyr; do
+    m="$T/forks/${f##*/}"
+    { cat "$f"; printf 'if (bl < 0) {\n    while (bl < 0) { syscall(SYS_WRITE, 2, "error: no source buffer\n", 24); }\n}\n'; } > "$m"
     nmain=$((nmain + 1))
     if ! lint_run "$m"; then echo "  FAIL: $m — $LHARD"; bad=$((bad + 1))
     elif [ "$(grep -c 'unclosed braces at end of file' "$T/le" || :)" != 0 ]; then echo "  FAIL: $m draws 'unclosed braces'"; bad=$((bad + 1)); fi
 done
 check "no src/main*.cyr fork draws the false 'unclosed braces'" 0 "$bad"
 check "  (fork floor: all 7 forks linted)" yes "$([ "$nmain" -ge 7 ] && echo yes || echo no)"
-nraw=$(grep -l 'buffer$' "$ROOT"/src/main*.cyr | wc -l | tr -d ' ' || :)
+nraw=$(grep -l 'buffer$' "$T"/forks/main*.cyr | wc -l | tr -d ' ' || :)
 check "  (premise: >= 6 forks really carry the raw-newline string)" yes "$([ "$nraw" -ge 6 ] && echo yes || echo no)"
 printf 'var ws_help = "usage:   \n\n\n  cyr run\n";\nfn ws_f(): i64 { return 0; }\nvar ws_x = 1;   \n\n\nfn ws_g(): i64 { return ws_x; }\nsyscall(60, 0);\n' > "$T/rawstr_ws.cyr"
 check "  (premise: the string's line 1 ends in spaces, its lines 2-3 are blank)" "1 2" "$(sed -n 1p "$T/rawstr_ws.cyr" | grep -c ' $') $(sed -n 2,3p "$T/rawstr_ws.cyr" | grep -c '^$')"
