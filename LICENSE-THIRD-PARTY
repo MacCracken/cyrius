@@ -9,7 +9,8 @@ Each notice also stands in the library file, as a comment in front of the code t
 lib/ has the files that they released. The comment comes into the file with the library's next release. Until then the
 notice stands only here.
 
-A compiled program has no comments, and this file is made to go along with a program. Sun's notice asks that it is
+A compiled program has no comments, and this file is made to go along with a program: take the sections of the lib/
+files that your program uses. Sun's notice asks that it is
 preserved. The MIT license asks to be included in all copies or substantial portions. The BSD licenses ask to be
 reproduced in the documentation or other materials that come with a binary. Unicode's asks to appear with the data or
 in the documentation. Adobe's words on the font metrics ask that all copyright notices are retained. The notices of
