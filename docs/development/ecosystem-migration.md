@@ -94,7 +94,8 @@ distance `t - s` from another `Str`, a `cstring`, a `*u8`, `&x`.
 - **`p + u` with an inline `Str` u and a parameter declared a number or a pointer passes the address of its bytes (d1)**, as the call
   does. It was the address of the `Str`.
 - **What works now and did not:** `println(42)` and `println(0)`; `println(x)` in a generic at an `i8`, `i16` or `i32`; `MT { &t2, 1 }` with a T of
-  more than one field, which was *missing struct field in initializer*; `return pa;` from a function that gives an S.
+  more than one field, which was *missing struct field in initializer*; `return pa;` from a function that gives an S; `w.s = l + q;` with
+  a pointer q and an operator that gives a struct over 8 bytes, which stored its first number alone, and `(l + q).b`, which crashed.
 
 #### The source limits
 

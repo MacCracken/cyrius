@@ -30,14 +30,15 @@ And the answers of 2027-01-01 to the release's twelve questions ("Yes, all", the
   and `t - s` of two `Str`s.
 - **Q3** `#derive(Deserialize, strict)`. A strict type holds only strict types, and `null` is taken for a `Str` and a
   `cstring` alone.
-- **Q4** mabda's tests run on an AMD and an NVIDIA card before its tag. They ran on 2027-01-01 on a Cezanne and a TU116: 21
-  gates through wgpu on each, 86 of the 89 native ones on AMD and 17 of the 23 on NVIDIA (the others need the screen), all
-  green.
+- **Q4** mabda's tests run on an AMD and an NVIDIA card before its tag. They ran on 2027-01-01, on an AMD Cezanne and an
+  NVIDIA TU116: 21 programs through wgpu on each, 86 of the 89 native ones on AMD and 17 of the 23 on NVIDIA, all green. The
+  nine others need the display or the card node.
 - **Q5** sandhi's jar takes a cookie for a whole domain only when the program gives it a check for public suffixes.
 - **Q6** vani speaks to PipeWire itself, in a module with a file of its own ("it can be a module like vani-pipewire").
   Its rule "Direct ALSA ioctls only" stays for the rest of vani.
-- **Q7** `t = if (c) { a } else { b };` of two `Str`s and `MT { &t2, 1 }` copy the struct. The first ends the decision of
-  2026-10-18 to keep the one-word store (6.7.15's D15).
+- **Q7** `t = if (c) { a } else { b };` of two `Str`s copies the one it chooses, and `MT { &t2, 1 }` copies t2 where the
+  first field of MT is a struct of t2's type. The first ends the decision of 2026-10-18 to keep the one-word store (6.7.15's
+  D15).
 - **Q8** `println` prints every whole number, 42 and 0 written out too, and a float is refused by name. `f(0)` calls `f_int`.
 - **Q9** `callptr(p, x)?` and a float for a tuple parameter are refused. That takes floats out of the decision of
   2026-10-18 by which a name passes as an address (6.7.15's D36, 6.7.16's D23).
@@ -174,6 +175,8 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
   undefined names, and the value at the cut was a wrong number.
 - **A program whose `#define` macros expand to much text compiles.** The expansion was written past the end of a buffer, and
   a right program was refused with *expected ';', got ..*.
+- **`l + q`, a struct and a pointer through the program's own operator, is a struct in every place.** `w.s = l + q;` into a
+  field of more than 8 bytes stored the first number alone, with no message, and `return mk(1) + q;` and `(l + q).b` crashed.
 - **`println(x)` in a generic prints x when T is an `i8`, `i16` or `i32`.** The program crashed.
 - **A generic finds its T from the name of an array of pointers (b):** `var o: S = hh(pa);` with
   `fn hh<T>(x: *T): T` crashed.
@@ -190,9 +193,10 @@ eleven for Q1, one for Q2, one for a float passed for a `cstring`. No other one 
 - **A line that holds only a comment is left out as its file is taken in**, with the line numbers kept. The compiler
   compiles itself with 2 % fewer instructions, and such lines do not count as source.
 - **A compile asks the system for about 530 MiB, where it asked for 1,810.** The buffers for the source, the tokens and the file
-  that is written have the size that they need. In use are 52 MiB for a self-compile on x86_64 Linux (103), and 40 on
-  Windows (93), which counts what is asked for too: 321 MiB there (1,329).
-- **A program of many consts compiles faster:** 16,000 of them took 0.41 s and take 0.02.
+  that is written have the size that they need. In use are 35 MiB for a self-compile on x86_64 Linux (47) with pages of 4
+  KiB; where the system gives large pages by itself it is about 100 (106). On Windows, which counts what is asked for too, it
+  is 40 (93), and 321 asked for (1,329).
+- **A program of many consts compiles faster:** 16,000 of them took 0.27 s on one fast core and take 0.013.
 
 ### Changed: folds
 
@@ -291,7 +295,7 @@ notices](docs/development/issues/archived/2027-01-01-the-notices-of-the-ported-m
 - **Generated programs before the tag:** <<FIG: what ran>>.
 - <<FIG: the gate: `release-gate.sh` is GREEN on ..>>
 - **Not run:** a boot of agnos (sandhi's lookup by name ran against a fake kernel), and a kernel image on a board, for any target.
-  Of mabda, nine native gates that need the screen or the card node did not run on a card.
+  Of mabda, the nine native tests that need the display or the card node did not run on a card.
 
 ## [6.8.8] — 2027-01-01
 
