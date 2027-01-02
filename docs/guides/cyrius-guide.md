@@ -7266,7 +7266,8 @@ Some cases that are easy to miss:
 - **A branch that is a handle, or a struct of 8 bytes or less, gives the struct and no pointer to it.** So `q = if (c) { h }
   else { k };` with `q: *S` copies it into what `q` points at. Where a `*S` is made, in a declaration, an argument, an element of
   a literal and a `return`, it is refused (6.8.9; its first number was taken for the address, and the program crashed). Branch
-  on pointers: `&x`, or `var p: *S = h;` for a handle `h`.
+  on pointers: `&x`, or `var p: *S = h;` for a handle `h`. As the right operand of an operator it is taken: `l + if (c) { h } else
+  { k }` passes the address of a copy to a `*S`, as `l + mk()` does.
 - The result is a `bool` when every branch is boolean: `var b: bool = if (c) { x > 0 } else { false };`.
 - In a generic, a branch of type `T` has the kind that `T` gives it ([Generic Functions](#generic-functions)).
 

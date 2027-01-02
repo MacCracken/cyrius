@@ -32,7 +32,7 @@ fn _pa_chk(S, fi, k, a, e): i64 {
         dw = 1;
         if (sp == _STR_SID(S)) { if (_csv_err(S, a, e) == 1) { return 1; } }   # 6.8.9: a `cstring` is no `Str` here either
     }
-    elif (dw == 1) { if (_ie_sval(S, a, e, sp) == 1) { return 1; } }   # 6.8.9: an if value of a struct into a `*S`
+    elif (dw == 1 && a != _sop_rti) { if (_ie_sval(S, a, e, sp) == 1) { return 1; } }   # 6.8.9: an if value of a struct into a `*S`
     var sa = _pa_sid(S, a, e);
     if (sa <= 0) {   # 6.8.6: an if-expression whose branches differ, a handle no argument arm read
         if (dw == 1 && sp == _STR_SID(S)) { if (_strl_err(S, a, e) == 1) { return 1; } }   # 6.8.8: a branch that is a string literal
@@ -428,7 +428,8 @@ fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
 # (6.7.10's B7-1): `q = if (c) { h } else { k };` copies it into what q points at. Where a pointer is made, a declaration, an argument, a
 # literal's element, a `return`, there is no place for it, and its word was the pointer: `var q: *S = if (c) { h } else { k };` with an S of
 # 8 bytes crashed at `q.a`, for two handles with no message. A wider S is refused there (`_ie_big_err`). The value [ti, e) for a `*S` of the
-# struct `ds`: 1 = such an if, each of its branches the struct, refused at the first. CHANGELOG [6.8.9]
+# struct `ds`: 1 = such an if, each of its branches the struct, refused at the first. An operator's right operand is not asked (`_pa_chk`): the
+# operator puts the value into a temp and passes its address, so `l + if (c) { h } else { k }` is right, as `l + mk()` is. CHANGELOG [6.8.9]
 fn _ie_sval(S, ti, e, ds): i64 {
     if (e <= ti || ds <= 0 || ds >= 2048) { return 0; }
     var a = _ie_unparen(S, ti, e);

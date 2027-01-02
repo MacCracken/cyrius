@@ -231,6 +231,7 @@
 # mutant: left_operand_hides_the_default src/frontend/parse/expr/term.cyr _op_lhs_word " || _pd_row(fi) != 0) {" => ") {" -> "OLp (x86"
 # mutant: left_operand_has_no_way_out src/frontend/parse/expr/term.cyr _op_lhs_word "    _ssc_ol = 1;" => "" -> "OL (x86"
 # mutant: an_if_of_handles_is_an_address src/frontend/parse/types/ptr_ann.cyr _ppd_say "{ if (_ie_sval(S, ti, e, ds) == 1) { return 1; } }" => "{ }" -> "IV (x86"
+# mutant: an_if_of_structs_is_no_operand src/frontend/parse/types/ptr_ann.cyr _pa_chk "    elif (dw == 1 && a != _sop_rti) {" => "    elif (dw == 1) {" -> "K33 (x86"
 # mutant: an_if_of_handles_is_an_argument src/frontend/parse/types/ptr_ann.cyr _pa_chk "if (_ie_sval(S, a, e, sp) == 1) { return 1; }" => "" -> "IVa (x86"
 # mutant: an_if_of_inline_structs_is_an_address src/frontend/parse/types/ptr_ann.cyr _ie_svals "if (_hl_dinl(S, a, pe) != ds) { if (_hl_dstar_e(S, a, pe, 0) != ds) { return 0; } }" => "return 0;" -> "IVc (x86"
 # mutant: an_if_that_is_copied_is_refused src/frontend/parse/types/ptr_ann.cyr _ppd_say "if (dd == 1 && mk == 1) {" => "if (dd == 1) {" -> "K31 (x86"
@@ -1929,8 +1930,8 @@ IVE="an if expression branch cannot be a struct value where a '*S' is wanted: st
 with IV "two handles: declared, the filed program; in parentheses, an elif, an if in an if" "$IVE" 'fn m(c): i64 { var h: S = &g; var k: S = &g2; var q: *S = if (c) { @@h } else { k };
     var r: *S = (if (c) { (@@h) } else { (k) }); var s: *S = if (c) { @@h } elif (c == 2) { h } else { k }; var t: *S = if (c) { if (c) { @@h } else { k } } else { h }; return q.a + r.a + s.a + t.a; }
 syscall(60, m(1));'
-with IVa "an argument: of a fn, a later one, a method, an operator, through &f" "$IVE" 'fn m(c): i64 { var h: S = &g; var k: S = &g2; var l = S { 1 };
-    return tp(if (c) { @@h } else { k }) + t2(1, if (c) { @@h } else { k }) + l.mp(if (c) { @@h } else { k }) + (l - (if (c) { @@h } else { k })) + callptr(&tp, if (c) { @@h } else { k }); }
+with IVa "an argument: of a fn, a later one, a method, an operator's fn by its name, through &f" "$IVE" 'fn m(c): i64 { var h: S = &g; var k: S = &g2; var l = S { 1 };
+    return tp(if (c) { @@h } else { k }) + t2(1, if (c) { @@h } else { k }) + l.mp(if (c) { @@h } else { k }) + S_sub(l, if (c) { @@h } else { k }) + callptr(&tp, if (c) { @@h } else { k }); }
 syscall(60, m(1));'
 with IVb "an element of a literal, and returned" "$IVE" 'fn r(c): *S { var h: S = &g; var k: S = &g2; return if (c) { @@h } else { k }; }
 fn m(c): i64 { var h: S = &g; var k: S = &g2; var w = W { if (c) { @@h } else { k }, 1 }; return w.p.a; }
@@ -1954,6 +1955,18 @@ fn m(c): i64 { var h: S = &g; var k: S = &g2; var t = S { 1 }; var q: *S = &t; v
     q = if (c) { h } else { k }; var n = t.a + (q == &t); w.p = if (c) { k } else { h }; n += t.a + (w.p == &t); q = h; n += (q == &g) + tv(if (c) { h } else { k });
     var x = if (c) { h } else { k }; var p: *S = h; var r: *S = if (c) { p } else { &g2 }; var y: *S = k; return n + x + r.a + y.a + tp(h) + (tp(if (c) { p } else { y }) == 5); }
 syscall(60, m(1));'
+
+with K33 "control: as the right operand of an operator, whose fn gets the address of a copy: handles, inline ones, calls, *p, in parentheses, an if in an if, inline, captured" 99 'struct T { a: i32; }
+fn S_add(x: *S, y: *S): S { var r = S { x.a * 2 + y.a }; y.a = 99; return r; }
+#inline
+fn S_mul(x: *S, y: *S): i64 { return x.a + y.a; }
+fn T_sub(x: *T, y: *T): i64 { return x.a + y.a; }
+fn m(c, p: *S): i64 { var h: S = &g; var k: S = &g2; var l = S { 1 }; var i = S { 3 }; var t = T { 4 }; var u = T { 0 - 1 };
+    var r = (l + if (c) { h } else { k }).a + (l - if (c) { i } else { l }) + (l - (if (c) { mk() } else { *p })) + (l - if (c == 0) { mk() } else { *p });
+    r += l * if (c) { h } else { k }; r += t - if (c) { u } else { t }; r += (l + if (c) { if (c) { i } else { h } } else { k } + i).a;
+    var f = |z| l - if (z) { h } else { k };
+    return r + callptr(f, 1) * 2 + callptr(f, 0) * 3 + (g.a == 5) + (i.a == 99) + (g2.a == 6) + 22; }
+syscall(60, m(1, &g2));'
 
 # ── LZ ── a pointer to another struct, or of another depth, as the element of a nested struct field (6.8.9), as the name of a `*Z`
 PRE='include "lib/syscalls.cyr"
@@ -2259,7 +2272,7 @@ a = U * 2;
 syscall(60, m(GS) + z + a);'
 
 echo
-floor=3276   # 468 programs on 7 targets
+floor=3283   # 469 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
