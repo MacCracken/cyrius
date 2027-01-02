@@ -17,6 +17,8 @@
 #   4  the port: random, drawn again below 1024 or when taken, never fixed; a full table; the listener given back
 #   5  the nameserver: the kernel's, then /etc/resolv.conf's, never 127.0.0.1
 #   6  what stands on it: net_dns_query_ipv4, async_resolve, http_get (which dials the address)
+#   7  sandhi (6.8.9): sandhi_resolve_ipv4, and sandhi_http_get, which dials the address and ends at its bound. Until
+#      sandhi 1.15.0 it asked for itself, over the datagram socket that agnos does not have. Its own CI has no fake kernel.
 #
 # mutant: server_order lib/net.cyr _net_agnos_dns_server "return _agnos_bswap32(ns);" => "return ns;" -> "1 the calls of a lookup, in order"
 # mutant: send_order lib/net.cyr _net_agnos_dns_ask "store64(&h + 8, _agnos_bswap32(ns));" => "store64(&h + 8, ns);" -> "1 the calls of a lookup, in order"
@@ -46,6 +48,8 @@
 # mutant: port_ignored lib/net.cyr _net_agnos_dns_ask "store64(&h + 16, port & 0xFFFF);" => "store64(&h + 16, 53);" -> "6 net_dns_query_ipv4 asks the server and the port it is given"
 # mutant: async_port lib/async_agnos.cyr _async_resolve_task "load64(ctx + _AAR_PORT)" => "53" -> "6 async_resolve gives a task"
 # mutant: async_host_kept lib/async_agnos.cyr async_resolve "memcpy(ctx + _AAR_HOST, host, n);" => "store64(ctx + _AAR_NS, ns_addr);" -> "6 async_resolve gives a task"
+# mutant: sandhi_asks_nobody lib/sandhi.cyr _sandhi_resolve_ipv4_query_tmo_a "#ifdef CYRIUS_TARGET_AGNOS" => "#ifdef CYRIUS_NOT_HERE" -> "7 sandhi_resolve_ipv4 asks the kernel's nameserver"
+# mutant: sandhi_without_a_bound lib/sandhi.cyr _sandhi_resolve_ipv4_query_tmo_a "#ifdef CYRIUS_TARGET_AGNOS\n    return net_resolve_ipv4_ms(host, tmo_ms);" => "#ifdef CYRIUS_TARGET_AGNOS\n    return net_resolve_ipv4(host);" -> "7 a nameserver that is silent"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_name_lookup: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -204,9 +208,26 @@ run web A
 check "6 http_get dials the address that was found: 10.1.2.3 in the kernel's form, port 80" "167838211 80" \
     "$(awk '$1 == "sc" && $2 == 47 { print $3, $4; exit }' "$T/log")"
 
+echo "7 — sandhi over it:"
+prog sdn 'alloc_init(); syscall(999, sandhi_resolve_ipv4("svc.example"), sandhi_resolve_ipv6("svc.example"));' sandhi
+run sdn A
+check "7 sandhi_resolve_ipv4 asks the kernel's nameserver, once; sandhi_resolve_ipv6 has no answer" "$IP 0 $NS:53" "$(said) $(sends)"
+run sdn N
+check "7 no such name: -1" "-1" "$(said | cut -d' ' -f1)"
+run sdn nA
+check "7 no nameserver at all: -1, nothing sent" "-1 0" "$(said | cut -d' ' -f1) $(n 52)"
+prog sdw 'alloc_init(); var q = sandhi_http_get("http://svc.example/", 0); syscall(999, 0, 0);' sandhi
+run sdw A
+check "7 sandhi_http_get dials the address that was found, port 80" "167838211 80" \
+    "$(awk '$1 == "sc" && $2 == 47 { print $3, $4; exit }' "$T/log")"
+prog sdt 'alloc_init(); var o = sandhi_http_options_new(); sandhi_http_options_total_ms(o, 300);
+var q = sandhi_http_get_opts("http://svc.example/", 0, o); syscall(999, sandhi_http_err_kind(q) == SANDHI_ERR_TIMEOUT, clock_now_ms() - t0);' sandhi
+run sdt ""
+check "7 a nameserver that is silent, under a bound of 300 ms: TIMEOUT at 300, nothing dialled" "1 300 0" "$(said) $(n 47)"
+
 check "4 the listener is given back on every way out of every run above" "" "$leaks"
 check "every program above ran to its end" "" "$lost"
-[ "$rows" -ge 41 ] || { echo "  FAIL: $rows rows ran, 41 or more are here"; fails=$((fails + 1)); }
+[ "$rows" -ge 46 ] || { echo "  FAIL: $rows rows ran, 46 or more are here"; fails=$((fails + 1)); }
 
 echo ""
 if [ "$fails" -ne 0 ]; then echo "FAIL: agnos_name_lookup — $fails row(s) of $rows failed"; exit 1; fi
