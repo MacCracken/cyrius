@@ -111,7 +111,7 @@ in each position.
 
 What the test-suite pass of 6.7.21 and 6.7.22 ([its archived plan](archive/2026-12-23-roadmap-v6.7.x.md)) left by design:
 
-- **Proofs that run again.** 366 of the 822 gates keep the proof that they can fail in prose, in their header (6.8.9); the others
+- **Proofs that run again.** 365 of the 822 gates keep the proof that they can fail in prose, in their header (6.8.9); the others
   declare a mutant that the release gate plants again, or plant their own. `tests/gates/toolchain/check_gate_census.sh` prints the
   count and holds a ceiling on it. A gate is converted when it is next touched.
 - **Line and branch coverage** beside the executed-function coverage of `cyrius coverage --exec`.
