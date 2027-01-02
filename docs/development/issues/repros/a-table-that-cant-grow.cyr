@@ -1,0 +1,50 @@
+# A table that can't grow refuses entries for which there is room without the marks of the deleted ones.
+# Run: cyrius run docs/development/issues/repros/a-table-that-cant-grow.cyr
+# On 6.7.24 and 6.8.8 about half of the 300 come back, another number in each run, and all after map_clear. Expected: all
+# both times.
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+
+var names = 0;
+
+# The name of number i, as a key.
+fn key(i): i64 { return names + 16 * i; }
+
+fn main() {
+    alloc_init();
+    names = alloc(16 * 2000);
+    for (var i = 0; i < 2000; i += 1) {
+        var t = alloc(8);
+        store64(t, i + 1);
+        store64(key(i), t);
+        store64(key(i) + 8, 8);
+    }
+    var m = map_new_str();
+    for (var i = 0; i < 600; i += 1) { map_set_a(default_alloc(), m, key(i), 1); }
+    for (var i = 0; i < 300; i += 1) { map_delete(m, key(i)); }
+    var next = 600;
+    for (var i = 0; i < 800; i += 1) {                     # so many come and go that the marks are dropped once
+        map_set_a(default_alloc(), m, key(next), 1);
+        map_delete(m, key(next));
+        next = next + 1;
+    }
+    var nothing = test_allocator();                        # from here on there is no memory
+    test_allocator_fail_after(nothing, 0);
+    var back = 0;
+    for (var i = 0; i < 300; i += 1) { back = back + (map_set_a(nothing, m, key(i), 1) == 0); }
+    fmt_int(back); println(" of 300 come back, in a table of");
+    fmt_int(map_cap(m)); println(" slots that had 600 entries before");
+    # The same after dropping the marks by hand.
+    map_clear(m);
+    for (var i = 300; i < 600; i += 1) { map_set_a(nothing, m, key(i), 1); }
+    back = 0;
+    for (var i = 0; i < 300; i += 1) { back = back + (map_set_a(nothing, m, key(i), 1) == 0); }
+    fmt_int(back); println(" of 300 after map_clear and entering the others again");
+    return 0;
+}
+var r = main();
+sys_exit_group(r);
